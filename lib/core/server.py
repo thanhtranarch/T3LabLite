@@ -24,6 +24,7 @@ from core import jsonsafe
 from core import mcp_policy
 from core import mcp_prompts
 from core import mcp_wiki
+from core import agent_cursors
 
 try:
     import queue as _queue_mod            # CPython 3
@@ -180,9 +181,13 @@ class _ToolTask(object):
     fallback grace period expires.
     """
 
-    def __init__(self, tool_name, arguments, confirm=None):
+    def __init__(self, tool_name, arguments, confirm=None, agent=None):
         self.tool_name = tool_name
         self.arguments = arguments
+        # AI app of an external call (bridge `t3lab/agent` = its MCP
+        # clientInfo name); None = the in-app Assistant. For agent cursors.
+        self.agent = agent
+        self.source = 'mcp' if agent else 'assistant'
         self.result = None
         self.exception = None
         self.done = threading.Event()
@@ -193,6 +198,8 @@ class _ToolTask(object):
         # the UI thread, right before the tool runs.
         self.confirm = confirm
         self.awaiting_user = False
+        self.answered = False       # Allow on the Agent Cursors bar: run when re-queued
+        self.ask_rid = ''           # the bar's request id while it asks
         self._caller_gone = False
 
     def claim(self, who):
@@ -277,6 +284,52 @@ def _ask_user_to_confirm(task):
     return None
 
 
+def _ask_on_bar(handler, app, task):
+    """Put the consent question on the Agent Cursors bar instead of the modal
+    dialog (UI thread). The task leaves the queue; Allow re-queues it with
+    answered=True and raises the ExternalEvent again, Deny finishes it.
+    False when the bar cannot ask (cursors off ...): use the dialog."""
+    main, content, expanded = task.confirm
+    try:
+        from core import mcp_policy
+        always_text = mcp_policy.dont_ask_text(task.tool_name)
+    except Exception:
+        mcp_policy, always_text = None, None
+
+    def on_answer(approved, always):            # overlay thread
+        if mcp_policy is not None:
+            try:
+                mcp_policy.remember_answer(task.tool_name, approved, always)
+            except Exception:
+                pass
+        still_waiting = task.proceed_after_confirm()
+        if approved and still_waiting:
+            task.answered = True
+            handler.tasks.put(task)
+            try:
+                handler.server._external_event.Raise()
+            except Exception:
+                pass
+            return
+        task.result = ({'error': ('The user declined {} in Revit, so it was not run. '
+                                  'Do not retry it unless the user asks.'.format(task.tool_name)),
+                        'declined_by_user': True, 'tool': task.tool_name} if not approved else
+                       {'error': 'Confirmed too late: the request had already timed out, '
+                                 'so it was not run.', 'tool': task.tool_name})
+        task.exception = None
+        task.done.set()
+
+    with task._claim_lock:
+        task.awaiting_user = True
+    task.ask_rid = agent_cursors.ask(app, task.agent, task.tool_name, task.arguments, main,
+                                     content, expanded or '', always_text or '', on_answer)
+    if task.ask_rid:
+        return True
+    with task._claim_lock:
+        task.awaiting_user = False
+    return False
+
+
 try:
     import clr
     clr.AddReference('RevitAPIUI')
@@ -309,10 +362,22 @@ try:
                     task = self.tasks.get_nowait()
                 except _queue_mod.Empty:
                     break
-                if not task.claim('ui'):
+                if task.answered:
+                    if task.claimed_by != 'ui':
+                        continue  # given up while the bar was asking
+                elif not task.claim('ui'):
                     continue  # read fallback or timeout already consumed it
-                if getattr(task, 'confirm', None):
-                    refusal = _ask_user_to_confirm(task)
+                if task.agent and not task.answered:
+                    agent_cursors.offer(app, task.agent)   # once per session, cursors off
+                if getattr(task, 'confirm', None) and not task.answered:
+                    if _ask_on_bar(self, app, task):
+                        continue  # Allow on the bar re-queues it
+
+                    agent_cursors.waiting(task.agent, task.tool_name, task.arguments, True)
+                    try:
+                        refusal = _ask_user_to_confirm(task)
+                    finally:
+                        agent_cursors.waiting(task.agent, task.tool_name, task.arguments, False)
                     if refusal is not None:
                         task.result = refusal
                         task.exception = None
@@ -321,6 +386,12 @@ try:
                 is_write = task.tool_name in self.server._WRITE_TOOLS
                 if is_write:
                     self.server._write_in_progress = True
+                # Boxes a delete / move is about to change (agent cursors).
+                try:
+                    from core import agent_cursors
+                    agent_cursors.before(app, task)
+                except Exception:
+                    pass
                 try:
                     task.result = self.server._execute_tool_in_context(
                         task.tool_name, task.arguments, uiapp=app)
@@ -340,6 +411,13 @@ try:
                         except Exception:
                             pass
                     task.done.set()
+                # After the caller has its result; off unless the user turned
+                # it on (Settings > Agent Cursors).
+                try:
+                    from core import agent_cursors
+                    agent_cursors.notify(app, task)
+                except Exception:
+                    pass
 
         def GetName(self):
             return "T3Lab MCP External Event Handler"
@@ -908,6 +986,8 @@ class T3LabAIServer(object):
             # Files only, answered without Revit — see core/mcp_wiki.py. The
             # Assistant gets the same pages injected by SkillsEngine instead.
             mcp_wiki.TOOL_NAME: mcp_wiki.TOOL_SCHEMA,
+            # Goal banner over the model (Agent Cursors); answered off Revit.
+            agent_cursors.NARRATE_TOOL: dict(agent_cursors.NARRATE_SCHEMA),
             # ── Project memory (external MCP clients) ───────────────────────
             # T3Lab facts + the project's Claude Code memory, answered without
             # Revit — see Intelligence/memory_hub.py. The Assistant uses its
@@ -2249,6 +2329,22 @@ class T3LabAIServer(object):
                 'description': 'Get model health summary: warning count, element count, linked files, unused families',
                 'inputSchema': {'type': 'object', 'properties': {}, 'required': []}
             },
+            # ── Data hub (core/hub_snapshot.py, docs/data-hub.md) ─────────────
+            'hub_publish': {
+                'name': 'hub_publish',
+                'description': 'Write a data-hub snapshot of the document (elements, types, parameters, warnings) for t3lab_hub. The model is not changed.',
+                'inputSchema': {
+                    'type': 'object',
+                    'properties': {
+                        'categories': {'type': 'array', 'items': {'type': 'string'},
+                                       'description': 'Only these categories (default: model categories, sheets, levels, grids)'},
+                        'parameters': {'type': 'array', 'items': {'type': 'string'},
+                                       'description': 'Only these parameters (default: all)'},
+                        'max_seconds': {'type': 'integer', 'description': 'Give up after this long (default 90, max 110)'}
+                    },
+                    'required': []
+                }
+            },
             # ── Collaboration / worksets ──────────────────────────────────────
             'list_worksets': {
                 'name': 'list_worksets',
@@ -2992,11 +3088,12 @@ class T3LabAIServer(object):
         """Tools that change neither the model nor any file — the single
         classification the Assistant uses too (Intelligence.tool_schema).
         Empty when it cannot be imported: read-only mode then fails closed."""
+        narrate = frozenset([agent_cursors.NARRATE_TOOL])     # changes nothing
         try:
             from Intelligence.tool_schema import READ_ONLY_TOOL_NAMES
-            return READ_ONLY_TOOL_NAMES
+            return frozenset(READ_ONLY_TOOL_NAMES) | narrate
         except Exception:
-            return frozenset()
+            return narrate
 
     def _handle_tools_list(self):
         """Handle tools/list request: the tools this machine's MCP policy lets
@@ -3067,6 +3164,8 @@ class T3LabAIServer(object):
         """
         tool_name = params.get('name', '')
         arguments = params.get('arguments', {})
+        meta = params.get('_meta')
+        agent = (meta.get('t3lab/agent') if isinstance(meta, dict) else None) or 'claude-desktop'
 
         # A tool the machine's toolset hides is refused before anything else,
         # the teaching tools below included (MCP Control > Security).
@@ -3108,7 +3207,7 @@ class T3LabAIServer(object):
                           'tool': tool_name}
             else:
                 result = self._execute_tool(tool_name, arguments,
-                                            confirm=confirm)
+                                            confirm=confirm, agent=agent)
             self._teach_record_step(tool_name, arguments, result)
             _record_mcp_telemetry(tool_name, arguments, result, t_start)
             return self._tool_call_result(result)
@@ -4015,7 +4114,7 @@ class T3LabAIServer(object):
                 ', '.join(str(n) for n in failed))
         return out
 
-    def _execute_tool(self, tool_name, arguments, confirm=None):
+    def _execute_tool(self, tool_name, arguments, confirm=None, agent=None):
         """Execute a Revit tool in a thread-safe manner using External Events.
 
         `confirm` (external MCP calls only, see _external_policy_check) makes
@@ -4024,6 +4123,11 @@ class T3LabAIServer(object):
         rejected = self._reject_unknown_arguments(tool_name, arguments)
         if rejected is not None:
             return rejected
+        if tool_name == agent_cursors.NARRATE_TOOL:
+            # Overlay only: no Revit, never queued behind the ExternalEvent.
+            args = arguments or {}
+            return agent_cursors.narrate(agent, args.get('message'), args.get('tasks'),
+                                         args.get('step'), bool(args.get('done')))
         if tool_name == mcp_wiki.TOOL_NAME:
             # Wiki pages are files, not Revit: answered on this thread, with or
             # without a document, never queued behind the ExternalEvent.
@@ -4040,7 +4144,7 @@ class T3LabAIServer(object):
                               'Revit ExternalEvent is not ready.'.format(tool_name)),
                     'tool': tool_name}
         if self._external_event:
-            task = _ToolTask(tool_name, arguments, confirm=confirm)
+            task = _ToolTask(tool_name, arguments, confirm=confirm, agent=agent)
             self._event_handler.tasks.put(task)
             self._external_event.Raise()
 
@@ -4077,8 +4181,10 @@ class T3LabAIServer(object):
                 # stopped — say so, or the caller retries a write that is
                 # about to land.
                 if task.give_up():
+                    if task.ask_rid:
+                        agent_cursors.cancel_ask(task.ask_rid)
                     if task.awaiting_user:
-                        return {'error': ('No answer to the confirmation dialog in Revit '
+                        return {'error': ('No answer to the confirmation in Revit '
                                           'within 120 s, so {} was NOT run.'.format(tool_name)),
                                 'tool': tool_name}
                     return {'error': ('Revit was busy for 120 s (a dialog or command '
@@ -9133,6 +9239,14 @@ class T3LabAIServer(object):
                     except Exception:
                         pass
                 return {'warnings': result, 'total': len(list(warnings)), 'returned': len(result)}
+            except Exception as e:
+                return {'error': str(e)}
+
+        # ── hub_publish ──────────────────────────────────────────────────────
+        elif tool_name == 'hub_publish':
+            try:
+                from core import hub_snapshot
+                return hub_snapshot.publish(doc, arguments)
             except Exception as e:
                 return {'error': str(e)}
 

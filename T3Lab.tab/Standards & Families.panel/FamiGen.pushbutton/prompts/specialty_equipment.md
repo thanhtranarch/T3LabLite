@@ -15,8 +15,10 @@ JSON object — do not explain what changed.
 - All lengths/coordinates/radii are **millimeters** — the parser converts to Revit feet
   automatically (`* 1/304.8`); never pre-convert. **Angles are radians** (full turn =
   `6.283185307`).
-- The parser does **not** read `reference_planes`, `dimensions`, or `locks` — position every
-  profile with absolute XYZ mm coordinates directly in the curve segments.
+- Position every profile with absolute XYZ mm coordinates directly in the curve segments.
+  `reference_planes`, `dimensions` and `geometry[].locks` (schema v2, see the contract) only
+  ADD flexing on top: a face locked to a plane whose distance is labelled with a length
+  parameter resizes with that parameter. Lock only faces that lie exactly on the plane.
 - `"parameters"` (optional array of `{"name","type","value","instance"}`; `type` is `length`
   (mm, default), `number`, `integer` or `text`) sets a template parameter with that name and
   CREATES it when the template has none. Use `"instance": true` only for values that must vary
@@ -304,3 +306,26 @@ If the object matches none of these, fall back to METHOD step 1 and decompose it
   ]
 }
 ```
+
+
+# JOINTS & SMOOTH FORMS (FamiGen checks these: loose parts are sent back to you)
+- Build from the base up and give every part a parent it overlaps by 1-5 mm on all
+  three axes; the chain must reach the lowest part. Floating parts are reported as
+  "Not connected" and returned for one more round.
+- Take a child's start coordinate from its parent's face (top z, side x/y) - do not
+  type an approximate number.
+- Curved rods, rails, handles, pipes, cables and tube slides: one `Tube` through the
+  bend points (it adds smooth spline segments with ball joints). Never several
+  Cylinders meeting at an angle.
+- Turned, domed or round-ended parts: `Revolution` with Arc3P / Spline profile edges.
+- Visible top edges of thick slabs and worktops: chamfer or round them (Blend, or Arc
+  corners in plan) when the reference shows it.
+- Cabinets: door 2 mm proud of the body; contents (extinguisher, hose reel) touch the
+  back or base of the cabinet, never float inside it.
+
+## MEANING, SOLID / HOLLOW, JOINTS
+
+- `concept.what`: an appliance or special item: kitchen equipment, vending machine, gym or lab equipment - say which one, its main parts, and its size class. `concept.use`: who or what uses it and how. `concept.placement`: what it stands on, hangs from or connects to.
+- Roles and solid / hollow: Housing = enclosure with its door / hatch shown as a separate surface. Bowls, hoppers, sinks, tanks = container (HOLLOW). Hoses, chutes, flues = conduit. Frames and feet = support. Buttons, handles, levers = control on the face a person reaches (850-1200 high).
+- Joints to declare: feet to "ground"; door to the housing at its hinge side; handle to the door; each hose or flue end to the part it serves.
+- FamiGen checks the model against this: parts that do not really touch ("Not connected"), joints that miss ("Joint"), containers and conduits left solid ("Hollow"), access parts without both landings ("Access") and blocked routes or bores ("Crossing") come back for correction.

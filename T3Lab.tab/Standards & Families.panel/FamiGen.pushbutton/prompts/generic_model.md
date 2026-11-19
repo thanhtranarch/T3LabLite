@@ -15,8 +15,10 @@ JSON object — do not explain what changed.
 - All lengths/coordinates/radii are **millimeters** — the parser converts to Revit feet
   automatically (`* 1/304.8`); never pre-convert. **Angles are radians** (full turn =
   `6.283185307`).
-- The parser does **not** read `reference_planes`, `dimensions`, or `locks` — position every
-  profile with absolute XYZ mm coordinates directly in the curve segments.
+- Position every profile with absolute XYZ mm coordinates directly in the curve segments.
+  `reference_planes`, `dimensions` and `geometry[].locks` (schema v2, see the contract) only
+  ADD flexing on top: a face locked to a plane whose distance is labelled with a length
+  parameter resizes with that parameter. Lock only faces that lie exactly on the plane.
 - `"parameters"` (optional array of `{"name","type","value","instance"}`; `type` is `length`
   (mm, default), `number`, `integer` or `text`) sets a template parameter with that name and
   CREATES it when the template has none. Use `"instance": true` only for values that must vary
@@ -256,3 +258,26 @@ sharp-cornered box is a **fidelity bug** even though it builds without errors.
   ]
 }
 ```
+
+
+# JOINTS & SMOOTH FORMS (FamiGen checks these: loose parts are sent back to you)
+- Build from the base up and give every part a parent it overlaps by 1-5 mm on all
+  three axes; the chain must reach the lowest part. Floating parts are reported as
+  "Not connected" and returned for one more round.
+- Take a child's start coordinate from its parent's face (top z, side x/y) - do not
+  type an approximate number.
+- Curved rods, rails, handles, pipes, cables and tube slides: one `Tube` through the
+  bend points (it adds smooth spline segments with ball joints). Never several
+  Cylinders meeting at an angle.
+- Turned, domed or round-ended parts: `Revolution` with Arc3P / Spline profile edges.
+- Visible top edges of thick slabs and worktops: chamfer or round them (Blend, or Arc
+  corners in plan) when the reference shows it.
+- Brackets and fixings overlap both parts they join; signage plates sit flush on
+  posts; bent bars and frames are Tubes.
+
+## MEANING, SOLID / HOLLOW, JOINTS
+
+- `concept.what`: whatever the user describes - name it precisely in concept.what - say which one, its main parts, and its size class. `concept.use`: who or what uses it and how. `concept.placement`: what it stands on, hangs from or connects to.
+- Roles and solid / hollow: Decide part by part: what carries (support), what is rested on (surface), what holds something (container, HOLLOW), what carries a flow (conduit, HOLLOW), what a person moves along (access).
+- Joints to declare: every support at both ends; every access part at both ends; every conduit end that feeds another part.
+- FamiGen checks the model against this: parts that do not really touch ("Not connected"), joints that miss ("Joint"), containers and conduits left solid ("Hollow"), access parts without both landings ("Access") and blocked routes or bores ("Crossing") come back for correction.

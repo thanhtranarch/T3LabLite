@@ -15,8 +15,10 @@ JSON object — do not explain what changed.
 - All lengths/coordinates/radii are **millimeters** — the parser converts to Revit feet
   automatically (`* 1/304.8`); never pre-convert. **Angles are radians** (full turn =
   `6.283185307`).
-- The parser does **not** read `reference_planes`, `dimensions`, or `locks` — position every
-  profile with absolute XYZ mm coordinates directly in the curve segments.
+- Position every profile with absolute XYZ mm coordinates directly in the curve segments.
+  `reference_planes`, `dimensions` and `geometry[].locks` (schema v2, see the contract) only
+  ADD flexing on top: a face locked to a plane whose distance is labelled with a length
+  parameter resizes with that parameter. Lock only faces that lie exactly on the plane.
 - `"parameters"` (optional array of `{"name","type","value","instance"}`; `type` is `length`
   (mm, default), `number`, `integer` or `text`) sets a template parameter with that name and
   CREATES it when the template has none. Use `"instance": true` only for values that must vary
@@ -413,3 +415,28 @@ Build the swing arm from **axis-aligned `Cylinder` segments** (a vertical rise �
   ]
 }
 ```
+
+
+# JOINTS & SMOOTH FORMS (FamiGen checks these: loose parts are sent back to you)
+- The worked example above predates `Tube`: write a bent frame drawn there as a chain
+  of Cylinders as ONE Tube through the same points instead.
+- Build from the base up and give every part a parent it overlaps by 1-5 mm on all
+  three axes; the chain must reach the lowest part. Floating parts are reported as
+  "Not connected" and returned for one more round.
+- Take a child's start coordinate from its parent's face (top z, side x/y) - do not
+  type an approximate number.
+- Curved rods, rails, handles, pipes, cables and tube slides: one `Tube` through the
+  bend points (it adds smooth spline segments with ball joints). Never several
+  Cylinders meeting at an angle.
+- Turned, domed or round-ended parts: `Revolution` with Arc3P / Spline profile edges.
+- Visible top edges of thick slabs and worktops: chamfer or round them (Blend, or Arc
+  corners in plan) when the reference shows it.
+- Pendant: canopy at the top, cable as a Tube from canopy to shade (it hangs - the
+  base is the shade), shade as a Revolution; arms of wall lights are Tubes.
+
+## MEANING, SOLID / HOLLOW, JOINTS
+
+- `concept.what`: a luminaire: pendant, downlight, wall light, floor lamp, linear light - say which one, its main parts, and its size class. `concept.use`: who or what uses it and how. `concept.placement`: what it stands on, hangs from or connects to.
+- Roles and solid / hollow: Shade / reflector / housing = enclosure that is OPEN where the light leaves: a Revolution of the thin wall section (2-3 mm), never a solid cone. Diffuser = thin surface closing the opening. Lamp / LED board = decor inside. Canopy, stem, cable (Tube) = support; a cable is solid, a stem tube may have "wall".
+- Joints to declare: canopy to the ceiling plane; cable or stem to canopy and to the housing; shade to the lamp holder; base to "ground" for a floor lamp.
+- FamiGen checks the model against this: parts that do not really touch ("Not connected"), joints that miss ("Joint"), containers and conduits left solid ("Hollow"), access parts without both landings ("Access") and blocked routes or bores ("Crossing") come back for correction.

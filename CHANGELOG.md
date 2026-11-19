@@ -19,6 +19,46 @@ Releasing a new version:
 
 ## [Unreleased]
 
+## [2.6.2] - 2026-11-19
+
+FamiGen Studio: chat with Claude to create Revit families and review them in 3D (needs pyRevit 7.0+).
+
+### Added
+
+- **FamiGen Studio (needs pyRevit 7.0+; the chat needs 7.1+):** the FamiGen
+  button opens a chat-and-3D window. Describe a family or drop a photo / PDF;
+  Claude builds it, you review it, then Create Family. Shift+Click opens the
+  classic window.
+- **FamiGen — families that resize and vary:** family types, reference planes,
+  labelled dimensions, locked faces, repeated parts and detail levels. Four
+  new categories: Pipe Accessory, Duct Accessory, Sprinkler, Electrical Fixture.
+- **FamiGen — closer to your picture:** Claude writes down what it sees, models
+  it, then compares a render from the picture's own camera. New **Ref** view.
+- **FamiGen — every Revit form:** Extrusion, Blend, Revolve, Sweep, Swept Blend
+  and voids, plus a `Tube` form for curved rods and pipes with real elbows.
+- **FamiGen — models that make sense:** FamiGen checks that parts really touch,
+  joints meet, stairs and slides land at both ends, routes stay clear, and
+  pipes and basins are hollow. Claude fixes what it finds before you see it.
+- **FamiGen — AI apps over MCP:** Claude Desktop / Code and ChatGPT can work
+  with FamiGen; Studio switches to them by itself.
+
+### Changed
+
+- **FamiGen Studio look:** T3 design system, one T3 title bar, and a
+  Revit-style Properties panel and parts tree.
+
+### Fixed
+
+- **FamiGen (classic window) — the Family JSON box was one line high:** it now
+  fills its panel.
+- **MCP Control — "module 'core.paths' has no attribute 'atomic_write'":**
+  after an update installed while Revit was open, MCP Control kept an old copy
+  of the settings code in memory and could not configure Claude Desktop,
+  ChatGPT (Codex) or Antigravity. It now loads the new copy by itself.
+- **Model Auditor, Mana Sheets — raw "cannot import name 'revit' from
+  'pyrevit'" traceback:** these tools now show the T3Lab error dialog, which
+  says to restart Revit, and log the error to `%APPDATA%\T3LabAI\errors.log`.
+
 ## [2.6.1] - 2026-11-18
 
 BatchOut no longer fails with "Duplicate type name within an assembly", and the error dialog now tells you when Revit needs a restart.

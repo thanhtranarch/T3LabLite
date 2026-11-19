@@ -19,6 +19,80 @@ Releasing a new version:
 
 ## [Unreleased]
 
+## [2.7.0] - 2026-11-19
+
+### Added
+
+- **FamiGen Studio — try sizes before Revit:** type a value in the Types tab
+  and the 3D model resizes the way Revit will flex it (labelled dimensions,
+  locked faces).
+- **FamiGen Studio — the right parameters for each category:** the Sizes tab
+  grades the family against its category's standard sizes, type or instance,
+  and the shared parameters in your Revit shared parameter file. **Apply
+  standards** fixes type / instance and makes them shared, without the AI;
+  **Make it parametric** asks Claude for the missing sizes. Offices can set
+  their own list in `%APPDATA%\T3LabAI\famigen_profiles.json`.
+- **FamiGen Studio — your AI app listens:** in Auto, an AI app connected over
+  MCP answers first, then your Claude API key. Click **Copy listen command**
+  and paste it once in the app: every Studio message is picked up by itself,
+  no more "continue in FamiGen".
+- **FamiGen Studio — progress you can follow:** the chat column is a timeline
+  of what the AI does, step by step, on a glass panel.
+- **FamiGen Studio — templates for every category** (56 in all).
+
+### Changed
+
+- **Agent Cursors — the bar shows each step in its action's colour:** the step
+  that runs now is a block in the colour of what the agent does (read, create,
+  modify, delete, view, export, code) with its icon; a failed step is red, a
+  call waiting for your OK is amber. The call that runs and each call that
+  waits get their own block. The last steps carry a stripe in the same
+  colours, and each app's counts are also one small coloured bar.
+- **Agent Cursors — more motion:** a new step slides in, its icon pops when
+  the step changes, a failed step shakes, a running call sweeps across its
+  block, and cursors fade in and out instead of jumping. The "Less motion"
+  option is gone: it was on for everyone, so the cursors never moved.
+- **Agent Cursors — the tag on the cursor shows the action as an icon** in
+  front of the app's name.
+- **Agent Cursors — three more Effects switches:** Trail (the path the cursor
+  takes), Ripple (the ring where it clicks) and Labels (names, sizes and
+  changed values on the model) can each be turned off, on the bar and in
+  Settings. All three are on by default and need "On model".
+- **Agent Cursors — Replay** now fills its block step by step and shows which
+  step it replays.
+- **Settings > Agent Cursors window, redrawn like BatchOut's Format page:** one
+  card with the on/off checkbox in its header and, below it, the same groups
+  and names as on the bar (Show, View, Selection, Effects, Bar). Unticking
+  "On model" greys out what draws on the views. The benefits and drawbacks
+  are a second, folded card instead of a long scrolling text. Not tried in
+  Revit yet.
+
+### Fixed
+
+- **FamiGen Studio showed no models, no templates, and locked Send after the
+  first reply:** the window's first message was lost while the page loaded.
+- **FamiGen Studio:** one window border instead of two; Enter sends
+  (Shift+Enter for a new line); Front / Right / Plan are flat drawings.
+- **Agent Cursors — the bar could stay on "Working" for ever:** when a call
+  ended with no view to show it in (the last document closed, a view window
+  too small) or its drawing failed, the bar never learned that the call was
+  over: it never went idle and Replay was refused. Every call now ends on
+  the bar, and a drawing error no longer loses the step.
+- **Agent Cursors — Replay filled the step list with copies** that all said
+  "now" and pushed the real last steps out. A replay no longer adds to the
+  list, and a new call from an AI app ends it.
+
+- **T3Lab Assistant — "Mana Select" could not be opened by name (since 2.6.2):**
+  the FamiGen button borrowed a helper from Mana Select, so the Assistant
+  listed FamiGen under Mana Select's names as well and, with two matches,
+  opened neither. FamiGen now has its own helper.
+- **BatchOut — PDF24 printer reported every sheet as failed (since 2.4.2):**
+  each page PDF24 had saved was marked "PDF24 saved no file", and after two
+  sheets the rest were skipped, although the PDF files were in the folder.
+  Saved pages now count as exported. When PDF24 really saves nothing, the run
+  stops after two sheets instead of waiting two minutes for every sheet.
+  Not tried in Revit with PDF24 Creator yet.
+
 ## [2.6.3] - 2026-11-19
 
 Fixes every tool failing with "Duplicate type name within an assembly" or "cannot import name 'revit' from 'pyrevit'".

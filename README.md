@@ -65,7 +65,7 @@ The first time it opens it asks what to call you (once), or keeps the name you s
 
 #### Settings (pulldown)
 - **MCP Control** — connect AI apps to Revit and other Autodesk apps. Two tabs:
-  - **Connect** — pick the app at the top: **Revit**, **AutoCAD** or **Civil 3D**. For Revit, step 1 starts and stops the local MCP server; for another app, it shows whether that app's T3Lab add-in (its MCP bridge) is installed. Step 2 connects Claude Desktop / ChatGPT (Codex) / Antigravity to the picked app in one click; **Manual config** at the bottom gives the JSON, TOML or `claude mcp add` entry for any other AI app. The last app you picked is remembered. See [MCP for other Autodesk apps](#mcp-for-other-autodesk-apps).
+  - **Connect** — pick the app at the top: **Revit**, **AutoCAD** or **Civil 3D**. For Revit, step 1 starts and stops the local MCP server; for another app, it shows whether that app's T3Lab add-in (its MCP bridge) is installed. Step 2 connects Claude Desktop / Claude Code / ChatGPT (Codex) / Antigravity to the picked app in one click; **Manual config** at the bottom gives the JSON, TOML or `claude mcp add` entry for any other AI app. The last app you picked is remembered. Installed AI apps are also connected by themselves when Revit starts (restart the AI app once; `"auto_connect_clients": false` in `%APPDATA%\T3LabAI\mcp_paths.json` turns it off); a PC without Python 3 gets a private copy in `%APPDATA%\T3LabAI\python` for this, `"auto_install_python": false` turns that off), and with AutoCAD or Civil 3D picked, **Update** downloads and installs the newest add-in. See [MCP for other Autodesk apps](#mcp-for-other-autodesk-apps).
   - **Advanced** — auto-start, port (48884–48894), what AI apps may do (read-only mode, confirmations, code execution, toolset — see [MCP security](#mcp-security)), the file task watcher and teaching capture.
 - **Agent Cursors** — see what AI apps do in Revit while they work (off by default). See [Agent Cursors](#agent-cursors).
 - **LLMs Setting** — the settings hub shared by every AI-powered T3Lab tool: provider (Claude, OpenAI, Gemini, DeepSeek, any OpenAI-compatible server — OpenRouter, Azure OpenAI, vLLM/LiteLLM, Groq, Mistral, xAI —, Ollama, LM Studio), API key or server URL, live connection status per provider and a test message; plus your display name, "ask before model edits", auto model, deep reasoning / maximum quality, chat detail, and the Projects, Knowledge and Skills tabs. There is no model list to pick from: with **Auto model** (General) Claude picks Haiku, Sonnet or Opus for each request; other providers use their default model, and **Custom** uses the model name you type.
@@ -294,9 +294,12 @@ Nothing to install by hand: **Connect** downloads the add-in from the
 it, then writes the AI-app entry. Restart AutoCAD once after the first install.
 Only apps whose add-in installs this way are listed. A bridge somewhere else can be set with
 `"autocad_bridge": "<path>"` in
-`%APPDATA%\T3LabAI\mcp_paths.json`. MCP Control does not write to Claude
-Desktop's config while Claude Desktop is running (it would drop the entry
-when it quits) — quit it from the tray icon first.
+`%APPDATA%\T3LabAI\mcp_paths.json`. For every app, Revit included, MCP
+Control does not write to Claude Desktop's config while Claude Desktop is
+running (it would drop the entry when it quits) — quit it from the tray icon
+first. Claude Desktop from the Microsoft Store keeps its config in
+`%LOCALAPPDATA%\Packages\Claude_…\LocalCache\Roaming\Claude`; Connect
+finds it by itself.
 
 ### Data hub
 
@@ -320,6 +323,17 @@ rating", "what changed since the last publish".
   live model before any edit.
 
 Details: [docs/data-hub.md](docs/data-hub.md).
+
+### BIM Harness (several AI apps on one model)
+
+Claude, ChatGPT (Codex) and Antigravity can share one task board for the
+open model: one app plans the tasks, the others take them one by one and
+report, and you accept or send back what they did. MCP tool `t3lab_harness`;
+ribbon **Support > Harness** opens the board in your browser (Harness
+Studio); MCP Control has a **Harness** tab. The board only coordinates: an
+app that holds no task (or works outside it) cannot change the model, and
+every call still meets the MCP Control security settings. Not tested in
+Revit yet. Details: [docs/harness.md](docs/harness.md).
 
 ### Slow tool opens
 

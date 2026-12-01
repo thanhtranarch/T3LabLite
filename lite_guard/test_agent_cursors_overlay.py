@@ -600,14 +600,18 @@ def test_counts_drawer_and_folded():
     check('bar width = COUNT_BAR_W, gap included',
           abs(sum(n.Width for n in claude) + 1.0 - AC.COUNT_BAR_W) < 1e-6)
 
-    ov._drawer = True
+    ov._toggle_drawer()                 # ⚙: the options float above the bar
     ov._refresh_hud()
-    words = texts(ov._full)
+    words = texts(ov._options_holder)
+    check('options panel is a popup above the bar, not inside it',
+          ov._options_pop.IsOpen is True and ov._drawer
+          and 'SHOW' not in texts(ov._full) and 'ACTIONS' not in texts(ov._full),
+          texts(ov._full))
     check('drawer: no motion control at all (owner, 2026-11-19: motion is not an option)',
           not any(w in words for w in ('Animation', 'Speed', 'Less motion', 'Calm', 'Fast')), words)
     check('drawer: every option of OPTION_GROUPS as a switch row',
           all(AC.OPTION_LABELS[n][0] in words for _g, names in AC.OPTION_GROUPS for n in names))
-    legend = [n for n in walk(ov._full) if kind(n) == 'WrapPanel'][-1]
+    legend = [n for n in walk(ov._options_holder) if kind(n) == 'WrapPanel'][-1]
     check('drawer: legend = icon + name per action, no colour swatch',
           'ACTIONS' in words and all(label in texts(legend) and glyph in texts(legend)
                                      for _k, label, glyph, _c in AC.ACTIONS)
@@ -616,7 +620,39 @@ def test_counts_drawer_and_folded():
           [brush(n.Foreground)[0] for n in walk(legend)
            if n.__dict__.get('Text') in [a[2] for a in AC.ACTIONS]]
           == [AC.bar_tone(a[3], 'dark') for a in AC.ACTIONS])
-    ov._drawer = False
+
+    def fade_out():
+        """Run the fade's Completed handlers (the fake has no clock)."""
+        anim = ov._options_holder._animations.get(repr(OV._opacity_property()))
+        done = anim.__dict__.get('Completed') if anim is not None else None
+        for fn in list(done._handlers if done is not None else ()):
+            fn(None, None)
+
+    ov._options_holder.IsMouseOver = True
+    ov._options_due()
+    check('1.5 s up with the mouse on the panel: it stays',
+          ov._options_pop.IsOpen is True and ov._drawer)
+    ov._options_holder.IsMouseOver = False
+    ov._options_hover(False)            # mouse leaves: the wait starts again
+    ov._options_due()
+    ov._options_hover(True)             # back on it during the fade: cancelled
+    fade_out()
+    check('mouse back on the panel while it fades: it stays',
+          ov._options_pop.IsOpen is True and ov._options_holder.Opacity == 1.0)
+    ov._options_hover(False)
+    ov._options_due()
+    fade_out()
+    check('1.5 s without the mouse on it: faded out and closed',
+          ov._options_pop.IsOpen is False and not ov._drawer)
+    check('linger is 1.5 s', OV.OPTIONS_LINGER_MS == 1500)
+
+    ov._view_dip = (0, 0, 1000, 800)
+    ov.hud.ActualWidth, ov.hud.ActualHeight = 420, 300
+    tall = ov._held_size()
+    ov.hud.ActualHeight = 180           # fewer feed rows
+    check('a shorter bar keeps its header where it was', ov._held_size() == tall == (420, 300))
+    ov._drawn['folded'] = True
+    check('folding starts a new height', ov._held_size() == (420, 180))
 
     ov._folded = True
     ov._refresh_hud()

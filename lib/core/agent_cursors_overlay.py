@@ -25,6 +25,10 @@ from core.agent_cursors import (
     is_crew, last_step_text, object_caption, spread_point, tag_style)
 
 
+OPTIONS_LINGER_MS = 1500   # ⚙ panel stays this long without the mouse on it
+OPTIONS_FADE_MS = 300
+
+
 class OverlayHost(object):
     """Owns the overlay. Under IronPython it lives on its own STA thread with
     its own Dispatcher, so cursors keep moving ("Working 8 s") while Revit's
@@ -210,7 +214,9 @@ class _Overlay(object):
         self._paused = False        # Pause on the bar (agent_cursors.set_paused)
         self._folded = False        # the user folded the bar to one line
         self._hover = False
-        self._drawer = False        # options drawer (⚙) open
+        self._drawer = False        # options panel (⚙) open, floating above the bar
+        self._options_token = 0     # bumps on open: a stale fade-out never closes a new one
+        self._hold = (None, 0.0)    # (view, folded) -> tallest bar height: the header stays put
         self._note = ''             # replaces the footer text (replay progress)
         self._failed = 0
         self._last_changes = []     # 'Mark: A-101 → A-102' of the last step
@@ -481,12 +487,42 @@ class _Overlay(object):
         self.hud.Content = self._bar
         self._hook(self.hud, 'MouseEnter', lambda s, e: self._set_hover(True))
         self._hook(self.hud, 'MouseLeave', lambda s, e: self._set_hover(False))
+        self._build_options()
         self._apply_theme()
+
+    def _build_options(self):
+        """⚙ options float above the bar instead of opening inside it, so the
+        bar never grows and its buttons stay where they are (owner, 2026-12-01)."""
+        from System import TimeSpan
+        from System.Windows import Thickness, CornerRadius
+        from System.Windows.Controls import Border
+        from System.Windows.Controls.Primitives import Popup, PlacementMode
+        from System.Windows.Threading import DispatcherTimer
+        self._options_holder = Border()
+        self._options_holder.CornerRadius = CornerRadius(8)
+        self._options_holder.Padding = Thickness(12, 4, 12, 10)
+        self._options_pop = Popup()
+        self._options_pop.AllowsTransparency = True
+        self._options_pop.StaysOpen = True
+        self._options_pop.Placement = PlacementMode.Top
+        self._options_pop.PlacementTarget = self._bar
+        self._options_pop.VerticalOffset = -6
+        self._options_pop.Child = self._options_holder
+        self._hook(self._options_holder, 'MouseEnter', lambda s, e: self._options_hover(True))
+        self._hook(self._options_holder, 'MouseLeave', lambda s, e: self._options_hover(False))
+        self._options_timer = DispatcherTimer()
+        self._options_timer.Interval = TimeSpan.FromMilliseconds(OPTIONS_LINGER_MS)
+        self._hook(self._options_timer, 'Tick', self._options_due)
 
     def _apply_theme(self):
         self._bar.Background = self._brush(self._c('bg'), 246)
         self._bar.BorderBrush = self._brush(self._c('line'))
         self._bar.BorderThickness = _thickness(1)
+        holder = getattr(self, '_options_holder', None)
+        if holder is not None:
+            holder.Background = self._brush(self._c('bg'), 246)
+            holder.BorderBrush = self._brush(self._c('line'))
+            holder.BorderThickness = _thickness(1)
 
     def set_theme(self, theme):
         """Revit switched light / dark (agent_cursors._sync_theme)."""
@@ -689,6 +725,8 @@ class _Overlay(object):
         self._drawn['ago'] = self._ago_texts()
         idle_s = time.time() - self._last if state == 'idle' else 0
         folded = should_collapse(self._folded, idle_s, self._hover, self._asks)
+        if folded and self._drawer:
+            self._close_options(fade=False, refresh=False)
         self._full.Visibility = Visibility.Collapsed if folded else Visibility.Visible
         self._compact.Visibility = Visibility.Visible if folded else Visibility.Collapsed
         self._ask_panel.Visibility = (Visibility.Collapsed if folded else Visibility.Visible)
@@ -836,9 +874,6 @@ class _Overlay(object):
         head.ToolTip = 'Drag to move the bar · double-click to put it back'
         self._hook(head, 'MouseLeftButtonDown', self._drag, transient=True)
         full.Children.Add(head)
-
-        if self._drawer:
-            full.Children.Add(self._options_drawer())
 
         # goal + progress, per agent with a goal or a plan
         for agent in agents:
@@ -1122,7 +1157,7 @@ class _Overlay(object):
         box.Background = self._brush(self._c('card'))
         box.CornerRadius = CornerRadius(4)
         box.Padding = Thickness(10, 4, 10, 8)
-        box.Margin = Thickness(0, 10, 0, 0)
+        box.Margin = Thickness(0, 6, 0, 0)
         col = StackPanel()
         box.Child = col
         opts = options()
@@ -1136,6 +1171,7 @@ class _Overlay(object):
                 def flip(s, e, name=name):
                     try:
                         set_option(name, not options()[name])
+                        self._fill_options()
                         self._refresh_hud()
                     except Exception:
                         pass
@@ -1163,7 +1199,69 @@ class _Overlay(object):
         return wrap
 
     def _toggle_drawer(self):
-        self._drawer = not self._drawer
+        if self._drawer:
+            self._close_options()
+        else:
+            self._open_options()
+
+    def _fill_options(self):
+        holder = self._options_holder
+        holder.Child = self._options_drawer()
+        width = self._bar.ActualWidth
+        if isinstance(width, (int, float)) and width > 0:
+            holder.Width = width            # the bar's width, left edges aligned
+
+    def _open_options(self):
+        """Show the panel; it fades out OPTIONS_LINGER_MS later unless the mouse
+        is on it, and that long after the mouse leaves it."""
+        self._options_token += 1
+        self._fill_options()
+        self._options_holder.BeginAnimation(_opacity_property(), None)
+        self._options_holder.Opacity = 1.0
+        self._options_pop.IsOpen = True
+        self._drawer = True
+        self._options_timer.Stop()
+        self._options_timer.Start()
+
+    def _options_hover(self, on):
+        if not self._drawer:
+            return
+        self._options_timer.Stop()
+        if on:
+            self._options_token += 1        # cancels a fade under way
+            self._options_holder.BeginAnimation(_opacity_property(), None)
+            self._options_holder.Opacity = 1.0
+        else:
+            self._options_timer.Start()
+
+    def _options_due(self, sender=None, e=None):
+        self._options_timer.Stop()
+        if self._options_holder.IsMouseOver is True:
+            return                          # MouseLeave starts the wait again
+        self._close_options()
+
+    def _close_options(self, fade=True, refresh=True):
+        self._options_timer.Stop()
+        if not self._drawer:
+            return
+        self._options_token += 1
+        token = self._options_token
+
+        def closed(s=None, e=None):
+            if token != self._options_token:
+                return                      # opened or hovered again meanwhile
+            self._options_pop.IsOpen = False
+            self._drawer = False
+            if refresh and self.hud.IsVisible:
+                self._refresh_hud()         # ⚙ no longer highlighted
+        if not fade or self._reduce():
+            closed()
+            return
+        try:
+            self._options_holder.BeginAnimation(_opacity_property(), self._anim(
+                ((1.0, 0), (0.0, OPTIONS_FADE_MS)), closed))
+        except Exception:
+            closed()
 
     def _toggle_pause(self):
         fn = (self.host.callbacks if self.host is not None else {}).get('pause')
@@ -1178,12 +1276,21 @@ class _Overlay(object):
         if self._view_dip is None or not self.hud.IsVisible:
             return
         self.hud.UpdateLayout()
-        size = (self.hud.ActualWidth or 420, self.hud.ActualHeight or 120)
         try:
             offset = hud_offset()
         except Exception:
             offset = (0.0, 0.0)
-        self.hud.Left, self.hud.Top = hud_place(self._view_dip, size, offset)
+        self.hud.Left, self.hud.Top = hud_place(self._view_dip, self._held_size(), offset)
+
+    def _held_size(self):
+        """(width, height) to place the bar by: the tallest it has been for this
+        view and fold state, so a shorter feed leaves the header where it was
+        instead of making the bar jump down and up (owner, 2026-12-01)."""
+        w, h = self.hud.ActualWidth or 420, self.hud.ActualHeight or 120
+        key = (tuple(self._view_dip or ()), bool(self._drawn.get('folded')))
+        held = self._hold[1] if self._hold[0] == key else 0.0
+        self._hold = (key, max(held, h))
+        return w, self._hold[1]
 
     def _drag(self, sender, e):
         try:
@@ -1194,8 +1301,7 @@ class _Overlay(object):
             self.hud.DragMove()
             if self._view_dip is None:
                 return
-            size = (self.hud.ActualWidth or 420, self.hud.ActualHeight or 120)
-            home = hud_place(self._view_dip, size, (0.0, 0.0))
+            home = hud_place(self._view_dip, self._held_size(), (0.0, 0.0))
             set_hud_offset(self.hud.Left - home[0], self.hud.Top - home[1])
         except Exception:
             pass
@@ -2641,7 +2747,7 @@ class _Overlay(object):
         self._failed = 0
         self._last_changes = []
         self._note = ''
-        self._drawer = False
+        self._close_options(fade=False, refresh=False)
         self._folded = False
         self._replay = None
         self._replay_step = None

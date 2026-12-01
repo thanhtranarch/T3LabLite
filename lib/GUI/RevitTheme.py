@@ -149,6 +149,7 @@ _LIGHT = {
     'WarningSoft':             '#FDF3E2',
     'DangerSoft':              '#FBE9E7',
     'Amber':                   '#F59E0B',   # copyright (T3Lab standard, do not retint)
+    'Brand':                   '#EA680C',   # T3Lab orange (ribbon icon standard) — Assistant progress
     'CheckFill':               '#0696D7',   # PushButtonBorderFocusColor — checked box; the real state is an image, this is the fallback
 
     # Chat surface (T3LabAssistant) — unchanged, that window is tuned
@@ -252,6 +253,7 @@ _DARK = {
     'WarningSoft':             '#3A3123',
     'DangerSoft':              '#3A2725',
     'Amber':                   '#F59E0B',   # copyright (T3Lab standard, do not retint)
+    'Brand':                   '#F07D2E',   # T3Lab orange, lifted for a dark surface
     'CheckFill':               '#38ABDF',   # PushButtonBorderFocusColor — checked box; the real state is an image, this is the fallback
 
     # Chat surface (T3LabAssistant) — unchanged, that window is tuned

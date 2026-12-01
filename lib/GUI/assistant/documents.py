@@ -82,8 +82,8 @@ class AssistantDocuments(object):
 
             viet = _is_viet_text(raw)
             self.win._safe_update_typing_text(
-                u"● ● ●  Đang đọc {} liên kết…".format(len(links)) if viet
-                else u"● ● ●  Reading {} link(s)…".format(len(links)))
+                u"Đang đọc {} liên kết…".format(len(links)) if viet
+                else u"Reading {} link(s)…".format(len(links)))
 
             res = link_reader.resolve(raw, self._link_cache_dir())
 

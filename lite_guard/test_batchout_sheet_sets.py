@@ -91,6 +91,27 @@ class FilteredElementCollector(object):
         return iter(self.doc.sets)
 
 
+class IViewSheetSet(object):
+    """What pythonnet 3 hands back for a property typed IViewSheetSet: only the
+    interface's members (Views); the class's own (IsValidObject, Name) raise
+    AttributeError. __implementation__ is the real object (2026-12-01, Revit
+    2025.5: "'IViewSheetSet' object has no attribute 'IsValidObject'")."""
+
+    def __init__(self, impl):
+        object.__setattr__(self, '__implementation__', impl)
+
+    def __getattr__(self, name):
+        if name == 'Views':
+            return self.__implementation__.Views
+        raise AttributeError(
+            "'IViewSheetSet' object has no attribute '{}'".format(name))
+
+    def __setattr__(self, name, value):
+        if name != 'Views':
+            raise AttributeError(name)
+        self.__implementation__.Views = value
+
+
 class FakeViewSheetSetting(object):
     """SaveAs stores the current set as it stands; a later edit needs Save()."""
 
@@ -98,6 +119,14 @@ class FakeViewSheetSetting(object):
         self.doc = doc
         self.InSession = ViewSheetSet('In-Session View/Sheet Set', 0, doc)
         self.CurrentViewSheetSet = self.InSession
+
+    @property
+    def CurrentViewSheetSet(self):
+        return IViewSheetSet(self._current)
+
+    @CurrentViewSheetSet.setter
+    def CurrentViewSheetSet(self, value):
+        self._current = getattr(value, '__implementation__', value)
 
     def SaveAs(self, name):
         saved = ViewSheetSet(name, len(self.doc.sets) + 1, self.doc)
@@ -108,7 +137,7 @@ class FakeViewSheetSetting(object):
         return True
 
     def Save(self):
-        current = self.CurrentViewSheetSet
+        current = self._current
         current.persisted = [view.Name for view in current.Views]
         return True
 

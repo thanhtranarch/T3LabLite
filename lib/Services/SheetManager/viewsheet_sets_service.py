@@ -13,6 +13,22 @@ from Autodesk.Revit.DB import (
 from Snippets._compat import disposing, fold
 
 
+def _restorable(sheet_set):
+    """True when the set printing was on before can be put back.
+
+    CurrentViewSheetSet is typed IViewSheetSet; pythonnet 3 hides the class's
+    own members (IsValidObject) behind the interface and exposes the object as
+    __implementation__ (2026-12-01, Revit 2025.5 "Save V/S Set" failed).
+    """
+    if sheet_set is None:
+        return False
+    try:
+        impl = getattr(sheet_set, '__implementation__', sheet_set)
+        return bool(getattr(impl, 'IsValidObject', True))
+    except Exception:
+        return False
+
+
 class ViewSheetSetsService(object):
     def __init__(self, doc):
         self.doc = doc
@@ -107,7 +123,7 @@ class ViewSheetSetsService(object):
                     setting.InSession.Views = in_session_views
                     # Delete invalidates the old current element immediately.
                     setting.CurrentViewSheetSet = (
-                        previous_set if previous_set.IsValidObject else setting.InSession)
+                        previous_set if _restorable(previous_set) else setting.InSession)
             finally:
                 manager.PrintRange = previous_range
 

@@ -19,11 +19,28 @@ Releasing a new version:
 
 ## [Unreleased]
 
+## [2.9.0] - 2026-12-01
+
+### Changed
+- **T3Lab Assistant shows progress, not code:** a chat turn that uses tools now shows one **Steps 3 / 5** card with a T3Lab-orange progress bar. Each step is one line in words ("Place wall from (0, 10) to (5, 10) on L1, height 3") with a short result ("4 created"); no more JSON boxes. Hover a step for the exact request and result. Created elements get one "Select N elements" link.
+- **T3Lab Assistant opens only when you click it:** the empty "not loaded yet" panel no longer takes space on the right every time Revit starts.
+- **T3Lab Assistant uses its own colour ring** as its picture (it showed a blue "T3" badge), and the "working" line no longer starts with "● ● ●".
+- **Agent Cursors bar no longer jumps:** ⚙ options open as a panel above the bar instead of inside it, so the bar's buttons stay where they are. The panel fades away 1.5 s after the click unless the mouse is on it (then 1.5 s after the mouse leaves). The bar also keeps its header in place when its feed gets shorter.
+- **Agent Cursors are easier to read and follow** (when "On model" is on): each tag is a light tint of the agent colour with dark text (white text was hard to read on 9 of 16 colours) and names what the agent works on ("Wall 3450 × 200"). A new wall is drawn along its length. Between calls the cursor stays put and says "thinking" (the bar says "Waiting for the agent"). Two agents on one element stand side by side, tags keep clear of the bar, and when the agents stop, each cursor waits beside its last work for 20 s, then leaves. The goal line on the bar says when the last step was.
+
+### Fixed
+- **BatchOut — Save V/S Set failed on Revit 2025+** with "'IViewSheetSet' object has no attribute 'IsValidObject'". The set is saved and your print settings are put back.
+- **"DialogResult can be set only after Window is created and shown as dialog"** after a second click on OK in a name / pick dialog (e.g. naming a View/Sheet Set).
+
+### Added
+- **Agent Cursors · Crew** (Settings > Agent Cursors > Effects, on by default): one call that works on several categories sends a helper cursor per category, named after the work ("Claude · doors"), never a made-up person.
+
 ## [2.8.0] - 2026-11-23
 
 ### Added
 - **AI apps do whole T3Lab jobs without opening the window:** 23 tools for Claude, ChatGPT and the T3Lab Assistant — export sheets to PDF / DWG / DXF / DGN by Revit sheet set, worksets, purge, CAD imports, family transfer, rebar, BVBS, room floors, door thresholds, wall tools, room views, schedules through Excel, auto dimension, point cloud to model. Each one previews first (dry run), destructive steps still ask you in Revit, read-only mode still blocks every change, and a Revit error rolls the change back instead of leaving a dialog waiting for a click.
 - **The AI checks its own work:** after a change, T3Lab reads the model back and tells the AI app when Revit does not show what the tool reported, so it does not say "done" by mistake. Exported files are checked too (`t3lab_verify`).
+- **T3Lab from the command line:** AI agents with a terminal (Claude Code, Codex) can list T3Lab tools, read their help, call them and check the exported files without loading every tool into the chat; each call meets the same checks and Revit confirmations as from the AI app. Team recipes from Tool Hub now run over MCP too. See `docs/cli.md`.
 - **Switch between open models without clicking:** with models A, B and C open in one Revit window, the AI app can bring any of them to the front (`switch_active_document`), Autodesk Docs / BIM 360 models included. `list_open_documents` says which ones can be switched (a model never saved cannot).
 - **BIM Harness — several AI apps on one model:** one task board; a lead app (e.g. Claude) splits the work and the others (ChatGPT, Antigravity) take tasks. A write outside your task is refused, Revit calls wait in a fair queue, and the board shows in MCP Control (new Harness tab), on Agent Cursors, and in the new **Harness** button (Support panel) that opens Harness Studio. See `docs/harness.md`.
 - **Agent Cursors move like a person:** the cursor glides and walks through the Revit UI (Project Browser, Properties) to what the AI is working on.

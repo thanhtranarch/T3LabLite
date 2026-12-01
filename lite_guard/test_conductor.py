@@ -1,5 +1,6 @@
 """core/conductor.py: fair order, wait budget, step aside, and Lite's server and
 bridge wiring. From t3lab_dev's dev/test_conductor.py."""
+import io
 import json
 import os
 import sys
@@ -208,13 +209,19 @@ class WiringTests(unittest.TestCase):
             'bridge_conductor_test', os.path.join(LIB, 'core', 'bridge.py'))
         bridge = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(bridge)
-        # Lite's bridge stamps only the agent: round robin per agent, task class.
+        # Lite stamps the agent and a wait budget: round robin per agent, one
+        # class, and a call that cannot start in 45 s gets revit_busy instead
+        # of running after the AI app gave up.
         self.assertEqual(bridge.AGENT_META, C.AGENT_META)
-        stamped = bridge._stamp_agent({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call',
-                                       'params': {'name': 't', 'arguments': {}}},
-                                      {'client': 'codex'})
+        self.assertEqual(bridge.QUEUE_WAIT_META, C.WAIT_META)
+        stamped = bridge._stamp_wait(bridge._stamp_agent(
+            {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call',
+             'params': {'name': 't', 'arguments': {}}}, {'client': 'codex'}))
         t = C.ticket_for(stamped)
-        self.assertEqual((t.agent, t.lane, t.klass, t.deadline), ('codex', '', C.CLASS_TASK, None))
+        self.assertEqual((t.agent, t.lane, t.klass, t.deadline), ('codex', '', C.CLASS_TASK, 45.0))
+        self.assertLess(bridge.QUEUE_WAIT_S, 60)        # under the usual client timeout
+        src = io.open(os.path.join(LIB, 'core', 'bridge.py'), encoding='utf-8').read()
+        self.assertIn('return _forward(_stamp_wait(request), current, token)', src)
         self.assertEqual(set(C.LANE_CLASS), set(['lead', 'person', 'task', 'auto']))
 
 

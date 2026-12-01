@@ -248,13 +248,16 @@ check('bad --json -> exit 2', rc == 2 and 'bad_arguments' in out, out)
 rc, out = cli('call')
 check('call without a tool -> usage, exit 2', rc == 2 and 'usage' in out)
 
-# A write from any agent goes straight to Revit's policy, stamped with the agent only.
+# A write from any agent goes straight to Revit's policy, stamped with the agent
+# and the queue wait budget (revit_busy instead of running late).
 n = len(seen)
 rc, out = cli('call', 'set_parameter', '--element_id=1', '--parameter_name=M', '--value=A',
               '--agent=antigravity')
 meta = seen[-1]['params'].get('_meta') or {} if len(seen) > n else {}
-check('a write is forwarded once, stamped with the agent only', rc == 0
-      and len(seen) == n + 1 and meta == {B.AGENT_META: 'antigravity'}, (rc, out, meta))
+check('a write is forwarded once, stamped with the agent and the wait budget', rc == 0
+      and len(seen) == n + 1
+      and meta == {B.AGENT_META: 'antigravity', B.QUEUE_WAIT_META: B.QUEUE_WAIT_S},
+      (rc, out, meta))
 
 # Exit 1 for a tool / Revit error; the answer comes from _answer, as on stdio.
 B._forward = lambda request, current, token, **k: B._tool_response(

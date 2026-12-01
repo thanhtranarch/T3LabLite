@@ -903,6 +903,30 @@ def _log_client(current, name=''):
         pass
 
 
+# Wait budget at the server (core/conductor.py): a call that cannot START
+# within it gets revit_busy (nothing_ran) instead of running after the AI app
+# gave up and retried — that double-placed elements. Under the usual 60 s
+# client timeout. Was harness-only; every call since 2026-12-01.
+QUEUE_WAIT_META = 't3lab/queue_wait_s'
+QUEUE_WAIT_S = 45
+
+
+def _queue_wait_s():
+    try:
+        return max(1, int(os.environ.get('T3LAB_QUEUE_WAIT_S') or QUEUE_WAIT_S))
+    except ValueError:
+        return QUEUE_WAIT_S
+
+
+def _stamp_wait(request):
+    """Copy of a tools/call going to Revit, with the queue wait budget."""
+    params = dict(request.get('params') or {})
+    meta = dict(params['_meta']) if isinstance(params.get('_meta'), dict) else {}
+    meta.setdefault(QUEUE_WAIT_META, _queue_wait_s())
+    params['_meta'] = meta
+    return dict(request, params=params)
+
+
 def _stamp_agent(request, current):
     """Copy of a tools/call request carrying the AI app's name in _meta."""
     client = current.get('client')
@@ -1781,7 +1805,7 @@ def _dispatch(request, current, token):
             refused = _arg_error(name, args)
             if refused is not None:
                 return _tool_response(request.get('id'), refused)
-            return _forward(request, current, token)
+            return _forward(_stamp_wait(request), current, token)
         except Exception as e:
             if _is_conn_refused(e):
                 return _revit_down_response(request.get('id'))

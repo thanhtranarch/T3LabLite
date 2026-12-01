@@ -203,9 +203,6 @@ class _ToolTask(object):
         self.answered = False       # Allow on the Agent Cursors bar: run when re-queued
         self.ask_rid = ''           # the bar's request id while it asks
         self._caller_gone = False
-        # Harness task the caller holds (bridge t3lab/task, task_title, member):
-        # Agent Cursors name the step and give one chat of a client its own cursor.
-        self.task_ref = self.task_title = self.member = None
 
     def claim(self, who):
         with self._claim_lock:
@@ -511,9 +508,9 @@ class _ThreadedHTTPServer(ThreadingMixIn, HTTPServer):
 
 # Module-level (not instance state): survives pyRevit reloads, where the
 # pre-reload server singleton found via the AppDomain anchor skips __init__
-# entirely. The one Revit slot, shared fairly across agents (core/conductor.py,
-# docs/harness.md): a call stamped with a wait budget that cannot start in time
-# gets revit_busy and never runs late.
+# entirely. The one Revit slot, shared fairly across agents (core/conductor.py):
+# a call stamped with a wait budget that cannot start in time gets revit_busy
+# and never runs late.
 _CONDUCTOR = _conductor.Conductor()
 
 # The port range every T3Lab server and bridge.py agree on.
@@ -3345,9 +3342,6 @@ class T3LabAIServer(object):
         # No name on the call: "AI app" on the cursors, never a guessed app
         # (2026-11-17: this default showed Antigravity as Claude).
         agent = (meta.get('t3lab/agent') if isinstance(meta, dict) else None) or 'mcp-client'
-        harness = ((meta.get('t3lab/task'), meta.get('t3lab/task_title'),
-                    meta.get('t3lab/member')) if isinstance(meta, dict) else ())
-        extra = {'harness': harness} if any(harness) else {}
 
         # A tool the machine's toolset hides is refused before anything else,
         # the teaching tools below included (MCP Control > Security).
@@ -3406,7 +3400,7 @@ class T3LabAIServer(object):
                           'tool': tool_name}
             else:
                 result = self._execute_tool(tool_name, arguments,
-                                            confirm=confirm, agent=agent, **extra)
+                                            confirm=confirm, agent=agent)
             self._teach_record_step(tool_name, arguments, result)
             _record_mcp_telemetry(tool_name, arguments, result, t_start)
             return self._tool_call_result(result)
@@ -4405,12 +4399,11 @@ class T3LabAIServer(object):
         except Exception as e:
             return {'error': str(e), 'tool': 'famigen_wait_for_message'}
 
-    def _execute_tool(self, tool_name, arguments, confirm=None, agent=None, harness=None):
+    def _execute_tool(self, tool_name, arguments, confirm=None, agent=None):
         """Execute a Revit tool in a thread-safe manner using External Events.
 
         `confirm` (external MCP calls only, see _external_policy_check) makes
         the UI thread ask the user in a Revit dialog before the tool runs.
-        `harness`: (task ref, title, member) the bridge stamped, for the cursors.
         """
         rejected = self._reject_unknown_arguments(tool_name, arguments)
         if rejected is not None:
@@ -4441,8 +4434,6 @@ class T3LabAIServer(object):
                     'tool': tool_name}
         if self._external_event:
             task = _ToolTask(tool_name, arguments, confirm=confirm, agent=agent)
-            if harness:
-                task.task_ref, task.task_title, task.member = harness
             self._event_handler.tasks.put(task)
             self._external_event.Raise()
 

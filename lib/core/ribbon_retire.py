@@ -48,6 +48,8 @@ RETIRED = (
     'T3Lab.tab/Views & Sheets.panel/CropSync.pushbutton',
     # 2.x: Bluebeam Status moved into the PDF Markup split button.
     'T3Lab.tab/Support.panel/CloudLinks.stack/Bluebeam Status.urlbutton',
+    # After 2.9.0: the BIM Harness button was removed.
+    'T3Lab.tab/Support.panel/Harness.pushbutton',
 )
 
 # All present = the new layout is on disk. A half-applied update leaves the

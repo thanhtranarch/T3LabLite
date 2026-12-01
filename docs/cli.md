@@ -18,28 +18,27 @@ gets compact output, and checks exported files instead of trusting exit 0. The C
 | `B instances` | the Revit windows and their open models (`list_revit_instances`) |
 | `B verify <file\|folder\|pattern>... [--ext=pdf,dwg] [--since=30] [--expect=N] [--min-bytes=N]` | each file exists, is not empty and has the right header (`%PDF`, `AC10xx`, `ISO-10303-21`, OLE for RVT/RFA, ZIP for XLSX…); `--expect` = the count the tool reported |
 | `B skill [--install=<skills folder>]` | prints / writes `t3lab-cli/SKILL.md` (AgentSkills) for Claude Code, Codex |
-| `B hub …`, `B harness …` | unchanged: `docs/data-hub.md`, `docs/harness.md` |
+| `B hub …` | unchanged: `docs/data-hub.md` |
 
 Output: `--out=pretty` (default) `| compact | tsv` (header once, a row per line), `--pick=a,b` keeps
 those columns of a list. A tool parameter named like a global flag (`json`, `agent`, `port`, `out`,
 `pick`, also `tier`, `turbo`) goes in `--json`.
 
-Exit codes: **0** ok · **1** tool or Revit error (`error_code`, `retryable`; also a harness or
-read-only refusal) · **2** bad syntax or bad arguments, nothing ran.
+Exit codes: **0** ok · **1** tool or Revit error (`error_code`, `retryable`; also a read-only
+refusal) · **2** bad syntax or bad arguments, nothing ran.
 
 ## One path for every caller
 
 `call` (and `instances`, every recipe step) builds one `tools/call` and sends it through `_answer`,
 the function that answers the AI apps over stdio. So the bridge argument check (`bad_arguments`,
-"did you mean"), the harness write check, the Agent Cursors stamp, and in Revit Lite's policy
+"did you mean"), the Agent Cursors stamp, and in Revit Lite's policy
 (`core/mcp_policy.py`: read-only mode, toolsets, the confirmation of destructive calls) apply
 exactly as for Claude Desktop. The CLI only adds a stricter check of its own flags (unknown flag,
 wrong type, value not in the enum) before that.
 
 **Who the CLI is:** `--agent=<id>` or `T3LAB_AGENT`, else `cli` — the person at this terminal,
-person-facing like `mcp-client` (`HUMAN_AGENTS`), shown as "CLI" on Agent Cursors. It runs as
-transport `cli`, like `bridge.py harness`. An AI agent driving the CLI with a harness task passes
-its own name (`--agent=claude-code`), so the write check finds its task.
+shown as "CLI" on Agent Cursors. An AI agent driving the CLI passes its own name
+(`--agent=claude-code`).
 
 ## Recipes (`t3lab_recipe`)
 
@@ -48,8 +47,8 @@ Team recipes from Tool Hub (`lib/Intelligence/toolhub/recipes.py`, deployed as
 `%APPDATA%\T3LabAI\toolhub\catalog.json`; only published recipes whose sha256 matches the review.
 `action=list | show | run` (`slug`, `inputs`, `confirm`). A recipe that changes the model runs only
 with `confirm=true` after the person saw the steps; each step is one call through `_answer`, so a
-step refused there (arguments, harness, read-only, a "No" in Revit) stops the recipe. A step can
-never call `t3lab_recipe`; a launched harness agent cannot run one (it only reads). Listed in
+step refused there (arguments, read-only, a "No" in Revit) stops the recipe. A step can
+never call `t3lab_recipe`. Listed in
 `tools/list` only while the catalog holds a published recipe (Lite lists every bridge tool, so an
 empty catalog costs no tokens); callable either way, e.g.
 `B call t3lab_recipe --action=run --slug=<slug> --inputs={"level":"L1"} --confirm`.

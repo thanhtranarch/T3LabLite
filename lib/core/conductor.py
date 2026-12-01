@@ -19,8 +19,8 @@ import threading
 import time
 
 CLASS_CONTROL, CLASS_LEAD, CLASS_TASK, CLASS_AUTO = 0, 1, 2, 3
-# lead = harness lead / master, person = a client with a person watching,
-# task = holds a harness task, auto = autonomous without a task.
+# Lanes as t3lab_dev's bridge stamps them (Lite's stamps none: every call
+# queues in the task class): lead / person, task, auto.
 LANE_CLASS = {'lead': CLASS_LEAD, 'person': CLASS_LEAD,
               'task': CLASS_TASK, 'auto': CLASS_AUTO}
 CONTROL_METHODS = ('initialize', 'tools/list')

@@ -19,6 +19,9 @@ Releasing a new version:
 
 ## [Unreleased]
 
+### Removed
+- **BIM Harness** (task board for several AI apps, Harness button, MCP Control > Harness, Harness Studio, `t3lab_harness`): removed from T3Lab Lite.
+
 ## [2.9.0] - 2026-12-01
 
 ### Changed

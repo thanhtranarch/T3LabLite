@@ -1,5 +1,5 @@
 """core/conductor.py: fair order, wait budget, step aside, and Lite's server and
-bridge wiring. From t3lab_dev's dev/test_conductor.py. docs/harness.md."""
+bridge wiring. From t3lab_dev's dev/test_conductor.py."""
 import json
 import os
 import sys
@@ -208,11 +208,14 @@ class WiringTests(unittest.TestCase):
             'bridge_conductor_test', os.path.join(LIB, 'core', 'bridge.py'))
         bridge = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(bridge)
-        self.assertEqual((bridge.LANE_META, bridge.QUEUE_WAIT_META, bridge.TASK_META,
-                          bridge.AGENT_META),
-                         (C.LANE_META, C.WAIT_META, C.TASK_META, C.AGENT_META))
+        # Lite's bridge stamps only the agent: round robin per agent, task class.
+        self.assertEqual(bridge.AGENT_META, C.AGENT_META)
+        stamped = bridge._stamp_agent({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call',
+                                       'params': {'name': 't', 'arguments': {}}},
+                                      {'client': 'codex'})
+        t = C.ticket_for(stamped)
+        self.assertEqual((t.agent, t.lane, t.klass, t.deadline), ('codex', '', C.CLASS_TASK, None))
         self.assertEqual(set(C.LANE_CLASS), set(['lead', 'person', 'task', 'auto']))
-        self.assertLess(bridge.QUEUE_WAIT_S, 60)          # under the client's tool timeout
 
 
 if __name__ == '__main__':

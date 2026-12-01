@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """core/tool_cli.py + Lite's bridge CLI (tools / help / call flags / instances /
 verify / skill), the argument contract on the MCP path and in the Assistant loop,
-and the CLI taking the same gate as an MCP tools/call (argument check, harness
-write check, agent stamp). Ported from t3lab_dev dev/test_tool_cli.py; Lite has
+and the CLI taking the same gate as an MCP tools/call (argument check, agent
+stamp). Ported from t3lab_dev dev/test_tool_cli.py; Lite has
 no tiers / profiles / t3lab_call.
 
 Run:  python lite_guard/test_tool_cli.py      (no Revit: the manifest comes from server.py)
@@ -29,7 +29,6 @@ sys.path.insert(0, LIB)
 sys.path.insert(0, os.path.join(REPO, 'lite_guard'))
 APPDATA = tempfile.mkdtemp(prefix='t3lab_lite_toolcli_')
 os.environ['APPDATA'] = APPDATA
-os.environ['T3LAB_HARNESS_DIR'] = tempfile.mkdtemp(prefix='t3lab_lite_toolcli_harness_')
 os.environ.pop('T3LAB_AGENT', None)
 
 import core.bridge as B          # noqa: E402
@@ -219,8 +218,8 @@ del seen[:]
 rc, out = cli('call', 'set_parameter', '--element_id=1', '--parameter_name=Mark', '--value=A')
 meta = seen[-1]['params'].get('_meta') or {} if seen else {}
 check('valid call: forwarded once, exit 0', rc == 0 and len(seen) == 1, (rc, out))
-check('no --agent: stamped "cli" (person-facing, CLI on Agent Cursors)',
-      meta.get(B.AGENT_META) == 'cli' and 'cli' in B.HUMAN_AGENTS, meta)
+check('no --agent: stamped "cli" (CLI on Agent Cursors)',
+      meta.get(B.AGENT_META) == 'cli', meta)
 rc, out = cli('call', 'set_parameter', '--element_id=1', '--parameter_name=M', '--value=A',
               '--agent=claude-code')
 check('--agent names the caller', seen[-1]['params']['_meta'][B.AGENT_META] == 'claude-code')
@@ -249,23 +248,13 @@ check('bad --json -> exit 2', rc == 2 and 'bad_arguments' in out, out)
 rc, out = cli('call')
 check('call without a tool -> usage, exit 2', rc == 2 and 'usage' in out)
 
-# Harness: an exclusive session binds every other agent, the CLI included.
-docs = [{'title': 'PRJ.rvt', 'is_active': True}]
-real_docs = B._documents_on
-B._documents_on = lambda port, token: list(docs)
-lead = {'port': 1, 'client': 'claude-desktop', 'agent_explicit': True}
-B._handle(_call('t3lab_harness', {'action': 'open', 'goal': 'g', 'revit_document': 'PRJ.rvt',
-                                  'exclusive': True}), lead, 't')
+# A write from any agent goes straight to Revit's policy, stamped with the agent only.
 n = len(seen)
 rc, out = cli('call', 'set_parameter', '--element_id=1', '--parameter_name=M', '--value=A',
               '--agent=antigravity')
-pl = json.loads(out)
-check('harness write check refuses a CLI call: exit 1, nothing forwarded', rc == 1
-      and len(seen) == n and pl['error_code'] == 'harness_managed' and pl['nothing_ran'], out)
-rc, out = cli('call', 'purge_unused', '--dry_run', '--agent=antigravity')
-check('a dry run passes the harness check', rc == 0 and len(seen) == n + 1, out)
-B._handle(_call('t3lab_harness', {'action': 'close'}), lead, 't')
-B._documents_on = real_docs
+meta = seen[-1]['params'].get('_meta') or {} if len(seen) > n else {}
+check('a write is forwarded once, stamped with the agent only', rc == 0
+      and len(seen) == n + 1 and meta == {B.AGENT_META: 'antigravity'}, (rc, out, meta))
 
 # Exit 1 for a tool / Revit error; the answer comes from _answer, as on stdio.
 B._forward = lambda request, current, token, **k: B._tool_response(

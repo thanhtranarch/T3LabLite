@@ -101,7 +101,7 @@ class ClaimLib(unittest.TestCase):
 class EveryScript(unittest.TestCase):
     def test_prelude_runs_before_the_bootstrap(self):
         found = scripts()
-        self.assertGreaterEqual(len(found), 52)
+        self.assertGreaterEqual(len(found), 51)
         for path in found:
             with open(path, encoding='utf-8') as f:
                 text = f.read()

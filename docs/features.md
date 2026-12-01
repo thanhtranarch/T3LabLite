@@ -1,9 +1,11 @@
-# T3Lab Lite
+# T3Lab Lite — features in detail
+
+The short overview is in the [README](../README.md).
 
 **T3Lab Lite** is a pyRevit extension running on **CPython 3** built for Revit users who want to work faster.
 It covers batch export, sheet & view management, datum & crop synchronization, CAD-to-BIM conversion, model auditing, rebar and assembly detailing (cast units, drawing cloning, BVBS export), IFC-SG compliance, family generation and management, a built-in AI assistant that runs Revit tools from plain Vietnamese or English, MCP integration that lets Claude, ChatGPT (Codex) and other AI apps work with Revit — and with AutoCAD and other Autodesk apps through their T3Lab add-ins — and Agent Cursors, a live view of what each AI app is doing in the model.
 
-See [CHANGELOG.md](CHANGELOG.md) for what's new in each release.
+See [CHANGELOG.md](../CHANGELOG.md) for what's new in each release.
 
 ---
 
@@ -115,7 +117,7 @@ Transfer families and selected types between open project documents or loaded li
 - **AI apps over MCP**: while Claude Desktop, Claude Code or ChatGPT (Codex) work with FamiGen, Studio switches to them by itself — your messages go to the app and its families appear in Studio, with no API tokens used. New MCP tools: `famigen_get_studio_state`, `famigen_validate_family`, `famigen_patch_family` (edit only what changes), `famigen_list_templates`.
 - Uses your Claude API key from **LLMs Setting**; hover the AI badge for the tokens and cost of the conversation.
 
-**Shift+Click** opens the classic window: from CAD (scan imported DWG blocks and export each unique block as an `.rfa`), from a JSON schema, or in batch from built-in presets. Spec: [docs/famigen-studio-spec.md](docs/famigen-studio-spec.md).
+**Shift+Click** opens the classic window: from CAD (scan imported DWG blocks and export each unique block as an `.rfa`), from a JSON schema, or in batch from built-in presets. Spec: [docs/famigen-studio-spec.md](famigen-studio-spec.md).
 
 ---
 
@@ -322,18 +324,7 @@ rating", "what changed since the last publish".
 - The hub never changes a model, and its data can be old: AI apps re-read the
   live model before any edit.
 
-Details: [docs/data-hub.md](docs/data-hub.md).
-
-### BIM Harness (several AI apps on one model)
-
-Claude, ChatGPT (Codex) and Antigravity can share one task board for the
-open model: one app plans the tasks, the others take them one by one and
-report, and you accept or send back what they did. MCP tool `t3lab_harness`;
-ribbon **Support > Harness** opens the board in your browser (Harness
-Studio); MCP Control has a **Harness** tab. The board only coordinates: an
-app that holds no task (or works outside it) cannot change the model, and
-every call still meets the MCP Control security settings. Not tested in
-Revit yet. Details: [docs/harness.md](docs/harness.md).
+Details: [docs/data-hub.md](data-hub.md).
 
 ### Slow tool opens
 
@@ -356,7 +347,7 @@ Every connection is **user-initiated**, the weekly update check, or
 usage tracking. The update check can be switched off (see
 [Staying up to date](#staying-up-to-date)); usage tracking is off until you
 choose **Allow** in the question Revit shows once (see
-[docs/PRIVACY.md](docs/PRIVACY.md)).
+[docs/PRIVACY.md](PRIVACY.md)).
 
 | Component | Destination | When |
 |---|---|---|
@@ -368,7 +359,7 @@ choose **Allow** in the question Revit shows once (see
 | MCP Server | `127.0.0.1:48884`–`48894` only (never reachable from the network), bearer token from `%APPDATA%\T3LabAI\mcp_token.txt` | Only while the MCP server is running |
 | Other Autodesk apps (MCP Control → Connect) | None — writes the AI app's local config file only; the add-in bridge talks to its app on this computer | User clicks Connect |
 | Agent Cursors | None — drawn locally over Revit | Only while turned on |
-| Usage tracking | `t3lab.space/api/revit/tracking` — a random install ID made on this computer, Revit version, a salted code of the model title (not the title), ribbon button or MCP tool name, result and redacted arguments; the server also sees the sender's IP address. This is still personal data (pseudonymous). Never sent: code, secrets, full paths, prompts and other free text, e-mails, phone numbers, user names. See [docs/PRIVACY.md](docs/PRIVACY.md) | Revit start, ribbon click, MCP tool call — **only after you choose Allow** (asked once on the first Revit start). Withdraw with `"tracking_enabled": false` in `%APPDATA%\T3LabAI\mcp_paths.json` |
+| Usage tracking | `t3lab.space/api/revit/tracking` — a random install ID made on this computer, Revit version, a salted code of the model title (not the title), ribbon button or MCP tool name, result and redacted arguments; the server also sees the sender's IP address. This is still personal data (pseudonymous). Never sent: code, secrets, full paths, prompts and other free text, e-mails, phone numbers, user names. See [docs/PRIVACY.md](PRIVACY.md) | Revit start, ribbon click, MCP tool call — **only after you choose Allow** (asked once on the first Revit start). Withdraw with `"tracking_enabled": false` in `%APPDATA%\T3LabAI\mcp_paths.json` |
 | ManaFami (Cloud) | User-configured Vercel URL in `~/.t3lab/family_loader_config.json` | User opens the cloud family catalogue |
 | Feedback | None — opens a `mailto:` link in the default email client | User sends feedback |
 | Cloud Links | `acc.autodesk.com` / `health.autodesk.com` / `status.bluebeam.com` / `pdf.t3lab.space` | Opens in the default browser on click |

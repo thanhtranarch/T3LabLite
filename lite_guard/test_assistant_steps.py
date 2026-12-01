@@ -73,6 +73,8 @@ check('rows use step_text', 'describe(name, args)' in src
 check('avatar = ribbon colour ring',
       "bundle_path('T3LabAssistant.pushbutton', 'icon.png')" in src)
 check('typing line has no dots', '● ● ●' not in src)
+check('progress is T3Lab orange', "_bind_bg(fill, 'Brand')" in src
+      and "_bind_bg(fill, 'Accent')" not in src)
 
 print('\n{} failure(s)'.format(len(FAILURES)))
 sys.exit(1 if FAILURES else 0)

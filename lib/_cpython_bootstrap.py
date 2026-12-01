@@ -844,6 +844,17 @@ def _t3_pick_folder(title=None, owner=None, **kwargs):
         return None
 
 
+def _close_ok(win):
+    """End a ShowDialog() with OK. A second OK click (or Enter) that lands after
+    the dialog closed raised "DialogResult can be set only after Window is
+    created and shown as dialog" (2026-12-01, BatchOut Save V/S Set)."""
+    try:
+        if win.IsVisible:
+            win.DialogResult = True
+    except Exception:
+        pass
+
+
 def _wpf_list_dialog(items, title='Select', multiselect=False,
                      button_name='Select', name_attr=None, prompt=None):
     """Minimal WPF list picker built in code (no XAML dependency).
@@ -902,7 +913,7 @@ def _wpf_list_dialog(items, title='Select', multiselect=False,
 
     def _accept(_s, _e):
         state['ok'] = True
-        win.DialogResult = True
+        _close_ok(win)
 
     ok_btn = Button()
     ok_btn.Content = button_name or 'Select'
@@ -999,7 +1010,7 @@ def _t3_ask_for_string(default='', prompt=None, title=None, **kwargs):
 
         def _accept(_s, _e):
             state['ok'] = True
-            win.DialogResult = True
+            _close_ok(win)
 
         ok_btn = Button()
         ok_btn.Content = 'OK'

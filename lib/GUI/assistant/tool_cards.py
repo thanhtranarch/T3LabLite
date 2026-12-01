@@ -141,7 +141,7 @@ class AssistantToolCards(object):
         fill.Width  = 0
         fill.CornerRadius = CornerRadius(1.5)
         fill.HorizontalAlignment = HorizontalAlignment.Left
-        _bind_bg(fill, 'Accent')
+        _bind_bg(fill, 'Brand')
         track.Child = fill
         Grid.SetColumn(track, 2)
         head.Children.Add(track)
@@ -217,7 +217,7 @@ class AssistantToolCards(object):
             glyph.FontSize   = 16
             glyph.Margin     = Thickness(0, 1, 10, 0)
             glyph.VerticalAlignment = VerticalAlignment.Top
-            _bind_fg(glyph, 'Accent')
+            _bind_fg(glyph, 'Brand')
             Grid.SetColumn(glyph, 0)
             row.Children.Add(glyph)
 
@@ -278,7 +278,7 @@ class AssistantToolCards(object):
                 _bind_fg(glyph, 'Muted')
             elif ok:
                 glyph.Text = u""   # MDL2 CompletedSolid
-                _bind_fg(glyph, 'Accent')
+                _bind_fg(glyph, 'Brand')
             else:
                 glyph.Text = u""   # MDL2 ErrorBadge
                 _bind_fg(glyph, 'Danger')

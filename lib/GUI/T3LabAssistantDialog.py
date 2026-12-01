@@ -2473,7 +2473,7 @@ class T3LabAssistantWindow(T3WPFWindow):
                 self.send_button.IsEnabled = False   # re-enabled by _set_busy(False)
             except Exception:
                 pass
-            self._safe_update_typing_text(u"● ● ●  Stopping after the current step…")
+            self._safe_update_typing_text(u"Stopping after the current step…")
             self._arm_stop_watchdog()
         except Exception as ex:
             logger.debug(u"_request_stop error: {}".format(_exc_text(ex)))
@@ -2531,7 +2531,7 @@ class T3LabAssistantWindow(T3WPFWindow):
             pass
 
     def _show_typing_indicator(self):
-        """Add an animated '● ● ●' bubble to the chat."""
+        """Add the 'working' row (spinning brand mark + status text) to the chat."""
         try:
             if self._typing_row is not None:
                 return  # already shown
@@ -2578,18 +2578,18 @@ class T3LabAssistantWindow(T3WPFWindow):
             # Quality mode = extended reasoning; say so, so latency isn't read as a stall.
             if self._quality_mode_on():
                 if self._typing_elapsed < 2:
-                    txt = u"● ● ●  Đang suy luận sâu..." if is_vn else "● ● ●  Reasoning deeply..."
+                    txt = u"Đang suy luận sâu..." if is_vn else "Reasoning deeply..."
                 else:
-                    txt = u"● ● ●  Đang suy luận & xử lý..." if is_vn else "● ● ●  Thinking it through..."
+                    txt = u"Đang suy luận & xử lý..." if is_vn else "Thinking it through..."
                 self._typing_text_block.Text = txt
                 return
 
             if self._typing_elapsed < 1:
-                txt = u"● ● ●  Đang đọc dữ liệu Revit..." if is_vn else "● ● ●  Reading Revit data..."
+                txt = u"Đang đọc dữ liệu Revit..." if is_vn else "Reading Revit data..."
             elif self._typing_elapsed < 3:
-                txt = u"● ● ●  Đang phân tích yêu cầu..." if is_vn else "● ● ●  Formulating response..."
+                txt = u"Đang phân tích yêu cầu..." if is_vn else "Formulating response..."
             else:
-                txt = u"● ● ●  Đang phản hồi..." if is_vn else "● ● ●  Responding..."
+                txt = u"Đang phản hồi..." if is_vn else "Responding..."
 
             self._typing_text_block.Text = txt
         except Exception:
@@ -2621,7 +2621,7 @@ class T3LabAssistantWindow(T3WPFWindow):
         row.Children.Add(av)
 
         dots = TextBlock()
-        dots.Text       = u"● ● ●"
+        dots.Text       = u""
         dots.FontSize   = 12.5
         dots.FontFamily = System.Windows.Media.FontFamily("Hanken Grotesk, Inter")
         _bind_fg(dots, 'Muted')
@@ -3821,8 +3821,8 @@ class T3LabAssistantWindow(T3WPFWindow):
                 decision['source'] = 'carryover'
             else:
                 self._safe_update_typing_text(
-                    u"● ● ●  Đang phân tích yêu cầu…" if _is_viet_text(raw)
-                    else u"● ● ●  Reading your request…")
+                    u"Đang phân tích yêu cầu…" if _is_viet_text(raw)
+                    else u"Reading your request…")
                 images = [p for p in (attached or []) if is_image(p)]
                 decision = model_tier.triage(
                     provider, raw, history=history,
@@ -4567,7 +4567,7 @@ class T3LabAssistantWindow(T3WPFWindow):
                                     continue
                                 self.Dispatcher.Invoke(Action(self._remove_stream_bubble))
                                 is_vn = _is_viet_text(captured)
-                                status_msg = u"● ● ●  Đang chạy công cụ `{}`...".format(intent) if is_vn else "● ● ●  Executing tool `{}`...".format(intent)
+                                status_msg = u"Đang chạy công cụ `{}`...".format(intent) if is_vn else "Executing tool `{}`...".format(intent)
                                 self._safe_update_typing_text(status_msg)
 
                                 # Model's "what I'm doing" line; name/args/result
@@ -5336,8 +5336,8 @@ class T3LabAssistantWindow(T3WPFWindow):
         shot = None
         if self._wants_view_snapshot(captured, provider):
             self._safe_update_typing_text(
-                u"● ● ●  Đang chụp active view…" if viet
-                else u"● ● ●  Capturing the active view…")
+                u"Đang chụp active view…" if viet
+                else u"Capturing the active view…")
             shot = self._capture_active_view(srv)
             if shot:
                 _vision_files.append(shot)
@@ -5611,7 +5611,7 @@ class T3LabAssistantWindow(T3WPFWindow):
                         self._show_typing_indicator()
                         if getattr(self, "_typing_text_block", None) is not None:
                             _line = u" ".join(text.split())[:80]
-                            self._typing_text_block.Text = u"● ● ●  {}".format(_line)
+                            self._typing_text_block.Text = u"{}".format(_line)
                         self._add_to_history("assistant", text)
                         return
                     if stream["open"]:
@@ -5643,8 +5643,9 @@ class T3LabAssistantWindow(T3WPFWindow):
                     card["cur"] = self._tool_cards._append_tool_card(name, args)
                     self._show_typing_indicator()
                     if getattr(self, "_typing_text_block", None) is not None:
-                        self._typing_text_block.Text = (
-                            u"● ● ●  Running `{}`…".format(name))
+                        from core.step_text import describe
+                        self._typing_text_block.Text = u"{}…".format(
+                            describe(name, args))
                 except Exception:
                     pass
 
@@ -5916,7 +5917,11 @@ class T3LabAssistantWindow(T3WPFWindow):
         try:
             from System import Uri, UriKind
             from System.Windows.Media.Imaging import BitmapCacheOption
-            icon_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'icon.png')
+            # The ribbon button's own colour ring (frozen icon, read in place).
+            from core.extension_paths import bundle_path
+            icon_path = bundle_path('T3LabAssistant.pushbutton', 'icon.png')
+            if not os.path.isfile(icon_path):
+                raise IOError(u"no T3LabAssistant icon at {}".format(icon_path))
             bmp = BitmapImage()
             bmp.BeginInit()
             bmp.UriSource   = Uri(icon_path, UriKind.Absolute)

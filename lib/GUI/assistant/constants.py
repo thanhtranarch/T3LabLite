@@ -44,6 +44,8 @@ _ICON_PENDING = u""   # CircleRing — step not started
 _ICON_FAILED  = u""   # Cancel — step failed
 _ICON_EDIT    = u""   # Edit — "changes the model" tag
 
+_STEP_BAR_WIDTH = 96   # px, the Steps card progress bar (tool_cards)
+
 
 # ─── Plan → approve → run (multi-step plans that change the model) ─────────────
 # Plan-card answers to the waiting worker; STOPPED / EXPIRED: agent_loop.PendingDecision.

@@ -19,6 +19,12 @@ Releasing a new version:
 
 ## [Unreleased]
 
+### Changed
+- **AI apps no longer get late, duplicated changes:** a call that cannot start in Revit within 45 s (another call is still running) now comes back at once as "Revit busy, nothing ran", so the AI app can retry safely. Before, it could still run after the app had given up and retried. This used to work only while BIM Harness was in use.
+
+### Removed
+- **BIM Harness** (task board for several AI apps, Harness button, MCP Control > Harness, Harness Studio, `t3lab_harness`): removed from T3Lab Lite.
+
 ## [2.9.0] - 2026-12-01
 
 ### Changed

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Tool Hub recipes over MCP and the CLI (bridge t3lab_recipe). Each step is one
-tools/call through the same path as an AI app's: argument check, harness write
-check, then Revit (its policy). Ported from t3lab_dev dev/test_bridge_recipes.py;
+tools/call through the same path as an AI app's: argument check, then Revit (its
+policy). Ported from t3lab_dev dev/test_bridge_recipes.py;
 Lite has no tiers / toolsets / t3lab_call.
 
 Run:  python lite_guard/test_bridge_recipes.py      (no Revit: Revit calls are captured)
@@ -24,7 +24,6 @@ sys.path.insert(0, LIB)
 sys.path.insert(0, os.path.join(REPO, 'lite_guard'))
 APPDATA = tempfile.mkdtemp(prefix='t3lab_lite_recipes_')
 os.environ['APPDATA'] = APPDATA
-os.environ['T3LAB_HARNESS_DIR'] = tempfile.mkdtemp(prefix='t3lab_lite_recipes_harness_')
 os.environ.pop('T3LAB_AGENT', None)
 
 import core.bridge as B                       # noqa: E402
@@ -143,19 +142,12 @@ r = call(person, {'action': 'run', 'slug': 'loop'})
 check('a step cannot call t3lab_recipe', 'cannot call t3lab_recipe' in json.dumps(r)
       and not seen, r)
 
-# Harness: an exclusive session; antigravity has no task there.
-docs[:] = [{'title': 'PRJ.rvt', 'is_active': True}]
-B._handle({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {
-    'name': 't3lab_harness', 'arguments': {'action': 'open', 'goal': 'g',
-                                           'revit_document': 'PRJ.rvt', 'exclusive': True}}},
-    person, 't')
-outsider = {'port': 1, 'client': 'antigravity', 'agent_explicit': True}
-r = call(outsider, {'action': 'run', 'slug': 'mark', 'inputs': {'level': 'L1'}, 'confirm': True})
-check('harness write check refuses the write step, the read step ran',
-      'stopped the recipe' in r.get('error', '') and 'harness' in r['error'].lower()
-      and [s[0] for s in seen] == ['list_levels'], (r, seen))
-B._handle({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {
-    'name': 't3lab_harness', 'arguments': {'action': 'close'}}}, person, 't')
+# Another app runs the same recipe: every step carries its name.
+other = {'port': 1, 'client': 'antigravity', 'agent_explicit': True}
+r = call(other, {'action': 'run', 'slug': 'mark', 'inputs': {'level': 'L1'}, 'confirm': True})
+check('another app: both steps forwarded, stamped with its name', r.get('success')
+      and [(s[0], s[2]) for s in seen] == [('list_levels', 'antigravity'),
+                                           ('set_parameter', 'antigravity')], (r, seen))
 del seen[:]
 
 # Revit's policy (read-only mode, a "No" in the confirmation) answers with an error.
@@ -166,11 +158,6 @@ r = call(person, {'action': 'run', 'slug': 'mark', 'inputs': {'level': 'L1'}, 'c
 check('a step refused in Revit stops the recipe', 'Read-only mode' in r.get('error', '')
       and r['steps'][-1] == {'tool': 'set_parameter', 'ok': False}, r)
 B._forward = _capture
-
-caller = B._harness_call_tool_for(person, 't')('nightly-bot')
-r = caller('t3lab_recipe', {'action': 'run', 'slug': 'mark', 'confirm': True})
-check('a launched agent cannot run a recipe (it only reads)', r.get('error_code') == 'tool_denied'
-      and not seen, r)
 
 print('[cli]')
 

@@ -53,8 +53,7 @@ After a write, the server reads the model back and adds `verified` / `verificati
 ## Not ported
 
 Tiers / profiles / approval queue / turbo / gateway: they belong to t3lab_dev's bridge, which Lite
-does not use. The bridge CLI and `t3lab_recipe` are ported on Lite's path (`docs/cli.md`). The BIM Harness
-(`t3lab_harness`, `bridge.py harness …`) is ported on top of Lite's policy: `docs/harness.md`.
+does not use. The bridge CLI and `t3lab_recipe` are ported on Lite's path (`docs/cli.md`).
 
 ## Verify in Revit (restart Revit, do not Reload)
 

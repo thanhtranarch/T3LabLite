@@ -4,7 +4,7 @@ Thông báo xử lý dữ liệu cá nhân — thống kê sử dụng (Vietname
 
 This notice covers **only the usage statistics** T3Lab Lite sends to
 `t3lab.space`. Other network traffic (auto-update, the AI provider you set up,
-cloud links) is listed in [README → Network Traffic](../README.md#network-traffic).
+cloud links) is listed in [Features → Network Traffic](features.md#network-traffic).
 
 ## 1. Who handles the data
 

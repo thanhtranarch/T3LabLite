@@ -571,12 +571,10 @@ class ToolCallTests(unittest.TestCase):
         self.s = _server()
         self.calls = []
         self.agents = []
-        self.harness = []
 
-        def fake_execute(name, arguments, confirm=None, agent=None, harness=None):
+        def fake_execute(name, arguments, confirm=None, agent=None):
             self.calls.append((name, arguments, confirm))
             self.agents.append(agent)
-            self.harness.append(harness)
             return {'error': 'boom'} if name == 'create_grid' else {'ok': name}
         self.s._execute_tool = fake_execute
         self.s._external_event = None
@@ -669,15 +667,13 @@ class ToolCallTests(unittest.TestCase):
         # no name on the call: "AI app", never a guessed app
         self.assertEqual(self.agents, ['codex-mcp-client', 'mcp-client'])
 
-    def test_harness_task_from_the_bridge_reaches_the_task(self):
-        # Agent Cursors name the step and give a chat of a client its own cursor.
-        self.s._handle_tool_call({'name': 'create_level', 'arguments': {}, '_meta': {
+    def test_other_stamps_only_name_the_agent(self):
+        # A t3lab_dev bridge may stamp a task too: Lite runs the call as the agent's.
+        res = self.s._handle_tool_call({'name': 'create_level', 'arguments': {}, '_meta': {
             't3lab/agent': 'claude-desktop', 't3lab/task': 's1/a',
             't3lab/task_title': 'Fix marks', 't3lab/member': 'claude-desktop/arch'}})
-        self.s._handle_tool_call({'name': 'create_level', 'arguments': {},
-                                  '_meta': {'t3lab/agent': 'codex'}})
-        self.assertEqual(self.harness,
-                         [('s1/a', 'Fix marks', 'claude-desktop/arch'), None])
+        self.assertFalse(res['isError'])
+        self.assertEqual(self.agents, ['claude-desktop'])
 
     def test_confirm_can_be_turned_off(self):
         _set_settings(**{mp.CONFIRM_KEY: False})
@@ -822,8 +818,8 @@ class HttpTests(unittest.TestCase):
         self.assertGreater(len(body['result']['tools']), 50)
 
     def test_a_call_that_cannot_start_in_time_never_runs(self):
-        # The harness stamps a wait budget (bridge t3lab/queue_wait_s): behind
-        # a slot that stays busy the call is refused, it never runs late.
+        # A call stamped with a wait budget (t3lab/queue_wait_s): behind a slot
+        # that stays busy it is refused, it never runs late.
         call = {'jsonrpc': '2.0', 'id': 11, 'method': 'tools/call',
                 'params': {'name': mcp_wiki.TOOL_NAME, 'arguments': {},
                            '_meta': {'t3lab/agent': 'codex', 't3lab/lane': 'task',

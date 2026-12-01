@@ -29,7 +29,8 @@ from System.Windows import Visibility
 
 from GUI.assistant._log import logger
 from GUI.assistant.constants import (_CONFIRM_TIMEOUT, _ICON_AMBER, _ICON_EDIT,
-                                     _ICON_STOP, _ICON_WARNING)
+                                     _ICON_STOP, _ICON_SYNC, _ICON_WARNING,
+                                     _STEP_BAR_WIDTH)
 from GUI.assistant.deps import ContextScout
 from GUI.assistant.lang import _ui_viet
 from GUI.assistant.text import _call_summary, _exc_text, _json_text
@@ -42,11 +43,12 @@ class AssistantToolCards(object):
     def __init__(self, window):
         self.win = window   # the T3LabAssistantWindow that owns this helper
 
-    # ─── Tool-call cards ───────────────────────────────────────────────────────
-
-    # ── Compact tool-call group ──────────────────────────────────────────────
-    # "Show tool calls" off folds a turn's cards into ONE collapsible row
-    # ("✓ 5 tools · 3.2s") rather than hiding them, so failures stay findable.
+    # ─── Tool-call progress: the Steps card ──────────────────────────────────
+    # One card per run of tool calls: "Steps 3 / 5", a thin progress bar and
+    # one row per call (state circle · tool chip · plain sentence · outcome).
+    # No JSON or code on screen (owner's request 2026-12-01): the exact request
+    # and result are each row's tooltip. Words: core/step_text.py.
+    # "Show tool calls" off folds the rows under the header; a failure unfolds.
 
     def _chat_verbosity(self):
         """(show_tool_calls, show_thinking) — never raises."""
@@ -59,304 +61,279 @@ class AssistantToolCards(object):
             return (True, True)
 
     def _reset_tool_group(self):
-        """Start a fresh compact group (on each new user message)."""
+        """Start a fresh Steps card (on each new user message)."""
         self.win._tool_group = None
 
     def _ensure_tool_group(self):
-        """The collapsible container for this turn, created on first tool."""
-        group = getattr(self.win, '_tool_group', None)
+        """The Steps card the next row goes on: this turn's card while it is
+        still the last thing in the chat, else a new one, so text written
+        between tool calls keeps its place."""
+        win = self.win
+        panel = win.chat_history_panel
+        group = getattr(win, '_tool_group', None)
         if group is not None:
-            return group
-        from System.Windows.Controls import Border, TextBlock, StackPanel, Orientation
-        from System.Windows import Thickness, CornerRadius
+            try:
+                last = panel.Children.Count - 1
+                typing = getattr(win, '_typing_row', None)
+                if typing is not None and panel.Children.IndexOf(typing) == last:
+                    last -= 1
+                if panel.Children.IndexOf(group['shell']) == last:
+                    return group
+            except Exception:
+                return group
+
+        from System.Windows.Controls import (Border, TextBlock, StackPanel,
+                                              Grid, ColumnDefinition)
+        from System.Windows import (Thickness, CornerRadius, GridLength,
+                                    GridUnitType, HorizontalAlignment,
+                                    VerticalAlignment)
         from System.Windows.Media import FontFamily
         from System.Windows.Input import Cursors
 
         shell = Border()
-        _bind_bg(shell, 'SelectedBg')
+        _bind_bg(shell, 'CardBg')
         _bind_border(shell, 'CardBorder')
         shell.BorderThickness = Thickness(1)
         shell.CornerRadius    = CornerRadius(8)
-        shell.Padding         = Thickness(12, 8, 12, 8)
+        shell.Padding         = Thickness(12, 10, 12, 10)
         shell.Margin          = Thickness(0, 0, 8, 10)
 
         outer = StackPanel()
 
-        head = StackPanel()
-        head.Orientation = Orientation.Horizontal
-        head.Cursor      = Cursors.Hand
+        head = Grid()
+        head.Cursor = Cursors.Hand
+        c0 = ColumnDefinition()
+        c0.Width = GridLength.Auto
+        c1 = ColumnDefinition()
+        c1.Width = GridLength(1, GridUnitType.Star)
+        c2 = ColumnDefinition()
+        c2.Width = GridLength.Auto
+        head.ColumnDefinitions.Add(c0)
+        head.ColumnDefinitions.Add(c1)
+        head.ColumnDefinitions.Add(c2)
 
+        folded = not self._chat_verbosity()[0]
         chevron = TextBlock()
-        chevron.Text       = u""          # MDL2 ChevronRight — collapsed
+        chevron.Text       = u"" if folded else u""  # ChevronRight / Down
         chevron.FontFamily = FontFamily(u"Segoe MDL2 Assets")
         chevron.FontSize   = 10
+        chevron.Margin     = Thickness(0, 0, 8, 0)
+        chevron.VerticalAlignment = VerticalAlignment.Center
         _bind_fg(chevron, 'Faint')
-        chevron.Margin     = Thickness(0, 2, 8, 0)
-
-        label = TextBlock()
-        label.FontSize = 11.5
-        _bind_fg(label, 'Muted')
-
+        Grid.SetColumn(chevron, 0)
         head.Children.Add(chevron)
-        head.Children.Add(label)
+
+        title = TextBlock()
+        title.FontSize   = 12.5
+        title.FontWeight = System.Windows.FontWeights.SemiBold
+        title.VerticalAlignment = VerticalAlignment.Center
+        _bind_fg(title, 'Muted')
+        Grid.SetColumn(title, 1)
+        head.Children.Add(title)
+
+        track = Border()
+        track.Width  = _STEP_BAR_WIDTH
+        track.Height = 3
+        track.CornerRadius = CornerRadius(1.5)
+        track.VerticalAlignment = VerticalAlignment.Center
+        _bind_bg(track, 'Divider')
+        fill = Border()
+        fill.Width  = 0
+        fill.CornerRadius = CornerRadius(1.5)
+        fill.HorizontalAlignment = HorizontalAlignment.Left
+        _bind_bg(fill, 'Accent')
+        track.Child = fill
+        Grid.SetColumn(track, 2)
+        head.Children.Add(track)
         outer.Children.Add(head)
 
-        body = StackPanel()
-        body.Margin     = Thickness(0, 8, 0, 0)
-        body.Visibility = Visibility.Collapsed
-        outer.Children.Add(body)
+        rows = StackPanel()
+        rows.Margin     = Thickness(0, 6, 0, 0)
+        rows.Visibility = Visibility.Collapsed if folded else Visibility.Visible
+        outer.Children.Add(rows)
 
-        group = {'shell': shell, 'label': label, 'chevron': chevron,
-                 'body': body, 'total': 0, 'failed': 0, 'seconds': 0.0,
-                 'running': u''}
+        group = {'shell': shell, 'title': title, 'chevron': chevron,
+                 'rows': rows, 'fill': fill, 'total': 0, 'done': 0,
+                 'failed': 0, 'skipped': 0, 'seconds': 0.0}
 
         def _toggle(sender, e, _g=group):
-            expanded = _g['body'].Visibility == Visibility.Visible
-            _g['body'].Visibility = (Visibility.Collapsed if expanded
-                                     else Visibility.Visible)
-            _g['chevron'].Text = u"" if expanded else u""   # right / down
-            self.win._scroll_to_bottom()
+            shown = _g['rows'].Visibility == Visibility.Visible
+            self._fold_steps(_g, shown)
 
         head.MouseLeftButtonUp += _toggle
 
         shell.Child = outer
-        self.win.chat_history_panel.Children.Add(shell)
-        self.win._tool_group = group
+        panel.Children.Add(shell)
+        win._tool_group = group
         self._refresh_tool_group_label(group)
         return group
 
+    def _fold_steps(self, group, fold):
+        group['rows'].Visibility = (Visibility.Collapsed if fold
+                                    else Visibility.Visible)
+        group['chevron'].Text = u"" if fold else u""
+        self.win._scroll_to_bottom()
+
     def _refresh_tool_group_label(self, group):
-        running = group.get('running')
-        if running:
-            group['label'].Text = (
-                u"Đang chạy: {}… ({} tool)".format(running, group['total'])
-                if _ui_viet() else
-                u"Running: {}… ({} tools)".format(running, group['total']))
-            return
-        done = group['total'] - group['failed']
-        parts = [u"{} tool".format(done) if _ui_viet()
-                 else u"{} tool{}".format(done, u"" if done == 1 else u"s")]
-        if group['failed']:
-            parts.append(u"{} lỗi".format(group['failed']) if _ui_viet()
-                         else u"{} failed".format(group['failed']))
-        parts.append(u"{0:.1f}s".format(group['seconds']))
-        group['label'].Text = u"{}  {}".format(
-            u"" if group['failed'] else u"", u" · ".join(parts))
+        """Header 'Steps 3 / 5' + the bar; the total time once all are done."""
+        from core.step_text import progress_title
+        finished = group['done'] + group['failed'] + group['skipped']
+        text = progress_title(group['done'], group['total'], group['failed'])
+        if group['total'] and finished == group['total']:
+            text += u" · {0:.1f}s".format(group['seconds'])
+        group['title'].Text = text
+        share = float(finished) / group['total'] if group['total'] else 0.0
+        group['fill'].Width = _STEP_BAR_WIDTH * share
 
     def _append_tool_card(self, name, args):
-        """Add a tool-call status card to the chat. UI thread only.
+        """Add a running row to the Steps card. UI thread only.
 
         Returns a handle dict for _update_tool_card, or None on failure.
         """
         try:
-            from System.Windows.Controls import Border, TextBlock, StackPanel, Orientation
-            from System.Windows import Thickness, CornerRadius, TextWrapping
-            from System.Windows.Media import SolidColorBrush, Color, FontFamily
+            from System.Windows.Controls import (Border, TextBlock, StackPanel,
+                                                  Grid, ColumnDefinition)
+            from System.Windows import (Thickness, CornerRadius, TextWrapping,
+                                        GridLength, GridUnitType,
+                                        VerticalAlignment, BaselineAlignment)
+            from System.Windows.Documents import Run, InlineUIContainer
+            from System.Windows.Media import FontFamily
+            from core.step_text import describe, step_label
 
-            card = Border()
-            _bind_bg(card, 'SelectedBg')
-            _bind_border(card, 'CardBorder')
-            card.BorderThickness = Thickness(1)
-            card.CornerRadius    = CornerRadius(8)
-            card.Padding         = Thickness(12, 8, 12, 8)
-            # Left margin lines the card up with bot bubbles (avatar 36 + 10).
-            card.Margin          = Thickness(0, 0, 8, 10)
+            group = self._ensure_tool_group()
 
-            panel = StackPanel()
+            row = Grid()
+            row.Margin = Thickness(0, 4, 0, 4)
+            c0 = ColumnDefinition()
+            c0.Width = GridLength.Auto
+            c1 = ColumnDefinition()
+            c1.Width = GridLength(1, GridUnitType.Star)
+            row.ColumnDefinitions.Add(c0)
+            row.ColumnDefinitions.Add(c1)
 
-            head = StackPanel()
-            head.Orientation = Orientation.Horizontal
+            glyph = TextBlock()
+            glyph.Text       = _ICON_SYNC
+            glyph.FontFamily = FontFamily(u"Segoe MDL2 Assets")
+            glyph.FontSize   = 16
+            glyph.Margin     = Thickness(0, 1, 10, 0)
+            glyph.VerticalAlignment = VerticalAlignment.Top
+            _bind_fg(glyph, 'Accent')
+            Grid.SetColumn(glyph, 0)
+            row.Children.Add(glyph)
 
-            status = TextBlock()
-            status.Text       = u""   # MDL2 Sync — running
-            status.FontFamily = FontFamily(u"Segoe MDL2 Assets")
-            status.FontSize   = 12
-            _bind_fg(status, 'Blue')
-            status.Margin     = Thickness(0, 1, 8, 0)
+            body = StackPanel()
+            Grid.SetColumn(body, 1)
+            row.Children.Add(body)
 
-            title = TextBlock()
-            title.Text       = name
-            title.FontFamily = FontFamily(u"Consolas")
-            title.FontSize   = 12
-            title.FontWeight = System.Windows.FontWeights.SemiBold
-            _bind_fg(title, 'Ink')
+            line = TextBlock()
+            line.TextWrapping = TextWrapping.Wrap
+            line.FontSize     = 12.5
+            _bind_fg(line, 'Muted')
 
-            dur = TextBlock()
-            dur.Text       = u"running…"
-            dur.FontSize   = 11
-            _bind_fg(dur, 'Faint')
-            dur.Margin     = Thickness(8, 1, 0, 0)
+            chip = Border()
+            chip.CornerRadius = CornerRadius(4)
+            chip.Padding      = Thickness(6, 1, 6, 1)
+            chip.Margin       = Thickness(0, 0, 8, 0)
+            _bind_bg(chip, 'SelectedBg')
+            chip_tb = TextBlock()
+            chip_tb.Text     = step_label(name)
+            chip_tb.FontSize = 11.5
+            _bind_fg(chip_tb, 'Ink')
+            chip.Child = chip_tb
+            holder = InlineUIContainer(chip)
+            holder.BaselineAlignment = BaselineAlignment.Center
+            line.Inlines.Add(holder)
+            line.Inlines.Add(Run(describe(name, args)))
+            outcome = Run(u"")
+            outcome.FontSize = 11.5
+            _bind_fg(outcome, 'Faint')
+            line.Inlines.Add(outcome)
+            body.Children.Add(line)
 
-            head.Children.Add(status)
-            head.Children.Add(title)
-            head.Children.Add(dur)
-            panel.Children.Add(head)
+            request = _json_text(args)[:2000]
+            row.ToolTip = u"Request\n{}".format(request)
 
-            # What the call does ("Delete 3 elements (id …)", the purpose of
-            # a code run), not its JSON; the exact request is the tooltip.
-            headline, _details = _call_summary(name, args)
-            args_tb = TextBlock()
-            args_tb.Text         = headline
-            args_tb.ToolTip      = _json_text(args)[:4000]
-            args_tb.FontSize     = 11
-            _bind_fg(args_tb, 'Muted')
-            args_tb.TextWrapping = TextWrapping.Wrap
-            args_tb.Margin       = Thickness(20, 2, 0, 0)
-            panel.Children.Add(args_tb)
-
-            result_tb = TextBlock()
-            result_tb.FontSize     = 11
-            _bind_fg(result_tb, 'BotText')
-            result_tb.TextWrapping = TextWrapping.Wrap
-            result_tb.Margin       = Thickness(20, 3, 0, 0)
-            result_tb.Visibility   = Visibility.Collapsed
-            panel.Children.Add(result_tb)
-
-            card.Child = panel
-            group = None
-            if not self._chat_verbosity()[0]:
-                try:
-                    group = self._ensure_tool_group()
-                except Exception as ex:
-                    logger.debug(u"tool group error: {}".format(_exc_text(ex)))
-                    group = None
-            if group is not None:
-                # Inside the group the outer chrome would double up.
-                card.BorderThickness = Thickness(0)
-                card.Background      = None
-                card.Padding         = Thickness(0, 0, 0, 0)
-                card.Margin          = Thickness(0, 0, 0, 8)
-                group['body'].Children.Add(card)
-                group['total']  += 1
-                group['running'] = (headline if len(headline) <= 70
-                                    else headline[:69] + u"…")
-                self._refresh_tool_group_label(group)
-            else:
-                self.win.chat_history_panel.Children.Add(card)
+            group['rows'].Children.Add(row)
+            group['total'] += 1
+            self._refresh_tool_group_label(group)
             self.win._scroll_to_bottom()
-            return {"card": card, "status": status, "dur": dur,
-                    "result": result_tb, "group": group}
+            return {"card": row, "body": body, "status": glyph,
+                    "result": outcome, "group": group, "request": request}
         except Exception as ex:
             logger.debug(u"_append_tool_card error: {}".format(_exc_text(ex)))
             return None
 
     def _update_tool_card(self, handle, ok, seconds, result):
-        """Mark a tool card done/failed and show the result summary. UI thread."""
+        """Tick a Steps row done / failed / declined, add its outcome. UI thread."""
         if not handle:
             return
         try:
-            from System.Windows.Media import SolidColorBrush, Color
+            from core.step_text import result_text
 
-            status = handle["status"]
+            glyph = handle["status"]
             # Declined on its approval card: neither success nor failure.
             declined = isinstance(result, dict) and bool(result.get("cancelled"))
             if declined:
-                status.Text       = _ICON_STOP
-                _bind_fg(status, 'Muted')
+                glyph.Text = _ICON_STOP
+                _bind_fg(glyph, 'Muted')
             elif ok:
-                status.Text       = u""   # MDL2 CheckMark
-                _bind_fg(status, 'Success')
+                glyph.Text = u""   # MDL2 CompletedSolid
+                _bind_fg(glyph, 'Accent')
             else:
-                status.Text       = u""   # MDL2 Cancel
-                _bind_fg(status, 'Danger')
+                glyph.Text = u""   # MDL2 ErrorBadge
+                _bind_fg(glyph, 'Danger')
 
-            handle["dur"].Text = (u"skipped" if declined
-                                  else u"{0:.1f}s".format(seconds))
+            outcome = result_text(result)
+            if outcome:
+                handle["result"].Text = u"  ·  " + outcome
+                if not ok and not declined:
+                    _bind_fg(handle["result"], 'Danger')
+            handle["card"].ToolTip = u"Request\n{}\n\nResult\n{}".format(
+                handle.get("request", u""), _json_text(result)[:2000])
 
             group = handle.get("group")
             if group is not None:
                 group['seconds'] += float(seconds or 0.0)
-                group['running']  = u''
-                if not ok:
+                if declined:
+                    group['skipped'] += 1
+                elif ok:
+                    group['done'] += 1
+                else:
                     group['failed'] += 1
-                    # A failure never stays folded away.
-                    group['body'].Visibility = Visibility.Visible
-                    group['chevron'].Text    = u""
+                    self._fold_steps(group, False)   # never hide a failure
                 self._refresh_tool_group_label(group)
 
-            # _json_text, not json.dumps: Windows code-page bytes in a Revit
-            # result break the encoder (and the u"{}".format fallback).
-            res_s = _json_text(result)
-            rt = handle["result"]
-            # One-line summary; full JSON in the tooltip.
-            summary = self._summarize_tool_result(result, res_s)
-            rt.Text       = summary[:240] + (u"…" if len(summary) > 240 else u"")
-            rt.ToolTip    = res_s[:4000]
-            rt.Visibility = Visibility.Visible
-
-            # C1: clickable element-id links → select & zoom in Revit.
+            # Select & zoom in Revit, in words instead of raw ids.
             try:
                 ids = self._extract_element_ids(result)
                 if ok and ids:
-                    from System.Windows.Controls import StackPanel, TextBlock, Orientation
+                    from System.Windows.Controls import TextBlock
                     from System.Windows import Thickness, TextDecorations
                     from System.Windows.Input import Cursors
 
-                    links = StackPanel()
-                    links.Orientation = Orientation.Horizontal
-                    links.Margin = Thickness(20, 4, 0, 0)
+                    link = TextBlock()
+                    link.Text = (u"Select element" if len(ids) == 1 else
+                                 u"Select {} elements".format(len(ids)))
+                    link.FontSize = 11.5
+                    _bind_fg(link, 'Blue')
+                    link.TextDecorations = TextDecorations.Underline
+                    link.Cursor  = Cursors.Hand
+                    link.Margin  = Thickness(0, 2, 0, 0)
+                    link.ToolTip = u"Select & zoom in Revit (id {})".format(
+                        u", ".join(u"{}".format(i) for i in ids[:6])
+                        + (u", …" if len(ids) > 6 else u""))
 
-                    def _mk_link(label, id_list):
-                        tb = TextBlock()
-                        tb.Text           = label
-                        tb.FontSize       = 11
-                        _bind_fg(tb, 'Blue')
-                        tb.TextDecorations = TextDecorations.Underline
-                        tb.Cursor         = Cursors.Hand
-                        tb.Margin         = Thickness(0, 0, 10, 0)
-                        tb.ToolTip        = u"Select & zoom in Revit"
+                    def _click(s, e, _ids=list(ids)):
+                        self._select_in_revit_async(_ids)
 
-                        def _click(s, e, _ids=list(id_list)):
-                            self._select_in_revit_async(_ids)
-
-                        tb.MouseLeftButtonUp += _click
-                        return tb
-
-                    for eid in ids[:6]:
-                        links.Children.Add(_mk_link(u"#{}".format(eid), [eid]))
-                    if len(ids) > 1:
-                        links.Children.Add(
-                            _mk_link(u"select all {}".format(len(ids)), ids))
-                    handle["card"].Child.Children.Add(links)
+                    link.MouseLeftButtonUp += _click
+                    handle["body"].Children.Add(link)
             except Exception:
                 pass
 
             self.win._scroll_to_bottom()
         except Exception as ex:
             logger.debug(u"_update_tool_card error: {}".format(_exc_text(ex)))
-
-    @staticmethod
-    def _summarize_tool_result(result, fallback):
-        """Short human line for the card body from the tool's count/summary
-        fields (total_count, element_counts, message...); else `fallback`."""
-        if not isinstance(result, dict):
-            return fallback
-        if result.get("error"):
-            return u"Error: {}".format(result.get("error"))
-        if result.get("cancelled"):
-            return u"Not run — declined on the approval card"
-        parts = []
-        msg = result.get("message") or result.get("summary")
-        if msg:
-            parts.append(u"{}".format(msg))
-        # The count fields the agent trusts (see agent_loop rule 10).
-        for key, label in ((u"total_count", u"matched"),
-                            (u"count", u"count"),
-                            (u"row_count", u"rows"),
-                            (u"modified_count", u"modified"),
-                            (u"created_count", u"created"),
-                            (u"deleted_count", u"deleted")):
-            if isinstance(result.get(key), int):
-                parts.append(u"{} {}".format(result[key], label))
-        ec = result.get("element_counts")
-        if isinstance(ec, dict) and ec:
-            top = sorted(ec.items(), key=lambda kv: kv[1], reverse=True)[:4]
-            parts.append(u", ".join(u"{}: {}".format(k, v) for k, v in top))
-        if not parts and result.get("success") is True:
-            parts.append(u"Done")
-        if not parts:
-            return fallback
-        return u"  ·  ".join(parts)
 
     @staticmethod
     def _extract_element_ids(result, _limit=60):

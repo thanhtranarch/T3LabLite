@@ -152,8 +152,8 @@ def _make_provider(host):
 
         def SetupDockablePane(self, data):
             data.FrameworkElement = host
-            # A fresh install shows nothing until the button is clicked; from
-            # then on Revit remembers whether the user left the pane open.
+            # A fresh install shows nothing until the button is clicked; later
+            # starts are closed by hide_until_loaded().
             try:
                 data.VisibleByDefault = False
             except Exception:
@@ -216,6 +216,61 @@ def _loader_uicontrolled_app():
     return None
 
 
+HIDE_MAX_TRIES = 10   # Idling passes before giving up on GetDockablePane
+
+
+def showing_placeholder(host):
+    """True while the host still shows the 'not loaded' hint. Never raises."""
+    try:
+        child = host.Child if host is not None else None
+        return child is not None and getattr(child, "Text", None) == PLACEHOLDER_TEXT
+    except Exception:
+        return False
+
+
+def _hide_if_placeholder(uiapp):
+    """Hide the pane while it only holds the hint. True = done (stop trying)."""
+    if not showing_placeholder(get_host()):
+        return True
+    try:
+        pane = uiapp.GetDockablePane(pane_id())
+        if pane is not None and pane.IsShown():
+            pane.Hide()
+        return True
+    except Exception:
+        return False
+
+
+def hide_until_loaded(revit_handle):
+    """Keep the pane closed until the T3Lab Assistant button fills it.
+
+    Revit reopens a pane the user left open in the last session, and
+    VisibleByDefault only covers a fresh install, so an empty pane with the
+    hint took space on every start (owner's request 2026-12-01). The first
+    Idling has the UI; its sender is the UIApplication. Never raises.
+    """
+    try:
+        apps = [a for _n, a in _app_candidates(revit_handle) if hasattr(a, "Idling")]
+        if not apps:
+            return False
+        app = apps[0]
+        tries = [0]
+
+        def on_idling(sender, args):
+            tries[0] += 1
+            target = sender if hasattr(sender, "GetDockablePane") else app
+            if _hide_if_placeholder(target) or tries[0] >= HIDE_MAX_TRIES:
+                try:
+                    app.Idling -= on_idling
+                except Exception:
+                    pass
+
+        app.Idling += on_idling
+        return True
+    except Exception:
+        return False
+
+
 def register(revit_handle):
     """Register the pane. Returns (state, detail); never raises.
 
@@ -231,6 +286,7 @@ def register(revit_handle):
     except Exception as exc:
         return FAILED, "Revit UI API unavailable: " + _err(exc)
     if pane_exists():
+        hide_until_loaded(revit_handle)   # reload: the hint is back in the host
         return EXISTS, ""
     try:
         host = build_host()
@@ -252,5 +308,6 @@ def register(revit_handle):
             AppDomain.CurrentDomain.SetData(HOST_KEY, host)
         except Exception as exc:
             return FAILED, "registered, but the host could not be shared: " + _err(exc)
+        hide_until_loaded(revit_handle)
         return REGISTERED, name
     return FAILED, "; ".join(errors)

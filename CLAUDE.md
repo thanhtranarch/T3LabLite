@@ -85,6 +85,7 @@ python lite_guard/test_tools_model_domain.py
 python lite_guard/test_tools_create_domain.py
 python lite_guard/test_tools_launch.py
 python lite_guard/test_assistant_steps.py
+python lite_guard/test_assistant_pane_hidden.py
 python dev/test_icons_t3space.py
 ```
 

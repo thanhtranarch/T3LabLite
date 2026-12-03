@@ -19,6 +19,8 @@ Releasing a new version:
 
 ## [Unreleased]
 
+## [2.10.0] - 2026-12-03
+
 ### Changed
 - **AI apps no longer get late, duplicated changes:** a call that cannot start in Revit within 45 s (another call is still running) now comes back at once as "Revit busy, nothing ran", so the AI app can retry safely. Before, it could still run after the app had given up and retried. This used to work only while BIM Harness was in use.
 

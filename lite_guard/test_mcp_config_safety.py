@@ -11,6 +11,9 @@ No Revit needed; every file lives in a temp HOME / APPDATA.
   - Codex entry and manual snippets: -E and --agent as Connect writes them;
     a hand-written TOML key is never declared a second time; Python discovery
     skips the Microsoft Store alias and sorts Python3xx folders by number.
+  - Connect feedback: "ready" only when the entry's Python and bridge.py exist
+    (JSON and TOML, bare / Store-placeholder Python); a write that does not
+    read back fails; the status line names the reason for every app.
   - mcp_paths.json: a BOM is read; a file that does not parse is kept as
     .unreadable before it is overwritten.
 
@@ -440,6 +443,118 @@ class UpdateButtonTests(ClaudeDesktopTests):
         ok, msg = M.MCPService.configure_client('claude', port=48890)   # a change: refused
         self.assertFalse(ok)
 
+
+class ConnectFeedbackTests(_TempHome):
+    """Connect says "connected" only when the AI app would really start the entry."""
+
+    def setUp(self):
+        _TempHome.setUp(self)
+        self.py = os.path.join(self.dir, 'py', 'python.exe')
+        self.bridge = os.path.join(self.dir, 'T3LabAI', 'bridge.py')
+        _write(self.py, b'')
+        _write(self.bridge, b'')
+        M._find_python_executable = lambda: self.py
+        M._get_bridge_path = lambda take_ownership=True: self.bridge
+        self.path = os.environ.get('PATH')
+
+    def tearDown(self):
+        os.environ['PATH'] = self.path
+        _TempHome.tearDown(self)
+
+    def connect(self, key='antigravity'):
+        ok, msg = M.MCPService.configure_client(key)
+        return M.MCPService.connect_result(key, ok, msg)
+
+    def test_ready_when_python_and_bridge_exist(self):
+        for key in ('antigravity', 'chatgpt'):
+            r = self.connect(key)
+            self.assertTrue(r['ok'] and r['ready'], r)
+            self.assertEqual(r['problem'], '')
+
+    def test_missing_python_is_not_ready(self):
+        M._find_python_executable = lambda: PY            # not on this PC
+        for key in ('antigravity', 'chatgpt'):
+            r = self.connect(key)
+            self.assertTrue(r['ok'], r)
+            self.assertFalse(r['ready'])
+            self.assertIn('Python not found', r['problem'])
+            status = M.MCPService.client_status(key)
+            self.assertTrue(status['configured'])
+            self.assertFalse(status['ready'])
+
+    def test_missing_bridge_is_not_ready(self):
+        os.remove(self.bridge)
+        r = self.connect('chatgpt')
+        self.assertFalse(r['ready'])
+        self.assertIn('bridge not found', r['problem'])
+
+    def test_bare_python_needs_it_on_path(self):
+        M._find_python_executable = lambda: 'python'
+        os.environ['PATH'] = os.path.join(self.dir, 'nothing')
+        r = self.connect()
+        self.assertIn('no Python 3 on this PC', r['problem'])
+        name = 'python.exe' if os.name == 'nt' else 'python'
+        _write(os.path.join(self.dir, 'bin', name), b'')
+        os.environ['PATH'] = os.path.join(self.dir, 'bin')
+        self.assertTrue(M.MCPService.client_status('antigravity')['ready'])
+
+    def test_store_placeholder_is_not_python(self):
+        stub = os.path.join(self.dir, 'Microsoft', 'WindowsApps', 'python.exe')
+        _write(stub, b'')
+        M._find_python_executable = lambda: stub
+        self.assertIn('placeholder', self.connect()['problem'])
+        os.makedirs(os.path.join(os.path.dirname(stub),
+                                 'PythonSoftwareFoundation.Python.3.12_qbz5n2kfra8p0'))
+        self.assertTrue(M.MCPService.client_status('antigravity')['ready'])
+
+    def test_toml_strings_are_unescaped(self):
+        self.assertEqual(M._toml_strings('["-E", "C:\\\\Py\\\\b.py", \'x\\y\', "4"]'),
+                         ['-E', 'C:\\Py\\b.py', 'x\\y', '4'])
+
+    def test_hand_written_multiline_toml(self):
+        path = os.path.join(self.dir, '.codex', 'config.toml')
+        _write(path, ('[mcp_servers.t3lab-revit]\ncommand = "{}"\nargs = [\n  "-E",\n'
+                      '  "{}",\n  "48884",\n  "--agent=codex",\n]\n').format(
+                          self.py, self.dir + '/gone.py').encode('utf-8'))
+        status = M.MCPService.client_status('chatgpt')
+        self.assertTrue(status['configured'])
+        self.assertIn('bridge not found', status['problem'])
+
+    def test_write_that_does_not_read_back_fails(self):
+        M._write_json_config, saved = (lambda *a, **k: None), M._write_json_config
+        try:
+            ok, msg = M.MCPService.configure_client('antigravity')
+        finally:
+            M._write_json_config = saved
+        self.assertFalse(ok)
+        self.assertIn('read back', msg)
+
+    def test_connect_all_message_names_each_problem(self):
+        M._claude_desktop_running = lambda: True
+        os.remove(self.bridge)
+        results = M.MCPService.configure_all_clients()
+        self.assertFalse(any(r['ready'] for r in results), results)
+        text = M.MCPService.connect_message(results, 'Revit', 't3lab-revit')
+        self.assertTrue(text.startswith('Ready 0 of {}.'.format(len(results))), text)
+        self.assertIn('Claude Desktop: failed — Claude Desktop is running', text)
+        others = ', '.join(r['label'] for r in results if r['key'] != 'claude')
+        self.assertIn(others + ': entry written, but bridge not found', text)
+
+    def test_connect_all_message_when_everything_is_ready(self):
+        results = M.MCPService.configure_all_clients()
+        self.assertTrue(all(r['ready'] for r in results), results)
+        self.assertEqual(M.MCPService.connect_message(results, 'Revit', 't3lab-revit'),
+                         'Connected {} apps to Revit. Restart them so they load t3lab-revit.'
+                         .format(len(results)))
+
+    def test_single_connect_message(self):
+        r = self.connect()
+        self.assertIn('Antigravity connected to Revit (', M.MCPService.connect_message([r], 'Revit', 't3lab-revit'))
+        M._find_python_executable = lambda: PY
+        r = self.connect()
+        text = M.MCPService.connect_message([r], 'Revit', 't3lab-revit')
+        self.assertTrue(text.startswith('Antigravity: entry written to '), text)
+        self.assertIn('Python not found', text)
 
 if __name__ == '__main__':
     unittest.main()

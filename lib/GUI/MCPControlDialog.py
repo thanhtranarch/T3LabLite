@@ -557,6 +557,12 @@ class MCPControlWindow(T3WPFWindow):
             text    = 'Error: {}'.format(status['error'])
             btn_txt = 'Connect'
             tip     = path
+        elif status.get('configured') and status.get('problem'):
+            # The entry is there but would not start: never green.
+            color   = 'T3.Warning.Accent'
+            text    = 'Not working · {}'.format(status['problem'])
+            btn_txt = 'Update'
+            tip     = '{} entry in {}, but {}'.format(entry, path, status['problem'])
         elif status.get('configured'):
             color   = 'T3.Success.Accent'
             text    = 'Connected'
@@ -604,7 +610,7 @@ class MCPControlWindow(T3WPFWindow):
         """Overall readiness: the first step that is not done yet, in words."""
         state     = self._server_state or {}
         total     = len(self._client_states) or len(CLIENT_KEYS)
-        connected = sum(1 for s in self._client_states.values() if s.get('configured'))
+        connected = sum(1 for s in self._client_states.values() if s.get('ready'))
         error     = state.get('error') or (None if state.get('running') else self._server_error)
 
         if HAS_SERVICE and self._app != 'revit':
@@ -612,7 +618,7 @@ class MCPControlWindow(T3WPFWindow):
             # (t3lab_dev 5d7d852: with AutoCAD picked it read "Server stopped").
             app_label, server_name = self._app_spec()
             states = self._app_client_states
-            done = sum(1 for s in states.values() if s.get('configured'))
+            done = sum(1 for s in states.values() if s.get('ready'))
             if not self._addin_installed:
                 tone, text, tip = ('T3.Warning.Accent',
                                    '{} add-in not installed'.format(app_label),
@@ -704,20 +710,19 @@ class MCPControlWindow(T3WPFWindow):
     def _configure_one(self, key):
         if not HAS_SERVICE:
             return
-        label = self._client_labels.get(key, key)
         app_label, server_name = self._app_spec()
         ok, msg = MCPService.configure_client(key, port=self._current_port(),
                                               server=self._app, fresh_addin=True)
         self._refresh_addin()
-        if ok:
+        # Worded from the file as it is now, not from configure_client's ok alone.
+        result = MCPService.connect_result(key, ok, msg, server=self._app)
+        text = MCPService.connect_message([result], app_label, server_name)
+        if result['ready']:
             logger.info('{} configured for {}: {}'.format(key, app_label, msg))
         else:
-            logger.error('{} {} configure error: {}'.format(key, app_label, msg))
+            logger.error('{} {}: {}'.format(key, app_label, text))
         if self._configure_all_label:
-            self._configure_all_label.Text = (
-                '{0} connected to {1} — restart {0} so it loads {2}.'.format(
-                    label, app_label, server_name) if ok
-                else '{} failed: {}'.format(label, msg)) + self._addin_note()
+            self._configure_all_label.Text = text + self._addin_note()
         self._refresh_clients()
         self._refresh_footer()
 
@@ -728,21 +733,13 @@ class MCPControlWindow(T3WPFWindow):
         results = MCPService.configure_all_clients(port=self._current_port(),
                                                    server=self._app)
         self._refresh_addin()
-        done   = [r['label'] for r in results if r['ok']]
-        failed = [r for r in results if not r['ok']]
-        for r in failed:
-            logger.error('{} configure error: {}'.format(r['label'], r['message']))
+        for r in results:
+            if not r['ready']:
+                logger.error('{} configure: {}'.format(
+                    r['label'], r['message'] if not r['ok'] else r['problem']))
         if self._configure_all_label:
-            if not failed:
-                self._configure_all_label.Text = (
-                    'Connected {} apps to {} — restart them so they load {}.'.format(
-                        len(done), app_label, server_name))
-            else:
-                self._configure_all_label.Text = (
-                    'Connected {} of {} — failed: {}'.format(
-                        len(done), len(results),
-                        ', '.join('{} ({})'.format(r['label'], r['message']) for r in failed)))
-            self._configure_all_label.Text += self._addin_note()
+            self._configure_all_label.Text = (
+                MCPService.connect_message(results, app_label, server_name) + self._addin_note())
         self._refresh_clients()
         self._refresh_footer()
 

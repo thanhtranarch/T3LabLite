@@ -274,10 +274,13 @@ def test_footer_follows_picked_app():
           ('AutoCAD add-in not installed', 'T3.Warning.Accent'))
     check('no app connected', run('autocad', True, {'claude': {'configured': False}})[0] ==
           'No AI app connected')
-    check('ready names the app server', run('autocad', True, {'claude': {'configured': True}}) ==
+    ready = {'claude': {'configured': True, 'ready': True}}
+    check('entry that would not start is not connected',
+          run('autocad', True, {'claude': {'configured': True, 'ready': False,
+                                           'problem': 'Python not found'}})[0] == 'No AI app connected')
+    check('ready names the app server', run('autocad', True, ready) ==
           ('Ready · t3lab-autocad', 'T3.Success.Accent'))
-    check('Revit unchanged', run('revit', True, {'claude': {'configured': True}},
-                                 {'claude': {'configured': True}})[0] == 'Server stopped')
+    check('Revit unchanged', run('revit', True, ready, ready)[0] == 'Server stopped')
 
 
 def main():

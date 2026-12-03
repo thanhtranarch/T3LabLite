@@ -976,6 +976,114 @@ def _write_toml_config(path, python, bridge, port, name=MCP_SERVER_NAME, agent=N
     _write_text(path, _toml_upsert(text, _codex_block(python, bridge, port, name, agent), name))
 
 
+# ── Entry health: will the AI app really start what Connect wrote? ───────────
+# "Connected" used to mean only "the key is in the file" (2026-12-03: green on a
+# PC without Python, the AI app never reached Revit). Test: lite_guard/test_mcp_config_safety.py.
+
+_TOML_STRING_RE = re.compile(r'"((?:[^"\\]|\\.)*)"|\'([^\']*)\'')
+
+
+def _toml_strings(value):
+    """The strings of a TOML value (basic or literal), unescaped as _toml_quote escapes them."""
+    return [re.sub(r'\\(.)', r'\1', basic) if basic else literal
+            for basic, literal in _TOML_STRING_RE.findall(value)]
+
+
+def _toml_entry(text, name):
+    """(command, args) of the [mcp_servers.<name>] table in `text`, or None."""
+    section_re = _toml_section_re(name)
+    inside = found = False
+    command, args, pending = '', [], None
+    for line in text.splitlines():
+        if section_re.match(line):
+            inside = found = True
+            continue
+        if inside and _TOML_HEADER_RE.match(line):
+            inside = False
+        if not inside:
+            continue
+        if pending is not None:                     # args array over several lines
+            pending += ' ' + line
+            if ']' in line:
+                args, pending = _toml_strings(pending), None
+            continue
+        m = re.match(r'^\s*(command|args)\s*=\s*(.*)$', line)
+        if not m:
+            continue
+        if m.group(1) == 'command':
+            command = (_toml_strings(m.group(2)) or [''])[0]
+        elif ']' in m.group(2):
+            args = _toml_strings(m.group(2))
+        else:
+            pending = m.group(2)
+    return (command, args) if found else None
+
+
+def _entry_target(path, fmt, name):
+    """(command, bridge script or None) of the `name` entry in `path`; None when there is none."""
+    if fmt == 'toml':
+        entry = _toml_entry(_read_toml_text(path), name)
+    else:
+        config = _read_json_config(path)
+        servers = config.get('mcpServers') if isinstance(config, dict) else None
+        raw = servers.get(name) if isinstance(servers, dict) else None
+        entry = (raw.get('command') or '', raw.get('args') or []) if isinstance(raw, dict) else None
+    if entry is None:
+        return None
+    args = ['{}'.format(a) for a in entry[1]] if isinstance(entry[1], list) else []
+    return '{}'.format(entry[0]), next((a for a in args if a.lower().endswith('.py')), None)
+
+
+def _store_python_installed(exe):
+    """A real Store Python is behind this WindowsApps path (else the alias only opens the Store)."""
+    import glob
+    if '\\pythonsoftwarefoundation.python' in exe.replace('/', '\\').lower():
+        return True
+    return bool(glob.glob(os.path.join(os.path.dirname(exe), 'PythonSoftwareFoundation.Python.3*')))
+
+
+_NO_PYTHON_FIX = 'install Python 3 from python.org, then click Connect again'
+
+
+def _python_problem(command):
+    """'' when `command` starts a Python on this PC, else why it does not."""
+    if not command:
+        return 'the entry has no command'
+    if '/' in command or '\\' in command:
+        if not os.path.isfile(command):
+            return 'Python not found at {} — {}'.format(command, _NO_PYTHON_FIX)
+        if _is_store_stub(command) and not _store_python_installed(command):
+            return '{} is the Microsoft Store placeholder, not Python — {}'.format(
+                command, _NO_PYTHON_FIX)
+        return ''
+    names = [command]
+    if os.name == 'nt' and not command.lower().endswith('.exe'):
+        names.append(command + '.exe')
+    for folder in os.environ.get('PATH', '').split(os.pathsep):
+        for exe_name in names:
+            exe = os.path.join(folder, exe_name)
+            if folder and os.path.isfile(exe) and (
+                    not _is_store_stub(exe) or _store_python_installed(exe)):
+                return ''
+    return 'no Python 3 on this PC ("{}" is not on PATH) — {}'.format(command, _NO_PYTHON_FIX)
+
+
+def _entry_problem(path, fmt, name):
+    """What stops the AI app starting the `name` entry in `path` on this PC; '' when nothing does."""
+    target = _entry_target(path, fmt, name)
+    if target is None:
+        return ''
+    command, bridge = target
+    problem = _python_problem(command)
+    if not problem and bridge and not os.path.isfile(bridge):
+        problem = 'bridge not found at {} — click Connect again'.format(bridge)
+    return problem
+
+
+def _read_back_ok(path, fmt, name):
+    return _toml_is_configured(path, name) if fmt == 'toml' else _json_is_configured(path, name)
+
+
 # ─── MCPService ────────────────────────────────────────────────────────────────
 
 class MCPService(object):
@@ -1631,7 +1739,10 @@ class MCPService(object):
         Check one client's configuration status for `server` ('revit' or an AUTODESK_APPS key).
 
         Returns:
-            dict: key, label, fmt, path, file_exists, configured, error
+            dict: key, label, fmt, path, file_exists, configured, ready,
+            problem, error. configured = the entry is in the file; ready = it
+            would also start here (its Python and bridge.py exist); problem
+            says why not.
         """
         label, fmt = key, 'json'
         try:
@@ -1641,20 +1752,27 @@ class MCPService(object):
             fmt   = spec['fmt']
             path  = _resolve_client_path(spec)
         except Exception as ex:
-            return {'key': key, 'label': label, 'fmt': fmt, 'path': '',
-                    'file_exists': False, 'configured': False, 'error': str(ex)}
+            return {'key': key, 'label': label, 'fmt': fmt, 'path': '', 'file_exists': False,
+                    'configured': False, 'ready': False, 'problem': '', 'error': str(ex)}
 
-        base = {'key': key, 'label': label, 'fmt': fmt, 'path': path}
+        base = {'key': key, 'label': label, 'fmt': fmt, 'path': path,
+                'ready': False, 'problem': ''}
         if not os.path.isfile(path):
             base.update({'file_exists': False, 'configured': False, 'error': None})
             return base
         try:
-            configured = (_toml_is_configured(path, name) if fmt == 'toml'
-                          else _json_is_configured(path, name))
+            configured = _read_back_ok(path, fmt, name)
             base.update({'file_exists': True, 'configured': configured, 'error': None})
         except Exception as ex:
             base.update({'file_exists': True, 'configured': False,
                          'error': 'Parse error: {}'.format(ex)})
+            return base
+        if configured:
+            try:
+                base['problem'] = _entry_problem(path, fmt, name)
+            except Exception:
+                base['problem'] = ''        # a hand-written form we cannot read: no false alarm
+            base['ready'] = not base['problem']
         return base
 
 
@@ -1733,9 +1851,60 @@ class MCPService(object):
                 _write_toml_config(path, python, bridge, port, name, agent)
             else:
                 _write_json_config(path, python, bridge, port, name, agent)
+            if not _read_back_ok(path, spec['fmt'], name):
+                return False, '{} was written but holds no {} entry when read back'.format(path, name)
             return True, path
         except Exception as ex:
             return False, str(ex)
+
+    @staticmethod
+    def connect_result(key, ok, message, server='revit'):
+        """
+        configure_client's (ok, message) checked against the file as it is now.
+
+        Returns:
+            dict: key, label, ok, ready, problem, path, message — ready only
+            when the entry is there and would start on this PC.
+        """
+        status = MCPService.client_status(key, server=server)
+        ready = bool(ok and status.get('configured') and status.get('ready'))
+        return {'key': key, 'label': status.get('label') or key, 'ok': ok, 'ready': ready,
+                'problem': (status.get('problem') or '') if ok else '',
+                'path': status.get('path') or '', 'message': message}
+
+    @staticmethod
+    def connect_message(results, app_label, server_name):
+        """The status line under the Connect buttons, from connect_result() dicts."""
+        def _why(r, where=''):
+            if not r['ok']:
+                return 'failed — {}'.format(r['message'])
+            return 'entry written{}, but {}'.format(where, r['problem'] or 'it is not ready')
+
+        if len(results) == 1:
+            r = results[0]
+            if r['ready']:
+                return '{0} connected to {1} ({2}). Restart {0} so it loads {3}.'.format(
+                    r['label'], app_label, r['path'], server_name)
+            return '{}: {}.'.format(r['label'], _why(r, ' to ' + r['path']))
+        ready = [r['label'] for r in results if r['ready']]
+        if len(ready) == len(results):
+            return 'Connected {} apps to {}. Restart them so they load {}.'.format(
+                len(results), app_label, server_name)
+        groups = []                                 # apps with the same reason share one clause
+        for r in results:
+            if r['ready']:
+                continue
+            why = _why(r)
+            for g in groups:
+                if g[0] == why:
+                    g[1].append(r['label'])
+                    break
+            else:
+                groups.append((why, [r['label']]))
+        head = 'Ready {} of {}{}.'.format(
+            len(ready), len(results), ' ({})'.format(', '.join(ready)) if ready else '')
+        return '{} {}'.format(head, ' · '.join(
+            '{}: {}'.format(', '.join(labels), why) for why, labels in groups))
 
     @staticmethod
     def configure_all_clients(port=None, server='revit'):
@@ -1743,7 +1912,7 @@ class MCPService(object):
         Configure every registered client in one go.
 
         Returns:
-            list[dict]: key, label, ok, message — one entry per client.
+            list[dict]: connect_result() per client (key, label, ok, ready, problem, path, message).
         """
         results = []
         note = ''
@@ -1753,8 +1922,7 @@ class MCPService(object):
             ok, msg = MCPService.configure_client(spec['key'], port=port, server=server,
                                                   fresh_addin=(i == 0))
             note = note or MCPService.last_addin_note
-            results.append({'key': spec['key'], 'label': spec['label'],
-                            'ok': ok, 'message': msg})
+            results.append(MCPService.connect_result(spec['key'], ok, msg, server=server))
         MCPService.last_addin_note = note
         return results
 

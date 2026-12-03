@@ -19,8 +19,13 @@ Releasing a new version:
 
 ## [Unreleased]
 
+## [2.10.0] - 2026-12-03
+
 ### Changed
 - **AI apps no longer get late, duplicated changes:** a call that cannot start in Revit within 45 s (another call is still running) now comes back at once as "Revit busy, nothing ran", so the AI app can retry safely. Before, it could still run after the app had given up and retried. This used to work only while BIM Harness was in use.
+
+### Fixed
+- **MCP Control — "Connected" when the AI app could not start T3Lab:** an app now shows green only when its entry would also start on this PC (its Python and the T3Lab bridge exist). Otherwise the row says **Not working** and why, e.g. "no Python 3 on this PC" or "Python not found at C:\Users\…". **Connect** and **Connect All** read the file back after writing and name the reason for every app that is not ready, such as "Claude Desktop is running".
 
 ### Removed
 - **BIM Harness** (task board for several AI apps, Harness button, MCP Control > Harness, Harness Studio, `t3lab_harness`): removed from T3Lab Lite.

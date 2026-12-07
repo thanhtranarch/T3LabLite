@@ -1747,7 +1747,7 @@
                                RenderOptions.BitmapScalingMode="HighQuality"/>
                         <StackPanel Orientation="Vertical" VerticalAlignment="Center">
                             <TextBlock Text="MCP Control" Style="{StaticResource T3.Title}"/>
-                            <TextBlock Text="Connect AI apps such as Claude or ChatGPT to Revit and Autodesk apps" Style="{StaticResource T3.Subtitle}"/>
+                            <TextBlock Text="Connect AI apps such as Claude or ChatGPT to Revit and other design apps" Style="{StaticResource T3.Subtitle}"/>
                         </StackPanel>
                     </StackPanel>
 
@@ -1811,7 +1811,7 @@
 
                             <TextBlock Text="APP" Style="{StaticResource T3.Label}" Margin="0,0,0,8"/>
                             <ComboBox x:Name="app_cb" Style="{StaticResource T3.ComboBox}" Margin="0,0,0,16"
-                                      ToolTip="Revit, or another Autodesk app reached through its T3Lab add-in"/>
+                                      ToolTip="Revit, or another app (AutoCAD, Civil 3D, SketchUp, Archicad, Tekla Structures) reached through its T3Lab MCP"/>
 
                             <!-- Another Autodesk app: its add-in bridge -->
                             <StackPanel x:Name="addin_panel" Visibility="Collapsed">

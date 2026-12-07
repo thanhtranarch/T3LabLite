@@ -41,7 +41,7 @@ flowchart LR
 ```
 
 - **Assistant**: ask or command in Vietnamese or English. Tool calls appear as a **Steps 3 / 5** progress card.
-- **AI apps**: MCP Control (Support ▸ Settings) connects Claude, ChatGPT and Antigravity to Revit, AutoCAD and Civil 3D.
+- **AI apps**: MCP Control (Support ▸ Settings) connects Claude, ChatGPT and Antigravity to Revit, AutoCAD, Civil 3D, SketchUp, Archicad and Tekla Structures.
 
 ## Every model change is checked
 

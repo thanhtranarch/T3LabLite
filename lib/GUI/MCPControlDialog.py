@@ -6,8 +6,8 @@ Thin WPF wrapper around MCPService. All backend logic lives in
 Services/mcp_service.py and can be reused by any other tool.
 
 Layout — tabs, ordered by who needs them:
-  Connect       pick the app (Revit, or another Autodesk app through its
-                T3Lab add-in, Services/mcp_service.py AUTODESK_APPS), then
+  Connect       pick the app (Revit, or another app through its
+                T3Lab MCP, Services/mcp_service.py AUTODESK_APPS), then
                 the steps: start the server / install the add-in, connect an
                 AI app, ask it; manual config folded at the bottom.
   Advanced      auto-start, port, security (read-only, confirmations, code
@@ -856,7 +856,7 @@ class MCPControlWindow(T3WPFWindow):
         self._addin_installable = bool(bridge.get('installable'))
         years = bridge.get('years') or []
         found = ('Found on this PC: {} {}.'.format(app_label, ', '.join(str(y) for y in years))
-                 if years else 'No {} 2022 or newer found on this PC.'.format(app_label))
+                 if years else 'No supported {} found on this PC.'.format(app_label))
         if self._addin_installed:
             self._set_dot(self._addin_dot, 'T3.Success.Accent')
             label = '{} add-in installed'.format(app_label)
@@ -870,7 +870,7 @@ class MCPControlWindow(T3WPFWindow):
         else:
             self._set_dot(self._addin_dot, 'T3.Warning.Accent')
             label = 'No T3Lab add-in for {} yet'.format(app_label)
-            hint = '{} Only AutoCAD and Civil 3D are supported; Connect stays off.'.format(found)
+            hint = '{} Connect cannot install it; Connect stays off.'.format(found)
         if self._addin_label:
             self._addin_label.Text = label
         if self._addin_hint:

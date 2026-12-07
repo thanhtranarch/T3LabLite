@@ -7,7 +7,7 @@ Single source of truth for all MCP-related operations:
   • File-based task watcher (start / stop / status)
   • MCP client config snippet generation (JSON + Codex TOML)
   • Auto-configure Claude Desktop / ChatGPT (Codex) / Antigravity, for
-    t3lab-revit and for the AutoCAD add-in's t3lab-autocad bridge
+    t3lab-revit and for the bridges of the other T3Lab MCPs (AUTODESK_APPS)
   • Data directory management
 
 Import this from any dialog or tool that needs MCP control:
@@ -456,23 +456,38 @@ def _host_outcome(code, result):
 
 MCP_SERVER_NAME = 't3lab-revit'
 
-# Other Autodesk apps: each add-in ships its own stdio bridge, deployed to
-# %APPDATA%/<folder>/bridge.py (AutoCAD: t3lab_CADmcp scripts/install.ps1).
+# The other T3Lab MCPs: each ships its own stdio bridge, deployed to
+# %APPDATA%/<folder>/bridge.py (by Connect, or by the repo's install.ps1).
 # A bridge takes no port (it finds its app itself) and runs with `python -I`.
-# mcp_paths.json '<key>_bridge' overrides the path. Only apps whose add-in CI
-# builds and Connect installs in one click are listed: AutoCAD and Civil 3D
-# (owner, 2026-11-17: Navisworks, 3ds Max, Inventor dropped). Order = the list.
+# mcp_paths.json '<key>_bridge' overrides the path. Only MCPs whose package CI
+# builds and Connect installs in one click are listed (owner, 2026-11-17:
+# Navisworks, 3ds Max, Inventor dropped; 2026-12-02: SketchUp, Archicad and the
+# T3Lab Revit MCP add-in added; 2026-12-07: Tekla). Order = the list. The name stays
+# AUTODESK_APPS for older callers although SketchUp, Archicad and Tekla are not Autodesk apps.
 AUTODESK_APPS = (
     # key,         label,        server name,        %APPDATA% folder,   add-in hint
     # A folder named in Services.addin_installer.PACKAGES is installed by Connect.
     # Civil 3D runs the AutoCAD add-in (T3LabCAD loads in every AutoCAD-based
     # product), so it shares AutoCAD's bridge and server entry.
-    ('autocad',    'AutoCAD',    't3lab-autocad',    'T3LabCAD',
+    ('autocad',    'AutoCAD',    't3lab-cad-mcp',    'T3LabCAD',
      'Connect installs it (AutoCAD and Civil 3D 2022-2027)'),
-    ('civil3d',    'Civil 3D',   't3lab-autocad',    'T3LabCAD',
+    ('civil3d',    'Civil 3D',   't3lab-cad-mcp',    'T3LabCAD',
      'Connect installs it (the AutoCAD add-in also runs in Civil 3D 2022-2027)'),
+    ('sketchup',   'SketchUp',   't3lab-sketchup-mcp', 'T3LabSketchUp',
+     'Connect installs it (the extension for SketchUp 2021-2026, then restart SketchUp)'),
+    ('archicad',   'Archicad',   't3lab-archicad-mcp', 'T3LabArchicad',
+     'Connect installs the bridge; Archicad 25+ answers through its own JSON API (Tapir add-on recommended)'),
+    ('tekla',      'Tekla Structures', 't3lab-tekla-mcp', 'T3LabTekla',
+     'Connect installs the bridge and the Tekla agent (Tekla Structures 2023-2026); it connects through the Tekla Open API'),
+    # The T3Lab Revit MCP add-in (t3lab_mcp-revit): a second, compiled Revit server that runs beside this one.
+    ('revitmcp',   'Revit (T3Lab Revit MCP add-in)', 't3lab-revit-mcp', 'T3LabRevit',
+     'Connect installs it (Revit 2022-2027, then restart Revit); it runs beside T3Lab'),
 )
-CAD_SERVER_NAME = 't3lab-autocad'
+CAD_SERVER_NAME = 't3lab-cad-mcp'
+# Earlier server names (2026-11-27: t3lab-autocad -> t3lab-cad-mcp, same name as the add-in's own Connect AI).
+# Connect drops such an entry, but only when it runs the add-in's bridge (text in _LEGACY_MARKS).
+_LEGACY_NAMES = {'t3lab-cad-mcp': ('t3lab-autocad',)}
+_LEGACY_MARKS = ('t3labcad', 't3lab_cad_bridge')
 SERVERS = dict([('revit', MCP_SERVER_NAME)] + [(a[0], a[2]) for a in AUTODESK_APPS])
 _APP_BY_KEY = dict((a[0], a) for a in AUTODESK_APPS)
 _BRIDGE_SERVERS = frozenset(a[2] for a in AUTODESK_APPS)
@@ -826,6 +841,8 @@ def _write_json_config(path, python, bridge, port, name=MCP_SERVER_NAME, agent=N
     if isinstance(previous, dict) and '$typeName' in previous:
         entry['$typeName'] = previous['$typeName']
     servers[name] = entry
+    for old in _legacy_json(servers, name):
+        del servers[old]
 
     cfg_dir = os.path.dirname(path)
     if cfg_dir and not os.path.isdir(cfg_dir):
@@ -848,6 +865,42 @@ def _toml_section_re(name):
     return re.compile(
         r'^\s*\[\s*mcp_servers\s*\.\s*["\']?' + re.escape(name) +
         r'["\']?\s*(?:\.[^\]]*)?\]\s*(?:#.*)?$')
+
+
+def _is_legacy_ours(text):
+    text = (text or '').lower()
+    return any(m in text for m in _LEGACY_MARKS)
+
+
+def _legacy_json(servers, name):
+    """Earlier names of `name` in a JSON config whose entry runs the add-in's bridge."""
+    import json as _json
+    return [old for old in _LEGACY_NAMES.get(name, ())
+            if old in servers and _is_legacy_ours(_json.dumps(servers[old], ensure_ascii=False))]
+
+
+def _toml_split(text, name):
+    """(lines outside the `[mcp_servers.<name>]` table and its sub-tables, lines inside)."""
+    section_re = _toml_section_re(name)
+    out, inside, skip = [], [], False
+    for line in text.splitlines():
+        if section_re.match(line):
+            skip = True
+        elif skip and _TOML_HEADER_RE.match(line):
+            skip = False
+        (inside if skip else out).append(line)
+    return out, inside
+
+
+def _toml_drop_legacy(text, name):
+    """`text` without the tables of earlier names of `name` that run the add-in's bridge."""
+    for old in _LEGACY_NAMES.get(name, ()):
+        out, inside = _toml_split(text, old)
+        if inside and _is_legacy_ours('\n'.join(inside)):
+            while out and not out[-1].strip():
+                out.pop()
+            text = '\n'.join(out) + ('\n' if out else '')
+    return text
 
 
 def _toml_quote(value):
@@ -973,6 +1026,7 @@ def _write_toml_config(path, python, bridge, port, name=MCP_SERVER_NAME, agent=N
         os.makedirs(cfg_dir)
 
     _backup_once(path)
+    text = _toml_drop_legacy(text, name)
     _write_text(path, _toml_upsert(text, _codex_block(python, bridge, port, name, agent), name))
 
 
@@ -1680,8 +1734,7 @@ class MCPService(object):
         except Exception as ex:
             return False, 'Add-in installer unavailable: {}'.format(ex)
         if spec[3] not in addin_installer.PACKAGES:
-            return False, ('There is no T3Lab add-in for {} — only AutoCAD and Civil 3D '
-                           'are supported.'.format(spec[1]))
+            return False, ('There is no T3Lab MCP package for {} that Connect can install.'.format(spec[1]))
         try:
             source = _get_paths_module().load_settings().get(spec[3] + '_addin_url')
         except Exception:
@@ -1779,17 +1832,17 @@ class MCPService(object):
     @staticmethod
     def configure_client(key, port=None, server='revit', fresh_addin=False):
         """
-        Write the `server` entry (t3lab-revit / t3lab-autocad) into one
+        Write the `server` entry (t3lab-revit / t3lab-cad-mcp / ...) into one
         client's config file.
 
         Creates the file and its directory if absent, merges with existing
         entries, and keeps a one-time `<path>.t3lab-backup` of the original.
-        AutoCAD: refuses when its bridge is not deployed. Every server: refuses
+        Another T3Lab MCP: refuses when its bridge is not deployed. Every server: refuses
         Claude Desktop while it runs (it would drop the entry on quit), unless
         the entry is already there unchanged.
 
         fresh_addin: True for one app's Connect / Update click (an installed
-        AutoCAD / Civil 3D add-in is downloaded again now, not at most every
+        T3Lab MCP package is downloaded again now, not at most every
         10 minutes); None is Revit startup: an installed add-in is not
         downloaded and a deployed Revit bridge keeps its owner.
 
@@ -1944,8 +1997,9 @@ class MCPService(object):
 
         Never creates a config for an app that is not installed, never touches
         an entry that is already there (a second Revit on another port leaves
-        the first one's entry), never downloads an add-in. t3lab-autocad is
-        written too when its add-in is already installed. Everything
+        the first one's entry), never downloads an add-in. The entry of another
+        T3Lab MCP (AUTODESK_APPS) is written too when its bridge is already
+        installed. Everything
         configure_client refuses (Claude Desktop running, a file that does not
         parse) is skipped and tried again at the next start.
 
@@ -1960,9 +2014,12 @@ class MCPService(object):
         out = []
         if not MCPService.auto_connect_enabled():
             return out
-        servers = ['revit']
-        if os.path.isfile(_app_bridge_path('autocad')):
-            servers.append('autocad')
+        servers, names = ['revit'], set()
+        for app in AUTODESK_APPS:
+            # Civil 3D shares AutoCAD's server: one entry per server name.
+            if app[2] not in names and os.path.isfile(_app_bridge_path(app[0])):
+                names.add(app[2])
+                servers.append(app[0])
         pending = []
         for spec in AI_CLIENTS:
             for server in servers:

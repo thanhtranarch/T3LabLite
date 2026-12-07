@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
-"""MCP Control's Connect installs the T3Lab add-in for AutoCAD / Civil 3D from its
-release zip (lib/Services/addin_installer.py, MCPService.install_addin). Plain CPython 3."""
+"""MCP Control's Connect installs the other T3Lab MCPs from their release zips: AutoCAD / Civil 3D,
+SketchUp, Archicad, Tekla, the T3Lab Revit MCP add-in (lib/Services/addin_installer.py, MCPService.install_addin).
+Plain CPython 3."""
 import io
 import json
 import os
@@ -90,6 +91,151 @@ class InstallTests(unittest.TestCase):
             self.assertEqual(AI.installed_years(dropped, [root]), [])
 
 
+def make_sketchup_zip(path, rbz_extra=None):
+    rbz = io.BytesIO()
+    with zipfile.ZipFile(rbz, 'w') as r:
+        r.writestr('t3lab_sketchup_mcp.rb', '# loader')
+        r.writestr('t3lab_sketchup_mcp/main.rb', '# main')
+        for arc, data in (rbz_extra or {}).items():
+            r.writestr(arc, data)
+    with zipfile.ZipFile(path, 'w') as z:
+        z.writestr('manifest.json', json.dumps({'name': 'T3LabSketchUp', 'version': '3.0.0'}))
+        z.writestr('T3LabSketchUp/T3LabSketchUp.rbz', rbz.getvalue())
+        z.writestr('T3LabSketchUp/bridge.py', '# bridge')
+        z.writestr('T3LabSketchUp/t3lab_agent_bar.py', '# bar')
+    return path
+
+
+def make_archicad_zip(path):
+    with zipfile.ZipFile(path, 'w') as z:
+        z.writestr('manifest.json', json.dumps({'name': 'T3LabArchicad', 'version': '3.0.0'}))
+        z.writestr('T3LabArchicad/bridge.py', '# bridge')
+        z.writestr('T3LabArchicad/register_mcp.py', '# register')
+    return path
+
+
+def make_tekla_zip(path):
+    with zipfile.ZipFile(path, 'w') as z:
+        z.writestr('manifest.json', json.dumps({'name': 'T3LabTekla', 'version': '1.0.0',
+                                                'bridge': 'T3LabTekla/bridge.py'}))
+        for f in ('bridge.py', 't3lab_agent_bar.py', 'tools_snapshot.json', 'register_mcp.py'):
+            z.writestr('T3LabTekla/' + f, '# ' + f)
+        for y in ('2023', '2024', '2025', '2026'):
+            z.writestr('T3LabTekla/agent/{}/T3LabTekla.exe'.format(y), 'exe ' + y)
+            z.writestr('T3LabTekla/agent/{}/Tekla.Structures.Model.dll'.format(y), 'dll ' + y)
+    return path
+
+
+def make_revit_zip(path, years=('2024', '2026'), extra=None):
+    with zipfile.ZipFile(path, 'w') as z:
+        z.writestr('T3LabRevitMCP/manifest.json', json.dumps({'name': 'T3LabRevitMCP', 'version': '3.0.0'}))
+        for y in years:
+            z.writestr('T3LabRevitMCP/addin/{}/T3LabRevit.Loader.dll'.format(y), 'loader ' + y)
+            z.writestr('T3LabRevitMCP/addin/{}/scripting/IronPython.dll'.format(y), 'ipy')
+        z.writestr('T3LabRevitMCP/bridge/bridge.py', '# bridge')
+        z.writestr('T3LabRevitMCP/bridge/tools_snapshot.json', '{}')
+        z.writestr('T3LabRevitMCP/pylib/os.py', '# os')
+        z.writestr('T3LabRevitMCP/scripts/register_mcp.py', '# register')
+        z.writestr('T3LabRevitMCP/install.ps1', '# ps1')
+        for arc, data in (extra or {}).items():
+            z.writestr(arc, data)
+    return path
+
+
+class OtherMcpTests(unittest.TestCase):
+    """SketchUp, Archicad and T3Lab Revit MCP (2026-12-02)."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix='t3lab_addin_src_')
+        os.environ['APPDATA'] = tempfile.mkdtemp(prefix='t3lab_addin_appdata_')
+
+    def test_sketchup_unpacks_the_rbz_into_every_profile(self):
+        ad = os.environ['APPDATA']
+        for v in ('SketchUp 2024', 'SketchUp 2026'):
+            os.makedirs(os.path.join(ad, 'SketchUp', v, 'SketchUp'))
+        res = AI.install('T3LabSketchUp', source=make_sketchup_zip(os.path.join(self.dir, 's.zip')))
+        for v in ('SketchUp 2024', 'SketchUp 2026'):
+            plugins = os.path.join(ad, 'SketchUp', v, 'SketchUp', 'Plugins')
+            self.assertTrue(os.path.isfile(os.path.join(plugins, 't3lab_sketchup_mcp.rb')))
+            self.assertTrue(os.path.isfile(os.path.join(plugins, 't3lab_sketchup_mcp', 'main.rb')))
+        self.assertTrue(os.path.isfile(os.path.join(ad, 'T3LabSketchUp', 'bridge.py')))
+        self.assertEqual(len(res['targets']), 2)
+        self.assertIn('Restart SketchUp', AI.summary(res))
+
+    def test_sketchup_without_a_profile_says_how(self):
+        res = AI.install('T3LabSketchUp', source=make_sketchup_zip(os.path.join(self.dir, 's.zip')))
+        self.assertEqual(res['targets'], [])
+        self.assertIn('Extension Manager', AI.summary(res))
+
+    def test_sketchup_rbz_with_a_stranger_is_refused(self):
+        os.makedirs(os.path.join(os.environ['APPDATA'], 'SketchUp', 'SketchUp 2024', 'SketchUp'))
+        src = make_sketchup_zip(os.path.join(self.dir, 's.zip'), rbz_extra={'evil.rb': 'x'})
+        with self.assertRaises(AI.InstallError):
+            AI.install('T3LabSketchUp', source=src)
+
+    def test_archicad_is_the_bridge_only(self):
+        res = AI.install('T3LabArchicad', source=make_archicad_zip(os.path.join(self.dir, 'a.zip')))
+        self.assertTrue(os.path.isfile(os.path.join(os.environ['APPDATA'], 'T3LabArchicad', 'bridge.py')))
+        self.assertIsNone(res['bundle_dir'])
+        self.assertIn('JSON API', AI.summary(res))
+
+    def test_tekla_is_the_bridge_and_its_agents(self):
+        res = AI.install('T3LabTekla', source=make_tekla_zip(os.path.join(self.dir, 't.zip')))
+        data = os.path.join(os.environ['APPDATA'], 'T3LabTekla')
+        self.assertEqual(res['data_dir'], data)
+        self.assertIsNone(res['bundle_dir'])
+        self.assertEqual(res['version'], '1.0.0')
+        for rel in ('bridge.py', 'tools_snapshot.json', 'register_mcp.py',
+                    os.path.join('agent', '2024', 'T3LabTekla.exe'), os.path.join('agent', '2026', 'T3LabTekla.exe')):
+            self.assertTrue(os.path.isfile(os.path.join(data, rel)), rel)
+        text = AI.summary(res)
+        self.assertIn('Tekla Structures 2023-2026', text)
+        self.assertIn('Tekla agent', text)
+        self.assertNotIn('JSON API', text)
+
+    def test_revit_mcp_lays_out_like_its_installer(self):
+        ad = os.environ['APPDATA']
+        pf = tempfile.mkdtemp(prefix='t3lab_pf_')
+        os.makedirs(os.path.join(pf, 'Revit 2024'))
+        res = AI.install('T3LabRevit', source=make_revit_zip(os.path.join(self.dir, 'r.zip')), roots=[pf])
+        data = os.path.join(ad, 'T3LabRevit')
+        for rel in ('bridge.py', 'tools_snapshot.json', 'register_mcp.py', 'install.ps1', os.path.join('pylib', 'os.py'),
+                    os.path.join('addin', '2024', 'T3LabRevit.Loader.dll'), os.path.join('addin', '2026', 'scripting', 'IronPython.dll')):
+            self.assertTrue(os.path.isfile(os.path.join(data, rel)), rel)
+        self.assertEqual(res['targets'], [2024])          # only the Revit on this PC gets a manifest
+        manifest = os.path.join(ad, 'Autodesk', 'Revit', 'Addins', '2024', 'T3LabRevit.addin')
+        with io.open(manifest, encoding='utf-8') as f:
+            xml = f.read()
+        self.assertIn(os.path.join(data, 'addin', '2024', 'T3LabRevit.Loader.dll'), xml)
+        self.assertIn('T3LabRevit.Loader.LoaderApp', xml)
+        self.assertFalse(os.path.exists(os.path.join(ad, 'Autodesk', 'Revit', 'Addins', '2026')))
+
+    def test_revit_mcp_bad_zips(self):
+        for label, src in {
+            'unsafe': make_revit_zip(os.path.join(self.dir, 'u.zip'), extra={'T3LabRevitMCP/../evil.py': 'x'}),
+            'outside': make_revit_zip(os.path.join(self.dir, 'o.zip'), extra={'other.txt': 'x'}),
+            'no loader': make_revit_zip(os.path.join(self.dir, 'n.zip'), years=()),
+        }.items():
+            with self.assertRaises(AI.InstallError, msg=label):
+                AI.install('T3LabRevit', source=src)
+
+    def test_installed_versions_per_vendor(self):
+        su, gs, ad = (tempfile.mkdtemp() for _ in range(3))
+        for name in ('SketchUp 2020', 'SketchUp 2024', 'SketchUp 2026', 'LayOut 2024'):
+            os.makedirs(os.path.join(su, name))
+        for name in ('Archicad 24', 'Archicad 27', 'ARCHICAD 28', 'BIMx'):
+            os.makedirs(os.path.join(gs, name))
+        for name in ('Revit 2021', 'Revit 2025', 'AutoCAD 2025'):
+            os.makedirs(os.path.join(ad, name))
+        tk = tempfile.mkdtemp()      # Program Files\Tekla Structures\<version>.0
+        for name in ('2022.0', '2023.0', '2024.0', '2025.1', 'TeklaStructuresModels', '20'):
+            os.makedirs(os.path.join(tk, name))
+        self.assertEqual(AI.installed_years('sketchup', [su]), [2024, 2026])
+        self.assertEqual(AI.installed_years('archicad', [gs]), [27, 28])
+        self.assertEqual(AI.installed_years('revitmcp', [ad]), [2025])
+        self.assertEqual(AI.installed_years('tekla', [tk]), [2023, 2024, 2025])
+
+
 class ServiceTests(unittest.TestCase):
     def setUp(self):
         os.environ['APPDATA'] = tempfile.mkdtemp(prefix='t3lab_addin_svc_')
@@ -110,10 +256,32 @@ class ServiceTests(unittest.TestCase):
         ok, msg = M.MCPService.configure_client('antigravity', server='civil3d')
         self.assertTrue(ok, msg)
         with io.open(cfg, encoding='utf-8') as f:
-            entry = json.load(f)['mcpServers']['t3lab-autocad']
+            entry = json.load(f)['mcpServers']['t3lab-cad-mcp']
         self.assertTrue(entry['args'][-1].endswith('T3LabCAD/bridge.py'), entry)
         st = M.MCPService.app_bridge_status('autocad')
         self.assertTrue(st['installed'] and st['installable'])
+
+    def test_connect_sketchup_writes_its_own_entry(self):
+        M = self.M
+        src = make_sketchup_zip(os.path.join(tempfile.mkdtemp(), 'T3LabSketchUp.zip'))
+        paths = M._get_paths_module()
+        real_load = paths.load_settings
+        paths.load_settings = lambda *a, **k: dict(real_load(*a, **k), T3LabSketchUp_addin_url=src)
+        self.addCleanup(setattr, paths, 'load_settings', real_load)
+        cfg = os.path.join(os.environ['APPDATA'], 'agy.json')
+        with io.open(cfg, 'w', encoding='utf-8') as f:
+            json.dump({'mcpServers': {'t3lab-revit': {'command': 'py'}, 't3lab-cad-mcp': {'command': 'py'}}}, f)
+        real_resolve = M._resolve_client_path
+        M._resolve_client_path = lambda spec: cfg
+        self.addCleanup(setattr, M, '_resolve_client_path', real_resolve)
+        ok, msg = M.MCPService.configure_client('antigravity', server='sketchup')
+        self.assertTrue(ok, msg)
+        with io.open(cfg, encoding='utf-8') as f:
+            servers = json.load(f)['mcpServers']
+        self.assertTrue(servers['t3lab-sketchup-mcp']['args'][-1].endswith('T3LabSketchUp/bridge.py'), servers)
+        self.assertEqual(servers['t3lab-sketchup-mcp']['args'][0], '-I')
+        self.assertIn('t3lab-revit', servers)
+        self.assertIn('t3lab-cad-mcp', servers)
 
     def test_connect_updates_an_installed_addin(self):
         M = self.M
@@ -146,8 +314,15 @@ class ServiceTests(unittest.TestCase):
 
     def test_only_one_click_apps_are_listed(self):
         keys = [a[0] for a in self.M.MCPService.autodesk_apps()]
-        self.assertEqual(keys, ['autocad', 'civil3d'])
-        self.assertEqual(sorted(AI.PACKAGES), ['T3LabCAD'])
+        self.assertEqual(keys, ['autocad', 'civil3d', 'sketchup', 'archicad', 'tekla', 'revitmcp'])
+        self.assertEqual(sorted(AI.PACKAGES),
+                         ['T3LabArchicad', 'T3LabCAD', 'T3LabRevit', 'T3LabSketchUp', 'T3LabTekla'])
+        servers = dict((a[0], a[2]) for a in self.M.MCPService.autodesk_apps())
+        self.assertEqual(servers['sketchup'], 't3lab-sketchup-mcp')
+        self.assertEqual(servers['archicad'], 't3lab-archicad-mcp')
+        self.assertEqual(servers['tekla'], 't3lab-tekla-mcp')
+        self.assertEqual(servers['revitmcp'], 't3lab-revit-mcp')
+        self.assertNotEqual(servers['revitmcp'], self.M.MCP_SERVER_NAME)   # never overwrites T3Lab's own entry
         for app in keys:
             self.assertTrue(self.M.MCPService.app_bridge_status(app)['installable'], app)
 

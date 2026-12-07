@@ -67,7 +67,7 @@ The first time it opens it asks what to call you (once), or keeps the name you s
 
 #### Settings (pulldown)
 - **MCP Control** — connect AI apps to Revit and other Autodesk apps. Two tabs:
-  - **Connect** — pick the app at the top: **Revit**, **AutoCAD** or **Civil 3D**. For Revit, step 1 starts and stops the local MCP server; for another app, it shows whether that app's T3Lab add-in (its MCP bridge) is installed. Step 2 connects Claude Desktop / Claude Code / ChatGPT (Codex) / Antigravity to the picked app in one click; **Manual config** at the bottom gives the JSON, TOML or `claude mcp add` entry for any other AI app. The last app you picked is remembered. Installed AI apps are also connected by themselves when Revit starts (restart the AI app once; `"auto_connect_clients": false` in `%APPDATA%\T3LabAI\mcp_paths.json` turns it off); a PC without Python 3 gets a private copy in `%APPDATA%\T3LabAI\python` for this, `"auto_install_python": false` turns that off), and with AutoCAD or Civil 3D picked, **Update** downloads and installs the newest add-in. See [MCP for other Autodesk apps](#mcp-for-other-autodesk-apps).
+  - **Connect** — pick the app at the top: **Revit**, **AutoCAD**, **Civil 3D**, **SketchUp**, **Archicad**, **Tekla Structures** or the **T3Lab Revit MCP add-in**. For Revit, step 1 starts and stops the local MCP server; for another app, it shows whether that app's T3Lab add-in (its MCP bridge) is installed. Step 2 connects Claude Desktop / Claude Code / ChatGPT (Codex) / Antigravity to the picked app in one click; **Manual config** at the bottom gives the JSON, TOML or `claude mcp add` entry for any other AI app. The last app you picked is remembered. Installed AI apps are also connected by themselves when Revit starts (restart the AI app once; `"auto_connect_clients": false` in `%APPDATA%\T3LabAI\mcp_paths.json` turns it off); a PC without Python 3 gets a private copy in `%APPDATA%\T3LabAI\python` for this, `"auto_install_python": false` turns that off), and with another app picked, **Update** downloads and installs its newest package. See [MCP for other Autodesk apps](#mcp-for-other-autodesk-apps).
   - **Advanced** — auto-start, port (48884–48894), what AI apps may do (read-only mode, confirmations, code execution, toolset — see [MCP security](#mcp-security)), the file task watcher and teaching capture.
 - **Agent Cursors** — see what AI apps do in Revit while they work (off by default). See [Agent Cursors](#agent-cursors).
 - **LLMs Setting** — the settings hub shared by every AI-powered T3Lab tool: provider (Claude, OpenAI, Gemini, DeepSeek, any OpenAI-compatible server — OpenRouter, Azure OpenAI, vLLM/LiteLLM, Groq, Mistral, xAI —, Ollama, LM Studio), API key or server URL, live connection status per provider and a test message; plus your display name, "ask before model edits", auto model, deep reasoning / maximum quality, chat detail, and the Projects, Knowledge and Skills tabs. There is no model list to pick from: with **Auto model** (General) Claude picks Haiku, Sonnet or Opus for each request; other providers use their default model, and **Custom** uses the model name you type.
@@ -280,23 +280,31 @@ screenshots and screen recordings.
 
 ### MCP for other Autodesk apps
 
-MCP Control → **Connect** registers more than Revit: pick **AutoCAD** or
-**Civil 3D** and connect your AI app to it. Both use the T3Lab AutoCAD add-in
-(T3LabCAD), which puts an MCP bridge at `%APPDATA%\T3LabCAD\bridge.py`; the AI
-app runs it with `python -I` and the bridge finds AutoCAD by itself (no port).
+MCP Control → **Connect** registers more than Revit: pick **AutoCAD**,
+**Civil 3D**, **SketchUp**, **Archicad**, **Tekla Structures** or the
+**T3Lab Revit MCP add-in** and connect your AI app to it. Each one has its own
+T3Lab MCP with an MCP bridge at `%APPDATA%\<folder>\bridge.py`; the AI app
+runs it with `python -I` and the bridge finds its app by itself (no port).
 
-| App | MCP server | Bridge |
+| App | MCP server | Installed by Connect |
 |---|---|---|
 | Revit | `t3lab-revit` | this extension (MCP Control starts the server) |
-| AutoCAD 2022-2027 | `t3lab-autocad` | `%APPDATA%\T3LabCAD\bridge.py` |
-| Civil 3D 2022-2027 | `t3lab-autocad` | same add-in (T3LabCAD loads in Civil 3D too) |
+| AutoCAD 2022-2027 | `t3lab-cad-mcp` | T3LabCAD add-in + `%APPDATA%\T3LabCAD\bridge.py` |
+| Civil 3D 2022-2027 | `t3lab-cad-mcp` | same add-in (T3LabCAD loads in Civil 3D too) |
+| SketchUp 2021-2026 | `t3lab-sketchup-mcp` | the extension in every SketchUp profile + `%APPDATA%\T3LabSketchUp\bridge.py` |
+| Archicad 25+ | `t3lab-archicad-mcp` | `%APPDATA%\T3LabArchicad\bridge.py` (Archicad's own JSON API; the Tapir add-on unlocks more tools) |
+| Tekla Structures 2023-2026 | `t3lab-tekla-mcp` | `%APPDATA%\T3LabTekla\bridge.py` and the Tekla agent per version (Tekla Open API; the bridge starts it) |
+| Revit 2022-2027 (T3Lab Revit MCP add-in) | `t3lab-revit-mcp` | the compiled add-in, runs beside T3Lab: `%APPDATA%\T3LabRevit` |
 
-Nothing to install by hand: **Connect** downloads the add-in from the
-[t3lab_CADmcp](https://github.com/thanhtranarch/t3lab_CADmcp) release, installs
-it, then writes the AI-app entry. Restart AutoCAD once after the first install.
-Only apps whose add-in installs this way are listed. A bridge somewhere else can be set with
-`"autocad_bridge": "<path>"` in
-`%APPDATA%\T3LabAI\mcp_paths.json`. For every app, Revit included, MCP
+Nothing to install by hand: **Connect** downloads the package from its GitHub
+release (`thanhtranarch/t3lab_mcp-cad`, `-sketchup`, `-archicad`, `-tekla`,
+`-revit`), installs it, then writes the AI-app entry. Restart the app once
+after the first install. Only apps whose package installs this way are listed.
+An entry under the old name `t3lab-autocad` that runs the T3LabCAD bridge is
+replaced by `t3lab-cad-mcp`. A bridge somewhere else can be set with
+`"<app>_bridge": "<path>"` (e.g. `"autocad_bridge"`) in
+`%APPDATA%\T3LabAI\mcp_paths.json`, another package zip with
+`"<package>_addin_url"` (e.g. `"T3LabTekla_addin_url"`). For every app, Revit included, MCP
 Control does not write to Claude Desktop's config while Claude Desktop is
 running (it would drop the entry when it quits) — quit it from the tray icon
 first. Claude Desktop from the Microsoft Store keeps its config in

@@ -19,6 +19,12 @@ Releasing a new version:
 
 ## [Unreleased]
 
+### Added
+- **MCP Control — Connect installs and connects every T3Lab MCP:** besides AutoCAD and Civil 3D, the app list now has **SketchUp** (2021-2026), **Archicad** (25+), **Tekla Structures** (2023-2026) and the **T3Lab Revit MCP add-in** (Revit 2022-2027, beside T3Lab). Connect downloads the package from its GitHub release, installs it and writes the AI-app entry; Step 1 lists the versions found on this PC. Installed AI apps also get the entry of every T3Lab MCP already installed when Revit starts.
+
+### Changed
+- **MCP Control — AutoCAD / Civil 3D server name is now `t3lab-cad-mcp`** (same as the add-in's own Connect AI). Connect replaces an old `t3lab-autocad` entry that runs the T3LabCAD bridge; an entry with that name that runs something else is left alone. The add-in now downloads from `thanhtranarch/t3lab_mcp-cad`.
+
 ## [2.10.0] - 2026-12-03
 
 ### Changed

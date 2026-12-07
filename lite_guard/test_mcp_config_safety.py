@@ -430,6 +430,18 @@ class AutoConnectTests(ClaudeDesktopTests):
         self.assertIn(M.CAD_SERVER_NAME, self.servers(self.classic()))
         self.assertEqual(calls, [])
 
+    def test_every_installed_mcp_bridge_gets_its_entry(self):
+        _write(self.classic(), b'{}')
+        real = M.MCPService.update_addin
+        M.MCPService.update_addin = staticmethod(lambda *a, **k: '')
+        self.addCleanup(setattr, M.MCPService, 'update_addin', real)
+        for folder in ('T3LabCAD', 'T3LabSketchUp', 'T3LabTekla'):
+            _write(os.path.join(self.dir, 'AppData', folder, 'bridge.py'), b'# bridge')
+        done = M.MCPService.auto_connect_clients()
+        self.assertEqual(sorted(d['server'] for d in done),
+                         sorted([M.MCP_SERVER_NAME, M.CAD_SERVER_NAME, 't3lab-sketchup-mcp', 't3lab-tekla-mcp']))
+        self.assertNotIn('t3lab-archicad-mcp', self.servers(self.classic()))   # not installed
+
 
 class UpdateButtonTests(ClaudeDesktopTests):
     def test_unchanged_entry_is_fine_while_claude_desktop_runs(self):

@@ -81,20 +81,20 @@ except Exception as _theme_ex:                       # pragma: no cover
     _theme = None
     # Keep in step with RevitTheme._LIGHT (paints the window when it can't import).
     _LIGHT_FALLBACK = {
-        'AppBg': (245, 245, 245), 'ChatBg': (255, 255, 255),
+        'AppBg': (250, 250, 250), 'ChatBg': (255, 255, 255),
         'ComposerBg': (255, 255, 255), 'CardBg': (255, 255, 255),
-        'CardBorder': (222, 222, 222), 'Divider': (236, 236, 236),
-        'PaneEdge': (222, 222, 222), 'UserBubbleBg': (219, 232, 246),
-        'UserBubbleText': (0, 0, 0), 'BotText': (0, 0, 0),
-        'Ink': (60, 60, 60), 'Muted': (90, 90, 90), 'Faint': (171, 171, 171),
-        'Accent': (6, 150, 215), 'AccentSoft': (214, 233, 247),
-        'Blue': (0, 110, 175), 'Success': (11, 122, 74), 'Danger': (196, 43, 28),
-        'Amber': (245, 158, 11), 'Brand': (234, 104, 12),
-        'IconFg': (145, 145, 145),
-        'IconFgHover': (60, 60, 60), 'IconHoverBg': (234, 234, 234),
-        'InputText': (60, 60, 60), 'InputCaret': (60, 60, 60),
-        'CodeBg': (245, 245, 245), 'CodeFg': (28, 28, 28),
-        'ScrollThumb': (193, 193, 193), 'SelectedBg': (227, 227, 227),
+        'CardBorder': (227, 227, 227), 'Divider': (235, 235, 235),
+        'PaneEdge': (227, 227, 227), 'UserBubbleBg': (237, 237, 237),
+        'UserBubbleText': (10, 10, 10), 'BotText': (10, 10, 10),
+        'Ink': (10, 10, 10), 'Muted': (82, 82, 91), 'Faint': (161, 161, 170),
+        'Accent': (11, 157, 184), 'AccentSoft': (233, 246, 249),
+        'Blue': (11, 143, 170), 'Success': (36, 114, 47),
+        'Danger': (217, 58, 43), 'Amber': (176, 143, 0),
+        'Brand': (234, 104, 12), 'IconFg': (95, 95, 105),
+        'IconFgHover': (10, 10, 10), 'IconHoverBg': (237, 237, 237),
+        'InputText': (10, 10, 10), 'InputCaret': (10, 10, 10),
+        'CodeBg': (245, 245, 245), 'CodeFg': (10, 10, 10),
+        'ScrollThumb': (214, 214, 214), 'SelectedBg': (237, 237, 237),
     }
 
     def _trgb(token):
@@ -129,3 +129,20 @@ except Exception as _theme_ex:                       # pragma: no cover
 
     def _bind_stroke(element, token):
         return _bind_theme(element, 'Stroke', token)
+
+
+def _icon_el(glyph):
+    """A T3 Space Solid icon (Path) for `glyph`; MDL2 TextBlock if it has no drawing."""
+    from GUI import t3_code_ui
+    return t3_code_ui.icon(glyph)
+
+
+def _bind_icon(element, token):
+    """Icon colour follows `token` (Fill on a Path, Foreground on a TextBlock)."""
+    from GUI import t3_code_ui
+    return _bind_theme(element, t3_code_ui.fg_property(element), token)
+
+
+def _set_icon(element, glyph):
+    from GUI import t3_code_ui
+    t3_code_ui.set_icon(element, glyph)

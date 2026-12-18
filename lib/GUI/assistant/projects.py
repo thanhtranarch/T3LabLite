@@ -435,7 +435,7 @@ class AssistantProjects(object):
         except Exception:
             pass
 
-        _font  = System.Windows.Media.FontFamily("Hanken Grotesk, Inter")
+        _font  = System.Windows.Media.FontFamily("Inter, Segoe UI Variable Text, Segoe UI")
 
         def _txt(text, size=12, fg=None, bold=False, wrap=True, margin=None):
             # NOT named _tb: that would shadow the module-level theme helper

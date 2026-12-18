@@ -30,6 +30,8 @@ class ViewSheetSetsDialog(Window):
         self.Width = 800
         self.Height = 600
         self.WindowStartupLocation = System.Windows.WindowStartupLocation.CenterScreen
+        from GUI import t3_code_ui
+        t3_code_ui.skin(self)
         
         # Main grid
         main_grid = Grid()
@@ -51,7 +53,7 @@ class ViewSheetSetsDialog(Window):
         # Sets label
         sets_label = Label()
         sets_label.Content = "Sheet Sets:"
-        sets_label.FontWeight = System.Windows.FontWeights.Bold
+        sets_label.FontWeight = System.Windows.FontWeights.SemiBold
         Grid.SetRow(sets_label, 0)
         left_panel.Children.Add(sets_label)
         
@@ -105,7 +107,7 @@ class ViewSheetSetsDialog(Window):
         # Sheets label
         sheets_label = Label()
         sheets_label.Content = "Sheets in Set:"
-        sheets_label.FontWeight = System.Windows.FontWeights.Bold
+        sheets_label.FontWeight = System.Windows.FontWeights.SemiBold
         Grid.SetRow(sheets_label, 0)
         right_panel.Children.Add(sheets_label)
         
@@ -282,6 +284,8 @@ class ViewSheetSetsDialog(Window):
         input_window.Width = 400
         input_window.Height = 150
         input_window.WindowStartupLocation = System.Windows.WindowStartupLocation.CenterScreen
+        from GUI import t3_code_ui
+        t3_code_ui.skin(input_window)
         
         grid = Grid()
         grid.Margin = Thickness(20)

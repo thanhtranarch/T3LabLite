@@ -19,6 +19,12 @@ Releasing a new version:
 
 ## [Unreleased]
 
+### Changed
+- **New look for every tool window (T3Lab Design System v2):** white-first surfaces, one T3Lab title bar with the tool name, a single solid icon set, the same type scale, buttons, cards and tables everywhere, and aligned grids and footers. The T3Lab Assistant stays docked in Revit and keeps following its Light / Dark theme.
+
+### Fixed
+- **CAD to Elements — walls no longer break at doors and windows:** one wall now runs through each opening (up to 3000 mm), and door jambs and wall end lines no longer turn into small stray walls.
+
 ### Added
 - **Parameter Manager — Transfer Parameters between files:** like Family Transfer, pick a source file (an open project, a loaded link, or an .rvt you browse to, opened in the background and closed without saving) and a target (an open project, or a non-workshared .rvt you browse to, saved after the transfer), tick the parameters, and copy them with their GUID, data type, group, instance/type binding and categories. A parameter already in the target is skipped or gets its missing categories. Project parameters are copied as shared parameters (Revit's API cannot add project parameters). One Undo. The old value copy is now its own **Copy Values** tab.
 - **MCP Control — Connect installs and connects every T3Lab MCP:** besides AutoCAD and Civil 3D, the app list now has **SketchUp** (2021-2026), **Archicad** (25+), **Tekla Structures** (2023-2026) and the **T3Lab Revit MCP add-in** (Revit 2022-2027, beside T3Lab). Connect downloads the package from its GitHub release, installs it and writes the AI-app entry; Step 1 lists the versions found on this PC. Installed AI apps also get the entry of every T3Lab MCP already installed when Revit starts.

@@ -620,7 +620,7 @@ class BackgroundThemeWindow(T3WPFWindow):
         if lum < 140:
             txt.Foreground = brush("#FFFFFF")
         else:
-            txt.Foreground = brush("#18181B")
+            txt.Foreground = brush("#0A0A0A")
 
         btn.Content = txt
         btn.Tag = tag
@@ -704,7 +704,7 @@ class BackgroundThemeWindow(T3WPFWindow):
             empty = TextBlock()
             empty.Text = "No colours applied yet"
             empty.FontSize = 11
-            empty.Foreground = brush("#9A9AA2")
+            empty.Foreground = brush("#A1A1AA")
             self.RecentPanel.Children.Add(empty)
             return
         for rgb in self._recents:
@@ -794,7 +794,7 @@ class BackgroundThemeWindow(T3WPFWindow):
                 dot.Width = 8
                 dot.Height = 8
                 dot.Fill = solid(rgb)
-                dot.Stroke = brush("#DCDCE0")
+                dot.Stroke = brush("#EBEBEB")
                 dot.StrokeThickness = 1
                 dot.Margin = Thickness(0, 0, 4, 0)
                 dot.VerticalAlignment = VerticalAlignment.Center

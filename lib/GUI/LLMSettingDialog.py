@@ -119,6 +119,12 @@ _MEM_GLOBAL = "global"
 _MEM_PROJECT = "project"
 
 
+
+def _caps_label(text):
+    """T3.Label is label-caps: the label part in capitals, a '(hint)' kept as written (keys, URLs)."""
+    head, sep, tail = text.partition(u"(")
+    return head.upper() + sep + tail
+
 class LLMSettingWindow(T3WPFWindow):
     """Standalone dialog for LLM provider / model / API key / connection setup."""
 
@@ -678,7 +684,7 @@ class LLMSettingWindow(T3WPFWindow):
         try:
             if name in self._HOST_DEFAULTS:
                 self.host_panel.Visibility = Visibility.Visible
-                self.host_label.Text = self._HOST_LABELS.get(name, u"Server URL")
+                self.host_label.Text = _caps_label(self._HOST_LABELS.get(name, u"Server URL"))
                 if not (force_fields or not self._is_editing(
                         self.host_box, self._host_dirty)):
                     return
@@ -910,7 +916,7 @@ class LLMSettingWindow(T3WPFWindow):
         rgb = self._BRAND_COLORS.get(active, (161, 161, 170))
         self.provider_brand_dot.Fill = _brush(*rgb)
 
-        self.key_label.Text = self._KEY_LABELS.get(active, u"API Key")
+        self.key_label.Text = _caps_label(self._KEY_LABELS.get(active, u"API Key"))
         needs_key = active in self._KEY_PROVIDERS
         self.api_key_box.IsEnabled = needs_key
         self.save_key_btn.IsEnabled = needs_key
@@ -1011,17 +1017,10 @@ class LLMSettingWindow(T3WPFWindow):
     # ─── Icon-only button content ──────────────────────────────────────────
 
     def _icon_content(self, glyph):
-        """Content of an icon-only button: a Segoe MDL2 glyph TextBlock styled
-        T3.Icon (T3 rule 22), never a Unicode character. Colour follows the
-        button's Foreground."""
-        from System.Windows.Controls import TextBlock
-        tb = TextBlock()
-        tb.Text = glyph
-        try:
-            tb.Style = self.FindResource("T3.Icon")
-        except Exception:
-            tb.FontFamily = System.Windows.Media.FontFamily("Segoe MDL2 Assets")
-        return tb
+        """Content of an icon-only button: a T3 Space Solid glyph (rule 22).
+        Colour follows the button's Foreground."""
+        from GUI import t3_code_ui
+        return t3_code_ui.icon(glyph, "T3.Glyph", self)
 
     # ─── T3 resource helpers (rule 21: dot-notation keys, always guarded) ──
 
@@ -2745,15 +2744,10 @@ class LLMSettingWindow(T3WPFWindow):
                 Grid.SetColumn(lbl, 1)
                 g.Children.Add(lbl)
 
-                x = TextBlock()
-                x.Text = _GLYPH_CANCEL
-                try:
-                    x.Style = self.FindResource("T3.Icon.Muted")
-                except Exception:
-                    x.FontFamily = System.Windows.Media.FontFamily(
-                        "Segoe MDL2 Assets")
-                    x.FontSize = 11
-                    x.Foreground = self._t("T3.TextMuted")
+                from GUI import t3_code_ui
+                x = System.Windows.Controls.Border()
+                x.Background = System.Windows.Media.Brushes.Transparent  # whole box clickable
+                x.Child = t3_code_ui.icon(_GLYPH_CANCEL, "T3.Glyph.Muted", self)
                 x.Cursor = Cursors.Hand
                 x.Margin = Thickness(10, 2, 2, 0)
                 x.ToolTip = u"Remove"

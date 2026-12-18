@@ -126,7 +126,8 @@ class AgentCursorsSettingsWindow(_Window):
         from System.Windows import Visibility, WindowState
         opening = self.details_body.Visibility != Visibility.Visible
         self.details_body.Visibility = self._visibility(opening)
-        self.details_arrow.Text = _UP if opening else _DOWN
+        from GUI.t3_code_ui import set_icon
+        set_icon(self.details_arrow, _UP if opening else _DOWN)
         if self.WindowState == WindowState.Normal:
             self.Height = max(HEIGHT_OPEN, self._height) if opening else self._height
 

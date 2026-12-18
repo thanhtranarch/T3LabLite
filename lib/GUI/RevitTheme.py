@@ -42,231 +42,152 @@ from __future__ import unicode_literals
 
 
 # ─── Palettes ─────────────────────────────────────────────────────────────────
-# Both palettes are Revit's own UI greys, not a chat product's palette. The
-# assistant sits in a dockable pane between the Project Browser and Properties,
-# so anything with a hue of its own — the warm "paper" cream this used to be,
-# or a saturated brand accent — reads as a foreign app pasted over the host.
-#
-# Anchors, per theme, taken from Revit's own chrome:
-#
-#   Light   palette/ribbon chrome #F0F0F0 · list & field surfaces #FFFFFF
-#           separators #D9D9D9 · control borders #C4C4C4 · label text black
-#   Dark    (Revit 2024+) chrome #2E2E2E · palette content #383838
-#           fields/menus #414141 · separators #4A4A4A · label text #E4E4E4
-#
-# The one colour in the window is Autodesk blue — the same blue Revit uses for
-# its own highlights, so the send button, the active chip and the selection
-# count stay identifiable without importing a second brand. It is tuned per
-# theme (see 'Accent' in each palette), not one fixed hex.
+# T3 Design System v2 (owner's choice 2026-12-18, replacing Revit's own greys):
+# light = v2 light tokens, dark = v2 night tokens (t3lab-designsystem
+# dist/tokens.css). Revit still decides which of the two is shown, and the pane
+# stays a Revit dock pane. Keep in step with T3Lab.Styles.xaml and
+# T3LabAssistantDialog._LIGHT_FALLBACK (dev/test_assistant_ui.py checks).
 
 _LIGHT = {
-    # ══════════════════════════════════════════════════════════════════════════
-    # NOT A DESIGN. These are Revit's own values, decoded out of
-    # UIFramework.dll -> themes/themecolorlight.baml with Baml2006Reader
-    # (dev/dump_revit_theme.ps1 reproduces it). The comment after each entry is
-    # the Revit key it came from; entries without one are ours because Revit has
-    # no counterpart.
-    #
-    # The earlier hand-matched values were wrong in most places — buttons were
-    # near-white with a blue hover wash where Revit uses flat greys, the accent
-    # was #0A6FB3 where Revit uses #0696D7, and the dark surfaces were neutral
-    # greys where Revit uses a blue-grey family. Do not "tidy" these back toward
-    # round numbers; re-run the dump instead.
-    # ══════════════════════════════════════════════════════════════════════════
-
-    # Surfaces
-    'AppBg':                   '#F5F5F5',   # RibbonPanelBackgroundColor
-    'DialogBg':                '#F5F5F5',   # RibbonPanelBackgroundColor. ApplicationClientAreaBackgroundColor (#EEEEEE) is tuned to sit beside the dark canvas and reads heavy in a dialog
-    'ChromeBg':             '#FFFFFF',   # dialog caption is WHITE, lighter than the body. ChromeBackgroundColor (#D9D9D9) is the MAIN WINDOW chrome and is wrong here
-    'ChatBg':                  '#FFFFFF',   # AGridInteriorColor — content/list surface
-    'CardBg':                  '#FFFFFF',   # ComboItemBgColor — popup / drop-down surface
-    'CardBorder':              '#DEDEDE',   # HigOptionBarBtnBorderDisabled (was ComboBorderColor #CCCCCC)
-    'Divider':                 '#ECECEC',   # AGridBorderColor
-    'GroupBorder':             '#E5E5E5',   # ComboDisabledBorderColor (was AGridButtonBorderColor #BBBBBB, far too heavy for a section frame)
-    'PaneEdge':                '#DEDEDE',   # HigOptionBarBtnBorderDisabled (was LightChromeBorderColor #C1C1C1)
-
-    # Type
-    'Ink':                     '#3C3C3C',   # ButtonTextColor — Revit's control text is #3C3C3C, not black
-    'GroupHeaderFg':           '#3C3C3C',   # ButtonTextColor
-    'Muted':                   '#5A5A5A',   # ForegroundDisabledColor
-    'Faint':                   '#ABABAB',   # ComboDisabledTextColor — placeholders
-
-    # Accent
-    'Accent':                  '#0696D7',   # PushButtonBorderFocusColor — Autodesk blue: #0696D7 light / #38ABDF dark
-    'AccentHover':             '#1893CA',   # OKButtonHoverColor
-    'AccentSoft':              '#D6E9F7',   # tint fill; Revit has no key for it
-    'Blue':                    '#006EAF',   # HigHyperlinkText — links
-    'OnAccent':                '#FFFFFF',   # glyph on an accent fill
-
-    # Push buttons
-    'ControlBg':               '#FFFFFF',   # ComboItemBgColor. PushButtonFaceColor (#EEEEEE) equals the old body, so buttons registered only as grey outlines
-    'ControlBorder':           '#CCCCCC',   # ComboBorderColor (was PushButtonBorderColor #B7B7B7)
-    'ControlHoverBg':          '#F0F0F0',   # DisabledBackgroundColor (was PushButtonHoverColor #DEDEDE)
-    'ControlHoverBorder':      '#B7B7B7',   # PushButtonBorderColor
-    'ControlPressedBg':        '#E6E6E6',   # AGridHeaderColor (was PushButtonPressedColor #D2D2D2)
-    'ControlPressedBorder':    '#AFAFAF',   # PushButtonBorderHoverColor
-    'ControlDisabledBg':       '#F5F5F5',   # AGridButtonDisabledColor
-    'ControlDisabledBorder':   '#E5E5E5',   # ComboDisabledBorderColor
-    'ControlDisabledFg':       '#A7A7A7',   # PushButtonDisabledTextColor
-
-    # Fields
-    'FieldBg':                 '#FFFFFF',   # ComboItemBgColor. Fields go white so they lift off the body instead of blending into it
-    'FieldBorder':             '#DEDEDE',   # HigOptionBarBtnBorderDisabled. A white field needs a lighter edge than a grey one did
-    'FieldFocusBorder':        '#0696D7',   # ComboPressedBorderColor
-    'IconFg':                  '#919191',   # ComboArrowColor
-    'IconFgHover':             '#3C3C3C',   # ComboArrowPressedColor
-    'IconHoverBg':             '#EAEAEA',   # HigIconBkgHover
-    'InputText':               '#3C3C3C',   # ComboTextColor
-    'InputCaret':              '#3C3C3C',   # ComboTextColor
-
-    # Lists / schedules
-    'HeaderBg':                '#F0F0F0',   # DisabledBackgroundColor. ScheduleHeaderColor (#E1E1E1) is a dark band on top of a white grid
-    'HeaderFg':                '#3C3C3C',   # ButtonTextColor
-    'RowAltBg':                '#FAFAFA',   # NOT a Revit key — Revit does not zebra-stripe, and #FFFFFF here would be identical to the row. A near-white alternate keeps long lists readable without adding a grey band
-    'RowHoverBg':              '#F3F3F3',   # ComboItemHoverColor
-    'RowSelectedBg':           '#0696D7',   # accent. ScheduleHeaderSelectedColor (#D4D4D4) is the schedule HEADER, not a selected row
-    'SelectedBg':              '#E3E3E3',   # TreeViewUnFocusBackgroundColor
-    'GridLine':                '#ECECEC',   # AGridBorderColor (was ScheduleHeaderBorderColor #CECECE)
-
-    # Progress + status strip
-    'ProgressTrack':           '#CECECE',   # HigProgressCtrlBkg
-    'ProgressBorder':       '#B7B7B7',   # no Revit key; PushButtonBorderColor is the same hairline
-    'ProgressFill':            '#38ABDF',   # HigProgressCtrlFront — #38ABDF on BOTH themes — Revit's dialog progress is blue
-    'StatusBarBg':             '#F5F5F5',   # HigStatusBarBkg
-    'TrackBg':                 '#CECECE',   # HigProgressCtrlBkg — slider groove
-    'ThumbBg':                 '#FFFFFF',   # ComboItemBgColor
-
-    # Tabs
-    'TabStripBg':              '#E4E4E4',
-    'TabActiveBg':             '#FFFFFF',   # AGridInteriorColor
-    'TabHoverBg':              '#F3F3F3',   # ComboItemHoverColor
-
-    # Status colours — Revit has no semantic set; these stay ours
-    'Success':                 '#0B7A4A',
-    'Warning':                 '#9A6700',
-    'Danger':                  '#C42B1C',
-    'SuccessSoft':             '#E6F2EA',
-    'WarningSoft':             '#FDF3E2',
-    'DangerSoft':              '#FBE9E7',
-    'Amber':                   '#F59E0B',   # copyright (T3Lab standard, do not retint)
-    'Brand':                   '#EA680C',   # T3Lab orange (ribbon icon standard) — Assistant progress
-    'CheckFill':               '#0696D7',   # PushButtonBorderFocusColor — checked box; the real state is an image, this is the fallback
-
-    # Chat surface (T3LabAssistant) — unchanged, that window is tuned
-    'ComposerBg':              '#FFFFFF',   # AGridInteriorColor
-    'UserBubbleBg':            '#DBE8F6',
-    'UserBubbleText':          '#000000',
-    'BotText':                 '#000000',   # AGridTextColor
-    'CodeBg':                  '#F5F5F5',
-    'CodeFg':                  '#1C1C1C',
-    'ScrollThumb':             '#C1C1C1',
-    'Shadow':                  '#000000',
+    'AppBg':                  '#FAFAFA',
+    'DialogBg':               '#FAFAFA',
+    'ChromeBg':               '#FFFFFF',
+    'ChatBg':                 '#FFFFFF',
+    'CardBg':                 '#FFFFFF',
+    'CardBorder':             '#E3E3E3',
+    'Divider':                '#EBEBEB',
+    'GroupBorder':            '#EBEBEB',
+    'PaneEdge':               '#E3E3E3',
+    'Ink':                    '#0A0A0A',
+    'GroupHeaderFg':          '#0A0A0A',
+    'Muted':                  '#52525B',
+    'Faint':                  '#A1A1AA',
+    'Accent':                 '#0B9DB8',
+    'AccentHover':            '#0B8FAA',
+    'AccentSoft':             '#E9F6F9',
+    'Blue':                   '#0B8FAA',
+    'OnAccent':               '#FFFFFF',
+    'ControlBg':              '#FFFFFF',
+    'ControlBorder':          '#D6D6D6',
+    'ControlHoverBg':         '#F5F5F5',
+    'ControlHoverBorder':     '#C2C2C2',
+    'ControlPressedBg':       '#EDEDED',
+    'ControlPressedBorder':   '#B8B8B8',
+    'ControlDisabledBg':      '#F5F5F5',
+    'ControlDisabledBorder':  '#EBEBEB',
+    'ControlDisabledFg':      '#A1A1AA',
+    'FieldBg':                '#FFFFFF',
+    'FieldBorder':            '#D6D6D6',
+    'FieldFocusBorder':       '#0B8FAA',
+    'IconFg':                 '#5F5F69',
+    'IconFgHover':            '#0A0A0A',
+    'IconHoverBg':            '#EDEDED',
+    'InputText':              '#0A0A0A',
+    'InputCaret':             '#0A0A0A',
+    'HeaderBg':               '#F5F5F5',
+    'HeaderFg':               '#0A0A0A',
+    'RowAltBg':               '#FAFAFA',
+    'RowHoverBg':             '#F5F5F5',
+    'RowSelectedBg':          '#0B9DB8',
+    'SelectedBg':             '#EDEDED',
+    'GridLine':               '#EBEBEB',
+    'ProgressTrack':          '#EDEDED',
+    'ProgressBorder':         '#E3E3E3',
+    'ProgressFill':           '#0B9DB8',
+    'StatusBarBg':            '#FAFAFA',
+    'TrackBg':                '#EDEDED',
+    'ThumbBg':                '#FFFFFF',
+    'TabStripBg':             '#EDEDED',
+    'TabActiveBg':            '#FFFFFF',
+    'TabHoverBg':             '#F5F5F5',
+    'Success':                '#24722F',
+    'Warning':                '#816A03',
+    'Danger':                 '#D93A2B',
+    'SuccessSoft':            '#E6F3E8',
+    'WarningSoft':            '#F6F2E0',
+    'DangerSoft':             '#FAE7E6',
+    'Amber':                  '#B08F00',
+    'Brand':                  '#EA680C',
+    'CheckFill':              '#0A0A0A',
+    'ComposerBg':             '#FFFFFF',
+    'UserBubbleBg':           '#EDEDED',
+    'UserBubbleText':         '#0A0A0A',
+    'BotText':                '#0A0A0A',
+    'CodeBg':                 '#F5F5F5',
+    'CodeFg':                 '#0A0A0A',
+    'ScrollThumb':            '#D6D6D6',
+    'Shadow':                 '#000000',
 }
-
 _DARK = {
-    # ══════════════════════════════════════════════════════════════════════════
-    # NOT A DESIGN. These are Revit's own values, decoded out of
-    # UIFramework.dll -> themes/themecolordark.baml with Baml2006Reader
-    # (dev/dump_revit_theme.ps1 reproduces it). The comment after each entry is
-    # the Revit key it came from; entries without one are ours because Revit has
-    # no counterpart.
-    #
-    # The earlier hand-matched values were wrong in most places — buttons were
-    # near-white with a blue hover wash where Revit uses flat greys, the accent
-    # was #0A6FB3 where Revit uses #0696D7, and the dark surfaces were neutral
-    # greys where Revit uses a blue-grey family. Do not "tidy" these back toward
-    # round numbers; re-run the dump instead.
-    # ══════════════════════════════════════════════════════════════════════════
-
-    # Surfaces
-    'AppBg':                   '#2E3440',   # DarkApplicationClientAreaBackgroundColor
-    'DialogBg':                '#2E3440',   # DarkApplicationClientAreaBackgroundColor (applicationthemebase)
-    'ChromeBg':             '#3B4453',   # one step above the body, keeping the caption-lighter order
-    'ChatBg':                  '#454F61',   # ComboItemBgColor. AGridInteriorColor (#3B4453) is what Revit uses, but it equals HigStatusBarBkg on dark, so the list and the footer strip would collapse into one band
-    'CardBg':                  '#454F61',   # ComboItemBgColor — popup / drop-down surface
-    'CardBorder':              '#687689',   # ComboBorderColor
-    'Divider':                 '#485263',   # AGridBorderColor
-    'GroupBorder':             '#7C8BA1',   # AGridButtonBorderColor — group-box frame
-    'PaneEdge':                '#515C6B',   # DarkChromeBorderColor
-
-    # Type
-    'Ink':                     '#F5F5F6',   # ButtonTextColor — Revit's control text is #3C3C3C, not black
-    'GroupHeaderFg':           '#F5F5F6',   # ButtonTextColor
-    'Muted':                   '#989CA4',   # AGridDisabledTextColor; ForegroundDisabledColor (#DDDDDD) sits too near Ink on dark
-    'Faint':                   '#858B94',   # ComboDisabledTextColor — placeholders
-
-    # Accent
-    'Accent':                  '#38ABDF',   # PushButtonBorderFocusColor — Autodesk blue: #0696D7 light / #38ABDF dark
-    'AccentHover':             '#21A0DB',   # OKButtonHoverColor
-    'AccentSoft':              '#1E3A4A',   # tint fill; Revit has no key for it
-    'Blue':                    '#6DD2FF',   # HigHyperlinkText — links
-    'OnAccent':                '#FFFFFF',   # glyph on an accent fill
-
-    # Push buttons
-    'ControlBg':               '#2E3440',   # PushButtonFaceColor — #EEEEEE — Revit buttons are GREY, not near-white
-    'ControlBorder':           '#758379',   # PushButtonBorderColor
-    'ControlHoverBg':          '#434C5A',   # PushButtonHoverColor — grey, NOT a blue wash
-    'ControlHoverBorder':      '#808FA4',   # PushButtonBorderHoverColor
-    'ControlPressedBg':        '#515C6B',   # PushButtonPressedColor
-    'ControlPressedBorder':    '#8797AD',   # PushButtonBorderPressedColor
-    'ControlDisabledBg':       '#2E3440',   # PushButtonDisabledColor
-    'ControlDisabledBorder':   '#4A5463',   # PushButtonBorderDisabledColor
-    'ControlDisabledFg':       '#7E8188',   # PushButtonDisabledTextColor
-
-    # Fields
-    'FieldBg':                 '#3B4453',   # ComboBackgroundColor — #F5F5F5 — off-white, not white
-    'FieldBorder':             '#687689',   # ComboBorderColor
-    'FieldFocusBorder':        '#38ABDF',   # ComboPressedBorderColor
-    'IconFg':                  '#7C8BA1',   # ComboArrowColor
-    'IconFgHover':             '#D0D2D7',   # ComboArrowPressedColor
-    'IconHoverBg':             '#333C49',   # HigIconBkgHover
-    'InputText':               '#F5F5F5',   # ComboTextColor
-    'InputCaret':              '#F5F5F5',   # ComboTextColor
-
-    # Lists / schedules
-    'HeaderBg':                '#1A1F25',   # ScheduleHeaderColor
-    'HeaderFg':                '#F5F5F6',   # ButtonTextColor
-    'RowAltBg':                '#3B4453',   # AGridInteriorColor — Revit schedules do not zebra-stripe
-    'RowHoverBg':              '#3A4353',   # ComboItemHoverColor
-    'RowSelectedBg':           '#38ABDF',   # accent
-    'SelectedBg':              '#2A313B',   # TreeViewUnFocusBackgroundColor
-    'GridLine':                '#303742',   # ScheduleHeaderBorderColor
-
-    # Progress + status strip
-    'ProgressTrack':           '#383E47',   # HigProgressCtrlBkg
-    'ProgressBorder':       '#758379',   # PushButtonBorderColor
-    'ProgressFill':            '#38ABDF',   # HigProgressCtrlFront — #38ABDF on BOTH themes — Revit's dialog progress is blue
-    'StatusBarBg':             '#3B4453',   # HigStatusBarBkg
-    'TrackBg':                 '#383E47',   # HigProgressCtrlBkg — slider groove
-    'ThumbBg':                 '#2E3440',   # PushButtonFaceColor — slider thumb
-
-    # Tabs
-    'TabStripBg':              '#2A313B',
-    'TabActiveBg':             '#3B4453',   # AGridInteriorColor
-    'TabHoverBg':              '#3A4353',   # ComboItemHoverColor
-
-    # Status colours — Revit has no semantic set; these stay ours
-    'Success':                 '#3FBF87',
-    'Warning':                 '#E0A94F',
-    'Danger':                  '#F08880',
-    'SuccessSoft':             '#23372E',
-    'WarningSoft':             '#3A3123',
-    'DangerSoft':              '#3A2725',
-    'Amber':                   '#F59E0B',   # copyright (T3Lab standard, do not retint)
-    'Brand':                   '#F07D2E',   # T3Lab orange, lifted for a dark surface
-    'CheckFill':               '#38ABDF',   # PushButtonBorderFocusColor — checked box; the real state is an image, this is the fallback
-
-    # Chat surface (T3LabAssistant) — unchanged, that window is tuned
-    'ComposerBg':              '#3B4453',   # AGridInteriorColor
-    'UserBubbleBg':            '#33475A',
-    'UserBubbleText':          '#F5F5F5',
-    'BotText':                 '#F5F5F5',   # AGridTextColor
-    'CodeBg':                  '#262626',
-    'CodeFg':                  '#E4E4E4',
-    'ScrollThumb':             '#5A5A5A',
-    'Shadow':                  '#000000',
+    'AppBg':                  '#0A0A0A',
+    'DialogBg':               '#0A0A0A',
+    'ChromeBg':               '#141416',
+    'ChatBg':                 '#141416',
+    'CardBg':                 '#1B1B1E',
+    'CardBorder':             '#34343A',
+    'Divider':                '#222226',
+    'GroupBorder':            '#34343A',
+    'PaneEdge':               '#222226',
+    'Ink':                    '#ECECEF',
+    'GroupHeaderFg':          '#ECECEF',
+    'Muted':                  '#A1A1AA',
+    'Faint':                  '#8B8B95',
+    'Accent':                 '#3FD0E8',
+    'AccentHover':            '#66DAED',
+    'AccentSoft':             '#10343B',
+    'Blue':                   '#3FD0E8',
+    'OnAccent':               '#0A0A0A',
+    'ControlBg':              '#1B1B1E',
+    'ControlBorder':          '#34343A',
+    'ControlHoverBg':         '#242428',
+    'ControlHoverBorder':     '#45454C',
+    'ControlPressedBg':       '#2E2E33',
+    'ControlPressedBorder':   '#52525B',
+    'ControlDisabledBg':      '#141416',
+    'ControlDisabledBorder':  '#222226',
+    'ControlDisabledFg':      '#5F5F69',
+    'FieldBg':                '#141416',
+    'FieldBorder':            '#34343A',
+    'FieldFocusBorder':       '#3FD0E8',
+    'IconFg':                 '#8B8B95',
+    'IconFgHover':            '#ECECEF',
+    'IconHoverBg':            '#242428',
+    'InputText':              '#ECECEF',
+    'InputCaret':             '#ECECEF',
+    'HeaderBg':               '#1B1B1E',
+    'HeaderFg':               '#ECECEF',
+    'RowAltBg':               '#18181B',
+    'RowHoverBg':             '#242428',
+    'RowSelectedBg':          '#0B9DB8',
+    'SelectedBg':             '#2E2E33',
+    'GridLine':               '#222226',
+    'ProgressTrack':          '#242428',
+    'ProgressBorder':         '#34343A',
+    'ProgressFill':           '#3FD0E8',
+    'StatusBarBg':            '#141416',
+    'TrackBg':                '#242428',
+    'ThumbBg':                '#1B1B1E',
+    'TabStripBg':             '#141416',
+    'TabActiveBg':            '#242428',
+    'TabHoverBg':             '#1B1B1E',
+    'Success':                '#5ACB6A',
+    'Warning':                '#EFD443',
+    'Danger':                 '#F0503F',
+    'SuccessSoft':            '#16301C',
+    'WarningSoft':            '#332D10',
+    'DangerSoft':             '#3A1714',
+    'Amber':                  '#EFD443',
+    'Brand':                  '#FF8A3D',
+    'CheckFill':              '#F4F4F5',
+    'ComposerBg':             '#1B1B1E',
+    'UserBubbleBg':           '#242428',
+    'UserBubbleText':         '#ECECEF',
+    'BotText':                '#ECECEF',
+    'CodeBg':                 '#0A0A0A',
+    'CodeFg':                 '#ECECEF',
+    'ScrollThumb':            '#45454C',
+    'Shadow':                 '#000000',
 }
-
 _PALETTES = {'light': _LIGHT, 'dark': _DARK}
 
 #: Resource-key prefix used for the brushes written by :func:`apply`.
@@ -275,7 +196,7 @@ RESOURCE_PREFIX = 'T3Theme'
 _brush_cache = {}       # (theme, token) -> SolidColorBrush
 _forced_theme = None    # set by force_theme() for previews/tests
 
-_use_host = True        # prefer Revit's own brushes over the curated copies
+_use_host = False       # v2 palette wins; True = Revit's own brushes (pre-2026-12-18)
 _host_dicts = {}        # theme -> ResourceDictionary | False (tried, unavailable)
 _host_hex_cache = {}    # (theme, token) -> '#RRGGBB' | None
 _host_error = None      # why the bridge found nothing, for the diagnostic

@@ -402,7 +402,8 @@ def setup_window_logo(win_or_elem):
             bitmap.UriSource = Uri(_logo_path, UriKind.Absolute)
             bitmap.EndInit()
             bitmap.Freeze()
-            if logo_elem is not None:
+            # Title bars carry no logo since 2026-12-18; a logo_image a window still declares gets the PNG.
+            if logo_elem is not None and logo_elem.Source is None:
                 logo_elem.Source = bitmap
             try:
                 if hasattr(win_or_elem, 'Icon') and (not win_or_elem.Icon):
@@ -1311,7 +1312,7 @@ class T3WPFWindow(Window):
             # Update icon inside button if TextBlock is present
             tb = None
             content = getattr(max_btn, 'Content', None)
-            if content is not None and hasattr(content, 'Text'):
+            if content is not None and (hasattr(content, 'Text') or hasattr(content, 'Data')):
                 tb = content
             elif hasattr(max_btn, 'FindName'):
                 try:
@@ -1333,7 +1334,8 @@ class T3WPFWindow(Window):
 
             if tb is not None:
                 try:
-                    tb.Text = glyph
+                    from GUI.t3_code_ui import set_icon
+                    set_icon(tb, glyph)
                 except BaseException:
                     pass
         except BaseException:
@@ -1487,7 +1489,8 @@ class T3WPFWindow(Window):
             label = self._pp_el(self.PP_PAUSE_TEXT)
             if icon is not None or label is not None:
                 if icon is not None:
-                    icon.Text = self.PP_RESUME_GLYPH if paused else self.PP_PAUSE_GLYPH
+                    from GUI.t3_code_ui import set_icon
+                    set_icon(icon, self.PP_RESUME_GLYPH if paused else self.PP_PAUSE_GLYPH)
                 if label is not None:
                     label.Text = self.PP_RESUME_PLAIN if paused else self.PP_PAUSE_PLAIN
             else:

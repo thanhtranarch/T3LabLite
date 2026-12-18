@@ -125,7 +125,8 @@ class ProgressPauseMixin(object):
             label = self._pp_el(self.PP_PAUSE_TEXT)
             if icon is not None or label is not None:
                 if icon is not None:
-                    icon.Text = self.PP_RESUME_GLYPH if paused else self.PP_PAUSE_GLYPH
+                    from GUI.t3_code_ui import set_icon
+                    set_icon(icon, self.PP_RESUME_GLYPH if paused else self.PP_PAUSE_GLYPH)
                 if label is not None:
                     label.Text = self.PP_RESUME_PLAIN if paused else self.PP_PAUSE_PLAIN
             else:

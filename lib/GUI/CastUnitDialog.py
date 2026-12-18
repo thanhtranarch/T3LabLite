@@ -339,7 +339,7 @@ class CastUnitDialog(T3WPFWindow):
                 bitmap.UriSource = Uri(logo_path, UriKind.Absolute)
                 bitmap.EndInit()
                 bitmap.Freeze()
-                if getattr(self, 'logo_image', None) is not None:
+                if getattr(self, 'logo_image', None) is not None and self.logo_image.Source is None:
                     self.logo_image.Source = bitmap
                 self.Icon = bitmap
         except Exception:
@@ -570,7 +570,8 @@ class CastUnitDialog(T3WPFWindow):
                      if rows else u"Assign partition")
             enabled = bool(rows)
         self.btn_primary_label.Text = label
-        self.btn_primary_icon.Text = PRIMARY_GLYPHS[page]
+        from GUI.t3_code_ui import set_icon
+        set_icon(self.btn_primary_icon, PRIMARY_GLYPHS[page])
         self.btn_primary.IsEnabled = enabled and not self._busy
         self._update_manage_buttons()
 

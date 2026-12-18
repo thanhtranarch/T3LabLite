@@ -375,10 +375,10 @@ class AssistantSessions(object):
             try:
                 self.win.tab_chat_border.Background = self.win.FindResource("T3.Surface")
                 self.win.tab_chat_border.BorderBrush = self.win.FindResource("T3.Border")
-                self.win.tab_chat_icon.Foreground = self.win.FindResource("T3.Ink")
+                self.win.tab_chat_icon.Fill = self.win.FindResource("T3.Ink")
                 self.win.tab_history_border.Background = Brushes.Transparent
                 self.win.tab_history_border.BorderBrush = Brushes.Transparent
-                self.win.tab_history_icon.Foreground = self.win.FindResource("T3.TextSecondary")
+                self.win.tab_history_icon.Fill = self.win.FindResource("T3.TextSecondary")
             except Exception:
                 pass
 
@@ -400,10 +400,10 @@ class AssistantSessions(object):
             try:
                 self.win.tab_history_border.Background = self.win.FindResource("T3.Surface")
                 self.win.tab_history_border.BorderBrush = self.win.FindResource("T3.Border")
-                self.win.tab_history_icon.Foreground = self.win.FindResource("T3.Ink")
+                self.win.tab_history_icon.Fill = self.win.FindResource("T3.Ink")
                 self.win.tab_chat_border.Background = Brushes.Transparent
                 self.win.tab_chat_border.BorderBrush = Brushes.Transparent
-                self.win.tab_chat_icon.Foreground = self.win.FindResource("T3.TextSecondary")
+                self.win.tab_chat_icon.Fill = self.win.FindResource("T3.TextSecondary")
             except Exception:
                 pass
 
@@ -625,11 +625,9 @@ class AssistantSessions(object):
                     b.Padding = Thickness(0)
                     b.Margin = Thickness(4, 0, 0, 0)
                     b.ToolTip = tip
-                    ic = TextBlock()
-                    ic.Text = glyph
-                    ic.FontFamily = FontFamily("Segoe MDL2 Assets")
-                    ic.FontSize = 11.5
-                    ic.Foreground = self.win.FindResource(fg_key)
+                    from GUI import t3_code_ui
+                    ic = t3_code_ui.icon(glyph)
+                    setattr(ic, t3_code_ui.fg_property(ic), self.win.FindResource(fg_key))
                     b.Content = ic
                     return b
 

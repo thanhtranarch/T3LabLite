@@ -987,7 +987,8 @@ class ManaFamiWindow(T3WPFWindow):
             if self.txt_categories_empty_hint is not None:
                 self.txt_categories_empty_hint.Text = cats[1]
             if self.txt_families_empty_icon is not None:
-                self.txt_families_empty_icon.Text = fams[0]
+                from GUI.t3_code_ui import set_icon
+                set_icon(self.txt_families_empty_icon, fams[0])
             if self.txt_families_empty_title is not None:
                 self.txt_families_empty_title.Text = fams[1]
             if self.txt_families_empty_hint is not None:

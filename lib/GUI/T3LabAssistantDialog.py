@@ -76,11 +76,12 @@ if lib_dir not in sys.path:
 # window re-skins on Revit Light/Dark (2024+).
 from GUI.assistant.theme import (_theme, _tb, _trgb, _theme_color, _bind_theme,
                                  _bind_fg, _bind_bg, _bind_border,
-                                 _bind_stroke)
+                                 _bind_stroke, _icon_el, _bind_icon, _set_icon)
 try:
     from GUI.assistant.theme import _LIGHT_FALLBACK   # only without RevitTheme
 except ImportError:
     pass
+
 
 
 # ─── Shared with the LLMs Setting dialog ──────────────────────────────────────
@@ -1895,7 +1896,7 @@ class T3LabAssistantWindow(T3WPFWindow):
                 # MDL2 glyph run, not a ⚡ emoji (full colour, ignores the theme).
                 tb = TextBlock()
                 tb.FontSize = 10
-                tb.FontFamily = System.Windows.Media.FontFamily("Segoe UI")
+                tb.FontFamily = System.Windows.Media.FontFamily("Inter, Segoe UI Variable Text, Segoe UI")
                 _bind_fg(tb, 'Muted')
                 from System.Windows.Documents import Run as _WpfRun
                 _gr = _WpfRun()
@@ -1949,7 +1950,7 @@ class T3LabAssistantWindow(T3WPFWindow):
                 tb = TextBlock()
                 tb.Text = label
                 tb.FontSize = 11.5
-                tb.FontFamily = System.Windows.Media.FontFamily("Segoe UI")
+                tb.FontFamily = System.Windows.Media.FontFamily("Inter, Segoe UI Variable Text, Segoe UI")
                 tb.FontWeight = System.Windows.FontWeights.SemiBold
                 _bind_fg(tb, 'Accent')
                 chip.Child = tb
@@ -2424,7 +2425,7 @@ class T3LabAssistantWindow(T3WPFWindow):
             _short = raw if len(raw) <= 70 else raw[:70] + u"…"
             tb.Text = u"Queued: {}".format(_short)
             tb.FontSize = 11
-            tb.FontFamily = System.Windows.Media.FontFamily("Segoe UI")
+            tb.FontFamily = System.Windows.Media.FontFamily("Inter, Segoe UI Variable Text, Segoe UI")
             _bind_fg(tb, 'Muted')
             tb.TextTrimming = TextTrimming.CharacterEllipsis
             row.Child = tb
@@ -2623,7 +2624,7 @@ class T3LabAssistantWindow(T3WPFWindow):
         dots = TextBlock()
         dots.Text       = u""
         dots.FontSize   = 12.5
-        dots.FontFamily = System.Windows.Media.FontFamily("Hanken Grotesk, Inter")
+        dots.FontFamily = System.Windows.Media.FontFamily("Inter, Segoe UI Variable Text, Segoe UI")
         _bind_fg(dots, 'Muted')
         dots.VerticalAlignment = VerticalAlignment.Center
 
@@ -2842,10 +2843,8 @@ class T3LabAssistantWindow(T3WPFWindow):
             sp = StackPanel()
             sp.Orientation = System.Windows.Controls.Orientation.Horizontal
 
-            icon_lbl = TextBlock()
-            icon_lbl.Text = _ICON_ATTACH + u" "
-            icon_lbl.FontFamily = System.Windows.Media.FontFamily(u"Segoe MDL2 Assets")
-            icon_lbl.FontSize = 11
+            icon_lbl = _icon_el(_ICON_ATTACH)
+            icon_lbl.Margin = Thickness(0, 0, 4, 0)
             icon_lbl.VerticalAlignment = System.Windows.VerticalAlignment.Center
             sp.Children.Add(icon_lbl)
 
@@ -3159,11 +3158,8 @@ class T3LabAssistantWindow(T3WPFWindow):
             lead.VerticalAlignment = VerticalAlignment.Center
             lead.Margin = Thickness(0, 0, 8, 0)
         elif icon:
-            lead = TextBlock()
-            lead.Text = icon
-            lead.FontFamily = FontFamily(u"Segoe MDL2 Assets")
-            lead.FontSize = 11
-            _bind_fg(lead, 'Muted')
+            lead = _icon_el(icon)
+            _bind_icon(lead, 'Muted')
             lead.VerticalAlignment = VerticalAlignment.Center
             lead.Margin = Thickness(0, 1, 8, 0)
         if lead is not None:
@@ -3174,7 +3170,7 @@ class T3LabAssistantWindow(T3WPFWindow):
         t = TextBlock()
         t.Text = title
         t.FontSize = 12
-        t.FontFamily = FontFamily(u"Hanken Grotesk")
+        t.FontFamily = FontFamily(u"Inter, Segoe UI Variable Text, Segoe UI")
         t.FontWeight = System.Windows.FontWeights.SemiBold
         _bind_fg(t, 'Ink')
         t.TextTrimming = TextTrimming.CharacterEllipsis
@@ -3183,7 +3179,7 @@ class T3LabAssistantWindow(T3WPFWindow):
             st = TextBlock()
             st.Text = subtitle
             st.FontSize = 10.5
-            st.FontFamily = FontFamily(u"Hanken Grotesk")
+            st.FontFamily = FontFamily(u"Inter, Segoe UI Variable Text, Segoe UI")
             _bind_fg(st, 'Muted')
             st.TextTrimming = TextTrimming.CharacterEllipsis
             st.Margin = Thickness(0, 1, 0, 0)
@@ -3192,11 +3188,8 @@ class T3LabAssistantWindow(T3WPFWindow):
         g.Children.Add(body)
 
         if active:
-            chk = TextBlock()
-            chk.Text = u""
-            chk.FontFamily = FontFamily(u"Segoe MDL2 Assets")
-            chk.FontSize = 11
-            _bind_fg(chk, 'Blue')
+            chk = _icon_el(u"\ue73e")
+            _bind_icon(chk, 'Blue')
             chk.VerticalAlignment = VerticalAlignment.Center
             chk.Margin = Thickness(10, 0, 0, 0)
             Grid.SetColumn(chk, 2)
@@ -6034,7 +6027,7 @@ class T3LabAssistantWindow(T3WPFWindow):
         except Exception:
             body = TextBlock()
             body.FontSize     = 13.5
-            body.FontFamily   = System.Windows.Media.FontFamily("Hanken Grotesk, Inter")
+            body.FontFamily   = System.Windows.Media.FontFamily("Inter, Segoe UI Variable Text, Segoe UI")
             _bind_fg(body, 'BotText')
             body.TextWrapping = TextWrapping.Wrap
             body.LineHeight   = 21
@@ -6067,7 +6060,7 @@ class T3LabAssistantWindow(T3WPFWindow):
 
             msg_text = TextBlock()
             msg_text.FontSize    = 13.5
-            msg_text.FontFamily  = System.Windows.Media.FontFamily("Hanken Grotesk, Inter")
+            msg_text.FontFamily  = System.Windows.Media.FontFamily("Inter, Segoe UI Variable Text, Segoe UI")
             _bind_fg(msg_text, 'UserBubbleText')
             msg_text.LineHeight  = 21
             msg_text.TextWrapping = TextWrapping.Wrap
@@ -6156,7 +6149,7 @@ class T3LabAssistantWindow(T3WPFWindow):
                 if bold:
                     r.FontWeight = FontWeights.SemiBold
                 if c_idx % 2 == 1:              # inside `code`
-                    r.FontFamily = _WpfFontFamily(u"Consolas")
+                    r.FontFamily = _WpfFontFamily(u"JetBrains Mono, Cascadia Mono, Consolas")
                     _bind_fg(r, 'CodeFg')
                 text_block.Inlines.Add(r)
 
@@ -6288,7 +6281,7 @@ class T3LabAssistantWindow(T3WPFWindow):
 
                     tb = TextBlock()
                     tb.FontSize     = 12 if is_head else 12.5
-                    tb.FontFamily   = System.Windows.Media.FontFamily("Hanken Grotesk, Inter")
+                    tb.FontFamily   = System.Windows.Media.FontFamily("Inter, Segoe UI Variable Text, Segoe UI")
                     tb.TextWrapping = TextWrapping.Wrap
                     tb.Foreground   = SolidColorBrush(_inkhd if is_head else _ink)
                     if is_head:
@@ -6318,7 +6311,7 @@ class T3LabAssistantWindow(T3WPFWindow):
 
         tb = TextBlock()
         tb.Text       = u"\n".join(code_lines).rstrip(u"\n")
-        tb.FontFamily = FontFamily(u"Consolas")
+        tb.FontFamily = FontFamily(u"JetBrains Mono, Cascadia Mono, Consolas")
         tb.FontSize   = 12
         _bind_fg(tb, 'Ink')
 
@@ -6362,7 +6355,7 @@ class T3LabAssistantWindow(T3WPFWindow):
         def _new_tb():
             tb = TextBlock()
             tb.FontSize     = 13
-            tb.FontFamily   = System.Windows.Media.FontFamily("Hanken Grotesk, Inter")
+            tb.FontFamily   = System.Windows.Media.FontFamily("Inter, Segoe UI Variable Text, Segoe UI")
             _bind_fg(tb, 'BotText')
             tb.TextWrapping = TextWrapping.Wrap
             tb.LineHeight   = 20
@@ -6472,7 +6465,7 @@ class T3LabAssistantWindow(T3WPFWindow):
             except Exception:
                 content = TextBlock()
                 content.FontSize     = 13.5
-                content.FontFamily   = System.Windows.Media.FontFamily("Hanken Grotesk, Inter")
+                content.FontFamily   = System.Windows.Media.FontFamily("Inter, Segoe UI Variable Text, Segoe UI")
                 _bind_fg(content, 'BotText')
                 content.TextWrapping = TextWrapping.Wrap
                 content.LineHeight   = 21
@@ -6508,7 +6501,7 @@ class T3LabAssistantWindow(T3WPFWindow):
 
             tb = TextBlock()
             tb.FontSize     = 13.5
-            tb.FontFamily   = System.Windows.Media.FontFamily("Hanken Grotesk, Inter")
+            tb.FontFamily   = System.Windows.Media.FontFamily("Inter, Segoe UI Variable Text, Segoe UI")
             _bind_fg(tb, 'BotText')
             tb.TextWrapping = TextWrapping.Wrap
             tb.LineHeight   = 21

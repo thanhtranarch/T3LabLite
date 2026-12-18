@@ -9,6 +9,7 @@ from System.Windows import Window, MessageBox, MessageBoxButton, MessageBoxImage
 from System.Windows.Controls import (Grid, Label, Button, TextBox, ListBox, ComboBox,
                                       StackPanel, RowDefinition, ColumnDefinition, GroupBox, ScrollViewer)
 import System
+from GUI import t3_code_ui
 
 
 class CustomParametersDialog(Window):
@@ -30,6 +31,7 @@ class CustomParametersDialog(Window):
         self.Width = 800
         self.Height = 600
         self.WindowStartupLocation = System.Windows.WindowStartupLocation.CenterScreen
+        t3_code_ui.skin(self)
         
         # Main grid
         main_grid = Grid()
@@ -41,8 +43,8 @@ class CustomParametersDialog(Window):
         # Info
         info_label = Label()
         info_label.Content = "Edit parameters for {} selected sheet(s)".format(len(self.selected_sheets))
-        info_label.FontSize = 14
-        info_label.FontWeight = System.Windows.FontWeights.Bold
+        info_label.FontSize = 15
+        info_label.FontWeight = System.Windows.FontWeights.SemiBold
         Grid.SetRow(info_label, 0)
         main_grid.Children.Add(info_label)
         
@@ -61,7 +63,7 @@ class CustomParametersDialog(Window):
         
         params_label = Label()
         params_label.Content = "Available Parameters:"
-        params_label.FontWeight = System.Windows.FontWeights.Bold
+        params_label.FontWeight = System.Windows.FontWeights.SemiBold
         Grid.SetRow(params_label, 0)
         left_panel.Children.Add(params_label)
         
@@ -89,7 +91,7 @@ class CustomParametersDialog(Window):
         
         self.selected_param_label = Label()
         self.selected_param_label.Content = "Select a parameter from the list"
-        self.selected_param_label.Foreground = System.Windows.Media.Brushes.Gray
+        self.selected_param_label.Foreground = t3_code_ui.brush("T3.TextMuted")
         edit_panel.Children.Add(self.selected_param_label)
         
         value_label = Label()
@@ -125,7 +127,7 @@ class CustomParametersDialog(Window):
         
         templates_label = Label()
         templates_label.Content = "Quick apply common parameter sets"
-        templates_label.Foreground = System.Windows.Media.Brushes.Gray
+        templates_label.Foreground = t3_code_ui.brush("T3.TextMuted")
         templates_panel.Children.Add(templates_label)
         
         # Predefined templates
@@ -141,8 +143,8 @@ class CustomParametersDialog(Window):
         
         standard_desc = Label()
         standard_desc.Content = "  Designer, Checker, Approver fields"
-        standard_desc.Foreground = System.Windows.Media.Brushes.Gray
-        standard_desc.FontSize = 10
+        standard_desc.Foreground = t3_code_ui.brush("T3.TextMuted")
+        standard_desc.FontSize = 11
         template_btns.Children.Add(standard_desc)
         
         clear_btn = Button()
@@ -154,8 +156,8 @@ class CustomParametersDialog(Window):
         
         clear_desc = Label()
         clear_desc.Content = "  Set all editable parameters to '-'"
-        clear_desc.Foreground = System.Windows.Media.Brushes.Gray
-        clear_desc.FontSize = 10
+        clear_desc.Foreground = t3_code_ui.brush("T3.TextMuted")
+        clear_desc.FontSize = 11
         template_btns.Children.Add(clear_desc)
         
         templates_panel.Children.Add(template_btns)
@@ -202,7 +204,7 @@ class CustomParametersDialog(Window):
         param = self.all_parameters[self.params_listbox.SelectedIndex]
         
         self.selected_param_label.Content = "Parameter: {}".format(param['name'])
-        self.selected_param_label.Foreground = System.Windows.Media.Brushes.Black
+        self.selected_param_label.Foreground = t3_code_ui.brush("T3.Text")
         
         if param['is_read_only']:
             self.value_textbox.IsEnabled = False

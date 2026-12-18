@@ -2059,8 +2059,16 @@
                                         <TextBlock Text="TO FILE (TARGET)" Style="{StaticResource T3.Label}" Margin="0,0,0,4"/>
                                         <ComboBox x:Name="cmb_xfer_target" Style="{StaticResource T3.ComboBox}"
                                                   ItemContainerStyle="{StaticResource T3.ComboBoxItem}"
-                                                  Margin="0,0,0,16"
-                                                  ToolTip="Open project that receives the parameters"/>
+                                                  Margin="0,0,0,8"
+                                                  ToolTip="Open project that receives the parameters, or a file you browse to"/>
+                                        <Button x:Name="btn_xfer_browse_target" Style="{StaticResource T3.Button.Secondary}"
+                                                HorizontalAlignment="Left" Margin="0,0,0,16"
+                                                ToolTip="Open a non-workshared .rvt file in the background as the target. It is saved after the transfer and closed when this window closes. Open a workshared file in Revit instead.">
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Text="&#xE8E5;" Style="{StaticResource T3.Icon.Lead}"/>
+                                                <TextBlock Text="Browse File..."/>
+                                            </StackPanel>
+                                        </Button>
 
                                         <TextBlock Text="IF THE PARAMETER EXISTS IN TARGET" Style="{StaticResource T3.Label}"
                                                    Margin="0,0,0,8"/>

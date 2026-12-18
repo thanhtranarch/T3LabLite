@@ -95,7 +95,8 @@ xaml = io.open(os.path.join(REPO, 'lib', 'GUI', 'Tools', 'ManaPara.xaml'), encod
 code = io.open(os.path.join(REPO, 'lib', 'GUI', 'ManaParaDialog.py'), encoding='utf-8').read()
 for name in ('cmb_xfer_source', 'cmb_xfer_target', 'btn_xfer_browse', 'btn_xfer_run',
              'dg_xfer_params', 'rb_xfer_skip', 'rb_xfer_merge', 'chk_xfer_project_as_shared',
-             'txt_xfer_search', 'cmb_xfer_kind', 'cmb_xfer_show', 'btn_nav_values'):
+             'txt_xfer_search', 'cmb_xfer_kind', 'cmb_xfer_show', 'btn_nav_values',
+             'btn_xfer_browse_target'):
     check('x:Name {} in XAML and used in Python'.format(name),
           'x:Name="{}"'.format(name) in xaml and 'self.{}'.format(name) in code)
 for handler in set(re.findall(r'Click="(\w*xfer\w*)"', xaml)):

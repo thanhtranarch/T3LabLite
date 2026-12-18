@@ -2161,7 +2161,8 @@ class ManaParaWindow(T3WPFWindow):
         self._xfer_source = None
         self._xfer_target = None
         self._xfer_index = pt.TargetIndex()
-        self._xfer_opened = []          # documents this window opened in the background
+        self._xfer_opened = []          # source files this window opened in the background
+        self._xfer_opened_targets = []  # target files this window opened (saved after a transfer)
         self._xfer_loaded = False       # source is read when the tab is first shown
         self._xfer_busy = False
 
@@ -2176,6 +2177,7 @@ class ManaParaWindow(T3WPFWindow):
         self.cmb_xfer_kind.SelectionChanged += self._xfer_filter_changed
         self.cmb_xfer_show.SelectionChanged += self._xfer_filter_changed
         self.btn_xfer_browse.Click += self._xfer_browse
+        self.btn_xfer_browse_target.Click += self._xfer_browse_target
         self.rb_xfer_skip.Checked += self._xfer_options_changed
         self.rb_xfer_merge.Checked += self._xfer_options_changed
         self.chk_xfer_project_as_shared.Click += self._xfer_options_changed
@@ -2198,6 +2200,9 @@ class ManaParaWindow(T3WPFWindow):
         return [d for d in projects
                 if not any(ft.same_doc(d, o) for o in self._xfer_opened)]
 
+    def _xfer_is_opened_target(self, doc):
+        return any(ft.same_doc(doc, o) for o in self._xfer_opened_targets)
+
     def _xfer_fill_sources(self, prefer=None):
         try:
             projects = ft.open_projects(self._doc.Application)
@@ -2205,7 +2210,8 @@ class ManaParaWindow(T3WPFWindow):
             projects = [self._doc]
         sources = ft.list_sources(projects)
         for entry in sources:
-            if any(ft.same_doc(entry.doc, o) for o in self._xfer_opened):
+            if any(ft.same_doc(entry.doc, o)
+                   for o in self._xfer_opened + self._xfer_opened_targets):
                 entry.label = u"File: {}".format(entry.doc.Title)
         self._xfer_sources = sources
         self.cmb_xfer_source.Items.Clear()
@@ -2222,13 +2228,14 @@ class ManaParaWindow(T3WPFWindow):
             self.cmb_xfer_source.SelectedIndex = pick
         self._xfer_fill_targets()
 
-    def _xfer_fill_targets(self):
-        previous = self._xfer_target
+    def _xfer_fill_targets(self, prefer=None):
+        previous = prefer if prefer is not None else self._xfer_target
         self._xfer_targets = [d for d in self._xfer_projects()
                               if not ft.same_doc(d, self._xfer_source)]
         self.cmb_xfer_target.Items.Clear()
         for d in self._xfer_targets:
-            self.cmb_xfer_target.Items.Add(d.Title)
+            self.cmb_xfer_target.Items.Add(
+                u"File: {}".format(d.Title) if self._xfer_is_opened_target(d) else d.Title)
         self._xfer_target = None
         if self._xfer_targets:
             pick = 0
@@ -2284,47 +2291,94 @@ class ManaParaWindow(T3WPFWindow):
         self._xfer_read_target()
         self._xfer_replan()
 
-    def _xfer_browse(self, sender, e):
+    def _xfer_pick_file(self, title):
         from Microsoft.Win32 import OpenFileDialog
         dlg = OpenFileDialog()
-        dlg.Title = "Source file to copy parameters from"
+        dlg.Title = title
         dlg.Filter = "Revit project (*.rvt)|*.rvt"
         if not dlg.ShowDialog(self):
-            return
-        path = dlg.FileName
-        app = self._doc.Application
-        for d in app.Documents:
+            return None
+        return dlg.FileName
+
+    def _xfer_find_open(self, path):
+        for d in self._doc.Application.Documents:
             try:
                 if d.PathName and os.path.normcase(d.PathName) == os.path.normcase(path):
-                    self._xfer_fill_sources(prefer=d)
-                    self._xfer_load_source()
-                    return
+                    return d
             except Exception:
                 continue
-        self._set_status(u"Opening {} ...".format(os.path.basename(path)))
-        try:
-            doc = pt.open_source_file(app, path)
-        except Exception as ex:
-            self._set_status("Ready")
-            show_error(u"Could not open the file.", title="Transfer Parameters",
-                       details=u"{}\n\n{}".format(path, ex), owner=self)
+        return None
+
+    def _xfer_browse(self, sender, e):
+        path = self._xfer_pick_file("Source file to copy parameters from")
+        if not path:
             return
+        doc = self._xfer_find_open(path)
         if doc is None:
-            self._set_status("Ready")
-            return
-        self._xfer_opened.append(doc)
+            self._set_status(u"Opening {} ...".format(os.path.basename(path)))
+            try:
+                doc = pt.open_source_file(self._doc.Application, path)
+            except Exception as ex:
+                self._set_status("Ready")
+                show_error(u"Could not open the file.", title="Transfer Parameters",
+                           details=u"{}\n\n{}".format(path, ex), owner=self)
+                return
+            if doc is None:
+                self._set_status("Ready")
+                return
+            self._xfer_opened.append(doc)
+            self._set_status(u"Opened {} in the background (closed without saving when this window closes).".format(
+                doc.Title))
         self._xfer_fill_sources(prefer=doc)
         self._xfer_load_source()
-        self._set_status(u"Opened {} in the background (closed without saving when this window closes).".format(
-            doc.Title))
+
+    def _xfer_browse_target(self, sender, e):
+        path = self._xfer_pick_file("Target file to copy parameters into")
+        if not path:
+            return
+        doc = self._xfer_find_open(path)
+        if doc is not None and any(ft.same_doc(doc, o) for o in self._xfer_opened):
+            show_warning(u"This file is open here as a source, read-only.",
+                         title="Transfer Parameters",
+                         details=u"Close this window and open it again, then browse to it as the target.",
+                         owner=self)
+            return
+        if doc is not None and ft.same_doc(doc, self._xfer_source):
+            show_warning(u"This file is the source. Pick another target.",
+                         title="Transfer Parameters", owner=self)
+            return
+        if doc is None:
+            self._set_status(u"Opening {} ...".format(os.path.basename(path)))
+            try:
+                doc = pt.open_target_file(self._doc.Application, path)
+            except pt.WorksharedTargetError as ex:
+                self._set_status("Ready")
+                show_warning(str(ex), title="Transfer Parameters", details=path, owner=self)
+                return
+            except Exception as ex:
+                self._set_status("Ready")
+                show_error(u"Could not open the file.", title="Transfer Parameters",
+                           details=u"{}\n\n{}".format(path, ex), owner=self)
+                return
+            if doc is None:
+                self._set_status("Ready")
+                return
+            self._xfer_opened_targets.append(doc)
+            self._set_status(u"Opened {} in the background. It is saved after a transfer.".format(doc.Title))
+            # The new file is also a possible source: keep the source list current.
+            current = self._xfer_source
+            self._xfer_fill_sources(prefer=current)
+        self._xfer_fill_targets(prefer=doc)
+        self._xfer_replan()
 
     def _xfer_close_opened(self, sender, e):
-        for doc in self._xfer_opened:
+        for doc in self._xfer_opened + self._xfer_opened_targets:
             try:
                 doc.Close(False)
             except Exception:
                 pass
         self._xfer_opened = []
+        self._xfer_opened_targets = []
 
     # ── plan + view ──
     def _xfer_mode(self):
@@ -2417,6 +2471,8 @@ class ManaParaWindow(T3WPFWindow):
         if skipped:
             lines.append(u"{} ticked parameter{} will be skipped".format(
                 skipped, "" if skipped == 1 else "s"))
+        if self._xfer_is_opened_target(self._xfer_target):
+            lines += [u"", u"The target file is saved after the transfer."]
         if not t3_confirm(u"\n".join(lines), title="Transfer Parameters",
                           ok_text="Transfer", owner=self):
             return
@@ -2438,11 +2494,24 @@ class ManaParaWindow(T3WPFWindow):
         self._xfer_busy = False
 
         added, merged, skipped, failed = pt.summarize(results)
+        save_error = None
+        saved = False
+        if (added or merged) and self._xfer_is_opened_target(self._xfer_target):
+            save_error = pt.save_document(self._xfer_target)
+            saved = save_error is None
         self._xfer_read_target()
         self._xfer_replan()
         if self._xfer_target is not None and ft.same_doc(self._xfer_target, self._doc):
             self._load_param_data()
         message = u"{} added, {} updated, {} skipped, {} failed.".format(added, merged, skipped, failed)
+        if saved:
+            message += u" File saved."
+        if save_error:
+            show_error(u"The parameters were added, but the file could not be saved. "
+                       u"They are lost when this window closes.",
+                       title="Transfer Parameters",
+                       details=u"{}\n\n{}".format(self._xfer_target.PathName, save_error),
+                       owner=self)
         self.txt_xfer_status.Text = message
         self._set_status(u"Transfer to {}: {}".format(self._xfer_target.Title, message))
         problems = [(n, m) for n, o, m in results if o in ("failed", "skipped") and m]

@@ -291,6 +291,39 @@ def open_source_file(app, path):
     return app.OpenDocumentFile(model_path, options)
 
 
+class WorksharedTargetError(Exception):
+    pass
+
+
+def open_target_file(app, path):
+    """Open a non-workshared .rvt in the background to write parameters into it.
+
+    A workshared file is refused: writing into it needs a local copy and a
+    Synchronize with Central, which the user does in Revit. Open it there and
+    pick it from the list instead.
+    """
+    from Autodesk.Revit.DB import ModelPathUtils, OpenOptions, BasicFileInfo
+    try:
+        workshared = BasicFileInfo.Extract(path).IsWorkshared
+    except Exception:
+        workshared = False
+    if workshared:
+        raise WorksharedTargetError(
+            "This is a workshared file. Open it in Revit (as a local copy), "
+            "then pick it from the target list.")
+    model_path = ModelPathUtils.ConvertUserVisiblePathToModelPath(path)
+    return app.OpenDocumentFile(model_path, OpenOptions())
+
+
+def save_document(doc):
+    """Save a document opened in the background. Returns None, or the error text."""
+    try:
+        doc.Save()
+        return None
+    except Exception as exc:
+        return _short_error(exc)
+
+
 # ── writing (Revit) ──────────────────────────────────────────────────────────
 def _short_error(exc):
     text = (str(exc) or exc.__class__.__name__).strip().splitlines()

@@ -2031,6 +2031,325 @@
             <Setter Property="Margin"     Value="0,0,16,0"/>
             <Setter Property="VerticalAlignment" Value="Center"/>
           </Style>
+
+          <!-- ══════════════════ 16 · SETTINGS SURFACES ══════════════════
+               Thêm 2026-12-18 cho MCP Control / Assistant Settings: tab gạch chân, group card
+               xám có hàng ngăn bằng hairline, nút mềm, nút chữ (link), công tắc, segmented. -->
+
+          <!-- Tab chữ gạch chân: RadioButton cùng GroupName. Đang chọn = Ink đậm + gạch 2px. -->
+          <Style x:Key="T3.Tab" TargetType="RadioButton">
+            <Setter Property="FontFamily" Value="{StaticResource T3.Font}"/>
+            <Setter Property="FontSize"   Value="{StaticResource T3.Size.Body}"/>
+            <Setter Property="Foreground" Value="{StaticResource T3.TextMuted}"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Margin" Value="0,0,16,0"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+              <Setter.Value>
+                <ControlTemplate TargetType="RadioButton">
+                  <Border x:Name="bd" Background="Transparent" BorderBrush="Transparent"
+                          BorderThickness="0,0,0,2" Padding="0,8">
+                    <ContentPresenter VerticalAlignment="Center"/>
+                  </Border>
+                  <ControlTemplate.Triggers>
+                    <Trigger Property="IsMouseOver" Value="True">
+                      <Setter Property="Foreground" Value="{StaticResource T3.Text}"/>
+                    </Trigger>
+                    <Trigger Property="IsChecked" Value="True">
+                      <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource T3.Ink}"/>
+                      <Setter Property="Foreground" Value="{StaticResource T3.Ink}"/>
+                      <Setter Property="FontWeight" Value="SemiBold"/>
+                    </Trigger>
+                  </ControlTemplate.Triggers>
+                </ControlTemplate>
+              </Setter.Value>
+            </Setter>
+          </Style>
+
+          <!-- Group card: khối xám bo góc card, không viền. Header + các T3.Group.Row bên trong. -->
+          <Style x:Key="T3.Group" TargetType="Border">
+            <Setter Property="Background"      Value="{StaticResource T3.SurfaceSunken}"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="CornerRadius"    Value="{StaticResource T3.R.Card}"/>
+            <Setter Property="Padding"         Value="0"/>
+            <Setter Property="Margin"          Value="0,0,0,12"/>
+          </Style>
+
+          <!-- Header của group: tiêu đề + mô tả bên trái, link bên phải. -->
+          <Style x:Key="T3.Group.Header" TargetType="Border">
+            <Setter Property="Padding" Value="12,12,12,8"/>
+          </Style>
+
+          <!-- Một hàng trong group: hairline phía trên. -->
+          <Style x:Key="T3.Group.Row" TargetType="Border">
+            <Setter Property="BorderBrush"     Value="{StaticResource T3.RowRule}"/>
+            <Setter Property="BorderThickness" Value="0,1,0,0"/>
+            <Setter Property="Padding"         Value="12,8"/>
+            <Setter Property="MinHeight"       Value="48"/>
+          </Style>
+
+          <!-- Ô logo của một app trong hàng: không nền, không viền (2026-12-18, yêu cầu chủ extension). -->
+          <Style x:Key="T3.AppTile" TargetType="Border">
+            <Setter Property="Width"           Value="20"/>
+            <Setter Property="Height"          Value="20"/>
+            <Setter Property="Background"      Value="Transparent"/>
+            <Setter Property="Margin"          Value="0,0,12,0"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="TextElement.Foreground" Value="{StaticResource T3.TextSecondary}"/>
+          </Style>
+
+          <!-- Chấm trạng thái mà Python đổi màu (Background): Border 8×8, không phải Ellipse T3.Dot. -->
+          <Style x:Key="T3.StatusDot" TargetType="Border">
+            <Setter Property="Width"        Value="8"/>
+            <Setter Property="Height"       Value="8"/>
+            <Setter Property="CornerRadius" Value="4"/>
+            <Setter Property="Margin"       Value="0,0,8,0"/>
+            <Setter Property="Background"   Value="{StaticResource T3.Border}"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+          </Style>
+
+          <!-- Nút mềm: viên thuốc xám, chữ Ink. Hành động trong hàng (Connect, Update); MinWidth chung để các nút thẳng cột. -->
+          <Style x:Key="T3.Button.Soft" TargetType="Button" BasedOn="{StaticResource T3.Button.Base}">
+            <Setter Property="Background"  Value="{StaticResource T3.Hover}"/>
+            <Setter Property="Foreground"  Value="{StaticResource T3.Ink}"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+            <Setter Property="Height"      Value="{StaticResource T3.H.ControlSm}"/>
+            <Setter Property="MinWidth"    Value="96"/>
+            <Style.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter Property="Background" Value="{StaticResource T3.Pressed}"/>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter Property="Foreground" Value="{StaticResource T3.TextDisabled}"/>
+                <Setter Property="Cursor"     Value="Arrow"/>
+              </Trigger>
+            </Style.Triggers>
+          </Style>
+
+          <!-- Nút chữ (link): không nền, không viền. Hành động phụ trong header group. -->
+          <Style x:Key="T3.Button.Link" TargetType="Button">
+            <Setter Property="FontFamily" Value="{StaticResource T3.Font}"/>
+            <Setter Property="FontSize"   Value="{StaticResource T3.Size.Caption}"/>
+            <Setter Property="Foreground" Value="{StaticResource T3.TextSecondary}"/>
+            <Setter Property="Cursor"     Value="Hand"/>
+            <Setter Property="Margin"     Value="12,0,0,0"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+              <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                  <Border Background="Transparent" Padding="0,4">
+                    <ContentPresenter x:Name="cp" VerticalAlignment="Center"/>
+                  </Border>
+                  <ControlTemplate.Triggers>
+                    <Trigger Property="IsMouseOver" Value="True">
+                      <Setter Property="Foreground" Value="{StaticResource T3.Ink}"/>
+                    </Trigger>
+                    <Trigger Property="IsEnabled" Value="False">
+                      <Setter Property="Foreground" Value="{StaticResource T3.TextDisabled}"/>
+                      <Setter Property="Cursor"     Value="Arrow"/>
+                    </Trigger>
+                  </ControlTemplate.Triggers>
+                </ControlTemplate>
+              </Setter.Value>
+            </Setter>
+          </Style>
+
+          <!-- Công tắc: CheckBox vẽ thành track 32×18 + núm. Bật = track Ink. -->
+          <Style x:Key="T3.Toggle" TargetType="CheckBox">
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+              <Setter.Value>
+                <ControlTemplate TargetType="CheckBox">
+                  <Border x:Name="track" Width="32" Height="18" CornerRadius="9"
+                          Background="{StaticResource T3.BorderStrong}">
+                    <Border x:Name="knob" Width="14" Height="14" CornerRadius="7"
+                            Background="{StaticResource T3.Surface}"
+                            HorizontalAlignment="Left" Margin="2,0,0,0"/>
+                  </Border>
+                  <ControlTemplate.Triggers>
+                    <Trigger Property="IsChecked" Value="True">
+                      <Setter TargetName="track" Property="Background" Value="{StaticResource T3.Ink}"/>
+                      <Setter TargetName="knob" Property="HorizontalAlignment" Value="Right"/>
+                      <Setter TargetName="knob" Property="Margin" Value="0,0,2,0"/>
+                    </Trigger>
+                    <Trigger Property="IsEnabled" Value="False">
+                      <Setter TargetName="track" Property="Opacity" Value="0.4"/>
+                      <Setter Property="Cursor" Value="Arrow"/>
+                    </Trigger>
+                  </ControlTemplate.Triggers>
+                </ControlTemplate>
+              </Setter.Value>
+            </Setter>
+          </Style>
+
+          <!-- Segmented: Border T3.Segmented chứa các RadioButton T3.Segment cùng GroupName. -->
+          <Style x:Key="T3.Segmented" TargetType="Border">
+            <Setter Property="Background"   Value="{StaticResource T3.Hover}"/>
+            <Setter Property="CornerRadius" Value="{StaticResource T3.R.Button}"/>
+            <Setter Property="Padding"      Value="2"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+          </Style>
+
+          <Style x:Key="T3.Segment" TargetType="RadioButton">
+            <Setter Property="FontFamily" Value="{StaticResource T3.Font}"/>
+            <Setter Property="FontSize"   Value="{StaticResource T3.Size.Caption}"/>
+            <Setter Property="Foreground" Value="{StaticResource T3.TextSecondary}"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+              <Setter.Value>
+                <ControlTemplate TargetType="RadioButton">
+                  <Border x:Name="bd" Background="Transparent" CornerRadius="13" Padding="12,4">
+                    <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                  </Border>
+                  <ControlTemplate.Triggers>
+                    <Trigger Property="IsMouseOver" Value="True">
+                      <Setter Property="Foreground" Value="{StaticResource T3.Ink}"/>
+                    </Trigger>
+                    <Trigger Property="IsChecked" Value="True">
+                      <Setter TargetName="bd" Property="Background" Value="{StaticResource T3.Surface}"/>
+                      <Setter Property="Foreground" Value="{StaticResource T3.Ink}"/>
+                      <Setter Property="FontWeight" Value="SemiBold"/>
+                    </Trigger>
+                  </ControlTemplate.Triggers>
+                </ControlTemplate>
+              </Setter.Value>
+            </Setter>
+          </Style>
+
+
+          <!-- App logos for T3.AppTile, 24-unit frame. Brand colours stay here, never in a
+               tool XAML. Sources: Simple Icons (CC0: Revit), LobeHub icons (MIT: Claude,
+               Claude Code, Codex, Antigravity, GitHub Copilot, Microsoft Copilot, Microsoft).
+               Antigravity's blurred colour
+               fill is approximated by one gradient. Logos are trademarks of their owners. -->
+          <Style x:Key="T3.AppLogo" TargetType="Image">
+            <Setter Property="Width"  Value="20"/>
+            <Setter Property="Height" Value="20"/>
+            <Setter Property="HorizontalAlignment" Value="Center"/>
+            <Setter Property="VerticalAlignment"   Value="Center"/>
+            <Setter Property="RenderOptions.BitmapScalingMode" Value="HighQuality"/>
+          </Style>
+          <DrawingImage x:Key="T3.Logo.Revit">
+            <DrawingImage.Drawing>
+              <DrawingGroup>
+                <GeometryDrawing Brush="Transparent" Geometry="M0,0H24V24H0Z"/>
+                <GeometryDrawing Brush="#186BFF" Geometry="F1 M 24,22.665 L 2.994,22.665 c -0.519,0 -0.838,-0.293 -0.835,-0.723 c 0.001,0.042 0.002,-0.148 0.003,-0.463 c 0.142,-0.083 0.283,-0.165 0.427,-0.247 l 0.078,-0.045 l 0.07,-0.058 l 0.015,-0.013 l 0.127,-0.078 l 1.294,-0.804 l 1.134,0 c 3.35,0 11.817,0 16.548,0.007 c 0.159,0 0.631,0 1.002,-0.371 c 0.371,-0.372 0.37,-0.853 0.37,-1.011 c -0.008,-2.057 -0.001,-4.109 0.005,-6.16 c 0.008,-2.39 0.016,-4.86 0,-7.298 l 0,-0.063 l 0.61,-0.007 c 0.169,-0.003 0.143,0.197 0.143,0.296 c 0.014,5.68 -0.02,11.36 0.015,17.038 z M 14.326,8.982 c 0.006,-0.281 0.006,-0.56 0.006,-0.859 c -0.009,-0.5 -0.395,-1.055 -0.916,-1.055 c -0.435,0 -0.919,0.006 -1.432,0.006 l 0,3.01 l 1.432,0 c 0.52,0 0.9,-0.584 0.91,-1.102 z M 3.887,19.234 L 3.853,1.363 l 0.007,-0.025 l 0.026,-0.003 l 17.313,0 c 0.51,0.232 0.943,0.56 1.033,1.16 c 0.023,1.052 0,1.896 0,2.854 c 0.001,0.023 -0.002,0.036 0,0.059 c 0.03,4.489 -0.022,8.963 -0.005,13.453 c 0,0.285 -0.072,0.38 -0.37,0.38 c -5.99,-0.008 -17.97,-0.007 -17.97,-0.007 z m 5.624,-3.971 l 2.395,0 l 0.057,-0.051 l 0,-3.5 c 0.316,0.000999999999999 0.57,-0.005 0.787,-0.005 c 0.075,0 0.348,0.075 0.449,0.286 c 0.36,0.757 0.692,1.531 1.125,2.25 c 0.583,0.967 1.704,1.204 2.469,1.204 c 0.528,0 0.528,-0.024 0.528,-0.245 c 0,-0.423 -0.006,-0.935 -0.006,-1.374 c -0.403,-0.039 -0.734,-0.163 -0.929,-0.541 c -0.362,-0.705 -0.74,-1.401 -1.119,-2.114 c 0.248,-0.072 0.218,-0.057 0.302,-0.092 c 0.859,-0.357 1.139,-0.951 1.213,-1.71 c 0.05,-0.503 0.059,-1.144 0.025,-1.395 c -0.112,-0.833 -0.378,-1.454 -1.036,-1.932 c -0.773,-0.562 -1.678,-0.657 -2.582,-0.687 a 62.395,62.395 0 0,0 -3.678,0.012 l 0,9.894 z m -5.658,-13.9 C 1.631,2.64 0.98,3.087 0.223,3.513 C 0.025,3.622 0,3.895 0,4.1 l 0.02,17.45 c 0.575,-0.357 3.293,-1.96 3.867,-2.316 L 3.853,1.363 z"/>
+              </DrawingGroup>
+            </DrawingImage.Drawing>
+          </DrawingImage>
+          <DrawingImage x:Key="T3.Logo.Claude">
+            <DrawingImage.Drawing>
+              <DrawingGroup>
+                <GeometryDrawing Brush="Transparent" Geometry="M0,0H24V24H0Z"/>
+                <GeometryDrawing Brush="#D97757" Geometry="F1 M 4.709,15.955 l 4.72,-2.647 l 0.08,-0.23 l -0.08,-0.128 L 9.2,12.95 l -0.79,-0.048 l -2.698,-0.073 l -2.339,-0.097 l -2.266,-0.122 l -0.571,-0.121 L 0,11.784 l 0.055,-0.352 l 0.48,-0.321 l 0.686,0.06 l 1.52,0.103 l 2.278,0.158 l 1.652,0.097 l 2.449,0.255 l 0.389,0 l 0.055,-0.157 l -0.134,-0.098 l -0.103,-0.097 l -2.358,-1.596 l -2.552,-1.688 l -1.336,-0.972 l -0.724,-0.491 l -0.364,-0.462 l -0.158,-1.008 l 0.656,-0.722 l 0.881,0.06 l 0.225,0.061 l 0.893,0.686 l 1.908,1.476 l 2.491,1.833 l 0.365,0.304 l 0.145,-0.103 l 0.019,-0.073 l -0.164,-0.274 l -1.355,-2.446 l -1.446,-2.49 l -0.644,-1.032 l -0.17,-0.619 a 2.97,2.97 0 0,1 -0.104,-0.729 L 6.283,0.134 L 6.696,0 l 0.996,0.134 l 0.42,0.364 l 0.62,1.414 l 1.002,2.229 l 1.555,3.03 l 0.456,0.898 l 0.243,0.832 l 0.091,0.255 l 0.158,0 L 12.237,9.01 l 0.128,-1.706 l 0.237,-2.095 l 0.23,-2.695 l 0.08,-0.76 l 0.376,-0.91 l 0.747,-0.492 l 0.584,0.28 l 0.48,0.685 l -0.067,0.444 l -0.286,1.851 l -0.559,2.903 l -0.364,1.942 l 0.212,0 l 0.243,-0.242 l 0.985,-1.306 l 1.652,-2.064 l 0.73,-0.82 l 0.85,-0.904 l 0.547,-0.431 l 1.033,0 l 0.76,1.129 l -0.34,1.166 l -1.064,1.347 l -0.881,1.142 l -1.264,1.7 l -0.79,1.36 l 0.073,0.11 l 0.188,-0.02 l 2.856,-0.606 l 1.543,-0.28 l 1.841,-0.315 l 0.833,0.388 l 0.091,0.395 l -0.328,0.807 l -1.969,0.486 l -2.309,0.462 l -3.439,0.813 l -0.042,0.03 l 0.049,0.061 l 1.549,0.146 l 0.662,0.036 l 1.622,0 l 3.02,0.225 l 0.79,0.522 l 0.474,0.638 l -0.079,0.485 l -1.215,0.62 l -1.64,-0.389 l -3.829,-0.91 l -1.312,-0.329 l -0.182,0 l 0,0.11 l 1.093,1.068 l 2.006,1.81 l 2.509,2.33 l 0.127,0.578 l -0.322,0.455 l -0.34,-0.049 l -2.205,-1.657 l -0.851,-0.747 l -1.926,-1.62 l -0.128,0 l 0,0.17 l 0.444,0.649 l 2.345,3.521 l 0.122,1.08 l -0.17,0.353 l -0.608,0.213 l -0.668,-0.122 l -1.374,-1.925 l -1.415,-2.167 l -1.143,-1.943 l -0.14,0.08 l -0.674,7.254 l -0.316,0.37 l -0.729,0.28 l -0.607,-0.461 l -0.322,-0.747 l 0.322,-1.476 l 0.389,-1.924 l 0.315,-1.53 l 0.286,-1.9 l 0.17,-0.632 l -0.012,-0.042 l -0.14,0.018 l -1.434,1.967 l -2.18,2.945 l -1.726,1.845 l -0.414,0.164 l -0.717,-0.37 l 0.067,-0.662 l 0.401,-0.589 l 2.388,-3.036 l 1.44,-1.882 l 0.93,-1.086 l -0.006,-0.158 l -0.055,0 L 4.132,18.56 l -1.13,0.146 l -0.487,-0.456 l 0.061,-0.746 l 0.231,-0.243 l 1.908,-1.312 l -0.006,0.006 z"/>
+              </DrawingGroup>
+            </DrawingImage.Drawing>
+          </DrawingImage>
+          <DrawingImage x:Key="T3.Logo.ClaudeCode">
+            <DrawingImage.Drawing>
+              <DrawingGroup>
+                <GeometryDrawing Brush="Transparent" Geometry="M0,0H24V24H0Z"/>
+                <GeometryDrawing Brush="#D97757" Geometry="F0 M 20.998,10.949 L 24,10.949 l 0,3.102 l -3,0 l 0,3.028 l -1.487,0 L 19.513,20 L 18,20 l 0,-2.921 l -1.487,0 L 16.513,20 L 15,20 l 0,-2.921 L 9,17.079 L 9,20 L 7.488,20 l 0,-2.921 L 6,17.079 L 6,20 L 4.487,20 l 0,-2.921 L 3,17.079 L 3,14.05 L 0,14.05 L 0,10.95 l 3,0 L 3,5 l 17.998,0 l 0,5.949 z M 6,10.949 l 1.488,0 L 7.488,8.102 L 6,8.102 l 0,2.847 z m 10.51,0 L 18,10.949 L 18,8.102 l -1.49,0 l 0,2.847 z"/>
+              </DrawingGroup>
+            </DrawingImage.Drawing>
+          </DrawingImage>
+          <DrawingImage x:Key="T3.Logo.Codex">
+            <DrawingImage.Drawing>
+              <DrawingGroup>
+                <GeometryDrawing Brush="Transparent" Geometry="M0,0H24V24H0Z"/>
+                <GeometryDrawing Geometry="F1 M 9.064,3.344 a 4.578,4.578 0 0,1 2.285,-0.312 c 1,0.115 1.891,0.54 2.673,1.275 c 0.01,0.01 0.024,0.017 0.037,0.021 a 0.09,0.09 0 0,0 0.043,0 a 4.55,4.55 0 0,1 3.046,0.275 l 0.047,0.022 l 0.116,0.057 a 4.581,4.581 0 0,1 2.188,2.399 c 0.209,0.51 0.313,1.041 0.315,1.595 a 4.24,4.24 0 0,1 -0.134,1.223 a 0.123,0.123 0 0,0 0.03,0.115 c 0.594,0.607 0.988,1.33 1.183,2.17 c 0.289,1.425 -0.007,2.71 -0.887,3.854 l -0.136,0.166 a 4.548,4.548 0 0,1 -2.201,1.388 a 0.123,0.123 0 0,0 -0.081,0.076 c -0.191,0.551 -0.383,1.023 -0.74,1.494 c -0.9,1.187 -2.222,1.846 -3.711,1.838 c -1.187,-0.006 -2.239,-0.44 -3.157,-1.302 a 0.107,0.107 0 0,0 -0.105,-0.024 c -0.388,0.125 -0.78,0.143 -1.204,0.138 a 4.441,4.441 0 0,1 -1.945,-0.466 a 4.544,4.544 0 0,1 -1.61,-1.335 c -0.152,-0.202 -0.303,-0.392 -0.414,-0.617 a 5.81,5.81 0 0,1 -0.37,-0.961 a 4.582,4.582 0 0,1 -0.014,-2.298 a 0.124,0.124 0 0,0 0.006,-0.056 a 0.085,0.085 0 0,0 -0.027,-0.048 a 4.467,4.467 0 0,1 -1.034,-1.651 a 3.896,3.896 0 0,1 -0.251,-1.192 a 5.189,5.189 0 0,1 0.141,-1.6 c 0.337,-1.112 0.982,-1.985 1.933,-2.618 c 0.212,-0.141 0.413,-0.251 0.601,-0.33 c 0.215,-0.089 0.43,-0.164 0.646,-0.227 a 0.098,0.098 0 0,0 0.065,-0.066 a 4.51,4.51 0 0,1 0.829,-1.615 a 4.535,4.535 0 0,1 1.837,-1.388 z m 3.482,10.565 a 0.637,0.637 0 0,0 0,1.272 l 3.636,0 a 0.637,0.637 0 1,0 0,-1.272 l -3.636,0 z M 8.462,9.23 a 0.637,0.637 0 0,0 -1.106,0.631 l 1.272,2.224 l -1.266,2.136 a 0.63644,0.63644 0 1,0 1.095,0.649 l 1.454,-2.455 a 0.636,0.636 0 0,0 0.005,-0.64 L 8.462,9.23 z">
+                  <GeometryDrawing.Brush>
+                    <LinearGradientBrush MappingMode="Absolute" StartPoint="12,3" EndPoint="12,21">
+                      <GradientStop Offset="0" Color="#B1A7FF"/>
+                      <GradientStop Offset="0.5" Color="#7A9DFF"/>
+                      <GradientStop Offset="1" Color="#3941FF"/>
+                    </LinearGradientBrush>
+                  </GeometryDrawing.Brush>
+                </GeometryDrawing>
+              </DrawingGroup>
+            </DrawingImage.Drawing>
+          </DrawingImage>
+          <DrawingImage x:Key="T3.Logo.Antigravity">
+            <DrawingImage.Drawing>
+              <DrawingGroup>
+                <GeometryDrawing Brush="Transparent" Geometry="M0,0H24V24H0Z"/>
+                <GeometryDrawing Geometry="F0 M 21.751,22.607 c 1.34,1.005 3.35,0.335 1.508,-1.508 C 17.73,15.74 18.904,1 12.037,1 C 5.17,1 6.342,15.74 0.815,21.1 c -2.01,2.009 0.167,2.511 1.507,1.506 c 5.192,-3.517 4.857,-9.714 9.715,-9.714 c 4.857,0 4.522,6.197 9.714,9.715 z">
+                  <GeometryDrawing.Brush>
+                    <LinearGradientBrush MappingMode="Absolute" StartPoint="0,22" EndPoint="24,2">
+                      <GradientStop Offset="0" Color="#00B95C"/>
+                      <GradientStop Offset="0.35" Color="#3186FF"/>
+                      <GradientStop Offset="0.7" Color="#FC413D"/>
+                      <GradientStop Offset="1" Color="#FFE432"/>
+                    </LinearGradientBrush>
+                  </GeometryDrawing.Brush>
+                </GeometryDrawing>
+              </DrawingGroup>
+            </DrawingImage.Drawing>
+          </DrawingImage>
+          <DrawingImage x:Key="T3.Logo.GitHubCopilot">
+            <DrawingImage.Drawing>
+              <DrawingGroup>
+                <GeometryDrawing Brush="Transparent" Geometry="M0,0H24V24H0Z"/>
+                <GeometryDrawing Brush="{StaticResource T3.Ink}" Geometry="F0 M 19.245,5.364 c 1.322,1.36 1.877,3.216 2.11,5.817 c 0.622,0 1.2,0.135 1.592,0.654 l 0.73,0.964 c 0.21,0.278 0.323,0.61 0.323,0.955 l 0,2.62 c 0,0.339 -0.173,0.669 -0.453,0.868 C 20.239,19.602 16.157,21.5 12,21.5 c -4.6,0 -9.205,-2.583 -11.547,-4.258 c -0.28,-0.2 -0.452,-0.53 -0.453,-0.868 l 0,-2.62 c 0,-0.345 0.113,-0.679 0.321,-0.956 l 0.73,-0.963 c 0.392,-0.517 0.974,-0.654 1.593,-0.654 l 0.029,-0.297 c 0.25,-2.446 0.81,-4.213 2.082,-5.52 c 2.461,-2.54 5.71,-2.851 7.146,-2.864 l 0.198,0 c 1.436,0.013 4.685,0.323 7.146,2.864 z m -7.244,4.328 c -0.284,0 -0.613,0.016 -0.962,0.05 c -0.123,0.447 -0.305,0.85 -0.57,1.108 c -1.05,1.023 -2.316,1.18 -2.994,1.18 c -0.638,0 -1.306,-0.13 -1.851,-0.464 c -0.516,0.165 -1.012,0.403 -1.044,0.996 a 65.882,65.882 0 0,0 -0.063,2.884 l -0.002,0.48 c -0.002,0.563 -0.005,1.126 -0.013,1.69 c 0.002,0.326 0.204,0.63 0.51,0.765 c 2.482,1.102 4.83,1.657 6.99,1.657 c 2.156,0 4.504,-0.555 6.985,-1.657 a 0.854,0.854 0 0,0 0.51,-0.766 c 0.03,-1.682 0.006,-3.372 -0.076,-5.053 c -0.031,-0.596 -0.528,-0.83 -1.046,-0.996 c -0.546,0.333 -1.212,0.464 -1.85,0.464 c -0.677,0 -1.942,-0.157 -2.993,-1.18 c -0.266,-0.258 -0.447,-0.661 -0.57,-1.108 c -0.32,-0.032 -0.64,-0.049 -0.96,-0.05 z m -2.525,4.013 c 0.539,0 0.976,0.426 0.976,0.95 l 0,1.753 c 0,0.525 -0.437,0.95 -0.976,0.95 a 0.964,0.964 0 0,1 -0.976,-0.95 l 0,-1.752 c 0,-0.525 0.437,-0.951 0.976,-0.951 z m 5,0 c 0.539,0 0.976,0.426 0.976,0.95 l 0,1.753 c 0,0.525 -0.437,0.95 -0.976,0.95 a 0.964,0.964 0 0,1 -0.976,-0.95 l 0,-1.752 c 0,-0.525 0.437,-0.951 0.976,-0.951 z M 7.635,5.087 c -1.05,0.102 -1.935,0.438 -2.385,0.906 c -0.975,1.037 -0.765,3.668 -0.21,4.224 c 0.405,0.394 1.17,0.657 1.995,0.657 l 0.09,0 c 0.649,-0.013 1.785,-0.176 2.73,-1.11 c 0.435,-0.41 0.705,-1.433 0.675,-2.47 c -0.03,-0.834 -0.27,-1.52 -0.63,-1.813 c -0.39,-0.336 -1.275,-0.482 -2.265,-0.394 z m 6.465,0.394 c -0.36,0.292 -0.6,0.98 -0.63,1.813 c -0.03,1.037 0.24,2.06 0.675,2.47 c 0.968,0.957 2.136,1.104 2.776,1.11 l 0.044,0 c 0.825,0 1.59,-0.263 1.995,-0.657 c 0.555,-0.556 0.765,-3.187 -0.21,-4.224 c -0.45,-0.468 -1.335,-0.804 -2.385,-0.906 c -0.99,-0.088 -1.875,0.058 -2.265,0.394 z M 12,7.615 c -0.24,0 -0.525,0.015 -0.84,0.044 c 0.03,0.16 0.045,0.336 0.06,0.526 l -0.000999999999999,0.159 a 2.94,2.94 0 0,1 -0.014,0.25 c 0.225,-0.022 0.425,-0.027 0.612,-0.028 l 0.366,0 c 0.187,0 0.387,0.006 0.612,0.028 c -0.015,-0.146 -0.015,-0.277 -0.015,-0.409 c 0.015,-0.19 0.03,-0.365 0.06,-0.526 a 9.29,9.29 0 0,0 -0.84,-0.044 z"/>
+              </DrawingGroup>
+            </DrawingImage.Drawing>
+          </DrawingImage>
+          <DrawingImage x:Key="T3.Logo.MSCopilot">
+            <DrawingImage.Drawing>
+              <DrawingGroup>
+                <GeometryDrawing Brush="Transparent" Geometry="M0,0H24V24H0Z"/>
+                <GeometryDrawing Geometry="F1 M 16.295,5.29 l -0.242,0.986 l -2.32,0 c -1.721,0 -3.22,1.197 -3.638,2.902 l -2.101,8.593 L 3.798,17.771 c -2.44,0 -4.229,-2.342 -3.637,-4.761 l 2.106,-8.612 c 0.557,-2.274 2.556,-3.87 4.85,-3.87 l 5.54,0 c 2.44,0 4.23,2.343 3.638,4.761">
+                  <GeometryDrawing.Brush>
+                    <RadialGradientBrush MappingMode="Absolute" Center="0,0" GradientOrigin="0,0" RadiusX="1" RadiusY="1" Transform="-9.77133,19.8405,38.9403,15.7727,12.674,0.587">
+                      <GradientStop Offset="0.25" Color="#109DF2"/>
+                      <GradientStop Offset="0.72" Color="#AAD445"/>
+                      <GradientStop Offset="0.97" Color="#FFD400"/>
+                    </RadialGradientBrush>
+                  </GeometryDrawing.Brush>
+                </GeometryDrawing>
+                <GeometryDrawing Geometry="F1 M 16.295,5.29 l -0.242,0.986 l -2.32,0 c -1.721,0 -3.22,1.197 -3.638,2.902 l -2.101,8.593 L 3.798,17.771 c -2.44,0 -4.229,-2.342 -3.637,-4.761 l 2.106,-8.612 c 0.557,-2.274 2.556,-3.87 4.85,-3.87 l 5.54,0 c 2.44,0 4.23,2.343 3.638,4.761">
+                  <GeometryDrawing.Brush>
+                    <LinearGradientBrush MappingMode="Absolute" StartPoint="8.275,0.534" EndPoint="8.177,17.776">
+                      <GradientStop Offset="0" Color="#3DCBFF"/>
+                      <GradientStop Offset="0.25" Color="#000588F7"/>
+                    </LinearGradientBrush>
+                  </GeometryDrawing.Brush>
+                </GeometryDrawing>
+                <GeometryDrawing Geometry="F1 M 7.752,18.758 l 0.242,-0.986 l 2.321,0 c 1.72,0 3.22,-1.197 3.637,-2.903 l 2.102,-8.593 l 4.196,0 c 2.439,0 4.228,2.343 3.637,4.762 l -2.107,8.611 c -0.556,2.274 -2.555,3.87 -4.85,3.87 l -5.54,0 c -2.44,0 -4.229,-2.342 -3.638,-4.761">
+                  <GeometryDrawing.Brush>
+                    <RadialGradientBrush MappingMode="Absolute" Center="0,0" GradientOrigin="0,0" RadiusX="1" RadiusY="1" Transform="-9.94414,20.7959,24.6537,12.5336,21.948,4.756">
+                      <GradientStop Offset="0.07" Color="#8C48FF"/>
+                      <GradientStop Offset="0.5" Color="#F2598A"/>
+                      <GradientStop Offset="0.9" Color="#FFB152"/>
+                    </RadialGradientBrush>
+                  </GeometryDrawing.Brush>
+                </GeometryDrawing>
+                <GeometryDrawing Geometry="F1 M 7.752,18.758 l 0.242,-0.986 l 2.321,0 c 1.72,0 3.22,-1.197 3.637,-2.903 l 2.102,-8.593 l 4.196,0 c 2.439,0 4.228,2.343 3.637,4.762 l -2.107,8.611 c -0.556,2.274 -2.555,3.87 -4.85,3.87 l -5.54,0 c -2.44,0 -4.229,-2.342 -3.638,-4.761">
+                  <GeometryDrawing.Brush>
+                    <LinearGradientBrush MappingMode="Absolute" StartPoint="15.839,5.211" EndPoint="15.829,9.907">
+                      <GradientStop Offset="0.06" Color="#F8ADFA"/>
+                      <GradientStop Offset="0.71" Color="#00A86EDD"/>
+                    </LinearGradientBrush>
+                  </GeometryDrawing.Brush>
+                </GeometryDrawing>
+              </DrawingGroup>
+            </DrawingImage.Drawing>
+          </DrawingImage>
+          <DrawingImage x:Key="T3.Logo.Microsoft">
+            <DrawingImage.Drawing>
+              <DrawingGroup>
+                <GeometryDrawing Brush="Transparent" Geometry="M0,0H24V24H0Z"/>
+                <GeometryDrawing Brush="#F25022" Geometry="F1 M 11.49,2 L 2,2 l 0,9.492 l 9.492,0 L 11.492,2 l -0.002,0 z"/>
+                <GeometryDrawing Brush="#7FBA00" Geometry="F1 M 22,2 l -9.492,0 l 0,9.492 L 22,11.492 L 22,2 z"/>
+                <GeometryDrawing Brush="#00A4EF" Geometry="F1 M 11.49,12.508 L 2,12.508 L 2,22 l 9.492,0 l 0,-9.492 l -0.002,0 z"/>
+                <GeometryDrawing Brush="#FFB900" Geometry="F1 M 22,12.508 l -9.492,0 L 12.508,22 L 22,22 l 0,-9.492 z"/>
+              </DrawingGroup>
+            </DrawingImage.Drawing>
+          </DrawingImage>
         <!-- ═══ HẾT T3 STYLES ═══ -->
         </ResourceDictionary>
     </Window.Resources>

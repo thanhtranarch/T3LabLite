@@ -1955,6 +1955,8 @@
                     </TabItem>
 
                     <!-- ==================== TAB ITEM 1: TRANSFER PARAMETERS (FILE TO FILE) ==================== -->
+                    <!-- Same layout as View Template Transfer / Family Transfer: filters, grid, side panel
+                         FROM PROJECT OR LINK / TO PROJECTS / IF ... EXISTS IN TARGET. -->
                     <TabItem>
                         <Grid Background="{StaticResource T3.Surface}">
                             <Grid.RowDefinitions>
@@ -1967,24 +1969,24 @@
                             <Border Grid.Row="0" Background="{StaticResource T3.SurfaceSunken}"
                                     BorderBrush="{StaticResource T3.Border}" BorderThickness="0,0,0,1"
                                     Padding="16,8">
-                                <Grid>
+                                <Grid VerticalAlignment="Center">
                                     <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="260"/>
+                                        <ColumnDefinition Width="16"/>
+                                        <ColumnDefinition Width="200"/>
+                                        <ColumnDefinition Width="8"/>
+                                        <ColumnDefinition Width="200"/>
                                         <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="150"/>
-                                        <ColumnDefinition Width="170"/>
                                     </Grid.ColumnDefinitions>
-                                    <TextBox x:Name="txt_xfer_search" Grid.Column="0"
+                                    <TextBox x:Name="txt_xfer_search" Grid.Column="0" Height="28"
                                              Style="{StaticResource T3.Search}"
-                                             Tag="Search parameters..." Margin="0,0,8,0"/>
-                                    <ComboBox x:Name="cmb_xfer_kind" Grid.Column="1"
+                                             Tag="Search parameters…"/>
+                                    <ComboBox x:Name="cmb_xfer_kind" Grid.Column="2" Height="28"
                                               Style="{StaticResource T3.ComboBox}"
-                                              ItemContainerStyle="{StaticResource T3.ComboBoxItem}"
-                                              ToolTip="Shared or project parameters"
-                                              Margin="0,0,8,0"/>
-                                    <ComboBox x:Name="cmb_xfer_show" Grid.Column="2"
+                                              ToolTip="Filter by shared or project parameters"/>
+                                    <ComboBox x:Name="cmb_xfer_show" Grid.Column="4" Height="28"
                                               Style="{StaticResource T3.ComboBox}"
-                                              ItemContainerStyle="{StaticResource T3.ComboBoxItem}"
-                                              ToolTip="Filter by whether the parameter already exists in the target file"/>
+                                              ToolTip="Filter by whether the parameter already exists in the ticked target projects"/>
                                 </Grid>
                             </Border>
 
@@ -1992,28 +1994,33 @@
                             <Grid Grid.Row="1">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="300"/>
+                                    <ColumnDefinition Width="320"/>
                                 </Grid.ColumnDefinitions>
 
                                 <Grid Grid.Column="0">
                                     <DataGrid x:Name="dg_xfer_params" Style="{StaticResource T3.DataGrid}"
-                                              IsReadOnly="False" SelectionMode="Extended" BorderThickness="0"
-                                              AutoGenerateColumns="False" CanUserAddRows="False"
-                                              CanUserDeleteRows="False" HeadersVisibility="Column"
-                                              EnableRowVirtualization="True">
+                                              HorizontalScrollBarVisibility="Disabled"
+                                              EnableRowVirtualization="True"
+                                              AutoGenerateColumns="False"
+                                              CanUserAddRows="False"
+                                              CanUserDeleteRows="False"
+                                              SelectionMode="Extended"
+                                              IsReadOnly="False"
+                                              HeadersVisibility="Column"
+                                              BorderThickness="0">
                                         <DataGrid.Columns>
                                             <DataGridTemplateColumn Width="36" CanUserResize="False" CanUserSort="False"
                                                                     HeaderStyle="{StaticResource T3.DataGridColumnHeader.Check}"
                                                                     CellStyle="{StaticResource T3.DataGridCell.Check}">
                                                 <DataGridTemplateColumn.Header>
                                                     <CheckBox x:Name="chk_all_dg_xfer_params" Style="{StaticResource T3.CheckBox.Cell}"
-                                                              Click="select_all_dg_xfer_params_clicked"
-                                                              ToolTip="Select all rows"/>
+                                                              Click="select_all_dg_xfer_params_clicked" ToolTip="Select all rows"/>
                                                 </DataGridTemplateColumn.Header>
                                                 <DataGridTemplateColumn.CellTemplate>
                                                     <DataTemplate>
                                                         <Grid>
-                                                            <TextBlock x:Name="row_xfer_selected_text" Text="{Binding is_selected}" Visibility="Collapsed"/>
+                                                            <TextBlock x:Name="row_xfer_selected_text" Text="{Binding is_selected}"
+                                                                       Visibility="Collapsed"/>
                                                             <CheckBox IsChecked="{Binding Text, ElementName=row_xfer_selected_text, Mode=OneWay}"
                                                                       Style="{StaticResource T3.CheckBox.Cell}"
                                                                       Click="xfer_row_checkbox_clicked"/>
@@ -2021,71 +2028,124 @@
                                                     </DataTemplate>
                                                 </DataGridTemplateColumn.CellTemplate>
                                             </DataGridTemplateColumn>
-                                            <DataGridTextColumn Header="PARAMETER NAME" Binding="{Binding name}" Width="*" IsReadOnly="True"/>
-                                            <DataGridTextColumn Header="TYPE" Binding="{Binding kind}" Width="70" IsReadOnly="True"
+                                            <DataGridTextColumn Header="PARAMETER" Width="*"
+                                                                Binding="{Binding name}" IsReadOnly="True"/>
+                                            <DataGridTextColumn Header="TYPE" Width="80"
+                                                                Binding="{Binding kind}" IsReadOnly="True"
                                                                 ElementStyle="{StaticResource T3.Cell.Muted}"/>
-                                            <DataGridTextColumn Header="BINDING" Binding="{Binding binding}" Width="75" IsReadOnly="True"
+                                            <DataGridTextColumn Header="BINDING" Width="80"
+                                                                Binding="{Binding binding}" IsReadOnly="True"
                                                                 ElementStyle="{StaticResource T3.Cell.Muted}"/>
-                                            <DataGridTextColumn Header="DATA TYPE" Binding="{Binding data_type}" Width="95" IsReadOnly="True"
+                                            <DataGridTextColumn Header="DATA TYPE" Width="110"
+                                                                Binding="{Binding data_type}" IsReadOnly="True"
                                                                 ElementStyle="{StaticResource T3.Cell.Muted}"/>
-                                            <DataGridTextColumn Header="CATEGORIES" Binding="{Binding categories}" Width="170" IsReadOnly="True"
-                                                                ElementStyle="{StaticResource T3.Body.Secondary}"/>
-                                            <DataGridTextColumn Header="IN TARGET" Binding="{Binding target_status}" Width="150" IsReadOnly="True"/>
+                                            <DataGridTextColumn Header="CATEGORIES" Width="70"
+                                                                Binding="{Binding categories_label}" IsReadOnly="True"
+                                                                ElementStyle="{StaticResource T3.Cell.Number}"/>
+                                            <DataGridTextColumn Header="IN TARGET" Width="120"
+                                                                Binding="{Binding target_status}" IsReadOnly="True"/>
                                         </DataGrid.Columns>
                                     </DataGrid>
-                                    <TextBlock x:Name="dg_xfer_empty" Style="{StaticResource T3.Empty}"
-                                               Text="Choose a source file to list its parameters."
-                                               Margin="16" Visibility="Collapsed"/>
+                                    <Grid>
+                                        <Grid.Style>
+                                            <Style TargetType="Grid">
+                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding HasItems, ElementName=dg_xfer_params}" Value="False">
+                                                        <Setter Property="Visibility" Value="Visible"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Grid.Style>
+                                        <TextBlock x:Name="dg_xfer_empty" Style="{StaticResource T3.Empty}" Margin="32"
+                                                   Text="Choose a project, link or file to copy parameters from."/>
+                                    </Grid>
                                 </Grid>
 
-                                <!-- Side panel: files and options -->
+                                <!-- Side panel -->
                                 <Border Grid.Column="1" Background="{StaticResource T3.SurfaceSunken}"
                                         BorderBrush="{StaticResource T3.Border}" BorderThickness="1,0,0,0" Padding="16">
-                                    <StackPanel>
-                                        <TextBlock Text="FROM FILE (SOURCE)" Style="{StaticResource T3.Label}" Margin="0,0,0,4"/>
-                                        <ComboBox x:Name="cmb_xfer_source" Style="{StaticResource T3.ComboBox}"
-                                                  ItemContainerStyle="{StaticResource T3.ComboBoxItem}"
-                                                  Margin="0,0,0,8"
-                                                  ToolTip="An open project, a Revit link loaded in one, or a file you browse to"/>
-                                        <Button x:Name="btn_xfer_browse" Style="{StaticResource T3.Button.Secondary}"
-                                                HorizontalAlignment="Left" Margin="0,0,0,16"
-                                                ToolTip="Open an .rvt file in the background and read its parameters. It is closed without saving when this window closes.">
-                                            <StackPanel Orientation="Horizontal">
-                                                <TextBlock Text="&#xE8E5;" Style="{StaticResource T3.Icon.Lead}"/>
-                                                <TextBlock Text="Browse File..."/>
-                                            </StackPanel>
-                                        </Button>
+                                    <Grid>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="*"/>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="Auto"/>
+                                        </Grid.RowDefinitions>
 
-                                        <TextBlock Text="TO FILE (TARGET)" Style="{StaticResource T3.Label}" Margin="0,0,0,4"/>
-                                        <ComboBox x:Name="cmb_xfer_target" Style="{StaticResource T3.ComboBox}"
-                                                  ItemContainerStyle="{StaticResource T3.ComboBoxItem}"
-                                                  Margin="0,0,0,8"
-                                                  ToolTip="Open project that receives the parameters, or a file you browse to"/>
-                                        <Button x:Name="btn_xfer_browse_target" Style="{StaticResource T3.Button.Secondary}"
-                                                HorizontalAlignment="Left" Margin="0,0,0,16"
-                                                ToolTip="Open a non-workshared .rvt file in the background as the target. It is saved after the transfer and closed when this window closes. Open a workshared file in Revit instead.">
-                                            <StackPanel Orientation="Horizontal">
-                                                <TextBlock Text="&#xE8E5;" Style="{StaticResource T3.Icon.Lead}"/>
-                                                <TextBlock Text="Browse File..."/>
-                                            </StackPanel>
-                                        </Button>
+                                        <StackPanel Grid.Row="0" Margin="0,0,0,16">
+                                            <TextBlock Text="FROM PROJECT OR LINK" Style="{StaticResource T3.Label}" Margin="0,0,0,4"/>
+                                            <Grid Margin="0,0,0,8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <ComboBox x:Name="cmb_xfer_source" Grid.Column="0" Style="{StaticResource T3.ComboBox}" Height="28"
+                                                          ToolTip="An open project, a file you browsed to - or, with Include Revit links ticked, a Revit link loaded in one"/>
+                                                <Button x:Name="btn_xfer_browse" Grid.Column="1" Style="{StaticResource T3.Button.Secondary}"
+                                                        Height="28" Margin="8,0,0,0"
+                                                        ToolTip="Read the parameters of an .rvt file that is not open. It is opened in the background and closed without saving when this window closes.">
+                                                    <TextBlock Text="&#xE8E5;" Style="{StaticResource T3.Icon}"/>
+                                                </Button>
+                                            </Grid>
+                                            <CheckBox x:Name="chk_xfer_include_links" Style="{StaticResource T3.CheckBox}"
+                                                      Content="Include Revit links" Margin="0,0,0,4"
+                                                      ToolTip="Also list the Revit links loaded in the open projects as sources"/>
+                                            <TextBlock Text="A link is read in place - its file does not need to be opened."
+                                                       Style="{StaticResource T3.Caption}" TextWrapping="Wrap" Margin="24,0,0,0"/>
+                                        </StackPanel>
 
-                                        <TextBlock Text="IF THE PARAMETER EXISTS IN TARGET" Style="{StaticResource T3.Label}"
-                                                   Margin="0,0,0,8"/>
-                                        <RadioButton x:Name="rb_xfer_skip" GroupName="xfer_exists" Style="{StaticResource T3.RadioButton}"
-                                                     Content="Skip it" Margin="0,0,0,8"
-                                                     ToolTip="Leave the parameter in the target file untouched"/>
-                                        <RadioButton x:Name="rb_xfer_merge" GroupName="xfer_exists" Style="{StaticResource T3.RadioButton}"
-                                                     Content="Add missing categories" IsChecked="True" Margin="0,0,0,16"
-                                                     ToolTip="Keep the target parameter and bind it to the source categories it lacks"/>
+                                        <Grid Grid.Row="1" Margin="0,0,0,4">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="TO PROJECTS" Style="{StaticResource T3.Label}" VerticalAlignment="Center"/>
+                                            <Button x:Name="btn_xfer_browse_target" Grid.Column="1" Style="{StaticResource T3.Button.Secondary}"
+                                                    Height="24" Padding="8,0"
+                                                    ToolTip="Add an .rvt file that is not open as a target. It must not be workshared; it is saved after the transfer and closed when this window closes.">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <TextBlock Text="&#xE8E5;" Style="{StaticResource T3.Icon.Lead}"/>
+                                                    <TextBlock Text="Add File..." VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                            </Button>
+                                        </Grid>
 
-                                        <CheckBox x:Name="chk_xfer_project_as_shared" Style="{StaticResource T3.CheckBox}"
-                                                  Content="Copy project parameters as shared" IsChecked="True"
-                                                  Margin="0,0,0,8"
-                                                  ToolTip="Revit's API can only add shared parameters. A project parameter is added as a shared parameter with the same name, type, group and categories."/>
-                                        <TextBlock x:Name="txt_xfer_summary" Style="{StaticResource T3.Caption}"
-                                                   TextWrapping="Wrap" Margin="0,8,0,0"/>
-                                    </StackPanel>
+                                        <!-- One CheckBox per open project, built by GUI/ProjectChecklist.py -->
+                                        <Border Grid.Row="2" Style="{StaticResource T3.Panel}" Padding="0" ClipToBounds="True">
+                                            <Grid>
+                                                <ScrollViewer VerticalScrollBarVisibility="Auto"
+                                                              HorizontalScrollBarVisibility="Disabled" Padding="12,8,8,4">
+                                                    <StackPanel x:Name="pnl_xfer_targets"
+                                                                ToolTip="Projects that receive the parameters - tick one or more"/>
+                                                </ScrollViewer>
+                                                <TextBlock x:Name="txt_xfer_targets_empty" Style="{StaticResource T3.Empty}"
+                                                           Margin="16" Visibility="Collapsed"
+                                                           Text="No other project is open. Open the target project in Revit, or add a file."/>
+                                            </Grid>
+                                        </Border>
+
+                                        <StackPanel Grid.Row="3" Margin="0,16,0,0">
+                                            <TextBlock Text="IF THE PARAMETER EXISTS IN TARGET" Style="{StaticResource T3.Label}"
+                                                       Margin="0,0,0,8"/>
+                                            <RadioButton x:Name="rb_xfer_skip" GroupName="xfer_exists" Style="{StaticResource T3.RadioButton}"
+                                                         Content="Skip it" IsChecked="True" Margin="0,0,0,8"
+                                                         ToolTip="Leave the parameter in the target project untouched"/>
+                                            <RadioButton x:Name="rb_xfer_merge" GroupName="xfer_exists" Style="{StaticResource T3.RadioButton}"
+                                                         Content="Add the categories it is missing"
+                                                         ToolTip="Keep the target parameter and bind it to the source categories it lacks"/>
+                                        </StackPanel>
+
+                                        <StackPanel Grid.Row="4" Margin="0,16,0,0">
+                                            <CheckBox x:Name="chk_xfer_project_as_shared" Style="{StaticResource T3.CheckBox}"
+                                                      Content="Copy project parameters as shared" IsChecked="True"
+                                                      Margin="0,0,0,4"
+                                                      ToolTip="Revit's API can only add shared parameters. A project parameter is added as a shared parameter with the same name, type, group and categories."/>
+                                            <TextBlock Text="Revit's API cannot add project parameters."
+                                                       Style="{StaticResource T3.Caption}" TextWrapping="Wrap" Margin="24,0,0,0"/>
+                                        </StackPanel>
+                                    </Grid>
                                 </Border>
                             </Grid>
 
@@ -2099,10 +2159,11 @@
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <TextBlock x:Name="txt_xfer_status" Grid.Column="0"
-                                               Text="0 selected" Style="{StaticResource T3.Caption}"
+                                               Text="Choose a project, link or file to copy parameters from."
+                                               Style="{StaticResource T3.Body.Secondary}"
                                                VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                                     <Button x:Name="btn_xfer_run" Grid.Column="1"
-                                            Content="Transfer Parameters" Style="{StaticResource T3.Button.Secondary}"
+                                            Content="Transfer" Style="{StaticResource T3.Button.Secondary}"
                                             IsEnabled="False"/>
                                 </Grid>
                             </Border>

@@ -77,6 +77,21 @@ acts = pt.plan_transfer([shared('Mark X', G1, [WALLS]), project('Mark X', [WALLS
 check('two picks with one name: second is blocked',
       [x.kind for x in acts] == [pt.ADD, pt.BLOCKED], [x.kind for x in acts])
 
+print('presence over several targets')
+add, skip_ = pt.Action(None, pt.ADD), pt.Action(None, pt.SKIP, existing=object())
+merge = pt.Action(None, pt.MERGE, missing_ids=[1], existing=object())
+block = pt.Action(None, pt.BLOCKED)
+check('no target -> dash', pt.presence_label([]) == u'\u2014')
+check('new everywhere', pt.presence_label([add, add]) == 'New')
+check('exists everywhere', pt.presence_label([skip_, skip_]) == 'Exists')
+check('exists, categories missing', pt.presence_label([skip_, merge]) == 'Exists - categories missing')
+check('in 1 of 2', pt.presence_label([add, skip_]) == 'In 1 of 2')
+check('cannot copy anywhere', pt.presence_label([block]) == 'Cannot copy')
+check('cannot copy to some', pt.presence_label([block, add]) == 'Cannot copy to 1 of 2')
+skip_missing = pt.plan_one(shared('Fire Rating', G1, [WALLS, DOORS]),
+                           pt.TargetIndex([shared('Fire Rating', G1, [WALLS])]), pt.MODE_SKIP)
+check('skip keeps the missing categories for the label', skip_missing.missing_ids == [DOORS])
+
 print('labels')
 check('status labels', pt.status_label(pt.Action(None, pt.ADD)) == 'New'
       and pt.status_label(pt.Action(None, pt.SKIP)) == 'Exists'
@@ -93,10 +108,11 @@ check('nothing to write -> no transaction, results listed',
 print('window wiring')
 xaml = io.open(os.path.join(REPO, 'lib', 'GUI', 'Tools', 'ManaPara.xaml'), encoding='utf-8').read()
 code = io.open(os.path.join(REPO, 'lib', 'GUI', 'ManaParaDialog.py'), encoding='utf-8').read()
-for name in ('cmb_xfer_source', 'cmb_xfer_target', 'btn_xfer_browse', 'btn_xfer_run',
+for name in ('cmb_xfer_source', 'btn_xfer_browse', 'btn_xfer_run',
              'dg_xfer_params', 'rb_xfer_skip', 'rb_xfer_merge', 'chk_xfer_project_as_shared',
              'txt_xfer_search', 'cmb_xfer_kind', 'cmb_xfer_show', 'btn_nav_values',
-             'btn_xfer_browse_target'):
+             'btn_xfer_browse_target', 'chk_xfer_include_links', 'pnl_xfer_targets',
+             'txt_xfer_targets_empty', 'txt_xfer_status'):
     check('x:Name {} in XAML and used in Python'.format(name),
           'x:Name="{}"'.format(name) in xaml and 'self.{}'.format(name) in code)
 for handler in set(re.findall(r'Click="(\w*xfer\w*)"', xaml)):
@@ -104,6 +120,10 @@ for handler in set(re.findall(r'Click="(\w*xfer\w*)"', xaml)):
 tabs = xaml.count('<TabItem>')
 check('four tabs (browse, transfer, copy values, loader)', tabs == 4, tabs)
 check('loader rail selects tab 3', 'self.tab_main.SelectedIndex = 3' in code)
+check('targets are a tick list like View Template Transfer', 'ProjectChecklist(self, self.pnl_xfer_targets' in code)
+check('side panel labels match View Template Transfer',
+      'Text="FROM PROJECT OR LINK"' in xaml and 'Text="TO PROJECTS"' in xaml
+      and 'Content="Include Revit links"' in xaml)
 
 print('')
 if FAILURES:

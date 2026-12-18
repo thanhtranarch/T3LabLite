@@ -125,7 +125,8 @@ def plan_one(info, target, mode=MODE_MERGE, project_as_shared=True):
                 guid=guid, missing_ids=missing, existing=existing)
         if missing:
             return Action(info, SKIP, "Already in target ({} categor{} missing)".format(
-                len(missing), "y" if len(missing) == 1 else "ies"), guid=guid, existing=existing)
+                len(missing), "y" if len(missing) == 1 else "ies"), guid=guid,
+                missing_ids=missing, existing=existing)
         return Action(info, SKIP, "Already in target", guid=guid, existing=existing)
 
     if target.by_name.get(info.name):
@@ -161,6 +162,26 @@ def status_label(action):
     if action.kind == SKIP:
         return "Exists"
     return "Cannot copy"
+
+
+def presence_label(actions):
+    """IN TARGET text for one parameter planned against every ticked target
+    (one Action per target): New / Exists / In 1 of 2 / Cannot copy."""
+    n = len(actions)
+    if not n:
+        return u"\u2014"
+    blocked = sum(1 for a in actions if a.kind == BLOCKED and a.existing is None)
+    found = sum(1 for a in actions if a.existing is not None)
+    missing_cats = any(a.kind == MERGE or (a.kind == SKIP and a.missing_ids) for a in actions)
+    if blocked == n:
+        return u"Cannot copy"
+    if blocked:
+        return u"Cannot copy to {} of {}".format(blocked, n)
+    if not found:
+        return u"New"
+    if found == n:
+        return u"Exists - categories missing" if missing_cats else u"Exists"
+    return u"In {} of {}".format(found, n)
 
 
 def summarize(results):

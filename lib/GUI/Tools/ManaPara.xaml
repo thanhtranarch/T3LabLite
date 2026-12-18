@@ -2102,7 +2102,7 @@
                                                Text="0 selected" Style="{StaticResource T3.Caption}"
                                                VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                                     <Button x:Name="btn_xfer_run" Grid.Column="1"
-                                            Content="Transfer Parameters" Style="{StaticResource T3.Button.Primary}"
+                                            Content="Transfer Parameters" Style="{StaticResource T3.Button.Secondary}"
                                             IsEnabled="False"/>
                                 </Grid>
                             </Border>

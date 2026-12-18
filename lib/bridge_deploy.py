@@ -25,11 +25,12 @@ BRIDGE = 'bridge.py'
 # (lib/core name, deployed name). skills.json -> t3lab_capabilities;
 # mcp_providers.py -> external providers; hub_store.py -> t3lab_hub; tool_cli.py ->
 # the argument check, t3lab_verify and the CLI (docs/cli.md); toolhub_recipes.py ->
-# t3lab_recipe. A missing source is skipped: the bridge runs without it, feature off.
+# t3lab_recipe; ms_copilot.py -> `bridge.py copilot windows`. A missing source is skipped: the bridge runs without it, feature off.
 COMPANIONS = (('skills_registry.json', 'skills.json'),
               ('mcp_providers.py', 'mcp_providers.py'),
               ('hub_store.py', 'hub_store.py'),
               ('tool_cli.py', 'tool_cli.py'),
+              ('ms_copilot.py', 'ms_copilot.py'),
               ('../Intelligence/toolhub/recipes.py', 'toolhub_recipes.py'))
 SOURCE_FILE = 'bridge_source.txt'
 

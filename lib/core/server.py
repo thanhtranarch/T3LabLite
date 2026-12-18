@@ -174,6 +174,16 @@ def _stored_data_file(doc_path, doc_title, fname):
                           fname, legacy=[_legacy_stored_data_file(doc_path, fname)])
 
 
+def _doc_turbo(uiapp, agent):
+    """True when the owner turned turbo on for the active document and this
+    agent (turbo_docs.json, core/turbo.py). Revit's main thread only."""
+    try:
+        from core import turbo as _turbo
+        return _turbo.doc_enabled(uiapp.ActiveUIDocument.Document.Title, agent)
+    except Exception:
+        return False
+
+
 class _ToolTask(object):
     """One tool call marshalled onto Revit's UI thread via ExternalEvent.
 
@@ -430,7 +440,20 @@ try:
                     pass
                 started = time.time()
                 try:
-                    if is_write and tool_specs.get(task.tool_name) is not None:
+                    if task.agent and _doc_turbo(app, task.agent):
+                        # Owner turned turbo on for this document (MCP Control >
+                        # Agents): warnings dismissed, errors rolled back, dialogs answered.
+                        from core import turbo as _turbo
+                        with _turbo.guard(app) as session:
+                            task.result = self.server._execute_tool_in_context(
+                                task.tool_name, task.arguments, uiapp=app)
+                        if isinstance(task.result, dict):
+                            task.result['turbo'] = session.report()
+                            if session.errors:
+                                task.result['success'] = False
+                                task.result.setdefault(
+                                    'error', 'Revit rolled the change back; see turbo.')
+                    elif is_write and tool_specs.get(task.tool_name) is not None:
                         # Headless tool: a Revit error rolls back, never a dialog.
                         from core import revit_failures
                         with revit_failures.guard(app) as session:

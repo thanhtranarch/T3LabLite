@@ -19,6 +19,10 @@ Releasing a new version:
 
 ## [Unreleased]
 
+### Added
+- **MCP Control — Windows Copilot:** the Connect tab has a Microsoft Copilot group. **Register** adds T3Lab to the Windows agent registry (Windows 11 build 26220 or later), so Copilot on Windows can work on the open model with the same rules as your other AI apps. Register again after a T3Lab update.
+- **MCP Control — Agents tab, turbo per document:** **Turbo on for active document** lets AI apps work on that model without stopping at Revit warnings and dialogs, for 24 hours. Warnings are dismissed, dialogs are answered (Cancel unless you set an answer), and a Revit error rolls the change back and is reported to the AI app. Calls that need your consent are still asked in Revit. Remove the document from the list when you are done.
+
 ### Changed
 - **New look for every tool window (T3Lab Design System v2):** white-first surfaces, one T3Lab title bar with the tool name, a single solid icon set, the same type scale, buttons, cards and tables everywhere, and aligned grids and footers. The T3Lab Assistant stays docked in Revit and keeps following its Light / Dark theme.
 

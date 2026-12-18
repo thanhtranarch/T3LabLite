@@ -926,8 +926,7 @@ class AdvancedViewManagerWindow(T3WPFWindow):
             
             title = TextBlock()
             title.Text = "Select Parameter to Add as Column"
-            title.Style = self.FindResource("T3.Title")
-            title.FontWeight = System.Windows.FontWeights.SemiBold
+            title.Style = self.FindResource("T3.Heading")
             title.Foreground = self.FindResource("T3.Text")
             title.Margin = Thickness(0, 0, 0, 4)
             title_panel.Children.Add(title)

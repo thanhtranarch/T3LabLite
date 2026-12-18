@@ -231,7 +231,8 @@ class ManaSchedWindow(T3WPFWindow):
                        'tables': ("Update Tables", u"\uE72C"),
                        'data': ("Export to Excel", u"\uE896")}[self._page()]
         self.txt_primary.Text = text
-        self.ico_primary.Text = glyph
+        from GUI.t3_code_ui import set_icon
+        set_icon(self.ico_primary, glyph)
 
     def _on_primary(self, sender, e):
         page = self._page()

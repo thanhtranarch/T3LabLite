@@ -183,7 +183,7 @@ class RebarWizardDialog(T3WPFWindow):
                 bitmap.UriSource = Uri(logo_path, UriKind.Absolute)
                 bitmap.EndInit()
                 bitmap.Freeze()
-                if getattr(self, 'logo_image', None) is not None:
+                if getattr(self, 'logo_image', None) is not None and self.logo_image.Source is None:
                     self.logo_image.Source = bitmap
                 self.Icon = bitmap
         except Exception:

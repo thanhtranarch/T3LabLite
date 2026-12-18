@@ -56,17 +56,18 @@ except Exception:
 _conv = BrushConverter()
 def brush(c): return _conv.ConvertFromString(c)
 
-PRIMARY = "#0F172A"
-SECONDARY = "#F8FAFC"
+# T3 v2 tokens (GUI/t3_code_ui.TOKENS) for the few brushes built in code.
+PRIMARY = "#0A0A0A"
+SECONDARY = "#FAFAFA"
 WHITE = "#FFFFFF"
-BORDER = "#E2E8F0"
-TEXT_DARK = "#0F172A"
-TEXT_GRAY = "#475569"
-TEXT_MUTED = "#94A3B8"
-SUCCESS = "#10B981"
-WARNING_CLR = "#F59E0B"
-ERROR_CLR = "#EF4444"
-ACCENT = "#3B82F6"
+BORDER = "#14000000"
+TEXT_DARK = "#0A0A0A"
+TEXT_GRAY = "#52525B"
+TEXT_MUTED = "#5F5F69"
+SUCCESS = "#2E9A41"
+WARNING_CLR = "#B08F00"
+ERROR_CLR = "#D93A2B"
+ACCENT = "#0B9DB8"
 
 ROOMS = "Rooms"
 AREAS = "Areas"

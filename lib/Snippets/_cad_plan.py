@@ -76,9 +76,15 @@ def _need(item, what):
 # ── Walls ──
 
 def plan_wall(doc, layers, level, level_name, height, offset, default_thk, include, merge,
-              part_category=None, wall_type=None, match=True, structural=False, fmt=mm_text):
+              part_category=None, wall_type=None, match=True, structural=False, fmt=mm_text,
+              bridge=geo.MAX_OPENING):
+    """`bridge`: widest door / window gap one wall runs through (0 = keep walls broken)."""
     segs = segments(layers, merge)
     pairs, unpaired = geo.find_parallel_pairs(segs)
+    bridged = 0
+    if bridge and bridge > 0:
+        pairs, bridged = geo.bridge_openings(pairs, bridge)
+    pairs, unpaired = geo.drop_inside_walls(pairs, unpaired)
     items = [(c[0], c[1], c[2], c[3], c[4]) for c in pairs]
     if include:
         items += [(s[0], s[1], s[2], s[3], default_thk) for s in unpaired]
@@ -88,6 +94,7 @@ def plan_wall(doc, layers, level, level_name, height, offset, default_thk, inclu
         if text not in thicknesses:
             thicknesses.append(text)
     details = [u"Wall pairs found: {}".format(len(pairs)),
+               u"Openings bridged: {} (up to {})".format(bridged, fmt(bridge or 0)),
                u"Single lines: {} ({})".format(len(unpaired), "included" if include else "ignored"),
                u"Thicknesses: {}".format(", ".join(thicknesses[:12]) or "—"),
                u"Height {} · base offset {}".format(fmt(height), fmt(offset))]
@@ -377,7 +384,7 @@ MEP_KEYS = tuple(c["key"] for c in geo.MEP_CATEGORIES)
 ELEMENTS = ("wall", "floor", "ceiling", "room", "column", "beam", "grid", "lines") + MEP_KEYS
 OPTIONS = {
     "wall": dict(height_mm=3000, offset_mm=0, thickness_mm=200, include_unpaired=False,
-                 merge=True, match_size=True, structural=False, part_category=None),
+                 bridge_openings_mm=3000, merge=True, match_size=True, structural=False, part_category=None),
     "floor": dict(offset_mm=0, holes=True, structural=False, part_thickness_mm=200,
                   part_category=None),
     "ceiling": dict(offset_mm=2700, holes=True, part_thickness_mm=25, part_category=None),
@@ -538,7 +545,8 @@ def plan_entry(doc, look, entry, layers, fmt=mm_text):
         return plan_wall(doc, layers, level, level_name, _mm(o, "height_mm"), _mm(o, "offset_mm"),
                          _mm(o, "thickness_mm"), bool(o["include_unpaired"]), bool(o["merge"]),
                          part_category=part, wall_type=wtype, match=bool(o["match_size"]),
-                         structural=bool(o["structural"]), fmt=fmt)
+                         structural=bool(o["structural"]), fmt=fmt,
+                         bridge=_mm(o, "bridge_openings_mm"))
     if element in ("floor", "ceiling"):
         part = _part(o)
         thk = _mm(o, "part_thickness_mm") if part else None

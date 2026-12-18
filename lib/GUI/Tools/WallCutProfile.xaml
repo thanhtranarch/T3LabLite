@@ -14,7 +14,7 @@
         TextOptions.TextFormattingMode="Display">
 
     <WindowChrome.WindowChrome>
-        <shell:WindowChrome CaptionHeight="48"
+        <shell:WindowChrome CaptionHeight="52"
                             ResizeBorderThickness="6"
                             CornerRadius="0"
                             GlassFrameThickness="0"
@@ -24,37 +24,73 @@
     <Window.Resources>
         <ResourceDictionary>
         <!-- ═══ T3 STYLES — SINH TỰ ĐỘNG, ĐỪNG SỬA Ở ĐÂY. Sửa `pyRevit UI Design System/T3Lab.Styles.xaml` rồi chạy `python3 dev/sync_t3_styles.py` ═══ -->
-          <!-- ══════════════════ 1 · COLOUR ══════════════════ -->
-          <SolidColorBrush x:Key="T3.Ink"            Color="#18181B"/>
-          <SolidColorBrush x:Key="T3.Text"           Color="#27272A"/>
+          <!-- ══════════════════ 1 · COLOUR ══════════════════
+               T3Lab Design System v2 (repo thanhtranarch/t3lab-designsystem, foundations/tokens.json, light).
+               Trắng trước · khối đặc không viền · chrome xám, màu là dữ liệu · cyan = tương tác ·
+               nút chính = viên thuốc mực · cam signal CHỈ là chấm của wordmark T3Lab. -->
+          <SolidColorBrush x:Key="T3.Ink"            Color="#0A0A0A"/>
+          <SolidColorBrush x:Key="T3.Text"           Color="#0A0A0A"/>
           <SolidColorBrush x:Key="T3.TextSecondary"  Color="#52525B"/>
-          <SolidColorBrush x:Key="T3.TextMuted"      Color="#71717A"/>
-          <SolidColorBrush x:Key="T3.TextDisabled"   Color="#9A9AA2"/>
-          <SolidColorBrush x:Key="T3.Border"         Color="#DCDCE0"/>
-          <SolidColorBrush x:Key="T3.BorderStrong"   Color="#A1A1AA"/>
-          <SolidColorBrush x:Key="T3.SurfaceSunken"  Color="#F4F4F6"/>
-          <SolidColorBrush x:Key="T3.Canvas"         Color="#E4E4E7"/>
+          <SolidColorBrush x:Key="T3.TextMuted"      Color="#5F5F69"/>
+          <SolidColorBrush x:Key="T3.TextDisabled"   Color="#A1A1AA"/>
+          <SolidColorBrush x:Key="T3.Border"         Color="#14000000"/>
+          <SolidColorBrush x:Key="T3.BorderStrong"   Color="#29000000"/>
+          <SolidColorBrush x:Key="T3.SurfaceSunken"  Color="#F5F5F5"/>
+          <SolidColorBrush x:Key="T3.Canvas"         Color="#FAFAFA"/>
           <SolidColorBrush x:Key="T3.Surface"        Color="#FFFFFF"/>
-          <SolidColorBrush x:Key="T3.RowAlt"         Color="#FAFAFB"/>
-          <SolidColorBrush x:Key="T3.RowRule"        Color="#F1F1F4"/>
+          <SolidColorBrush x:Key="T3.RowAlt"         Color="#FFFFFF"/>
+          <SolidColorBrush x:Key="T3.RowRule"        Color="#14000000"/>
 
-          <SolidColorBrush x:Key="T3.Success.Fill"   Color="#EAF8F0"/>
-          <SolidColorBrush x:Key="T3.Success.Accent" Color="#22A85C"/>
-          <SolidColorBrush x:Key="T3.Success.Text"   Color="#157038"/>
-          <SolidColorBrush x:Key="T3.Warning.Fill"   Color="#FFF6E6"/>
-          <SolidColorBrush x:Key="T3.Warning.Accent" Color="#F5CE5A"/>
-          <SolidColorBrush x:Key="T3.Warning.Text"   Color="#8A6308"/>
-          <SolidColorBrush x:Key="T3.Danger.Fill"    Color="#FDECEC"/>
-          <SolidColorBrush x:Key="T3.Danger.Accent"  Color="#F87171"/>
-          <SolidColorBrush x:Key="T3.Danger.Text"    Color="#D23B3B"/>
-          <SolidColorBrush x:Key="T3.Danger.Border"  Color="#F6D5D5"/>
+          <!-- ── Bề mặt cửa sổ (v2: kính CHỈ cho cửa sổ chat thu nhỏ, chrome là màu đặc) ──
+               Giữ tên T3.Glass.* để 65 XAML không đổi: Window = canvas, Bar = canvas, Panel = tile trắng. -->
+          <SolidColorBrush x:Key="T3.Glass.Window" Color="#FAFAFA"/>
+          <SolidColorBrush x:Key="T3.Glass.Panel"  Color="#FFFFFF"/>
+          <SolidColorBrush x:Key="T3.Glass.Bar"    Color="#FAFAFA"/>
+          <SolidColorBrush x:Key="T3.Glass.Edge"   Color="Transparent"/>
 
-          <!-- Amber CHỈ dùng cho dòng copyright ở footer. Không button, không border, không nhãn khác. -->
-          <SolidColorBrush x:Key="T3.Copyright.Fg"   Color="#F59E0B"/>
+          <!-- v2: surface-3 = hover / dòng đang chọn / rail đang mở · surface-4 = nhấn, rãnh progress -->
+          <SolidColorBrush x:Key="T3.Hover"   Color="#EDEDED"/>
+          <SolidColorBrush x:Key="T3.Pressed" Color="#E3E3E3"/>
+          <!-- data-1 cyan: màu tương tác duy nhất (focus, info, switch bật, ô duyệt). -->
+          <SolidColorBrush x:Key="T3.Accent"      Color="#0B9DB8"/>
+          <SolidColorBrush x:Key="T3.Accent.Fill" Color="#E9F6F9"/>
+          <SolidColorBrush x:Key="T3.Focus"       Color="#0B8FAA"/>
+          <!-- signal: cam thương hiệu v2 — chỉ cho chấm wordmark; cửa sổ tool không có logo (2026-12-18). -->
+          <SolidColorBrush x:Key="T3.Signal"      Color="#EA680C"/>
 
-          <!-- Cam CHỈ dùng cho tiến trình đang chạy. Không button, không border, không brand. -->
-          <SolidColorBrush x:Key="T3.Progress.Track" Color="#ECECEF"/>
-          <SolidColorBrush x:Key="T3.Progress.Fill"  Color="#C2410C"/>
+          <!-- Wordmark T3Lab chính thức (t3lab-designsystem brand/t3lab-wordmark.svg, Barlow Condensed Bold
+               đã chuyển nét + chấm cam). Đầu title bar (2026-12-18, chủ extension chọn): Image Source = T3.Wordmark, Height 14.
+               Không kéo giãn, không đổi màu, không gõ lại bằng font. -->
+          <DrawingImage x:Key="T3.Wordmark">
+            <DrawingImage.Drawing>
+              <DrawingGroup>
+                <GeometryDrawing Brush="{StaticResource T3.Ink}" Geometry="M420 -688V-591Q420 -586 416.5 -582.5Q413 -579 408 -579H283Q278 -579 278 -574V-12Q278 -7 274.5 -3.5Q271 0 266 0H149Q144 0 140.5 -3.5Q137 -7 137 -12V-574Q137 -579 132 -579H12Q7 -579 3.5 -582.5Q0 -586 0 -591V-688Q0 -693 3.5 -696.5Q7 -700 12 -700H408Q413 -700 416.5 -696.5Q420 -693 420 -688ZM842 -222Q842 -178 838 -147Q830 -75 782.5 -33.5Q735 8 655 8Q572 8 520 -36Q468 -80 464 -153Q461 -180 461 -211Q461 -223 473 -223H590Q602 -223 602 -211Q602 -188 605 -168Q608 -142 621 -127.5Q634 -113 655 -113Q675 -113 688 -127Q701 -141 705 -165Q708 -200 708 -237Q708 -284 703 -311Q699 -334 686.5 -346.5Q674 -359 655 -359Q640 -359 625 -346Q619 -342 617 -342Q613 -342 608 -347L548 -408Q544 -412 544 -417Q544 -421 547 -425L668 -574Q670 -576 669 -578Q668 -580 665 -580H485Q480 -580 476.5 -583.5Q473 -587 473 -592V-688Q473 -693 476.5 -696.5Q480 -700 485 -700H829Q834 -700 837.5 -696.5Q841 -693 841 -688V-588Q841 -580 836 -573L724 -432Q723 -430 723 -428Q723 -426 725 -426Q769 -422 799.5 -386Q830 -350 837 -296Q842 -258 842 -222ZM912 -12V-688Q912 -693 915.5 -696.5Q919 -700 924 -700H1041Q1046 -700 1049.5 -696.5Q1053 -693 1053 -688V-126Q1053 -121 1058 -121H1268Q1273 -121 1276.5 -117.5Q1280 -114 1280 -109V-12Q1280 -7 1276.5 -3.5Q1273 0 1268 0H924Q919 0 915.5 -3.5Q912 -7 912 -12ZM1703 -355V-12Q1703 -7 1699.5 -3.5Q1696 0 1691 0H1574Q1569 0 1565.5 -3.5Q1562 -7 1562 -12V-34Q1562 -37 1560 -38Q1558 -39 1556 -36Q1523 6 1454 8Q1396 8 1353.5 -24Q1311 -56 1311 -146Q1311 -239 1362.5 -274Q1414 -309 1511 -309H1557Q1562 -309 1562 -314V-339Q1562 -366 1547.5 -383.5Q1533 -401 1511 -401Q1494 -401 1482.5 -390.5Q1471 -380 1468 -361Q1467 -349 1455 -349L1335 -350Q1323 -350 1323 -362Q1328 -435 1380 -478.5Q1432 -522 1512 -522Q1597 -522 1650 -476Q1703 -430 1703 -355ZM1562 -158V-205Q1562 -210 1557 -210H1516Q1489 -210 1472.5 -194.5Q1456 -179 1456 -152Q1456 -127 1468.5 -114Q1481 -101 1502 -101Q1525 -101 1543.5 -116.5Q1562 -132 1562 -158ZM2142 -354V-160Q2142 -81 2107 -36.5Q2072 8 2003 8Q1947 8 1913 -30Q1911 -32 1909 -31.5Q1907 -31 1907 -28V-12Q1907 -7 1903.5 -3.5Q1900 0 1895 0H1778Q1773 0 1769.5 -3.5Q1766 -7 1766 -12V-688Q1766 -693 1769.5 -696.5Q1773 -700 1778 -700H1895Q1900 -700 1903.5 -696.5Q1907 -693 1907 -688V-485Q1907 -483 1909 -483Q1913 -483 1917 -488Q1951 -522 2003 -522Q2071 -522 2106.5 -478.5Q2142 -435 2142 -354ZM1954 -401Q1936 -401 1923 -389Q1910 -377 1907 -357V-157Q1910 -137 1923 -125Q1936 -113 1954 -113Q1975 -113 1988 -129Q2001 -145 2001 -170V-344Q2001 -369 1988 -385Q1975 -401 1954 -401Z"/>
+                <GeometryDrawing Brush="{StaticResource T3.Signal}">
+                  <GeometryDrawing.Geometry>
+                    <EllipseGeometry Center="2544,-172" RadiusX="172" RadiusY="172"/>
+                  </GeometryDrawing.Geometry>
+                </GeometryDrawing>
+              </DrawingGroup>
+            </DrawingImage.Drawing>
+          </DrawingImage>
+
+          <SolidColorBrush x:Key="T3.Success.Fill"   Color="#E6F3E8"/>
+          <SolidColorBrush x:Key="T3.Success.Accent" Color="#2E9A41"/>
+          <SolidColorBrush x:Key="T3.Success.Text"   Color="#24722F"/>
+          <SolidColorBrush x:Key="T3.Warning.Fill"   Color="#F6F2E0"/>
+          <SolidColorBrush x:Key="T3.Warning.Accent" Color="#B08F00"/>
+          <SolidColorBrush x:Key="T3.Warning.Text"   Color="#816A03"/>
+          <SolidColorBrush x:Key="T3.Danger.Fill"    Color="#FAE7E6"/>
+          <SolidColorBrush x:Key="T3.Danger.Accent"  Color="#D93A2B"/>
+          <SolidColorBrush x:Key="T3.Danger.Text"    Color="#D93A2B"/>
+          <SolidColorBrush x:Key="T3.Danger.Border"  Color="#73D93A2B"/>
+
+          <!-- Dòng copyright ở footer: text-3 xám (v2: không cam nào ngoài chấm wordmark). -->
+          <SolidColorBrush x:Key="T3.Copyright.Fg"   Color="#5F5F69"/>
+
+          <!-- v2 .t3-progress: rãnh surface-4, thanh mực. -->
+          <SolidColorBrush x:Key="T3.Progress.Track" Color="#E3E3E3"/>
+          <SolidColorBrush x:Key="T3.Progress.Fill"  Color="#0A0A0A"/>
 
           <!-- ── Bảng màu PHÂN LOẠI — CHỈ cho biểu đồ / plan view / marker ────────
                Dùng khi cần phân biệt N hạng mục không có thứ tự (mỗi group type một
@@ -62,53 +98,66 @@
                trạng thái đã có Success/Warning/Danger và chúng mang nghĩa cố định.
                Thứ tự đã sắp để 2 màu cạnh nhau luôn khác hue rõ rệt; quay vòng khi
                hết. Độ sáng đủ tương phản trên T3.Surface lẫn T3.SurfaceSunken.       -->
-          <SolidColorBrush x:Key="T3.Plot.1" Color="#2563EB"/>
-          <SolidColorBrush x:Key="T3.Plot.2" Color="#D97706"/>
-          <SolidColorBrush x:Key="T3.Plot.3" Color="#059669"/>
-          <SolidColorBrush x:Key="T3.Plot.4" Color="#DC2626"/>
-          <SolidColorBrush x:Key="T3.Plot.5" Color="#7C3AED"/>
-          <SolidColorBrush x:Key="T3.Plot.6" Color="#0891B2"/>
-          <SolidColorBrush x:Key="T3.Plot.7" Color="#C026D3"/>
-          <SolidColorBrush x:Key="T3.Plot.8" Color="#65A30D"/>
+          <SolidColorBrush x:Key="T3.Plot.1" Color="#0B9DB8"/>
+          <SolidColorBrush x:Key="T3.Plot.2" Color="#2E9A41"/>
+          <SolidColorBrush x:Key="T3.Plot.3" Color="#B08F00"/>
+          <SolidColorBrush x:Key="T3.Plot.4" Color="#6E4FD6"/>
+          <SolidColorBrush x:Key="T3.Plot.5" Color="#D2681A"/>
+          <SolidColorBrush x:Key="T3.Plot.6" Color="#2563EB"/>
+          <SolidColorBrush x:Key="T3.Plot.7" Color="#C42B7E"/>
+          <SolidColorBrush x:Key="T3.Plot.8" Color="#7A7A84"/>
           <!-- Hạng mục bị tắt hiển thị / nằm ngoài bộ lọc. -->
-          <SolidColorBrush x:Key="T3.Plot.Off" Color="#C7C7CE"/>
+          <SolidColorBrush x:Key="T3.Plot.Off" Color="#D4D4D8"/>
 
           <!-- ══════════════════ 2 · TYPE ══════════════════ -->
-          <FontFamily x:Key="T3.Font">Segoe UI</FontFamily>
-          <FontFamily x:Key="T3.Font.Mono">Consolas</FontFamily>
-          <sys:Double x:Key="T3.Size.Display">19</sys:Double>
+          <FontFamily x:Key="T3.Font">Inter, Segoe UI Variable Text, Segoe UI</FontFamily>
+          <FontFamily x:Key="T3.Font.Display">Barlow Condensed, Bahnschrift SemiCondensed, Segoe UI</FontFamily>
+          <FontFamily x:Key="T3.Font.Mono">JetBrains Mono, Cascadia Mono, Consolas</FontFamily>
+          <sys:Double x:Key="T3.Size.Display">28</sys:Double>
           <sys:Double x:Key="T3.Size.Title">15</sys:Double>
           <sys:Double x:Key="T3.Size.Body">13</sys:Double>
-          <sys:Double x:Key="T3.Size.Caption">11.5</sys:Double>
+          <sys:Double x:Key="T3.Size.Caption">12</sys:Double>
           <sys:Double x:Key="T3.Size.Label">11</sys:Double>
-          <sys:Double x:Key="T3.Size.Mono">12.5</sys:Double>
+          <sys:Double x:Key="T3.Size.Mono">12</sys:Double>
 
           <!-- ══════════════════ 3 · METRICS ══════════════════ -->
-          <sys:Double x:Key="T3.H.Row">26</sys:Double>
-          <sys:Double x:Key="T3.H.Control">28</sys:Double>
+          <sys:Double x:Key="T3.H.Row">32</sys:Double>
+          <sys:Double x:Key="T3.H.Control">30</sys:Double>
+          <!-- v2 control-h-sm: nút nhỏ trong dòng bảng / thanh công cụ dày. -->
+          <sys:Double x:Key="T3.H.ControlSm">24</sys:Double>
           <sys:Double x:Key="T3.H.Action">30</sys:Double>
-          <sys:Double x:Key="T3.H.TitleBar">48</sys:Double>
+          <sys:Double x:Key="T3.H.TitleBar">52</sys:Double>
           <sys:Double x:Key="T3.H.Footer">48</sys:Double>
           <Thickness x:Key="T3.Pad.Panel">16</Thickness>
           <Thickness x:Key="T3.Pad.Field">8,0</Thickness>
-          <CornerRadius x:Key="T3.R.Window">12</CornerRadius>
-          <CornerRadius x:Key="T3.R.Control">6</CornerRadius>
+          <CornerRadius x:Key="T3.R.Window">14</CornerRadius>
+          <CornerRadius x:Key="T3.R.Control">7</CornerRadius>
+          <CornerRadius x:Key="T3.R.Card">10</CornerRadius>
+          <CornerRadius x:Key="T3.R.Tile">14</CornerRadius>
+          <!-- Nút = viên thuốc (v2 .t3-btn r-pill), cao 30. -->
+          <CornerRadius x:Key="T3.R.Button">15</CornerRadius>
           <CornerRadius x:Key="T3.R.Pill">4</CornerRadius>
 
           <!-- ══════════════════ 4 · TEXT STYLES ══════════════════ -->
           <Style x:Key="T3.Display" TargetType="TextBlock">
-            <Setter Property="FontFamily" Value="{StaticResource T3.Font}"/>
+            <Setter Property="FontFamily" Value="{StaticResource T3.Font.Display}"/>
             <Setter Property="FontSize"   Value="{StaticResource T3.Size.Display}"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
             <Setter Property="Foreground" Value="{StaticResource T3.Ink}"/>
             <Setter Property="TextWrapping" Value="Wrap"/>
           </Style>
 
+          <!-- Tên cửa sổ trên title bar (chủ extension chọn, 2026-12-18): dòng 1 = wordmark T3.Wordmark (cao 14,
+               InlineUIContainer trên baseline trong một TextBlock T3.Title) + tên tool cách 4, không vạch ngăn;
+               19.5 = cỡ Barlow có chữ hoa cao bằng chữ hoa wordmark (700/716 × 14 ÷ 0.7) → đỉnh và chân chữ
+               ngang logo. Dòng 2 = mô tả T3.Subtitle. Tiêu đề trong nội dung dùng T3.Heading. -->
+          <sys:Double x:Key="T3.Size.WinTitle">19.5</sys:Double>
           <Style x:Key="T3.Title" TargetType="TextBlock">
-            <Setter Property="FontFamily" Value="{StaticResource T3.Font}"/>
-            <Setter Property="FontSize"   Value="{StaticResource T3.Size.Title}"/>
+            <Setter Property="FontFamily" Value="{StaticResource T3.Font.Display}"/>
+            <Setter Property="FontSize"   Value="{StaticResource T3.Size.WinTitle}"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
             <Setter Property="Foreground" Value="{StaticResource T3.Ink}"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
           </Style>
 
           <Style x:Key="T3.Subtitle" TargetType="TextBlock">
@@ -143,12 +192,27 @@
             <Setter Property="VerticalAlignment" Value="Center"/>
           </Style>
 
+          <!-- v2 body-sm: nhãn của ô nhập (sentence case, TRÊN control, cách 4px), chữ phụ trong card. -->
+          <Style x:Key="T3.BodySm" TargetType="TextBlock">
+            <Setter Property="FontFamily" Value="{StaticResource T3.Font}"/>
+            <Setter Property="FontSize"   Value="{StaticResource T3.Size.Caption}"/>
+            <Setter Property="Foreground" Value="{StaticResource T3.TextSecondary}"/>
+          </Style>
+
+          <!-- v2 heading: tiêu đề trong trang / card (15 Inter 600). -->
+          <Style x:Key="T3.Heading" TargetType="TextBlock">
+            <Setter Property="FontFamily" Value="{StaticResource T3.Font}"/>
+            <Setter Property="FontSize"   Value="{StaticResource T3.Size.Title}"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Foreground" Value="{StaticResource T3.Ink}"/>
+          </Style>
+
           <!-- Label uppercase, luôn nằm TRÊN control, cách control 4px -->
           <Style x:Key="T3.Label" TargetType="TextBlock">
-            <Setter Property="FontFamily" Value="{StaticResource T3.Font}"/>
+            <Setter Property="FontFamily" Value="{StaticResource T3.Font.Display}"/>
             <Setter Property="FontSize"   Value="{StaticResource T3.Size.Label}"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="Foreground" Value="{StaticResource T3.TextDisabled}"/>
+            <Setter Property="Foreground" Value="{StaticResource T3.TextMuted}"/>
           </Style>
 
           <!-- Dòng copyright BẮT BUỘC ở footer, sát trái, trước câu trạng thái.
@@ -161,6 +225,17 @@
             <Setter Property="Text" Value="© Copyright by T3Lab"/>
           </Style>
 
+          <!-- Footer status line next to the copyright: same size, muted, trims. -->
+          <Style x:Key="T3.FooterStatus" TargetType="TextBlock">
+            <Setter Property="FontFamily" Value="{StaticResource T3.Font}"/>
+            <Setter Property="FontSize"   Value="{StaticResource T3.Size.Label}"/>
+            <Setter Property="FontWeight" Value="Normal"/>
+            <Setter Property="Foreground" Value="{StaticResource T3.TextMuted}"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+          </Style>
+
+
           <Style x:Key="T3.Mono" TargetType="TextBlock">
             <Setter Property="FontFamily" Value="{StaticResource T3.Font.Mono}"/>
             <Setter Property="FontSize"   Value="{StaticResource T3.Size.Mono}"/>
@@ -171,7 +246,7 @@
           <Style x:Key="T3.Empty" TargetType="TextBlock">
             <Setter Property="FontFamily" Value="{StaticResource T3.Font}"/>
             <Setter Property="FontSize"   Value="{StaticResource T3.Size.Body}"/>
-            <Setter Property="Foreground" Value="{StaticResource T3.TextDisabled}"/>
+            <Setter Property="Foreground" Value="{StaticResource T3.TextMuted}"/>
             <Setter Property="HorizontalAlignment" Value="Center"/>
             <Setter Property="VerticalAlignment"   Value="Center"/>
             <Setter Property="TextAlignment" Value="Center"/>
@@ -211,17 +286,21 @@
           </Style>
 
           <!-- ══════════════════ ICON — MỘT bộ icon cho toàn extension ══════════════════
+               Từ 2026-12-18 icon trong XAML là Path T3.Glyph (T3 Space Solid, xem khối GLYPHS + style T3.Glyph).
+               Phần dưới là luật cũ, chỉ còn cho icon có x:Name mà Python đổi Text và icon Python tự dựng.
                Font icon DUY NHẤT là `Segoe MDL2 Assets`. Tuyệt đối KHÔNG dùng ký tự
                Unicode thường (✓ ✕ ⚠ ▶ ▢ −) làm icon: chúng render bằng Segoe UI nên lệch
                nét, lệch baseline và lệch chiều cao so với glyph MDL2 bên cạnh.
 
-               Cách dùng — icon LUÔN là <TextBlock>, không bao giờ là Content của Button:
-                 <TextBlock Text="&#xE721;" Style="{StaticResource T3.Icon.Field}"/>
+               Từ 2026-12-18 icon mặc định là glyph T3 Space Solid (Path + T3.Glyph*,
+               xem khối GLYPHS); MDL2 chỉ còn cho Run nội dòng trong chữ. Code Python đổi
+               icon qua GUI/t3_code_ui.set_icon (nhận cả Path lẫn TextBlock):
+                 <Path Data="{StaticResource T3.Glyph.search}" Style="{StaticResource T3.Glyph.Field}"/>
 
-               Ô rail (T3.Rail.Tile) cũng vậy — glyph T3.Icon.Rail, KHÔNG tự vẽ <Path>:
+               Ô rail (T3.Rail.Tile):
                  <RadioButton x:Name="nav_browse" Style="{StaticResource T3.Rail.Tile}"
                               ToolTip="Browse Parameters" ...>
-                   <TextBlock Text="&#xE8FD;" Style="{StaticResource T3.Icon.Rail}"/>
+                   <Path Data="{StaticResource T3.Glyph.list}" Style="{StaticResource T3.Glyph.Rail}"/>
                  </RadioButton>
 
                Bảng glyph chuẩn (dùng đúng glyph này cho đúng khái niệm, toàn dự án):
@@ -257,6 +336,109 @@
                     vuông tofu. audit_t3.py đối chiếu dev/icons/mdl2_codepoints.tsv
                     (P1). ED1A Hide là glyph của Segoe Fluent Icons, KHÔNG có trong MDL2.
           -->
+
+          <!-- ═══ T3 GLYPHS — SINH BỞI dev/icons/t3_glyphs.py ═══ -->
+          <!-- T3 Space Solid (DS) + tool additions. Dùng: Path, Data = T3.Glyph.(tên), Style = T3.Glyph*;
+               tên ↔ MDL2 trong dev/icons/t3_glyphs.py. -->
+          <StreamGeometry x:Key="T3.Glyph.add">F1 M12 4H12A1.25 1.25 0 0 1 13.25 5.25V18.75A1.25 1.25 0 0 1 12 20H12A1.25 1.25 0 0 1 10.75 18.75V5.25A1.25 1.25 0 0 1 12 4ZM5.25 10.75H18.75A1.25 1.25 0 0 1 20 12V12A1.25 1.25 0 0 1 18.75 13.25H5.25A1.25 1.25 0 0 1 4 12V12A1.25 1.25 0 0 1 5.25 10.75Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.agent">F0 M8 7H16A4.5 4.5 0 0 1 20.5 11.5V15.5A4.5 4.5 0 0 1 16 20H8A4.5 4.5 0 0 1 3.5 15.5V11.5A4.5 4.5 0 0 1 8 7ZM7.2 13.5A1.8 1.8 0 1 0 10.8 13.5A1.8 1.8 0 1 0 7.2 13.5ZM13.2 13.5A1.8 1.8 0 1 0 16.8 13.5A1.8 1.8 0 1 0 13.2 13.5ZM10.9 4L10.9 7.5A1.1 1.1 0 0 0 13.1 7.5L13.1 4A1.1 1.1 0 0 0 10.9 4ZM10 3.6A2 2 0 1 0 14 3.6A2 2 0 1 0 10 3.6Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.approvals">F0 M12 2L20 5V11.3C20 16.4 16.6 20.5 12 22C7.4 20.5 4 16.4 4 11.3V5ZM7.9 12.2L9.6 10.5L11.2 12.1L14.9 8.4L16.6 10.1L11.2 15.5Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.arrow-down">F0 M13.25 4L13.25 13.5L10.75 13.5L10.75 4ZM12 21L5.5 13.5L18.5 13.5Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.arrow-up">F0 M10.75 20L10.75 10.5L13.25 10.5L13.25 20ZM12 3L18.5 10.5L5.5 10.5Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.beam">F0 M3.5 6H20.5A1 1 0 0 1 21.5 7V8A1 1 0 0 1 20.5 9H3.5A1 1 0 0 1 2.5 8V7A1 1 0 0 1 3.5 6ZM3.5 15H20.5A1 1 0 0 1 21.5 16V17A1 1 0 0 1 20.5 18H3.5A1 1 0 0 1 2.5 17V16A1 1 0 0 1 3.5 15ZM10.5 9.75H13.5V14.25H10.5ZM3.5 10.75H6.5V13.25H3.5ZM17.5 10.75H20.5V13.25H17.5Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.blocked">F0 M3 12A9 9 0 1 1 21 12A9 9 0 1 1 3 12ZM5.5 12A6.5 6.5 0 1 1 18.5 12A6.5 6.5 0 1 1 5.5 12ZM8.28 6.52L17.48 15.72L15.72 17.48L6.52 8.28Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.ceiling">F0 M8.25 3.5H19.75A1.25 1.25 0 0 1 21 4.75V4.75A1.25 1.25 0 0 1 19.75 6H8.25A1.25 1.25 0 0 1 7 4.75V4.75A1.25 1.25 0 0 1 8.25 3.5ZM7 8L21 8L17 15L3 15Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.chat">F0 M9.8 16.6A7 7 0 1 1 16.6 9.8A6.6 6.6 0 0 0 9.8 16.6ZM3.6 12.6L2.6 18.6L7.8 15.9ZM11.5 16.4A4.9 4.9 0 1 0 21.3 16.4A4.9 4.9 0 1 0 11.5 16.4ZM20.2 19L21.6 21.6L17.6 20.8Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.check">F1 M5.47 11.53L10.47 16.53L8.53 18.47L3.53 13.47ZM8.53 16.53L18.53 6.53L20.47 8.47L10.47 18.47ZM8.12 17.5A1.38 1.38 0 1 1 10.88 17.5A1.38 1.38 0 1 1 8.12 17.5Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.chevron-down">F1 M7.71 8.79L12.71 13.79L11.29 15.21L6.29 10.21ZM11.29 13.79L16.29 8.79L17.71 10.21L12.71 15.21ZM11 14.5A1 1 0 1 1 13 14.5A1 1 0 1 1 11 14.5Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.chevron-left">F1 M15.21 7.71L10.21 12.71L8.79 11.29L13.79 6.29ZM10.21 11.29L15.21 16.29L13.79 17.71L8.79 12.71ZM8.5 12A1 1 0 1 1 10.5 12A1 1 0 1 1 8.5 12Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.chevron-right">F1 M10.21 6.29L15.21 11.29L13.79 12.71L8.79 7.71ZM15.21 12.71L10.21 17.71L8.79 16.29L13.79 11.29ZM13.5 12A1 1 0 1 1 15.5 12A1 1 0 1 1 13.5 12Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.chevron-up">F1 M6.29 13.79L11.29 8.79L12.71 10.21L7.71 15.21ZM12.71 8.79L17.71 13.79L16.29 15.21L11.29 10.21ZM11 9.5A1 1 0 1 1 13 9.5A1 1 0 1 1 11 9.5Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.chrome-close">F1 M6.53 5.47L18.53 17.47L17.47 18.53L5.47 6.53ZM18.53 6.53L6.53 18.53L5.47 17.47L17.47 5.47Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.chrome-max">F0 M7 6H17A1 1 0 0 1 18 7V17A1 1 0 0 1 17 18H7A1 1 0 0 1 6 17V7A1 1 0 0 1 7 6ZM7.5 7.5H16.5V16.5H7.5Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.chrome-min">F0 M6 11.25H18V12.75H6Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.circle">F0 M4 12A8 8 0 1 1 20 12A8 8 0 1 1 4 12ZM6.5 12A5.5 5.5 0 1 1 17.5 12A5.5 5.5 0 1 1 6.5 12Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.clash">F0 M10.26 18.39A6.6 6.6 0 1 1 10.26 5.61A8.2 8.2 0 0 0 10.26 18.39ZM8.8 12A6.6 6.6 0 1 0 22 12A6.6 6.6 0 1 0 8.8 12Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.close">F1 M6.97 5.03L18.97 17.03L17.03 18.97L5.03 6.97ZM18.97 6.97L6.97 18.97L5.03 17.03L17.03 5.03Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.cloud">F0 M7.5 19A4.5 4.5 0 0 1 6.6 10.1A6 6 0 0 1 18 9.3A4.9 4.9 0 0 1 17.5 19Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.column">F0 M6 3H18A1 1 0 0 1 19 4V5A1 1 0 0 1 18 6H6A1 1 0 0 1 5 5V4A1 1 0 0 1 6 3ZM9 7H15A1 1 0 0 1 16 8V16A1 1 0 0 1 15 17H9A1 1 0 0 1 8 16V8A1 1 0 0 1 9 7ZM6 18H18A1 1 0 0 1 19 19V20A1 1 0 0 1 18 21H6A1 1 0 0 1 5 20V19A1 1 0 0 1 6 18Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.connections">F0 M14.55 4.08A1.1 1.1 0 0 1 16.1 5.64L13.34 8.39L11.79 6.84ZM18.36 7.9A1.1 1.1 0 0 1 19.92 9.45L17.16 12.21L15.61 10.66ZM11.29 5.35L18.65 12.71A1.5 1.5 0 0 1 18.65 14.83L17.16 16.31A5.8 5.8 0 0 1 10.16 17.23L9.74 17.66L6.34 14.26L6.77 13.84A5.8 5.8 0 0 1 7.69 6.84L9.17 5.35A1.5 1.5 0 0 1 11.29 5.35ZM7.47 14.55L9.45 16.53L6.48 19.5A1.4 1.4 0 0 1 4.5 17.52Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.copy">F0 M10.5 7H17.5A2.5 2.5 0 0 1 20 9.5V18.5A2.5 2.5 0 0 1 17.5 21H10.5A2.5 2.5 0 0 1 8 18.5V9.5A2.5 2.5 0 0 1 10.5 7ZM6 17H5.5A2.5 2.5 0 0 1 3 14.5V5.5A2.5 2.5 0 0 1 5.5 3H13.5A2.5 2.5 0 0 1 16 5.5H6Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.dark">F0 M20 14.6A8.4 8.4 0 0 1 9.4 4A8.6 8.6 0 1 0 20 14.6Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.delete">F0 M5.25 5H18.75A1.25 1.25 0 0 1 20 6.25V6.25A1.25 1.25 0 0 1 18.75 7.5H5.25A1.25 1.25 0 0 1 4 6.25V6.25A1.25 1.25 0 0 1 5.25 5ZM10.5 3H13.5A1 1 0 0 1 14.5 4V4.5A1 1 0 0 1 13.5 5.5H10.5A1 1 0 0 1 9.5 4.5V4A1 1 0 0 1 10.5 3ZM8 9H16A2 2 0 0 1 18 11V19A2 2 0 0 1 16 21H8A2 2 0 0 1 6 19V11A2 2 0 0 1 8 9ZM10 12H10A0.75 0.75 0 0 1 10.75 12.75V17.25A0.75 0.75 0 0 1 10 18H10A0.75 0.75 0 0 1 9.25 17.25V12.75A0.75 0.75 0 0 1 10 12ZM14 12H14A0.75 0.75 0 0 1 14.75 12.75V17.25A0.75 0.75 0 0 1 14 18H14A0.75 0.75 0 0 1 13.25 17.25V12.75A0.75 0.75 0 0 1 14 12Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.device-desktop">F0 M4.6 3H19.4A2.6 2.6 0 0 1 22 5.6V13.9A2.6 2.6 0 0 1 19.4 16.5H4.6A2.6 2.6 0 0 1 2 13.9V5.6A2.6 2.6 0 0 1 4.6 3ZM10.25 15H13.75A0 0 0 0 1 13.75 15V19.5A0 0 0 0 1 13.75 19.5H10.25A0 0 0 0 1 10.25 19.5V15A0 0 0 0 1 10.25 15ZM7 21.7L17 21.7A1.2 1.2 0 0 0 17 19.3L7 19.3A1.2 1.2 0 0 0 7 21.7Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.device-phone">F0 M8.9 1.5H15.1A3.4 3.4 0 0 1 18.5 4.9V19.1A3.4 3.4 0 0 1 15.1 22.5H8.9A3.4 3.4 0 0 1 5.5 19.1V4.9A3.4 3.4 0 0 1 8.9 1.5ZM10.5 5.4L13.5 5.4A0.8 0.8 0 0 0 13.5 3.8L10.5 3.8A0.8 0.8 0 0 0 10.5 5.4ZM10 19.9L14 19.9A0.7 0.7 0 0 0 14 18.5L10 18.5A0.7 0.7 0 0 0 10 19.9Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.device-tablet">F0 M6.5 2H17.5A3 3 0 0 1 20.5 5V19A3 3 0 0 1 17.5 22H6.5A3 3 0 0 1 3.5 19V5A3 3 0 0 1 6.5 2ZM10 19.7L14 19.7A0.7 0.7 0 0 0 14 18.3L10 18.3A0.7 0.7 0 0 0 10 19.7Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.dimension">F1 M4 5H4A1 1 0 0 1 5 6V18A1 1 0 0 1 4 19H4A1 1 0 0 1 3 18V6A1 1 0 0 1 4 5ZM20 5H20A1 1 0 0 1 21 6V18A1 1 0 0 1 20 19H20A1 1 0 0 1 19 18V6A1 1 0 0 1 20 5ZM5 11H19V13H5ZM5 12L9 8.5L9 15.5ZM15 15.5L15 8.5L19 12Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.drawings">F0 M6.5 2H13.6A2 2 0 0 1 15 2.6L19.4 7A2 2 0 0 1 20 8.4V20A2 2 0 0 1 18 22H6.5A2 2 0 0 1 4.5 20V4A2 2 0 0 1 6.5 2ZM8.75 15.5H15.25A1.25 1.25 0 0 1 16.5 16.75V16.75A1.25 1.25 0 0 1 15.25 18H8.75A1.25 1.25 0 0 1 7.5 16.75V16.75A1.25 1.25 0 0 1 8.75 15.5ZM8.75 11H11.25A1.25 1.25 0 0 1 12.5 12.25V12.25A1.25 1.25 0 0 1 11.25 13.5H8.75A1.25 1.25 0 0 1 7.5 12.25V12.25A1.25 1.25 0 0 1 8.75 11Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.duct">F0 M4.5 8H11.5A2 2 0 0 1 13.5 10V14A2 2 0 0 1 11.5 16H4.5A2 2 0 0 1 2.5 14V10A2 2 0 0 1 4.5 8ZM15 8H18.5A3 3 0 0 1 21.5 11V21H15Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.edit">F0 M15.5 3.5L20.5 8.5L9 20L4 20L4 15ZM13.4 7.4L16.6 10.6L15.4 11.8L12.2 8.6Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.element">F0 M7.5 3H16.5A4.5 4.5 0 0 1 21 7.5V16.5A4.5 4.5 0 0 1 16.5 21H7.5A4.5 4.5 0 0 1 3 16.5V7.5A4.5 4.5 0 0 1 7.5 3ZM10 8H14A2 2 0 0 1 16 10V14A2 2 0 0 1 14 16H10A2 2 0 0 1 8 14V10A2 2 0 0 1 10 8Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.expand">F0 M13.9 3.5H19A1.5 1.5 0 0 1 20.5 5V10.1A1 1 0 0 1 18.79 10.81L13.19 5.21A1 1 0 0 1 13.9 3.5ZM16.58 5.58L12.68 9.48A1.3 1.3 0 0 1 14.52 11.32L18.42 7.42A1.3 1.3 0 0 1 16.58 5.58ZM10.1 20.5H5A1.5 1.5 0 0 1 3.5 19V13.9A1 1 0 0 1 5.21 13.19L10.81 18.79A1 1 0 0 1 10.1 20.5ZM7.42 18.42L11.32 14.52A1.3 1.3 0 0 1 9.48 12.68L5.58 16.58A1.3 1.3 0 0 1 7.42 18.42Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.export">F0 M5.5 15H18.5A2.5 2.5 0 0 1 21 17.5V18.5A2.5 2.5 0 0 1 18.5 21H5.5A2.5 2.5 0 0 1 3 18.5V17.5A2.5 2.5 0 0 1 5.5 15ZM8 17H16A1 1 0 0 1 17 18V18A1 1 0 0 1 16 19H8A1 1 0 0 1 7 18V18A1 1 0 0 1 8 17ZM10.75 13L10.75 8.5L13.25 8.5L13.25 13ZM12 3L17 8.5L7 8.5Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.eye">F0 M12 5C17 5 20.6 9 22 12C20.6 15 17 19 12 19C7 19 3.4 15 2 12C3.4 9 7 5 12 5ZM8 12A4 4 0 1 1 16 12A4 4 0 1 1 8 12ZM10.25 12A1.75 1.75 0 1 1 13.75 12A1.75 1.75 0 1 1 10.25 12Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.family">F0 M5.2 3H8.8A2.2 2.2 0 0 1 11 5.2V8.8A2.2 2.2 0 0 1 8.8 11H5.2A2.2 2.2 0 0 1 3 8.8V5.2A2.2 2.2 0 0 1 5.2 3ZM15.2 3H18.8A2.2 2.2 0 0 1 21 5.2V8.8A2.2 2.2 0 0 1 18.8 11H15.2A2.2 2.2 0 0 1 13 8.8V5.2A2.2 2.2 0 0 1 15.2 3ZM5.2 13H8.8A2.2 2.2 0 0 1 11 15.2V18.8A2.2 2.2 0 0 1 8.8 21H5.2A2.2 2.2 0 0 1 3 18.8V15.2A2.2 2.2 0 0 1 5.2 13ZM12.9 17A4.1 4.1 0 1 0 21.1 17A4.1 4.1 0 1 0 12.9 17Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.floor">F0 M7 9L21 9L17 16L3 16ZM4.25 18H15.75A1.25 1.25 0 0 1 17 19.25V19.25A1.25 1.25 0 0 1 15.75 20.5H4.25A1.25 1.25 0 0 1 3 19.25V19.25A1.25 1.25 0 0 1 4.25 18Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.globe">F0 M3 12A9 9 0 1 1 21 12A9 9 0 1 1 3 12ZM12 4.6C10.6 6.4 9.8 9 9.8 12C9.8 15 10.6 17.6 12 19.4C13.4 17.6 14.2 15 14.2 12C14.2 9 13.4 6.4 12 4.6ZM4.5 11.1H19.5V12.9H4.5Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.grid">F1 M3 5.5A2.5 2.5 0 1 1 8 5.5A2.5 2.5 0 1 1 3 5.5ZM11.1 4.4H20.4A1.1 1.1 0 0 1 21.5 5.5V5.5A1.1 1.1 0 0 1 20.4 6.6H11.1A1.1 1.1 0 0 1 10 5.5V5.5A1.1 1.1 0 0 1 11.1 4.4ZM3 18.5A2.5 2.5 0 1 1 8 18.5A2.5 2.5 0 1 1 3 18.5ZM11.1 17.4H20.4A1.1 1.1 0 0 1 21.5 18.5V18.5A1.1 1.1 0 0 1 20.4 19.6H11.1A1.1 1.1 0 0 1 10 18.5V18.5A1.1 1.1 0 0 1 11.1 17.4ZM16.5 2H16.5A1.1 1.1 0 0 1 17.6 3.1V20.9A1.1 1.1 0 0 1 16.5 22H16.5A1.1 1.1 0 0 1 15.4 20.9V3.1A1.1 1.1 0 0 1 16.5 2Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.harness">F0 M8 3H16A5 5 0 0 1 21 8V16A5 5 0 0 1 16 21H8A5 5 0 0 1 3 16V8A5 5 0 0 1 8 3ZM8 7.5H16V10H13.25V17H10.75V10H8Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.host-archicad">F0 M12 2.5L21.5 10.8H19V20A1.5 1.5 0 0 1 17.5 21.5H6.5A1.5 1.5 0 0 1 5 20V10.8H2.5ZM11 14H13A1 1 0 0 1 14 15V18.2A1 1 0 0 1 13 19.2H11A1 1 0 0 1 10 18.2V15A1 1 0 0 1 11 14Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.host-cad">F0 M3 5.2A1.2 1.2 0 0 1 5 4.3L19.7 19A1.2 1.2 0 0 1 18.8 21H4.2A1.2 1.2 0 0 1 3 19.8ZM6 10.5L6 18L13.5 18Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.host-revit">F0 M7.4 2.5H16.6A2.4 2.4 0 0 1 19 4.9V19.6A2.4 2.4 0 0 1 16.6 22H7.4A2.4 2.4 0 0 1 5 19.6V4.9A2.4 2.4 0 0 1 7.4 2.5ZM8.8 6H10.2A0.8 0.8 0 0 1 11 6.8V7.8A0.8 0.8 0 0 1 10.2 8.6H8.8A0.8 0.8 0 0 1 8 7.8V6.8A0.8 0.8 0 0 1 8.8 6ZM13.8 6H15.2A0.8 0.8 0 0 1 16 6.8V7.8A0.8 0.8 0 0 1 15.2 8.6H13.8A0.8 0.8 0 0 1 13 7.8V6.8A0.8 0.8 0 0 1 13.8 6ZM8.8 10.8H10.2A0.8 0.8 0 0 1 11 11.6V12.6A0.8 0.8 0 0 1 10.2 13.4H8.8A0.8 0.8 0 0 1 8 12.6V11.6A0.8 0.8 0 0 1 8.8 10.8ZM13.8 10.8H15.2A0.8 0.8 0 0 1 16 11.6V12.6A0.8 0.8 0 0 1 15.2 13.4H13.8A0.8 0.8 0 0 1 13 12.6V11.6A0.8 0.8 0 0 1 13.8 10.8ZM11.15 16H12.85A0.9 0.9 0 0 1 13.75 16.9V19.1A0.9 0.9 0 0 1 12.85 20H11.15A0.9 0.9 0 0 1 10.25 19.1V16.9A0.9 0.9 0 0 1 11.15 16Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.host-sketchup">F0 M16 2.8L21.2 8L9.4 19.8L4.2 14.6ZM3.3 16.2L7.8 20.7L2.6 21.4Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.host-tekla">F0 M5 3.5H19A1 1 0 0 1 20 4.5V7A1 1 0 0 1 19 8H14V16H19A1 1 0 0 1 20 17V19.5A1 1 0 0 1 19 20.5H5A1 1 0 0 1 4 19.5V17A1 1 0 0 1 5 16H10V8H5A1 1 0 0 1 4 7V4.5A1 1 0 0 1 5 3.5Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.ifc">F0 M12 2L20.66 7L20.66 17L12 22L3.34 17L3.34 7ZM12 7L16.33 9.5L16.33 14.5L12 17L7.67 14.5L7.67 9.5Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.import">F0 M5.5 15H18.5A2.5 2.5 0 0 1 21 17.5V18.5A2.5 2.5 0 0 1 18.5 21H5.5A2.5 2.5 0 0 1 3 18.5V17.5A2.5 2.5 0 0 1 5.5 15ZM8 17H16A1 1 0 0 1 17 18V18A1 1 0 0 1 16 19H8A1 1 0 0 1 7 18V18A1 1 0 0 1 8 17ZM13.25 3L13.25 8.5L10.75 8.5L10.75 3ZM12 14L7 8.5L17 8.5Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.improve">F0 M3 15.8L8.5 10.4L12.5 13.9L19.6 6.8A0.8 0.8 0 0 1 21 7.4V18.5A2 2 0 0 1 19 20.5H5A2 2 0 0 1 3 18.5Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.inbox">F0 M5.6 3.5H18.4A2 2 0 0 1 20.3 4.9L22 10.7V18A2.5 2.5 0 0 1 19.5 20.5H4.5A2.5 2.5 0 0 1 2 18V10.7L3.7 4.9A2 2 0 0 1 5.6 3.5ZM6.2 6H17.8L19.2 10.8H15.4A3.4 3.4 0 0 1 8.6 10.8H4.8Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.info">F0 M3 12A9 9 0 1 1 21 12A9 9 0 1 1 3 12ZM12 10.5H12A1.25 1.25 0 0 1 13.25 11.75V16.25A1.25 1.25 0 0 1 12 17.5H12A1.25 1.25 0 0 1 10.75 16.25V11.75A1.25 1.25 0 0 1 12 10.5ZM10.5 7.75A1.5 1.5 0 1 1 13.5 7.75A1.5 1.5 0 1 1 10.5 7.75Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.knowledge">F0 M2 6.2A1.6 1.6 0 0 1 3.8 4.6C6.9 5 9.5 5.9 11.3 7.4V20.5C9.4 19.1 6.9 18.3 3.8 18A1.6 1.6 0 0 1 2 16.4ZM22 6.2A1.6 1.6 0 0 0 20.2 4.6C17.1 5 14.5 5.9 12.7 7.4V20.5C14.6 19.1 17.1 18.3 20.2 18A1.6 1.6 0 0 0 22 16.4Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.layers">F0 M12 3L21.5 8L12 13L2.5 8ZM5.2 11.6L12 15.2L18.8 11.6L21.5 13L12 18L2.5 13Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.level">F0 M2.5 20.3L21.5 20.3A1.3 1.3 0 0 0 21.5 17.7L2.5 17.7A1.3 1.3 0 0 0 2.5 20.3ZM6.8 5H17.2A1 1 0 0 1 18 6.6L12.8 13.8A1 1 0 0 1 11.2 13.8L6 6.6A1 1 0 0 1 6.8 5Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.light">F0 M7.8 12A4.2 4.2 0 1 0 16.2 12A4.2 4.2 0 1 0 7.8 12ZM18.85 12A1.35 1.35 0 1 0 21.55 12A1.35 1.35 0 1 0 18.85 12ZM16.45 17.8A1.35 1.35 0 1 0 19.15 17.8A1.35 1.35 0 1 0 16.45 17.8ZM10.65 20.2A1.35 1.35 0 1 0 13.35 20.2A1.35 1.35 0 1 0 10.65 20.2ZM4.85 17.8A1.35 1.35 0 1 0 7.55 17.8A1.35 1.35 0 1 0 4.85 17.8ZM2.45 12A1.35 1.35 0 1 0 5.15 12A1.35 1.35 0 1 0 2.45 12ZM4.85 6.2A1.35 1.35 0 1 0 7.55 6.2A1.35 1.35 0 1 0 4.85 6.2ZM10.65 3.8A1.35 1.35 0 1 0 13.35 3.8A1.35 1.35 0 1 0 10.65 3.8ZM16.45 6.2A1.35 1.35 0 1 0 19.15 6.2A1.35 1.35 0 1 0 16.45 6.2Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.lines">F1 M3.07 17.41L10.07 6.41L11.93 7.59L4.93 18.59ZM11.82 6.26L20.82 16.26L19.18 17.74L10.18 7.74ZM1.8 18A2.2 2.2 0 1 1 6.2 18A2.2 2.2 0 1 1 1.8 18ZM8.8 7A2.2 2.2 0 1 1 13.2 7A2.2 2.2 0 1 1 8.8 7ZM17.8 17A2.2 2.2 0 1 1 22.2 17A2.2 2.2 0 1 1 17.8 17Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.link">F0 M6.5 8H8.5A4 4 0 0 1 12.5 12V12A4 4 0 0 1 8.5 16H6.5A4 4 0 0 1 2.5 12V12A4 4 0 0 1 6.5 8ZM6.5 10.5H8.5A1.5 1.5 0 0 1 10 12V12A1.5 1.5 0 0 1 8.5 13.5H6.5A1.5 1.5 0 0 1 5 12V12A1.5 1.5 0 0 1 6.5 10.5ZM15.5 8H17.5A4 4 0 0 1 21.5 12V12A4 4 0 0 1 17.5 16H15.5A4 4 0 0 1 11.5 12V12A4 4 0 0 1 15.5 8ZM15.5 10.5H17.5A1.5 1.5 0 0 1 19 12V12A1.5 1.5 0 0 1 17.5 13.5H15.5A1.5 1.5 0 0 1 14 12V12A1.5 1.5 0 0 1 15.5 10.5Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.list">F0 M4.2 4.5H5.3A1.2 1.2 0 0 1 6.5 5.7V6.8A1.2 1.2 0 0 1 5.3 8H4.2A1.2 1.2 0 0 1 3 6.8V5.7A1.2 1.2 0 0 1 4.2 4.5ZM10.25 5H19.75A1.25 1.25 0 0 1 21 6.25V6.25A1.25 1.25 0 0 1 19.75 7.5H10.25A1.25 1.25 0 0 1 9 6.25V6.25A1.25 1.25 0 0 1 10.25 5ZM4.2 10.25H5.3A1.2 1.2 0 0 1 6.5 11.45V12.55A1.2 1.2 0 0 1 5.3 13.75H4.2A1.2 1.2 0 0 1 3 12.55V11.45A1.2 1.2 0 0 1 4.2 10.25ZM10.25 10.75H19.75A1.25 1.25 0 0 1 21 12V12A1.25 1.25 0 0 1 19.75 13.25H10.25A1.25 1.25 0 0 1 9 12V12A1.25 1.25 0 0 1 10.25 10.75ZM4.2 16H5.3A1.2 1.2 0 0 1 6.5 17.2V18.3A1.2 1.2 0 0 1 5.3 19.5H4.2A1.2 1.2 0 0 1 3 18.3V17.2A1.2 1.2 0 0 1 4.2 16ZM10.25 16.5H19.75A1.25 1.25 0 0 1 21 17.75V17.75A1.25 1.25 0 0 1 19.75 19H10.25A1.25 1.25 0 0 1 9 17.75V17.75A1.25 1.25 0 0 1 10.25 16.5Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.mcp-connect">F0 M9.7 7H14.3A3.2 3.2 0 0 1 17.5 10.2V13.3A3.2 3.2 0 0 1 14.3 16.5H9.7A3.2 3.2 0 0 1 6.5 13.3V10.2A3.2 3.2 0 0 1 9.7 7ZM8.6 2.8L8.6 7.5A1.15 1.15 0 0 0 10.9 7.5L10.9 2.8A1.15 1.15 0 0 0 8.6 2.8ZM13.1 2.8L13.1 7.5A1.15 1.15 0 0 0 15.4 7.5L15.4 2.8A1.15 1.15 0 0 0 13.1 2.8ZM10.6 16L10.6 21.4A1.4 1.4 0 0 0 13.4 21.4L13.4 16A1.4 1.4 0 0 0 10.6 16Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.mcp-cursors">F0 M3 2.5L16.5 9L10.6 10.6L8.3 16.4ZM11.5 12L21.5 16.8L17.2 18L15.5 22.2Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.mcp-power">F0 M17.91 5.95A9.2 9.2 0 1 1 6.09 5.95A1.3 1.3 0 0 1 7.76 7.94A6.6 6.6 0 1 0 16.24 7.94A1.3 1.3 0 0 1 17.91 5.95ZM10.7 2.6L10.7 11A1.3 1.3 0 0 0 13.3 11L13.3 2.6A1.3 1.3 0 0 0 10.7 2.6Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.mcp-reload">F0 M19.45 7.7A8.6 8.6 0 1 1 9.06 3.92A1.3 1.3 0 0 1 9.95 6.36A6 6 0 1 0 17.2 9A1.3 1.3 0 0 1 19.45 7.7ZM13.36 3.74L8.17 1.48L10.84 8.8Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.mcp-settings">F0 M3.5 7.6L20.5 7.6A1.1 1.1 0 0 0 20.5 5.4L3.5 5.4A1.1 1.1 0 0 0 3.5 7.6ZM12 6.5A3 3 0 1 0 18 6.5A3 3 0 1 0 12 6.5ZM3.5 13.1L20.5 13.1A1.1 1.1 0 0 0 20.5 10.9L3.5 10.9A1.1 1.1 0 0 0 3.5 13.1ZM5 12A3 3 0 1 0 11 12A3 3 0 1 0 5 12ZM3.5 18.6L20.5 18.6A1.1 1.1 0 0 0 20.5 16.4L3.5 16.4A1.1 1.1 0 0 0 3.5 18.6ZM10 17.5A3 3 0 1 0 16 17.5A3 3 0 1 0 10 17.5Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.mcp-status">F0 M8.4 12A3.6 3.6 0 1 0 15.6 12A3.6 3.6 0 1 0 8.4 12ZM16.76 5.2A8.3 8.3 0 0 1 16.76 18.8A1.15 1.15 0 0 1 15.44 16.91A6 6 0 0 0 15.44 7.09A1.15 1.15 0 0 1 16.76 5.2ZM7.24 18.8A8.3 8.3 0 0 1 7.24 5.2A1.15 1.15 0 0 1 8.56 7.09A6 6 0 0 0 8.56 16.91A1.15 1.15 0 0 1 7.24 18.8Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.memory">F0 M7 2.5H17A2 2 0 0 1 19 4.5V20.6A0.9 0.9 0 0 1 17.6 21.35L12 17.6L6.4 21.35A0.9 0.9 0 0 1 5 20.6V4.5A2 2 0 0 1 7 2.5Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.mini-window">F0 M5.2 4H18.8A3.2 3.2 0 0 1 22 7.2V16.8A3.2 3.2 0 0 1 18.8 20H5.2A3.2 3.2 0 0 1 2 16.8V7.2A3.2 3.2 0 0 1 5.2 4ZM6.1 9H17.9A1.6 1.6 0 0 1 19.5 10.6V15.9A1.6 1.6 0 0 1 17.9 17.5H6.1A1.6 1.6 0 0 1 4.5 15.9V10.6A1.6 1.6 0 0 1 6.1 9ZM12 11.5H16.5A1 1 0 0 1 17.5 12.5V14.5A1 1 0 0 1 16.5 15.5H12A1 1 0 0 1 11 14.5V12.5A1 1 0 0 1 12 11.5Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.models">F0 M12 2.2L20.2 6.6L12 11L3.8 6.6ZM3 8.4L11.1 12.8V21.8L3.7 17.8A1.4 1.4 0 0 1 3 16.6ZM21 8.4L12.9 12.8V21.8L20.3 17.8A1.4 1.4 0 0 0 21 16.6Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.palette">F0 M12 3A9 9 0 0 0 12 21C13.4 21 14 20.2 14 19.3C14 18.2 13 17.8 13 16.8C13 15.7 13.9 15 15 15H17A4 4 0 0 0 21 11C21 6.6 17 3 12 3ZM6 11A1.5 1.5 0 1 1 9 11A1.5 1.5 0 1 1 6 11ZM8.5 7A1.5 1.5 0 1 1 11.5 7A1.5 1.5 0 1 1 8.5 7ZM13.5 7.5A1.5 1.5 0 1 1 16.5 7.5A1.5 1.5 0 1 1 13.5 7.5Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.pattern">F0 M5 3H8.5A2 2 0 0 1 10.5 5V8.5A2 2 0 0 1 8.5 10.5H5A2 2 0 0 1 3 8.5V5A2 2 0 0 1 5 3ZM17.25 3H17.25A3.75 3.75 0 0 1 21 6.75V6.75A3.75 3.75 0 0 1 17.25 10.5H17.25A3.75 3.75 0 0 1 13.5 6.75V6.75A3.75 3.75 0 0 1 17.25 3ZM6.75 13.5H6.75A3.75 3.75 0 0 1 10.5 17.25V17.25A3.75 3.75 0 0 1 6.75 21H6.75A3.75 3.75 0 0 1 3 17.25V17.25A3.75 3.75 0 0 1 6.75 13.5ZM15.5 13.5H19A2 2 0 0 1 21 15.5V19A2 2 0 0 1 19 21H15.5A2 2 0 0 1 13.5 19V15.5A2 2 0 0 1 15.5 13.5Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.pause">F0 M7.5 4H9A1.5 1.5 0 0 1 10.5 5.5V18.5A1.5 1.5 0 0 1 9 20H7.5A1.5 1.5 0 0 1 6 18.5V5.5A1.5 1.5 0 0 1 7.5 4ZM15 4H16.5A1.5 1.5 0 0 1 18 5.5V18.5A1.5 1.5 0 0 1 16.5 20H15A1.5 1.5 0 0 1 13.5 18.5V5.5A1.5 1.5 0 0 1 15 4Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.pdf">F0 M6.5 2H13.6A2 2 0 0 1 15 2.6L19.4 7A2 2 0 0 1 20 8.4V20A2 2 0 0 1 18 22H6.5A2 2 0 0 1 4.5 20V4A2 2 0 0 1 6.5 2ZM8.6 12H15.9A1.6 1.6 0 0 1 17.5 13.6V15.9A1.6 1.6 0 0 1 15.9 17.5H8.6A1.6 1.6 0 0 1 7 15.9V13.6A1.6 1.6 0 0 1 8.6 12Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.pin">F0 M12 2.5A7 7 0 0 1 19 9.5C19 14.5 12 21.5 12 21.5C12 21.5 5 14.5 5 9.5A7 7 0 0 1 12 2.5ZM9.5 9.5A2.5 2.5 0 1 1 14.5 9.5A2.5 2.5 0 1 1 9.5 9.5Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.plan">F0 M6.11 4.2L5.45 4.59L4.94 5.16L4.7 5.61L4.51 6.35L4.5 19.4L4.61 20.15L4.94 20.84L5.26 21.24L5.66 21.56L6.11 21.8L6.85 21.99L16.9 22L17.65 21.89L18.34 21.56L18.91 21.05L19.19 20.63L19.45 19.91L19.5 19.4L19.5 6.6L19.39 5.85L19.06 5.16L18.55 4.59L18.13 4.31L17.65 4.11L16.9 4L16.88 5.12L16.67 5.88L16.41 6.34L16.15 6.67L15.74 7.01L15.42 7.21L14.93 7.4L14.25 7.5L9.59 7.49L8.96 7.37L8.48 7.15L8.05 6.85L7.59 6.34L7.33 5.88L7.16 5.38L7.1 4.85L7.1 4L6.59 4.05ZM8.72 11.98L8.48 11.89L8.2 11.67L8.07 11.44L8 11.1L8.07 10.76L8.26 10.46L8.48 10.31L8.81 10.2L15.19 10.2L15.52 10.31L15.74 10.46L15.89 10.68L16 11.01L15.96 11.36L15.8 11.67L15.52 11.89L15.19 12ZM8.81 15.7L8.48 15.59L8.26 15.44L8.07 15.14L8 14.8L8.07 14.46L8.26 14.16L8.48 14.01L8.81 13.9L15.19 13.9L15.52 14.01L15.74 14.16L15.93 14.46L16 14.71L15.96 15.06L15.8 15.37L15.52 15.59L15.19 15.7ZM8.9 19.4L8.56 19.33L8.33 19.2L8.11 18.92L8 18.59L8.02 18.32L8.15 18L8.33 17.8L8.64 17.64L8.9 17.6L12.19 17.6L12.44 17.67L12.67 17.8L12.85 18L12.96 18.24L13 18.59L12.89 18.92L12.67 19.2L12.36 19.36L12.1 19.4ZM14.51 1.83L9.64 1.81L9.34 1.87L8.91 2.07L8.56 2.38L8.39 2.65L8.27 2.94L8.21 3.24L8.21 4.96L8.27 5.26L8.47 5.69L8.67 5.93L8.91 6.13L9.34 6.33L9.64 6.39L14.2 6.4L14.66 6.33L15.09 6.13L15.33 5.93L15.53 5.69L15.68 5.41L15.77 5.11L15.8 4.8L15.77 3.09L15.61 2.65L15.44 2.38L15.22 2.16L14.81 1.92Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.play">F0 M7 4.8A1.5 1.5 0 0 1 9.3 3.6L19.6 10.8A1.5 1.5 0 0 1 19.6 13.2L9.3 20.4A1.5 1.5 0 0 1 7 19.2Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.preview">F0 M6 4H18A3 3 0 0 1 21 7V17A3 3 0 0 1 18 20H6A3 3 0 0 1 3 17V7A3 3 0 0 1 6 4ZM6.5 8.5H17.5A1 1 0 0 1 18.5 9.5V16.5A1 1 0 0 1 17.5 17.5H6.5A1 1 0 0 1 5.5 16.5V9.5A1 1 0 0 1 6.5 8.5ZM6.1 6.25A0.9 0.9 0 1 1 7.9 6.25A0.9 0.9 0 1 1 6.1 6.25ZM9.1 6.25A0.9 0.9 0 1 1 10.9 6.25A0.9 0.9 0 1 1 9.1 6.25Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.project">F0 M2.5 6.5A2.5 2.5 0 0 1 5 4H9.3A2 2 0 0 1 10.8 4.7L12.4 6.5H19A2.5 2.5 0 0 1 21.5 9V17.5A2.5 2.5 0 0 1 19 20H5A2.5 2.5 0 0 1 2.5 17.5Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.rename">F0 M5.5 7H13.5A2.5 2.5 0 0 1 16 9.5V14.5A2.5 2.5 0 0 1 13.5 17H5.5A2.5 2.5 0 0 1 3 14.5V9.5A2.5 2.5 0 0 1 5.5 7ZM6.5 11H10.5A1 1 0 0 1 11.5 12V12A1 1 0 0 1 10.5 13H6.5A1 1 0 0 1 5.5 12V12A1 1 0 0 1 6.5 11ZM19 4H19A1 1 0 0 1 20 5V19A1 1 0 0 1 19 20H19A1 1 0 0 1 18 19V5A1 1 0 0 1 19 4ZM17.3 4H20.7A0.8 0.8 0 0 1 21.5 4.8V4.95A0.8 0.8 0 0 1 20.7 5.75H17.3A0.8 0.8 0 0 1 16.5 4.95V4.8A0.8 0.8 0 0 1 17.3 4ZM17.3 18.25H20.7A0.8 0.8 0 0 1 21.5 19.05V19.2A0.8 0.8 0 0 1 20.7 20H17.3A0.8 0.8 0 0 1 16.5 19.2V19.05A0.8 0.8 0 0 1 17.3 18.25Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.room">F0 M12 3L21 10L21 21L3 21L3 10ZM10.5 14H13.5A1 1 0 0 1 14.5 15V20A1 1 0 0 1 13.5 21H10.5A1 1 0 0 1 9.5 20V15A1 1 0 0 1 10.5 14Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.routines">F0 M2 12A10 10 0 1 0 22 12A10 10 0 1 0 2 12ZM10.8 6.4L13.2 6.4L13.2 11.3L16.7 13.4L15.5 15.5L10.8 12.7Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.runs">F0 M5.1 12H6.4A1.6 1.6 0 0 1 8 13.6V18.9A1.6 1.6 0 0 1 6.4 20.5H5.1A1.6 1.6 0 0 1 3.5 18.9V13.6A1.6 1.6 0 0 1 5.1 12ZM11.35 7.5H12.65A1.6 1.6 0 0 1 14.25 9.1V18.9A1.6 1.6 0 0 1 12.65 20.5H11.35A1.6 1.6 0 0 1 9.75 18.9V9.1A1.6 1.6 0 0 1 11.35 7.5ZM17.6 3.5H18.9A1.6 1.6 0 0 1 20.5 5.1V18.9A1.6 1.6 0 0 1 18.9 20.5H17.6A1.6 1.6 0 0 1 16 18.9V5.1A1.6 1.6 0 0 1 17.6 3.5Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.save">F0 M7 4H17A3 3 0 0 1 20 7V17A3 3 0 0 1 17 20H7A3 3 0 0 1 4 17V7A3 3 0 0 1 7 4ZM8.5 6.5H15.5A1 1 0 0 1 16.5 7.5V10A1 1 0 0 1 15.5 11H8.5A1 1 0 0 1 7.5 10V7.5A1 1 0 0 1 8.5 6.5ZM10 15.5A2 2 0 1 1 14 15.5A2 2 0 1 1 10 15.5Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.search">F0 M3 10.5A7.5 7.5 0 1 0 18 10.5A7.5 7.5 0 1 0 3 10.5ZM5.7 10.5A4.8 4.8 0 1 0 15.3 10.5A4.8 4.8 0 1 0 5.7 10.5ZM14.8 17.2L19.4 21.8A1.7 1.7 0 0 0 21.8 19.4L17.2 14.8A1.7 1.7 0 0 0 14.8 17.2Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.settings">F0 M10.08 4.85L10.4 1.93L13.6 1.93L13.92 4.85L15.7 5.59L18 3.75L20.25 6L18.41 8.3L19.15 10.08L22.07 10.4L22.07 13.6L19.15 13.92L18.41 15.7L20.25 18L18 20.25L15.7 18.41L13.92 19.15L13.6 22.07L10.4 22.07L10.08 19.15L8.3 18.41L6 20.25L3.75 18L5.59 15.7L4.85 13.92L1.93 13.6L1.93 10.4L4.85 10.08L5.59 8.3L3.75 6L6 3.75L8.3 5.59ZM8.9 12A3.1 3.1 0 1 0 15.1 12A3.1 3.1 0 1 0 8.9 12Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.sheet">F0 M4.4 4.5H19.6A2.4 2.4 0 0 1 22 6.9V17.1A2.4 2.4 0 0 1 19.6 19.5H4.4A2.4 2.4 0 0 1 2 17.1V6.9A2.4 2.4 0 0 1 4.4 4.5ZM5.7 7H13.8A1.2 1.2 0 0 1 15 8.2V15.8A1.2 1.2 0 0 1 13.8 17H5.7A1.2 1.2 0 0 1 4.5 15.8V8.2A1.2 1.2 0 0 1 5.7 7ZM17.7 7H18.3A1.2 1.2 0 0 1 19.5 8.2V15.8A1.2 1.2 0 0 1 18.3 17H17.7A1.2 1.2 0 0 1 16.5 15.8V8.2A1.2 1.2 0 0 1 17.7 7Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.skills">F0 M13.6 2L4.4 13.6L11 13.6L9.8 22L19.6 10.2L13 10.2Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.stop">F0 M8 5H16A3 3 0 0 1 19 8V16A3 3 0 0 1 16 19H8A3 3 0 0 1 5 16V8A3 3 0 0 1 8 5Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.sync">F0 M3.92 9.06A8.6 8.6 0 0 1 18.59 6.47A1.3 1.3 0 0 1 16.6 8.14A6 6 0 0 0 6.36 9.95A1.3 1.3 0 0 1 3.92 9.06ZM20.1 10.3L20.43 4.93L14.75 9.69ZM20.08 14.94A8.6 8.6 0 0 1 5.41 17.53A1.3 1.3 0 0 1 7.4 15.86A6 6 0 0 0 17.64 14.05A1.3 1.3 0 0 1 20.08 14.94ZM3.9 13.7L3.57 19.07L9.25 14.31Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.table">F0 M6 4H18A3 3 0 0 1 21 7V17A3 3 0 0 1 18 20H6A3 3 0 0 1 3 17V7A3 3 0 0 1 6 4ZM6 9.5H10.5A0.5 0.5 0 0 1 11 10V12.75A0.5 0.5 0 0 1 10.5 13.25H6A0.5 0.5 0 0 1 5.5 12.75V10A0.5 0.5 0 0 1 6 9.5ZM13.5 9.5H18A0.5 0.5 0 0 1 18.5 10V12.75A0.5 0.5 0 0 1 18 13.25H13.5A0.5 0.5 0 0 1 13 12.75V10A0.5 0.5 0 0 1 13.5 9.5ZM6 15H10.5A0.5 0.5 0 0 1 11 15.5V17.25A0.5 0.5 0 0 1 10.5 17.75H6A0.5 0.5 0 0 1 5.5 17.25V15.5A0.5 0.5 0 0 1 6 15ZM13.5 15H18A0.5 0.5 0 0 1 18.5 15.5V17.25A0.5 0.5 0 0 1 18 17.75H13.5A0.5 0.5 0 0 1 13 17.25V15.5A0.5 0.5 0 0 1 13.5 15Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.tag">F0 M3 5A2 2 0 0 1 5 3H11.2A2 2 0 0 1 12.6 3.6L20.4 11.4A2 2 0 0 1 20.4 14.2L14.2 20.4A2 2 0 0 1 11.4 20.4L3.6 12.6A2 2 0 0 1 3 11.2ZM6 7.75A1.75 1.75 0 1 1 9.5 7.75A1.75 1.75 0 1 1 6 7.75Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.team">F0 M9.61 8.86L9.5 8.41L9.36 8.14L9.16 7.9L8.8 7.63L8.36 7.48L7.91 7.46L7.46 7.57L7.19 7.71L6.96 7.9L6.68 8.27L6.53 8.7L6.5 9.01L6.53 9.31L6.68 9.74L6.96 10.11L7.2 10.31L7.2 11.66L4.94 11.66L4.6 11.68L3.92 11.81L3.29 12.07L2.71 12.46L2.23 12.94L1.84 13.52L1.58 14.15L1.45 14.83L1.43 18.29L1.5 18.97L1.7 19.63L2.02 20.24L2.46 20.77L2.71 21L3.29 21.39L3.92 21.65L4.6 21.78L4.94 21.8L11.52 21.78L12.2 21.65L12.83 21.39L13.13 21.21L13.66 20.77L14.1 20.24L14.28 19.94L14.54 19.31L14.62 18.97L14.69 18.29L14.67 14.83L14.54 14.15L14.42 13.83L14.1 13.22L13.66 12.69L13.13 12.25L12.52 11.93L12.2 11.81L11.52 11.68L8.92 11.66L8.92 10.31L9.16 10.11L9.44 9.74L9.59 9.31ZM7.02 17.27L6.71 17.72L6.26 18.03L5.72 18.13L5.18 18.03L4.73 17.72L4.42 17.27L4.32 16.73L4.42 16.19L4.73 15.74L5.18 15.43L5.72 15.33L6.26 15.43L6.71 15.74L7.02 16.19L7.12 16.73ZM11.74 17.14L11.49 17.62L11.06 17.97L10.54 18.13L9.99 18.07L9.51 17.82L9.16 17.39L9 16.87L9.06 16.32L9.31 15.84L9.74 15.49L10.26 15.33L10.81 15.39L11.29 15.64L11.64 16.07L11.8 16.59ZM17.51 2.92L17.38 2.55L17.24 2.34L16.95 2.08L16.73 1.96L16.35 1.86L16.09 1.86L15.71 1.96L15.49 2.08L15.29 2.24L15.06 2.55L14.93 2.92L14.9 3.18L14.93 3.43L15.06 3.8L15.29 4.11L15.49 4.28L15.49 5.42L13.29 5.43L12.72 5.55L12.18 5.77L11.48 6.29L11.11 6.74L10.84 7.25L10.67 7.81L10.62 8.27L10.72 9.06L10.61 9.76L10.61 10.56L11.69 10.59L12.47 10.74L13.3 11.08L13.79 11.37L14.48 11.95L14.98 12.56L15.42 13.36L15.63 14L19.15 13.99L20 13.77L20.51 13.5L21.16 12.91L21.6 12.17L21.77 11.61L21.83 11.03L21.82 8.1L21.7 7.53L21.48 6.99L21.16 6.51L20.74 6.09L20.26 5.77L19.72 5.55L18.86 5.42L16.95 5.42L16.95 4.28L17.24 4.01L17.44 3.68L17.53 3.31ZM15.29 10.27L14.99 10.63L14.58 10.85L14.12 10.89L13.68 10.76L13.32 10.46L13.1 10.05L13.06 9.59L13.19 9.15L13.49 8.79L13.9 8.57L14.36 8.53L14.8 8.66L15.16 8.96L15.38 9.37L15.42 9.83ZM19.3 10.16L19.04 10.55L18.65 10.81L18.2 10.9L17.75 10.81L17.36 10.55L17.1 10.16L17.01 9.71L17.1 9.26L17.36 8.87L17.75 8.61L18.2 8.52L18.65 8.61L19.04 8.87L19.3 9.26L19.39 9.71Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.text">F1 M5.2 4H18.8A1.2 1.2 0 0 1 20 5.2V5.8A1.2 1.2 0 0 1 18.8 7H5.2A1.2 1.2 0 0 1 4 5.8V5.2A1.2 1.2 0 0 1 5.2 4ZM11.7 4H12.3A1.2 1.2 0 0 1 13.5 5.2V18.8A1.2 1.2 0 0 1 12.3 20H11.7A1.2 1.2 0 0 1 10.5 18.8V5.2A1.2 1.2 0 0 1 11.7 4Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.tip">F0 M12 2.5A7 7 0 0 1 16.5 14.9V16.5H7.5V14.9A7 7 0 0 1 12 2.5ZM9 18H15A1 1 0 0 1 16 19V19A1 1 0 0 1 15 20H9A1 1 0 0 1 8 19V19A1 1 0 0 1 9 18ZM10.35 20.5H13.65A0.85 0.85 0 0 1 14.5 21.35V21.4A0.85 0.85 0 0 1 13.65 22.25H10.35A0.85 0.85 0 0 1 9.5 21.4V21.35A0.85 0.85 0 0 1 10.35 20.5Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.tools">F0 M14.5 3A5.5 5.5 0 0 1 21 9.5L18.2 8.6L16.6 10.2L17.5 13A5.5 5.5 0 0 1 12.4 11.6L5.1 18.9A1.9 1.9 0 0 1 2.4 16.2L9.7 8.9A5.5 5.5 0 0 1 14.5 3Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.transfer">F0 M4 6.75L14.5 6.75L14.5 9.25L4 9.25ZM14.5 12.5L14.5 3.5L20 8ZM20 17.25L9.5 17.25L9.5 14.75L20 14.75ZM4 16L9.5 11.5L9.5 20.5Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.undo">F0 M3 9L9 3.5L9 14.5ZM8.5 7.75H14A6.25 6.25 0 0 1 14 20.25H7V17.75H14A3.75 3.75 0 0 0 14 10.25H8.5Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.wall">F0 M4 4H10A1 1 0 0 1 11 5V7.5A1 1 0 0 1 10 8.5H4A1 1 0 0 1 3 7.5V5A1 1 0 0 1 4 4ZM14 4H20A1 1 0 0 1 21 5V7.5A1 1 0 0 1 20 8.5H14A1 1 0 0 1 13 7.5V5A1 1 0 0 1 14 4ZM4 10H6A1 1 0 0 1 7 11V13.5A1 1 0 0 1 6 14.5H4A1 1 0 0 1 3 13.5V11A1 1 0 0 1 4 10ZM9.5 10H14.5A1 1 0 0 1 15.5 11V13.5A1 1 0 0 1 14.5 14.5H9.5A1 1 0 0 1 8.5 13.5V11A1 1 0 0 1 9.5 10ZM18 10H20A1 1 0 0 1 21 11V13.5A1 1 0 0 1 20 14.5H18A1 1 0 0 1 17 13.5V11A1 1 0 0 1 18 10ZM4 16H10A1 1 0 0 1 11 17V19.5A1 1 0 0 1 10 20.5H4A1 1 0 0 1 3 19.5V17A1 1 0 0 1 4 16ZM14 16H20A1 1 0 0 1 21 17V19.5A1 1 0 0 1 20 20.5H14A1 1 0 0 1 13 19.5V17A1 1 0 0 1 14 16Z</StreamGeometry>
+          <StreamGeometry x:Key="T3.Glyph.warning">F0 M10.3 3.9A2 2 0 0 1 13.7 3.9L21.6 17.9A2 2 0 0 1 19.9 21H4.1A2 2 0 0 1 2.4 17.9ZM12 8.5H12A1.15 1.15 0 0 1 13.15 9.65V13.85A1.15 1.15 0 0 1 12 15H12A1.15 1.15 0 0 1 10.85 13.85V9.65A1.15 1.15 0 0 1 12 8.5ZM10.65 17.75A1.35 1.35 0 1 1 13.35 17.75A1.35 1.35 0 1 1 10.65 17.75Z</StreamGeometry>
+          <!-- ═══ HẾT T3 GLYPHS ═══ -->
 
           <!-- Icon nền: cỡ Label (11), màu thừa kế từ control chứa nó. -->
           <Style x:Key="T3.Icon" TargetType="TextBlock">
@@ -295,21 +477,61 @@
           <!-- Icon của ô rail (T3.Rail.Tile, 42×42). Cỡ 16 = lưới thiết kế gốc của
                Segoe MDL2 — nét rơi đúng pixel, sắc ở 100% lẫn 125%. Đây là cỡ ICON, không
                thuộc thang 7 size chữ. KHÔNG set Foreground: glyph thừa kế màu từ tile
-               (T3.TextMuted → T3.Ink khi hover/checked) qua ContentPresenter. -->
+               (T3.TextMuted → T3.Ink khi hover/checked; nền surface-3 khi checked, v2 rail) qua ContentPresenter. -->
           <Style x:Key="T3.Icon.Rail" TargetType="TextBlock" BasedOn="{StaticResource T3.Icon}">
             <Setter Property="FontSize" Value="16"/>
             <Setter Property="HorizontalAlignment" Value="Center"/>
+          </Style>
+
+          <!-- Icon solid (T3 Space Solid, v2): Path, Data = glyph T3.Glyph.(tên), Style = T3.Glyph.
+               Lưới 24, thu nhỏ bằng LayoutTransform để nét không méo; màu thừa kế TextElement.Foreground
+               từ control chứa nó (nút, rail tile) như glyph chữ cũ. Thay cho T3.Icon* (MDL2) từ 2026-12-18. -->
+          <Style x:Key="T3.Glyph" TargetType="Path">
+            <Setter Property="Width" Value="24"/>
+            <Setter Property="Height" Value="24"/>
+            <Setter Property="Stretch" Value="None"/>
+            <Setter Property="SnapsToDevicePixels" Value="False"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Fill" Value="{Binding Path=(TextElement.Foreground), RelativeSource={RelativeSource Self}}"/>
+            <Setter Property="LayoutTransform">
+              <Setter.Value><ScaleTransform ScaleX="0.6667" ScaleY="0.6667"/></Setter.Value>
+            </Setter>
+          </Style>
+          <Style x:Key="T3.Glyph.Lead" TargetType="Path" BasedOn="{StaticResource T3.Glyph}">
+            <Setter Property="Margin" Value="0,0,8,0"/>
+          </Style>
+          <Style x:Key="T3.Glyph.Muted" TargetType="Path" BasedOn="{StaticResource T3.Glyph}">
+            <Setter Property="Fill" Value="{StaticResource T3.TextDisabled}"/>
+          </Style>
+          <Style x:Key="T3.Glyph.Field" TargetType="Path" BasedOn="{StaticResource T3.Glyph.Muted}">
+            <Setter Property="Margin" Value="0,0,8,0"/>
+          </Style>
+          <Style x:Key="T3.Glyph.Callout" TargetType="Path" BasedOn="{StaticResource T3.Glyph}">
+            <Setter Property="Margin" Value="0,0,8,0"/>
+            <Setter Property="VerticalAlignment" Value="Top"/>
+          </Style>
+          <!-- Rail 20 px (v2 .t3-rail), empty state / header 24 px. -->
+          <Style x:Key="T3.Glyph.Rail" TargetType="Path" BasedOn="{StaticResource T3.Glyph}">
+            <Setter Property="HorizontalAlignment" Value="Center"/>
+            <Setter Property="LayoutTransform">
+              <Setter.Value><ScaleTransform ScaleX="0.8333" ScaleY="0.8333"/></Setter.Value>
+            </Setter>
+          </Style>
+          <Style x:Key="T3.Glyph.Lg" TargetType="Path" BasedOn="{StaticResource T3.Glyph}">
+            <Setter Property="LayoutTransform">
+              <Setter.Value><ScaleTransform ScaleX="1" ScaleY="1"/></Setter.Value>
+            </Setter>
           </Style>
 
           <!-- ══════════════════ 6 · BUTTONS ══════════════════
                Chỉ một primary mỗi window, nằm ngoài cùng bên phải footer. -->
           <Style x:Key="T3.Button.Base" TargetType="Button">
             <Setter Property="FontFamily" Value="{StaticResource T3.Font}"/>
-            <Setter Property="FontSize"   Value="{StaticResource T3.Size.Body}"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="FontSize"   Value="{StaticResource T3.Size.Caption}"/>
+            <Setter Property="FontWeight" Value="Medium"/>
             <Setter Property="Height"     Value="{StaticResource T3.H.Action}"/>
             <Setter Property="MinWidth"   Value="72"/>
-            <Setter Property="Padding"    Value="14,0"/>
+            <Setter Property="Padding"    Value="12,0"/>
             <Setter Property="Cursor"     Value="Hand"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="SnapsToDevicePixels" Value="True"/>
@@ -321,13 +543,13 @@
                           Background="{TemplateBinding Background}"
                           BorderBrush="{TemplateBinding BorderBrush}"
                           BorderThickness="{TemplateBinding BorderThickness}"
-                          CornerRadius="{StaticResource T3.R.Control}"
+                          CornerRadius="{StaticResource T3.R.Button}"
                           Padding="{TemplateBinding Padding}">
                     <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                   </Border>
                   <ControlTemplate.Triggers>
                     <Trigger Property="IsKeyboardFocused" Value="True">
-                      <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource T3.Ink}"/>
+                      <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource T3.Focus}"/>
                     </Trigger>
                   </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -341,8 +563,8 @@
             <Setter Property="BorderBrush" Value="{StaticResource T3.Ink}"/>
             <Style.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
-                <Setter Property="Background"  Value="#000000"/>
-                <Setter Property="BorderBrush" Value="#000000"/>
+                <Setter Property="Background"  Value="#2C2C2C"/>
+                <Setter Property="BorderBrush" Value="#2C2C2C"/>
               </Trigger>
               <Trigger Property="IsEnabled" Value="False">
                 <Setter Property="Background"  Value="{StaticResource T3.SurfaceSunken}"/>
@@ -354,13 +576,12 @@
           </Style>
 
           <Style x:Key="T3.Button.Secondary" TargetType="Button" BasedOn="{StaticResource T3.Button.Base}">
-            <Setter Property="Background"  Value="{StaticResource T3.Surface}"/>
+            <Setter Property="Background"  Value="Transparent"/>
             <Setter Property="Foreground"  Value="{StaticResource T3.Text}"/>
-            <Setter Property="BorderBrush" Value="#DEDEE2"/>
+            <Setter Property="BorderBrush" Value="{StaticResource T3.BorderStrong}"/>
             <Style.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
-                <Setter Property="Background"  Value="#FAFAFB"/>
-                <Setter Property="BorderBrush" Value="#CFCFD5"/>
+                <Setter Property="Background"  Value="{StaticResource T3.Hover}"/>
               </Trigger>
               <Trigger Property="IsEnabled" Value="False">
                 <Setter Property="Foreground"  Value="{StaticResource T3.TextDisabled}"/>
@@ -376,7 +597,7 @@
             <Setter Property="BorderBrush" Value="Transparent"/>
             <Style.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
-                <Setter Property="Background" Value="#EDEDEF"/>
+                <Setter Property="Background" Value="{StaticResource T3.Hover}"/>
                 <Setter Property="Foreground" Value="{StaticResource T3.Ink}"/>
               </Trigger>
               <Trigger Property="IsEnabled" Value="False">
@@ -388,13 +609,12 @@
 
           <!-- Nút phá huỷ: thứ duy nhất màu đỏ trong standard. KHÔNG bao giờ IsDefault. -->
           <Style x:Key="T3.Button.Danger" TargetType="Button" BasedOn="{StaticResource T3.Button.Base}">
-            <Setter Property="Background"  Value="{StaticResource T3.Danger.Text}"/>
-            <Setter Property="Foreground"  Value="White"/>
-            <Setter Property="BorderBrush" Value="{StaticResource T3.Danger.Text}"/>
+            <Setter Property="Background"  Value="Transparent"/>
+            <Setter Property="Foreground"  Value="{StaticResource T3.Danger.Text}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource T3.Danger.Border}"/>
             <Style.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
-                <Setter Property="Background"  Value="#B92E2E"/>
-                <Setter Property="BorderBrush" Value="#B92E2E"/>
+                <Setter Property="Background"  Value="{StaticResource T3.Danger.Fill}"/>
               </Trigger>
               <Trigger Property="IsEnabled" Value="False">
                 <Setter Property="Background"  Value="{StaticResource T3.SurfaceSunken}"/>
@@ -410,7 +630,7 @@
             <Setter Property="FontSize"   Value="{StaticResource T3.Size.Body}"/>
             <Setter Property="Foreground" Value="{StaticResource T3.Text}"/>
             <Setter Property="Background" Value="{StaticResource T3.SurfaceSunken}"/>
-            <Setter Property="BorderBrush" Value="{StaticResource T3.Border}"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="Height"  Value="{StaticResource T3.H.Control}"/>
             <Setter Property="Padding" Value="{StaticResource T3.Pad.Field}"/>
@@ -430,8 +650,7 @@
                   </Border>
                   <ControlTemplate.Triggers>
                     <Trigger Property="IsFocused" Value="True">
-                      <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource T3.Ink}"/>
-                      <Setter TargetName="bd" Property="Background"  Value="{StaticResource T3.Surface}"/>
+                      <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource T3.Focus}"/>
                     </Trigger>
                     <Trigger Property="IsEnabled" Value="False">
                       <Setter Property="Foreground" Value="{StaticResource T3.TextDisabled}"/>
@@ -473,8 +692,8 @@
             <Setter Property="FontFamily" Value="{StaticResource T3.Font}"/>
             <Setter Property="FontSize"   Value="{StaticResource T3.Size.Body}"/>
             <Setter Property="Foreground" Value="{StaticResource T3.Text}"/>
-            <Setter Property="Background" Value="{StaticResource T3.Surface}"/>
-            <Setter Property="BorderBrush" Value="{StaticResource T3.Border}"/>
+            <Setter Property="Background" Value="{StaticResource T3.SurfaceSunken}"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="Height"  Value="{StaticResource T3.H.Control}"/>
             <Setter Property="Padding" Value="{StaticResource T3.Pad.Field}"/>
@@ -541,13 +760,13 @@
                   </Grid>
                   <ControlTemplate.Triggers>
                     <Trigger Property="IsMouseOver" Value="True">
-                      <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource T3.Ink}"/>
+                      <Setter TargetName="bd" Property="Background" Value="{StaticResource T3.Hover}"/>
                     </Trigger>
                     <Trigger Property="IsDropDownOpen" Value="True">
-                      <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource T3.Ink}"/>
+                      <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource T3.Focus}"/>
                     </Trigger>
                     <Trigger Property="IsKeyboardFocusWithin" Value="True">
-                      <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource T3.Ink}"/>
+                      <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource T3.Focus}"/>
                     </Trigger>
                     <Trigger Property="IsEnabled" Value="False">
                       <Setter TargetName="bd" Property="Background" Value="{StaticResource T3.SurfaceSunken}"/>
@@ -567,6 +786,51 @@
             <Setter Property="Padding"    Value="8,0,0,0"/>
             <Setter Property="Cursor"     Value="Hand"/>
             <Setter Property="SnapsToDevicePixels" Value="True"/>
+            <Setter Property="Template">
+              <Setter.Value>
+                <ControlTemplate TargetType="CheckBox">
+                  <Grid Background="Transparent">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="Auto"/>
+                      <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <Border x:Name="box" Width="16" Height="16" CornerRadius="4" VerticalAlignment="Center"
+                            Background="{StaticResource T3.Surface}"
+                            BorderBrush="{StaticResource T3.BorderStrong}" BorderThickness="1">
+                      <Path x:Name="tick" Data="M3.5 8.2 L6.6 11.2 L12.5 5" Stroke="{StaticResource T3.Surface}"
+                            StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                            StrokeLineJoin="Round" Visibility="Collapsed"/>
+                    </Border>
+                    <ContentPresenter Grid.Column="1" Margin="{TemplateBinding Padding}"
+                                      VerticalAlignment="Center" RecognizesAccessKey="True"/>
+                  </Grid>
+                  <ControlTemplate.Triggers>
+                    <Trigger Property="IsMouseOver" Value="True">
+                      <Setter TargetName="box" Property="BorderBrush" Value="{StaticResource T3.Ink}"/>
+                    </Trigger>
+                    <Trigger Property="IsChecked" Value="True">
+                      <Setter TargetName="box"  Property="Background"  Value="{StaticResource T3.Ink}"/>
+                      <Setter TargetName="box"  Property="BorderBrush" Value="{StaticResource T3.Ink}"/>
+                      <Setter TargetName="tick" Property="Visibility"  Value="Visible"/>
+                    </Trigger>
+                    <Trigger Property="IsChecked" Value="{x:Null}">
+                      <Setter TargetName="box"  Property="Background"  Value="{StaticResource T3.Ink}"/>
+                      <Setter TargetName="box"  Property="BorderBrush" Value="{StaticResource T3.Ink}"/>
+                      <Setter TargetName="tick" Property="Data"        Value="M4.5 8 L11.5 8"/>
+                      <Setter TargetName="tick" Property="Visibility"  Value="Visible"/>
+                    </Trigger>
+                    <Trigger Property="IsKeyboardFocused" Value="True">
+                      <Setter TargetName="box" Property="BorderBrush" Value="{StaticResource T3.Focus}"/>
+                    </Trigger>
+                    <Trigger Property="IsEnabled" Value="False">
+                      <Setter TargetName="box" Property="Background"  Value="{StaticResource T3.SurfaceSunken}"/>
+                      <Setter TargetName="box" Property="BorderBrush" Value="{StaticResource T3.Border}"/>
+                      <Setter Property="Foreground" Value="{StaticResource T3.TextDisabled}"/>
+                    </Trigger>
+                  </ControlTemplate.Triggers>
+                </ControlTemplate>
+              </Setter.Value>
+            </Setter>
           </Style>
 
           <Style x:Key="T3.RadioButton" TargetType="RadioButton">
@@ -586,7 +850,7 @@
                     </Grid.ColumnDefinitions>
                     <Border x:Name="ring" Grid.Column="0" Width="16" Height="16" Margin="0,0,8,0"
                             Background="{StaticResource T3.Surface}"
-                            BorderBrush="#D4D4DA" BorderThickness="1.5"
+                            BorderBrush="{StaticResource T3.BorderStrong}" BorderThickness="1.5"
                             CornerRadius="8" VerticalAlignment="Center">
                       <Ellipse x:Name="dot" Width="8" Height="8"
                                Fill="{StaticResource T3.Ink}" Visibility="Collapsed"/>
@@ -614,7 +878,7 @@
 
           <!-- ══════════════════ 8 · PROGRESS ══════════════════ -->
           <Style x:Key="T3.ProgressBar" TargetType="ProgressBar">
-            <Setter Property="Height" Value="8"/>
+            <Setter Property="Height" Value="4"/>
             <Setter Property="Background"  Value="{StaticResource T3.Progress.Track}"/>
             <Setter Property="Foreground"  Value="{StaticResource T3.Progress.Fill}"/>
             <Setter Property="BorderThickness" Value="0"/>
@@ -652,8 +916,7 @@
                       <Setter TargetName="bd" Property="Background" Value="{StaticResource T3.SurfaceSunken}"/>
                     </Trigger>
                     <Trigger Property="IsSelected" Value="True">
-                      <Setter TargetName="bd" Property="Background"  Value="{StaticResource T3.Canvas}"/>
-                      <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource T3.Ink}"/>
+                      <Setter TargetName="bd" Property="Background"  Value="{StaticResource T3.Hover}"/>
                     </Trigger>
                   </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -670,9 +933,9 @@
           </Style>
 
           <Style x:Key="T3.ListBox" TargetType="ListBox">
-            <Setter Property="Background"  Value="{StaticResource T3.Surface}"/>
+            <Setter Property="Background"  Value="{StaticResource T3.SurfaceSunken}"/>
             <Setter Property="BorderBrush" Value="{StaticResource T3.Border}"/>
-            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="BorderThickness" Value="0"/>
             <Setter Property="Padding" Value="0"/>
             <Setter Property="ItemContainerStyle" Value="{StaticResource T3.ListBoxItem}"/>
             <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled"/>
@@ -704,12 +967,12 @@
 
           <!-- ══════════════════ 10 · DATAGRID ══════════════════ -->
           <Style x:Key="T3.DataGridColumnHeader" TargetType="DataGridColumnHeader">
-            <Setter Property="FontFamily" Value="{StaticResource T3.Font}"/>
+            <Setter Property="FontFamily" Value="{StaticResource T3.Font.Display}"/>
             <Setter Property="FontSize"   Value="{StaticResource T3.Size.Label}"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="Foreground" Value="{StaticResource T3.TextDisabled}"/>
+            <Setter Property="Foreground" Value="{StaticResource T3.TextMuted}"/>
             <Setter Property="Background" Value="{StaticResource T3.Surface}"/>
-            <Setter Property="BorderBrush" Value="{StaticResource T3.Border}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource T3.BorderStrong}"/>
             <Setter Property="BorderThickness" Value="0,0,0,1"/>
             <Setter Property="Height"  Value="{StaticResource T3.H.Row}"/>
             <Setter Property="Padding" Value="8,0"/>
@@ -765,9 +1028,9 @@
                       <Setter Property="Background" Value="{StaticResource T3.SurfaceSunken}"/>
                     </Trigger>
                     <Trigger Property="IsSelected" Value="True">
-                      <Setter Property="Background"  Value="{StaticResource T3.Canvas}"/>
+                      <Setter Property="Background"  Value="{StaticResource T3.Hover}"/>
                       <Setter Property="Foreground"  Value="{StaticResource T3.Text}"/>
-                      <Setter TargetName="Indicator" Property="Fill" Value="{StaticResource T3.Ink}"/>
+                      <Setter TargetName="Indicator" Property="Fill" Value="Transparent"/>
                     </Trigger>
                   </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -809,7 +1072,7 @@
             <Setter Property="RowBackground" Value="{StaticResource T3.Surface}"/>
             <Setter Property="AlternatingRowBackground" Value="{StaticResource T3.RowAlt}"/>
             <Setter Property="BorderBrush" Value="{StaticResource T3.Border}"/>
-            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="BorderThickness" Value="0"/>
             <Setter Property="RowHeight" Value="{StaticResource T3.H.Row}"/>
             <Setter Property="GridLinesVisibility" Value="Horizontal"/>
             <Setter Property="HorizontalGridLinesBrush" Value="{StaticResource T3.RowRule}"/>
@@ -853,12 +1116,13 @@
                ══════════════════ -->
           <Style x:Key="T3.DataGridColumnHeader.Check" TargetType="DataGridColumnHeader"
                  BasedOn="{StaticResource T3.DataGridColumnHeader}">
-            <Setter Property="Padding" Value="0"/>
+            <!-- 12 left + centred 16 px box in a 36 px column = box at 16 px: the page inset. -->
+            <Setter Property="Padding" Value="12,0,0,0"/>
             <Setter Property="HorizontalContentAlignment" Value="Center"/>
           </Style>
           <Style x:Key="T3.DataGridCell.Check" TargetType="DataGridCell"
                  BasedOn="{StaticResource T3.DataGridCell}">
-            <Setter Property="Padding" Value="0"/>
+            <Setter Property="Padding" Value="12,0,0,0"/>
           </Style>
           <!-- Checkbox không nhãn: bỏ Padding dành cho nhãn để hộp nằm đúng tâm. -->
           <Style x:Key="T3.CheckBox.Cell" TargetType="CheckBox" BasedOn="{StaticResource T3.CheckBox}">
@@ -878,12 +1142,12 @@
                đồng nhất 100% với T3.DataGrid (header phẳng, hover xám nhạt,
                không bị vệt xanh Windows XP/7). ══════════════════ -->
           <Style x:Key="T3.GridViewColumnHeader" TargetType="GridViewColumnHeader">
-            <Setter Property="FontFamily" Value="{StaticResource T3.Font}"/>
+            <Setter Property="FontFamily" Value="{StaticResource T3.Font.Display}"/>
             <Setter Property="FontSize"   Value="{StaticResource T3.Size.Label}"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="Foreground" Value="{StaticResource T3.TextDisabled}"/>
+            <Setter Property="Foreground" Value="{StaticResource T3.TextMuted}"/>
             <Setter Property="Background" Value="{StaticResource T3.Surface}"/>
-            <Setter Property="BorderBrush" Value="{StaticResource T3.Border}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource T3.BorderStrong}"/>
             <Setter Property="BorderThickness" Value="0,0,0,1"/>
             <Setter Property="Height"  Value="{StaticResource T3.H.Row}"/>
             <Setter Property="Padding" Value="8,0"/>
@@ -953,8 +1217,8 @@
                       <Setter TargetName="Bd" Property="Background" Value="{StaticResource T3.SurfaceSunken}"/>
                     </Trigger>
                     <Trigger Property="IsSelected" Value="True">
-                      <Setter TargetName="Bd" Property="Background" Value="{StaticResource T3.Canvas}"/>
-                      <Setter TargetName="Indicator" Property="Fill" Value="{StaticResource T3.Ink}"/>
+                      <Setter TargetName="Bd" Property="Background" Value="{StaticResource T3.Hover}"/>
+                      <Setter TargetName="Indicator" Property="Fill" Value="Transparent"/>
                       <Setter Property="Foreground" Value="{StaticResource T3.Text}"/>
                     </Trigger>
                     <MultiTrigger>
@@ -962,7 +1226,7 @@
                         <Condition Property="IsSelected" Value="True"/>
                         <Condition Property="IsMouseOver" Value="True"/>
                       </MultiTrigger.Conditions>
-                      <Setter TargetName="Bd" Property="Background" Value="{StaticResource T3.Canvas}"/>
+                      <Setter TargetName="Bd" Property="Background" Value="{StaticResource T3.Hover}"/>
                     </MultiTrigger>
                   </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -974,7 +1238,7 @@
             <Setter Property="AlternationCount" Value="2"/>
             <Setter Property="Background" Value="{StaticResource T3.Surface}"/>
             <Setter Property="BorderBrush" Value="{StaticResource T3.Border}"/>
-            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="BorderThickness" Value="0"/>
             <Setter Property="FontFamily" Value="{StaticResource T3.Font}"/>
             <Setter Property="FontSize" Value="{StaticResource T3.Size.Body}"/>
             <Setter Property="Foreground" Value="{StaticResource T3.Text}"/>
@@ -1026,7 +1290,7 @@
             <Setter Property="FontSize"   Value="{StaticResource T3.Size.Body}"/>
             <Setter Property="Foreground" Value="{StaticResource T3.Text}"/>
             <Setter Property="BorderBrush" Value="{StaticResource T3.Border}"/>
-            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="BorderThickness" Value="0"/>
             <Setter Property="Template">
               <Setter.Value>
                 <ControlTemplate TargetType="Expander">
@@ -1058,7 +1322,7 @@
                                 </Setter>
                               </Trigger>
                               <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="hb" Property="Background" Value="#EDEDEF"/>
+                                <Setter TargetName="hb" Property="Background" Value="{StaticResource T3.Hover}"/>
                               </Trigger>
                             </ControlTemplate.Triggers>
                           </ControlTemplate>
@@ -1177,8 +1441,8 @@
                       <Setter TargetName="row" Property="Background" Value="{StaticResource T3.SurfaceSunken}"/>
                     </Trigger>
                     <Trigger Property="IsSelected" Value="True">
-                      <Setter TargetName="row" Property="Background"  Value="{StaticResource T3.Canvas}"/>
-                      <Setter TargetName="row" Property="BorderBrush" Value="{StaticResource T3.BorderStrong}"/>
+                      <Setter TargetName="row" Property="Background"  Value="{StaticResource T3.Hover}"/>
+                      <Setter TargetName="row" Property="BorderBrush" Value="Transparent"/>
                     </Trigger>
                   </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -1213,49 +1477,75 @@
           <Style x:Key="T3.Callout" TargetType="Border">
             <Setter Property="Background"  Value="{StaticResource T3.SurfaceSunken}"/>
             <Setter Property="BorderBrush" Value="{StaticResource T3.Border}"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="CornerRadius" Value="{StaticResource T3.R.Control}"/>
-            <Setter Property="Padding" Value="10,8"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="CornerRadius" Value="{StaticResource T3.R.Card}"/>
+            <Setter Property="Padding" Value="12,8"/>
           </Style>
 
           <Style x:Key="T3.Callout.Success" TargetType="Border" BasedOn="{StaticResource T3.Callout}">
             <Setter Property="Background"  Value="{StaticResource T3.Success.Fill}"/>
-            <Setter Property="BorderBrush" Value="#CDEBD9"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
           </Style>
 
           <Style x:Key="T3.Callout.Warning" TargetType="Border" BasedOn="{StaticResource T3.Callout}">
             <Setter Property="Background"  Value="{StaticResource T3.Warning.Fill}"/>
-            <Setter Property="BorderBrush" Value="#F0DCA8"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
           </Style>
 
           <Style x:Key="T3.Callout.Danger" TargetType="Border" BasedOn="{StaticResource T3.Callout}">
             <Setter Property="Background"  Value="{StaticResource T3.Danger.Fill}"/>
-            <Setter Property="BorderBrush" Value="{StaticResource T3.Danger.Border}"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
           </Style>
 
           <!-- Footer: trái = trạng thái, phải = ghost → secondary → secondary → MỘT primary -->
           <Style x:Key="T3.FooterBar" TargetType="Border">
             <Setter Property="Height"      Value="{StaticResource T3.H.Footer}"/>
-            <Setter Property="Background"  Value="{StaticResource T3.SurfaceSunken}"/>
+            <Setter Property="Background"  Value="{StaticResource T3.Glass.Bar}"/>
             <Setter Property="BorderBrush" Value="{StaticResource T3.Border}"/>
-            <Setter Property="BorderThickness" Value="0,1,0,0"/>
+            <Setter Property="BorderThickness" Value="0"/>
             <Setter Property="Padding" Value="16,0"/>
           </Style>
 
           <Style x:Key="T3.TitleBar" TargetType="Border">
             <Setter Property="Height"      Value="{StaticResource T3.H.TitleBar}"/>
-            <Setter Property="Background"  Value="{StaticResource T3.SurfaceSunken}"/>
+            <Setter Property="Background"  Value="{StaticResource T3.Glass.Bar}"/>
             <Setter Property="BorderBrush" Value="{StaticResource T3.Border}"/>
-            <Setter Property="BorderThickness" Value="0,0,0,1"/>
-            <Setter Property="Padding" Value="12,0,8,0"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Padding" Value="16,0,8,0"/>
           </Style>
 
           <Style x:Key="T3.Panel" TargetType="Border">
-            <Setter Property="Background"  Value="{StaticResource T3.Surface}"/>
-            <Setter Property="BorderBrush" Value="{StaticResource T3.Border}"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="CornerRadius" Value="{StaticResource T3.R.Control}"/>
+            <Setter Property="Background"  Value="{StaticResource T3.Glass.Panel}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource T3.Glass.Edge}"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="CornerRadius" Value="{StaticResource T3.R.Card}"/>
             <Setter Property="Padding" Value="{StaticResource T3.Pad.Panel}"/>
+          </Style>
+
+          <!-- v2 .t3-tile: khối trắng surface-1, không viền, bo 10 — ô nhập surface-2 nằm trên nó mới thấy được
+               (khối surface-2 thì ô nhập chìm mất). Mọi hộp / nhóm trong nội dung dùng nó, không tự vẽ
+               Border + BorderThickness + CornerRadius. Padding đặt tại chỗ dùng. -->
+          <!-- Tile của shell v2 (.t3-tile): trang nội dung cạnh rail, nền trắng trên canvas, cách mép 6. -->
+          <Style x:Key="T3.Tile" TargetType="Border">
+            <Setter Property="Background" Value="{StaticResource T3.Surface}"/>
+            <Setter Property="CornerRadius" Value="{StaticResource T3.R.Tile}"/>
+            <Setter Property="Margin" Value="0,0,6,0"/>
+          </Style>
+
+          <Style x:Key="T3.Card" TargetType="Border">
+            <Setter Property="Background"      Value="{StaticResource T3.Surface}"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="CornerRadius"    Value="{StaticResource T3.R.Card}"/>
+          </Style>
+
+          <!-- Ô số liệu (KPI): khối surface-2 bo góc card, không viền, không vạch ngăn;
+               nhãn T3.Label + số T3.Display, một màu (v2 "Không làm": tường KPI nhiều màu). -->
+          <Style x:Key="T3.Kpi" TargetType="Border">
+            <Setter Property="Background"      Value="{StaticResource T3.SurfaceSunken}"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="CornerRadius"    Value="{StaticResource T3.R.Card}"/>
+            <Setter Property="Padding"         Value="12,8"/>
+            <Setter Property="Margin"          Value="4"/>
           </Style>
 
 
@@ -1286,7 +1576,7 @@
               </Setter>
               <Style.Triggers>
                   <Trigger Property="IsMouseOver" Value="True">
-                      <Setter Property="Background" Value="{StaticResource T3.Canvas}"/>
+                      <Setter Property="Background" Value="{StaticResource T3.Hover}"/>
                   </Trigger>
               </Style.Triggers>
           </Style>
@@ -1333,6 +1623,33 @@
             </Setter>
           </Style>
 
+          <Style TargetType="TabItem">
+            <Setter Property="FontFamily" Value="{StaticResource T3.Font}"/>
+            <Setter Property="FontSize"   Value="{StaticResource T3.Size.Body}"/>
+            <Setter Property="Foreground" Value="{StaticResource T3.TextSecondary}"/>
+            <Setter Property="Cursor"     Value="Hand"/>
+            <Setter Property="Template">
+              <Setter.Value>
+                <ControlTemplate TargetType="TabItem">
+                  <Border x:Name="bd" Background="Transparent" BorderBrush="Transparent"
+                          BorderThickness="0,0,0,2" Padding="0,0,0,0" Margin="0,0,16,0" Height="32">
+                    <ContentPresenter ContentSource="Header" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+                  </Border>
+                  <ControlTemplate.Triggers>
+                    <Trigger Property="IsMouseOver" Value="True">
+                      <Setter Property="Foreground" Value="{StaticResource T3.Ink}"/>
+                    </Trigger>
+                    <Trigger Property="IsSelected" Value="True">
+                      <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource T3.Ink}"/>
+                      <Setter Property="Foreground" Value="{StaticResource T3.Ink}"/>
+                      <Setter Property="FontWeight" Value="SemiBold"/>
+                    </Trigger>
+                  </ControlTemplate.Triggers>
+                </ControlTemplate>
+              </Setter.Value>
+            </Setter>
+          </Style>
+
           <Style x:Key="T3.TabItem.Hidden" TargetType="TabItem">
               <Setter Property="Visibility" Value="Collapsed"/>
           </Style>
@@ -1349,12 +1666,12 @@
               <Setter Property="Template">
                   <Setter.Value>
                       <ControlTemplate TargetType="ToggleButton">
-                          <Border x:Name="border" Background="{TemplateBinding Background}" CornerRadius="{StaticResource T3.R.Window}">
+                          <Border x:Name="border" Background="{TemplateBinding Background}" CornerRadius="{StaticResource T3.R.Card}">
                               <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                           </Border>
                           <ControlTemplate.Triggers>
                               <Trigger Property="IsChecked" Value="True">
-                                  <Setter TargetName="border" Property="Background" Value="{StaticResource T3.Border}"/>
+                                  <Setter TargetName="border" Property="Background" Value="{StaticResource T3.Hover}"/>
                                   <Setter Property="Foreground" Value="{StaticResource T3.Ink}"/>
                               </Trigger>
                               <MultiTrigger>
@@ -1362,7 +1679,7 @@
                                       <Condition Property="IsChecked" Value="False"/>
                                       <Condition Property="IsMouseOver" Value="True"/>
                                   </MultiTrigger.Conditions>
-                                  <Setter TargetName="border" Property="Background" Value="{StaticResource T3.Canvas}"/>
+                                  <Setter TargetName="border" Property="Background" Value="{StaticResource T3.Surface}"/>
                                   <Setter Property="Foreground" Value="{StaticResource T3.Ink}"/>
                               </MultiTrigger>
                               <MultiTrigger>
@@ -1370,7 +1687,7 @@
                                       <Condition Property="IsChecked" Value="True"/>
                                       <Condition Property="IsMouseOver" Value="True"/>
                                   </MultiTrigger.Conditions>
-                                  <Setter TargetName="border" Property="Background" Value="{StaticResource T3.BorderStrong}"/>
+                                  <Setter TargetName="border" Property="Background" Value="{StaticResource T3.Pressed}"/>
                                   <Setter Property="Foreground" Value="{StaticResource T3.Ink}"/>
                               </MultiTrigger>
                           </ControlTemplate.Triggers>
@@ -1532,7 +1849,7 @@
             <Setter Property="Width"  Value="42"/>
             <Setter Property="Height" Value="42"/>
             <Setter Property="CornerRadius" Value="{StaticResource T3.R.Window}"/>
-            <Setter Property="Background"   Value="{StaticResource T3.Border}"/>
+            <Setter Property="Background"   Value="{StaticResource T3.Hover}"/>
           </Style>
 
           <!-- Pill 36px — dải trạng thái/đếm nằm ngang. Bo góc 18 = nửa chiều cao. -->
@@ -1543,7 +1860,7 @@
             <Setter Property="VerticalAlignment" Value="Center"/>
             <Setter Property="Background"  Value="{StaticResource T3.SurfaceSunken}"/>
             <Setter Property="BorderBrush" Value="{StaticResource T3.Border}"/>
-            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="BorderThickness" Value="0"/>
           </Style>
 
           <!-- ══════════════════ 15 · DATA-DENSE UI ══════════════════
@@ -1564,7 +1881,7 @@
                 <ControlTemplate TargetType="RadioButton">
                   <Border x:Name="bd" Background="Transparent"
                           BorderBrush="Transparent" BorderThickness="1"
-                          CornerRadius="{StaticResource T3.R.Control}" Padding="10,4">
+                          CornerRadius="{StaticResource T3.R.Button}" Padding="10,4">
                     <ContentPresenter VerticalAlignment="Center"/>
                   </Border>
                   <ControlTemplate.Triggers>
@@ -1592,16 +1909,16 @@
             <Setter Property="Template">
               <Setter.Value>
                 <ControlTemplate TargetType="TextBox">
-                  <Border x:Name="bd" Background="{StaticResource T3.Surface}"
-                          BorderBrush="{StaticResource T3.BorderStrong}" BorderThickness="1"
+                  <Border x:Name="bd" Background="{StaticResource T3.SurfaceSunken}"
+                          BorderBrush="Transparent" BorderThickness="1"
                           CornerRadius="{StaticResource T3.R.Control}" Padding="8,0">
                     <Grid>
                       <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="*"/>
                       </Grid.ColumnDefinitions>
-                      <TextBlock Grid.Column="0" Text="&#xE721;"
-                                 Style="{StaticResource T3.Icon.Field}"/>
+                      <Path Grid.Column="0" Data="{StaticResource T3.Glyph.search}"
+                            Style="{StaticResource T3.Glyph.Field}"/>
                       <Grid Grid.Column="1">
                         <TextBlock x:Name="ph" Text="{TemplateBinding Tag}"
                                    Foreground="{StaticResource T3.TextDisabled}"
@@ -1615,7 +1932,7 @@
                       <Setter TargetName="ph" Property="Visibility" Value="Visible"/>
                     </Trigger>
                     <Trigger Property="IsKeyboardFocused" Value="True">
-                      <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource T3.Ink}"/>
+                      <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource T3.Focus}"/>
                     </Trigger>
                   </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -1625,18 +1942,18 @@
 
           <!-- Header của list tự dựng (không phải DataGrid). Nhãn dùng T3.ListHeader.Label. -->
           <Style x:Key="T3.ListHeader" TargetType="Border">
-            <Setter Property="Background"  Value="{StaticResource T3.SurfaceSunken}"/>
-            <Setter Property="BorderBrush" Value="{StaticResource T3.Border}"/>
+            <Setter Property="Background"  Value="{StaticResource T3.Surface}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource T3.BorderStrong}"/>
             <Setter Property="BorderThickness" Value="0,0,0,1"/>
             <Setter Property="Height"  Value="{StaticResource T3.H.Row}"/>
             <Setter Property="Padding" Value="16,0"/>
           </Style>
 
           <Style x:Key="T3.ListHeader.Label" TargetType="TextBlock">
-            <Setter Property="FontFamily" Value="{StaticResource T3.Font}"/>
+            <Setter Property="FontFamily" Value="{StaticResource T3.Font.Display}"/>
             <Setter Property="FontSize"   Value="{StaticResource T3.Size.Label}"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="Foreground" Value="{StaticResource T3.TextDisabled}"/>
+            <Setter Property="Foreground" Value="{StaticResource T3.TextMuted}"/>
             <Setter Property="VerticalAlignment" Value="Center"/>
           </Style>
 
@@ -1644,7 +1961,7 @@
                vì không có gì đang chạy. -->
           <Style x:Key="T3.Meter" TargetType="ProgressBar">
             <Setter Property="Height" Value="4"/>
-            <Setter Property="Background"  Value="{StaticResource T3.Border}"/>
+            <Setter Property="Background"  Value="{StaticResource T3.Pressed}"/>
             <Setter Property="Foreground"  Value="{StaticResource T3.Ink}"/>
             <Setter Property="BorderThickness" Value="0"/>
             <Setter Property="Template">
@@ -1717,10 +2034,10 @@
 
     <!-- P1 · parameter form · size M -->
     <Border BorderBrush="{StaticResource T3.BorderStrong}" BorderThickness="1"
-            CornerRadius="{StaticResource T3.R.Window}" ClipToBounds="True" Background="{DynamicResource T3.Surface}">
+            CornerRadius="{StaticResource T3.R.Window}" ClipToBounds="True" Background="{StaticResource T3.Glass.Window}">
         <Grid>
             <Grid.RowDefinitions>
-                <RowDefinition Height="48"/>
+                <RowDefinition Height="52"/>
                 <RowDefinition Height="*"/>
                 <RowDefinition Height="48"/>
             </Grid.RowDefinitions>
@@ -1734,11 +2051,11 @@
                     </Grid.ColumnDefinitions>
                     <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center"
                                 shell:WindowChrome.IsHitTestVisibleInChrome="True">
-                        <Image x:Name="logo_image" Height="28" Margin="0,0,12,0"
-                               VerticalAlignment="Center"
-                               RenderOptions.BitmapScalingMode="HighQuality"/>
                         <StackPanel Orientation="Vertical" VerticalAlignment="Center">
-                            <TextBlock Text="Wall Profile Cut &amp; Openings" Style="{StaticResource T3.Title}"/>
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Style="{StaticResource T3.Title}" Margin="0,0,4,0"><InlineUIContainer BaselineAlignment="Baseline"><Image Source="{StaticResource T3.Wordmark}" Height="14"/></InlineUIContainer></TextBlock>
+                                <TextBlock Text="Wall Profile Cut &amp; Openings" Style="{StaticResource T3.Title}"/>
+                            </StackPanel>
                             <TextBlock Text="Create openings where MEP and structure cross walls"
                                        Style="{StaticResource T3.Subtitle}"/>
                         </StackPanel>
@@ -1747,11 +2064,11 @@
                                 shell:WindowChrome.IsHitTestVisibleInChrome="True">
                         <Button x:Name="btn_minimize" Style="{StaticResource T3.WinCtrl}" ToolTip="Minimize"
                                 Click="minimize_button_clicked">
-                            <TextBlock Text="&#xE921;" Style="{StaticResource T3.Icon}"/>
+                            <Path Data="{StaticResource T3.Glyph.chrome-min}" Style="{StaticResource T3.Glyph}"/>
                         </Button>
                         <Button x:Name="btn_close" Style="{StaticResource T3.WinClose}" ToolTip="Close"
                                 Click="close_button_clicked" IsCancel="True">
-                            <TextBlock Text="&#xE8BB;" Style="{StaticResource T3.Icon}"/>
+                            <Path Data="{StaticResource T3.Glyph.chrome-close}" Style="{StaticResource T3.Glyph}"/>
                         </Button>
                     </StackPanel>
                 </Grid>
@@ -1798,7 +2115,7 @@
                                     Click="btn_pick_links_clicked"
                                     ToolTip="Pick linked models in the active view - exactly the ones you pick get ticked">
                                 <StackPanel Orientation="Horizontal">
-                                    <TextBlock Text="&#xE7C9;" Style="{StaticResource T3.Icon.Lead}"/>
+                                    <Path Data="{StaticResource T3.Glyph.mcp-cursors}" Style="{StaticResource T3.Glyph.Lead}"/>
                                     <TextBlock Text="Pick Links" VerticalAlignment="Center"/>
                                 </StackPanel>
                             </Button>
@@ -1832,7 +2149,7 @@
                                 Margin="12,0,0,0" Click="btn_pick_walls_clicked"
                                 ToolTip="Pick the walls to cut in the active view, then click Finish">
                             <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="&#xE7C9;" Style="{StaticResource T3.Icon.Lead}"/>
+                                <Path Data="{StaticResource T3.Glyph.mcp-cursors}" Style="{StaticResource T3.Glyph.Lead}"/>
                                 <TextBlock Text="Pick Walls" VerticalAlignment="Center"/>
                             </StackPanel>
                         </Button>
@@ -1864,20 +2181,20 @@
                             <ColumnDefinition Width="140"/>
                         </Grid.ColumnDefinitions>
                         <StackPanel Grid.Column="0">
-                            <TextBlock Text="CREATION METHOD" Style="{StaticResource T3.Caption}" Margin="0,0,0,4"/>
+                            <TextBlock Text="CREATION METHOD" Style="{StaticResource T3.Label}" Margin="0,0,0,4"/>
                             <ComboBox x:Name="cmb_method" Style="{StaticResource T3.ComboBox}"
                                       ItemContainerStyle="{StaticResource T3.ComboBoxItem}"
                                       SelectionChanged="cmb_method_changed"/>
                         </StackPanel>
                         <StackPanel Grid.Column="2">
-                            <TextBlock x:Name="lbl_offset" Text="CLEARANCE (MM)" Style="{StaticResource T3.Caption}"
+                            <TextBlock x:Name="lbl_offset" Text="CLEARANCE (MM)" Style="{StaticResource T3.Label}"
                                        Margin="0,0,0,4"/>
                             <TextBox x:Name="txt_offset" Text="25" Style="{StaticResource T3.TextBox.Mono}"
                                      ToolTip="Gap around each element. A bare number is in project units; 25 mm or 1&quot; also work."/>
                         </StackPanel>
                     </Grid>
                     <StackPanel x:Name="panel_family" Margin="0,12,0,0">
-                        <TextBlock Text="OPENING FAMILY" Style="{StaticResource T3.Caption}" Margin="0,0,0,4"/>
+                        <TextBlock Text="OPENING FAMILY" Style="{StaticResource T3.Label}" Margin="0,0,0,4"/>
                         <ComboBox x:Name="cmb_families" Style="{StaticResource T3.ComboBox}"
                                   ItemContainerStyle="{StaticResource T3.ComboBoxItem}"
                                   ToolTip="Wall-hosted family placed at each crossing"/>
@@ -1899,7 +2216,7 @@
                     <Border Grid.Column="1" Width="1" Height="14" Margin="12,0"
                             Background="{StaticResource T3.Border}" VerticalAlignment="Center"/>
                     <TextBlock Grid.Column="2" x:Name="txt_status" Text="Ready"
-                               Style="{StaticResource T3.Body.Secondary}" VerticalAlignment="Center"
+                               Style="{StaticResource T3.FooterStatus}" VerticalAlignment="Center"
                                TextTrimming="CharacterEllipsis"/>
                     <Button Grid.Column="3" x:Name="btn_apply" Content="Create Openings"
                             Style="{StaticResource T3.Button.Primary}" Margin="16,0,0,0"

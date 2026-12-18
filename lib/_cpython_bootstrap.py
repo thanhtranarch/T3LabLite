@@ -844,6 +844,23 @@ def _t3_pick_folder(title=None, owner=None, **kwargs):
         return None
 
 
+def _t3_skin(win):
+    """T3 v2 look for the shim's code-built windows; plain WPF if it cannot load."""
+    try:
+        from GUI import t3_code_ui
+        t3_code_ui.skin(win)
+    except Exception:
+        pass
+
+
+def _t3_style(element, key):
+    try:
+        from GUI import t3_code_ui
+        t3_code_ui.style(element, key)
+    except Exception:
+        pass
+
+
 def _close_ok(win):
     """End a ShowDialog() with OK. A second OK click (or Enter) that lands after
     the dialog closed raised "DialogResult can be set only after Window is
@@ -880,6 +897,7 @@ def _wpf_list_dialog(items, title='Select', multiselect=False,
     win.Width = 420
     win.Height = 480
     win.WindowStartupLocation = WindowStartupLocation.CenterScreen
+    _t3_skin(win)
 
     grid = Grid()
     grid.Margin = Thickness(12)
@@ -919,6 +937,7 @@ def _wpf_list_dialog(items, title='Select', multiselect=False,
     ok_btn.Content = button_name or 'Select'
     ok_btn.Width = 96
     ok_btn.IsDefault = True
+    _t3_style(ok_btn, "T3.Button.Primary")
     ok_btn.Margin = Thickness(0, 0, 8, 0)
     ok_btn.Click += _accept
     bar.Children.Add(ok_btn)
@@ -982,6 +1001,7 @@ def _t3_ask_for_string(default='', prompt=None, title=None, **kwargs):
         win.Width = 420
         win.SizeToContent = SizeToContent.Height
         win.WindowStartupLocation = WindowStartupLocation.CenterScreen
+        _t3_skin(win)
 
         grid = Grid()
         grid.Margin = Thickness(12)
@@ -1016,6 +1036,7 @@ def _t3_ask_for_string(default='', prompt=None, title=None, **kwargs):
         ok_btn.Content = 'OK'
         ok_btn.Width = 96
         ok_btn.IsDefault = True
+        _t3_style(ok_btn, "T3.Button.Primary")
         ok_btn.Margin = Thickness(0, 0, 8, 0)
         ok_btn.Click += _accept
         bar.Children.Add(ok_btn)

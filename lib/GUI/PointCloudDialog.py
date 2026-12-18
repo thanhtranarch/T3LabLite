@@ -280,12 +280,13 @@ class PointCloudModelWindow(T3WPFWindow):
         except Exception:
             name = u"Point Cloud"
         self.lbl_cloud_name.Text       = name
-        self.lbl_cloud_name.Foreground = self._brush('#0F172A')
+        self.lbl_cloud_name.Foreground = self._brush('T3.Text')
         self.status_text.Text          = u"Cloud selected: {}".format(name)
 
-    def _brush(self, hex_color):
-        from System.Windows.Media import BrushConverter
-        return BrushConverter().ConvertFromString(hex_color)
+    def _brush(self, key):
+        """A T3 colour token from this window's stylesheet."""
+        from GUI import t3_code_ui
+        return t3_code_ui.res(self, key) or t3_code_ui.brush(key)
 
     def _set_status(self, msg):
         """Update the status bar and pump the dispatcher so the text repaints
@@ -338,17 +339,17 @@ class PointCloudModelWindow(T3WPFWindow):
         try:
             if error_msg:
                 self.lbl_region_info.Text       = error_msg
-                self.lbl_region_info.Foreground = self._brush('#D23B3B')
+                self.lbl_region_info.Foreground = self._brush('T3.Danger.Text')
             elif self._custom_min_pt is not None:
                 w_ft = self._custom_max_pt.X - self._custom_min_pt.X
                 d_ft = self._custom_max_pt.Y - self._custom_min_pt.Y
                 self.lbl_region_info.Text = u"Region set: {} × {}".format(
                     self._unit.show(w_ft), self._unit.show(d_ft))
-                self.lbl_region_info.Foreground = self._brush('#0B8A5A')
+                self.lbl_region_info.Foreground = self._brush('T3.Success.Text')
                 self.btn_pick_region.Content    = u"Re-pick Region"
             else:
                 self.lbl_region_info.Text       = u"No region defined"
-                self.lbl_region_info.Foreground = self._brush('#94A3B8')
+                self.lbl_region_info.Foreground = self._brush('T3.TextMuted')
                 self.btn_pick_region.Content    = u"Drag Region Box"
         except Exception:
             pass

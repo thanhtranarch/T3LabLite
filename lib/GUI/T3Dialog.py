@@ -128,10 +128,9 @@ class T3Dialog(_WPFWindow):
             fg_res = "T3.Warning.Text" if danger else "T3.Text"
 
         if hasattr(self, 'icon_glyph') and self.icon_glyph:
-            self.icon_glyph.Text = glyph
-            fg_brush = self.TryFindResource(fg_res)
-            if fg_brush:
-                self.icon_glyph.Foreground = fg_brush
+            from GUI.t3_code_ui import set_icon, set_icon_brush
+            set_icon(self.icon_glyph, glyph)
+            set_icon_brush(self.icon_glyph, self.TryFindResource(fg_res))
 
         if hasattr(self, 'icon_bg') and self.icon_bg:
             bg_brush = self.TryFindResource(fill_res)

@@ -354,7 +354,7 @@ class BatchLinkDialog(T3WPFWindow):
                 bitmap.UriSource = Uri(logo_path, UriKind.Absolute)
                 bitmap.EndInit()
                 bitmap.Freeze()
-                if hasattr(self, 'logo_image') and self.logo_image:
+                if hasattr(self, 'logo_image') and self.logo_image and self.logo_image.Source is None:
                     self.logo_image.Source = bitmap
                 self.Icon = bitmap
         except Exception:

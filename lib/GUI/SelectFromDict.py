@@ -58,7 +58,7 @@ class SelectFromDict(my_WPF):
         my_WPF.__init__(self, path_xaml_file)
 
         self.main_title.Text     = title
-        self.text_label.Text     = label
+        self.text_label.Text     = (label or u"").upper()     # T3.Label = label-caps
         self.button_main.Content = button_name
         self.footer_version.Text = version
 

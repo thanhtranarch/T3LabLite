@@ -37,7 +37,8 @@ from GUI.assistant.deps import (AgentDispatcher, GraphOrchestrator, HAS_AGENTS,
                                 build_specialist_prompt, get_spec)
 from GUI.assistant.lang import _is_viet_text, _reply_language
 from GUI.assistant.text import _exc_text
-from GUI.assistant.theme import _bind_bg, _bind_border, _bind_fg, _trgb
+from GUI.assistant.theme import (_bind_bg, _bind_border, _bind_fg, _trgb, _icon_el,
+                                 _bind_icon, _set_icon)
 
 
 class AssistantPlans(object):
@@ -299,11 +300,8 @@ class AssistantPlans(object):
                 row.Orientation = Orientation.Horizontal
                 row.Margin      = Thickness(0, 2, 0, 2)
 
-                status = TextBlock()
-                status.Text       = u""   # MDL2 Sync — running
-                status.FontFamily = FontFamily(u"Segoe MDL2 Assets")
-                status.FontSize   = 12
-                _bind_fg(status, 'Blue')
+                status = _icon_el(u"\ue895")   # Sync — running
+                _bind_icon(status, 'Blue')
                 status.Margin     = Thickness(0, 1, 8, 0)
 
                 goal = TextBlock()
@@ -347,14 +345,14 @@ class AssistantPlans(object):
             from Intelligence.agents.task_manager import DONE, FAILED, CANCELLED
             status = handle["status"]
             if task.status == DONE:
-                status.Text = u""   # MDL2 CheckMark
-                _bind_fg(status, 'Success')
+                _set_icon(status, u"\ue73e")   # CheckMark
+                _bind_icon(status, 'Success')
             elif task.status == CANCELLED:
-                status.Text = u""   # MDL2 Cancel
-                _bind_fg(status, 'Muted')
+                _set_icon(status, u"\ue711")   # Cancel
+                _bind_icon(status, 'Muted')
             else:  # FAILED or anything non-terminal-looking
-                status.Text = u""   # MDL2 Cancel
-                _bind_fg(status, 'Danger')
+                _set_icon(status, u"\ue711")   # Cancel
+                _bind_icon(status, 'Danger')
             try:
                 handle["cancel"].IsEnabled = False
                 handle["cancel"].Visibility = Visibility.Collapsed
@@ -818,9 +816,7 @@ class AssistantPlans(object):
                 row.ColumnDefinitions.Add(c0)
                 row.ColumnDefinitions.Add(c1)
 
-                glyph = TextBlock()
-                glyph.FontFamily = FontFamily(u"Segoe MDL2 Assets")
-                glyph.FontSize   = 12
+                glyph = _icon_el(_ICON_PENDING)
                 glyph.Margin     = Thickness(0, 2, 8, 0)
                 Grid.SetColumn(glyph, 0)
                 row.Children.Add(glyph)
@@ -870,8 +866,8 @@ class AssistantPlans(object):
             if row is None:
                 return
             glyph, word, token = _STEP_LOOK.get(state, _STEP_LOOK['pending'])
-            row["glyph"].Text = glyph
-            _bind_fg(row["glyph"], token)
+            _set_icon(row["glyph"], glyph)
+            _bind_icon(row["glyph"], token)
             line = u"Step {} · {}".format(row["index"], word)
             if row["modifies"]:
                 line += u" · changes the model"

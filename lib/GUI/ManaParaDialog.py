@@ -36,6 +36,7 @@ from System.Reflection import BindingFlags
 from pyrevit import revit, DB, forms, script
 from GUI.WPF_Base import T3WPFWindow, to_items_source
 from GUI.T3Dialog import confirm as t3_confirm, show_warning, show_error
+from GUI import t3_code_ui as t3ui
 
 
 _XAML = os.path.join(os.path.dirname(__file__), 'Tools', 'ManaPara.xaml')
@@ -518,31 +519,28 @@ class EditGroupDialog(Window):
         self.Width = 450
         self.Height = 500
         self.WindowStartupLocation = System.Windows.WindowStartupLocation.CenterScreen
-        self.Background = _hex_brush("#F8FAFC")
+        t3ui.skin(self)
 
         main_grid = WPFGrid()
-        main_grid.Margin = Thickness(15)
+        main_grid.Margin = Thickness(16)
         main_grid.RowDefinitions.Add(WPFRowDefinition(Height=GridLength(1, GridUnitType.Auto)))
         main_grid.RowDefinitions.Add(WPFRowDefinition(Height=GridLength(1, GridUnitType.Auto)))
         main_grid.RowDefinitions.Add(WPFRowDefinition(Height=GridLength(1, GridUnitType.Star)))
         main_grid.RowDefinitions.Add(WPFRowDefinition(Height=GridLength(1, GridUnitType.Auto)))
 
         hdr = WPFBorder()
-        hdr.Background = _hex_brush("#0F172A")
-        hdr.Padding = Thickness(10, 8, 10, 8)
+        hdr.Padding = Thickness(0)
         hdr.Margin = Thickness(0, 0, 0, 10)
         hdr_text = TextBlock()
         hdr_text.Text = "Edit Parameter Group: {}".format(self.item.name)
-        hdr_text.FontSize = 14
-        hdr_text.FontWeight = FontWeights.SemiBold
-        hdr_text.Foreground = _hex_brush("#FFFFFF")
+        t3ui.style(hdr_text, "T3.Heading")
         hdr.Child = hdr_text
         WPFGrid.SetRow(hdr, 0)
         main_grid.Children.Add(hdr)
 
         info = TextBlock()
         info.Text = "Current Group: {}".format(self.item.group)
-        info.Foreground = _hex_brush("#64748B")
+        info.Foreground = t3ui.brush("T3.TextMuted")
         info.Margin = Thickness(0, 0, 0, 8)
         WPFGrid.SetRow(info, 1)
         main_grid.Children.Add(info)
@@ -573,16 +571,14 @@ class EditGroupDialog(Window):
         btn_apply = Button()
         btn_apply.Content = "Apply"
         btn_apply.Width = 90
-        btn_apply.Height = 32
         btn_apply.Margin = Thickness(0, 0, 8, 0)
-        btn_apply.Background = _hex_brush("#10B981")
-        btn_apply.Foreground = _hex_brush("#FFFFFF")
+        t3ui.style(btn_apply, "T3.Button.Primary")
         btn_apply.Click += self._on_apply
         btn_panel.Children.Add(btn_apply)
         btn_cancel = Button()
+        t3ui.style(btn_cancel, "T3.Button.Secondary")
         btn_cancel.Content = "Cancel"
         btn_cancel.Width = 90
-        btn_cancel.Height = 32
         btn_cancel.Click += lambda s, e: self.Close()
         btn_panel.Children.Add(btn_cancel)
         WPFGrid.SetRow(btn_panel, 3)
@@ -626,10 +622,10 @@ class EditCategoriesDialog(Window):
         self.Width = 450
         self.Height = 560
         self.WindowStartupLocation = System.Windows.WindowStartupLocation.CenterScreen
-        self.Background = _hex_brush("#F8FAFC")
+        t3ui.skin(self)
 
         main_grid = WPFGrid()
-        main_grid.Margin = Thickness(15)
+        main_grid.Margin = Thickness(16)
         main_grid.RowDefinitions.Add(WPFRowDefinition(Height=GridLength(1, GridUnitType.Auto)))
         main_grid.RowDefinitions.Add(WPFRowDefinition(Height=GridLength(1, GridUnitType.Auto)))
         main_grid.RowDefinitions.Add(WPFRowDefinition(Height=GridLength(1, GridUnitType.Auto)))
@@ -637,21 +633,18 @@ class EditCategoriesDialog(Window):
         main_grid.RowDefinitions.Add(WPFRowDefinition(Height=GridLength(1, GridUnitType.Auto)))
 
         hdr = WPFBorder()
-        hdr.Background = _hex_brush("#3B82F6")
-        hdr.Padding = Thickness(10, 8, 10, 8)
+        hdr.Padding = Thickness(0)
         hdr.Margin = Thickness(0, 0, 0, 10)
         hdr_text = TextBlock()
         hdr_text.Text = "Edit Categories: {}".format(self.item.name)
-        hdr_text.FontSize = 14
-        hdr_text.FontWeight = FontWeights.SemiBold
-        hdr_text.Foreground = _hex_brush("#FFFFFF")
+        t3ui.style(hdr_text, "T3.Heading")
         hdr.Child = hdr_text
         WPFGrid.SetRow(hdr, 0)
         main_grid.Children.Add(hdr)
 
         info = TextBlock()
         info.Text = "Type: {} | Binding: {}".format(self.item.param_type, self.item.binding)
-        info.Foreground = _hex_brush("#64748B")
+        info.Foreground = t3ui.brush("T3.TextMuted")
         info.Margin = Thickness(0, 0, 0, 6)
         WPFGrid.SetRow(info, 1)
         main_grid.Children.Add(info)
@@ -703,16 +696,14 @@ class EditCategoriesDialog(Window):
         btn_apply = Button()
         btn_apply.Content = "Apply"
         btn_apply.Width = 90
-        btn_apply.Height = 32
         btn_apply.Margin = Thickness(0, 0, 8, 0)
-        btn_apply.Background = _hex_brush("#10B981")
-        btn_apply.Foreground = _hex_brush("#FFFFFF")
+        t3ui.style(btn_apply, "T3.Button.Primary")
         btn_apply.Click += self._on_apply
         btn_panel.Children.Add(btn_apply)
         btn_cancel = Button()
+        t3ui.style(btn_cancel, "T3.Button.Secondary")
         btn_cancel.Content = "Cancel"
         btn_cancel.Width = 90
-        btn_cancel.Height = 32
         btn_cancel.Click += lambda s, e: self.Close()
         btn_panel.Children.Add(btn_cancel)
         WPFGrid.SetRow(btn_panel, 4)
@@ -759,24 +750,21 @@ class EditBindingDialog(Window):
         self.Width = 400
         self.Height = 280
         self.WindowStartupLocation = System.Windows.WindowStartupLocation.CenterScreen
-        self.Background = _hex_brush("#F8FAFC")
+        t3ui.skin(self)
 
         main_grid = WPFGrid()
-        main_grid.Margin = Thickness(15)
+        main_grid.Margin = Thickness(16)
         main_grid.RowDefinitions.Add(WPFRowDefinition(Height=GridLength(1, GridUnitType.Auto)))
         main_grid.RowDefinitions.Add(WPFRowDefinition(Height=GridLength(1, GridUnitType.Auto)))
         main_grid.RowDefinitions.Add(WPFRowDefinition(Height=GridLength(1, GridUnitType.Auto)))
         main_grid.RowDefinitions.Add(WPFRowDefinition(Height=GridLength(1, GridUnitType.Auto)))
 
         hdr = WPFBorder()
-        hdr.Background = _hex_brush("#F59E0B")
-        hdr.Padding = Thickness(10, 8, 10, 8)
+        hdr.Padding = Thickness(0)
         hdr.Margin = Thickness(0, 0, 0, 10)
         hdr_text = TextBlock()
         hdr_text.Text = "Edit Binding: {}".format(self.item.name)
-        hdr_text.FontSize = 14
-        hdr_text.FontWeight = FontWeights.SemiBold
-        hdr_text.Foreground = _hex_brush("#FFFFFF")
+        t3ui.style(hdr_text, "T3.Heading")
         hdr.Child = hdr_text
         WPFGrid.SetRow(hdr, 0)
         main_grid.Children.Add(hdr)
@@ -785,12 +773,12 @@ class EditBindingDialog(Window):
         info_panel.Margin = Thickness(0, 0, 0, 10)
         info1 = TextBlock()
         info1.Text = "Type: {} | Current Binding: {}".format(self.item.param_type, self.item.binding)
-        info1.Foreground = _hex_brush("#64748B")
+        info1.Foreground = t3ui.brush("T3.TextMuted")
         info_panel.Children.Add(info1)
         if not self.item.is_shared:
             warn = TextBlock()
             warn.Text = u"Project parameters cannot change binding via API"
-            warn.Foreground = _hex_brush("#EF4444")
+            warn.Foreground = t3ui.brush("T3.Danger.Text")
             warn.Margin = Thickness(0, 6, 0, 0)
             warn.TextWrapping = System.Windows.TextWrapping.Wrap
             info_panel.Children.Add(warn)
@@ -822,17 +810,15 @@ class EditBindingDialog(Window):
         btn_apply = Button()
         btn_apply.Content = "Apply"
         btn_apply.Width = 90
-        btn_apply.Height = 32
         btn_apply.Margin = Thickness(0, 0, 8, 0)
-        btn_apply.Background = _hex_brush("#10B981")
-        btn_apply.Foreground = _hex_brush("#FFFFFF")
+        t3ui.style(btn_apply, "T3.Button.Primary")
         btn_apply.IsEnabled = self.item.is_shared
         btn_apply.Click += self._on_apply
         btn_panel.Children.Add(btn_apply)
         btn_cancel = Button()
+        t3ui.style(btn_cancel, "T3.Button.Secondary")
         btn_cancel.Content = "Cancel"
         btn_cancel.Width = 90
-        btn_cancel.Height = 32
         btn_cancel.Click += lambda s, e: self.Close()
         btn_panel.Children.Add(btn_cancel)
         WPFGrid.SetRow(btn_panel, 3)
@@ -1420,15 +1406,14 @@ class ExcelColumnMapper(object):
         self._window.Width = 600
         self._window.Height = 500
         self._window.WindowStartupLocation = System.Windows.WindowStartupLocation.CenterScreen
-        self._window.Background = _hex_brush("#F8FAFC")
+        t3ui.skin(self._window)
 
         main = StackPanel()
         main.Margin = Thickness(16)
 
         hdr = TextBlock()
         hdr.Text = "Map Excel columns to parameter fields"
-        hdr.FontSize = 14
-        hdr.FontWeight = FontWeights.SemiBold
+        t3ui.style(hdr, "T3.Heading")
         hdr.Margin = Thickness(0, 0, 0, 12)
         main.Children.Add(hdr)
 
@@ -1495,8 +1480,7 @@ class ExcelColumnMapper(object):
         self._txt_preview = TextBox()
         self._txt_preview.IsReadOnly = True
         self._txt_preview.Height = 100
-        self._txt_preview.FontFamily = System.Windows.Media.FontFamily("Courier New")
-        self._txt_preview.FontSize = 10
+        t3ui.style(self._txt_preview, "T3.TextBox.Mono")
         self._txt_preview.VerticalScrollBarVisibility = System.Windows.Controls.ScrollBarVisibility.Auto
         main.Children.Add(self._txt_preview)
 
@@ -1508,16 +1492,14 @@ class ExcelColumnMapper(object):
         btn_ok = Button()
         btn_ok.Content = "OK"
         btn_ok.Width = 90
-        btn_ok.Height = 32
         btn_ok.Margin = Thickness(0, 0, 8, 0)
-        btn_ok.Background = _hex_brush("#10B981")
-        btn_ok.Foreground = _hex_brush("#FFFFFF")
+        t3ui.style(btn_ok, "T3.Button.Primary")
         btn_ok.Click += self._on_ok
         btn_row.Children.Add(btn_ok)
         btn_cancel = Button()
+        t3ui.style(btn_cancel, "T3.Button.Secondary")
         btn_cancel.Content = "Cancel"
         btn_cancel.Width = 90
-        btn_cancel.Height = 32
         btn_cancel.Click += lambda s, e: self._window.Close()
         btn_row.Children.Add(btn_cancel)
         main.Children.Add(btn_row)
@@ -2719,13 +2701,13 @@ class ManaParaWindow(T3WPFWindow):
     def _paint_param_item(self, border, txt, selected):
         """Selected = Ink fill with Surface text; otherwise Surface fill, Text."""
         if selected:
-            border.Background = self._t3_brush("T3.Ink", "#18181B")
-            border.BorderBrush = self._t3_brush("T3.BorderStrong", "#A1A1AA")
+            border.Background = self._t3_brush("T3.Ink", "#0A0A0A")
+            border.BorderBrush = self._t3_brush("T3.BorderStrong", "#29000000")
             txt.Foreground = self._t3_brush("T3.Surface", "#FFFFFF")
         else:
             border.Background = self._t3_brush("T3.Surface", "#FFFFFF")
             border.BorderBrush = _hex_brush("Transparent")
-            txt.Foreground = self._t3_brush("T3.Text", "#27272A")
+            txt.Foreground = self._t3_brush("T3.Text", "#0A0A0A")
 
     def _make_param_item(self, name, click_handler, role):
         """Create a clickable border+textblock parameter row."""

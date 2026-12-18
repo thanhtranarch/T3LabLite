@@ -30,7 +30,7 @@ from GUI.assistant.constants import _ICON_SEARCH
 from GUI.assistant.deps import get_active_provider_name, has_local_llm
 from GUI.assistant.lang import _is_viet_text
 from GUI.assistant.text import _exc_text
-from GUI.assistant.theme import _bind_bg, _bind_border, _bind_fg
+from GUI.assistant.theme import _bind_bg, _bind_border, _bind_fg, _icon_el, _bind_icon
 try:
     from GUI.assistant.deps import has_api_key
 except ImportError:
@@ -231,7 +231,7 @@ class AssistantSpellcheck(object):
             if not rows:
                 return False
 
-            _font = System.Windows.Media.FontFamily("Hanken Grotesk, Inter")
+            _font = System.Windows.Media.FontFamily("Inter, Segoe UI Variable Text, Segoe UI")
 
             # THEME TOKENS only, never hex (hardcoded Lumina broke dark theme).
             # See docs/assistant-revit-ui.md.
@@ -251,13 +251,10 @@ class AssistantSpellcheck(object):
             head_row.Orientation = Orientation.Horizontal
             head_row.Margin      = Thickness(0, 0, 0, 8)
 
-            hicon = TextBlock()
-            hicon.Text       = _ICON_SEARCH
-            hicon.FontFamily = System.Windows.Media.FontFamily(u"Segoe MDL2 Assets")
-            hicon.FontSize   = 12
+            hicon = _icon_el(_ICON_SEARCH)
             hicon.Margin     = Thickness(0, 1, 7, 0)
             hicon.VerticalAlignment = VerticalAlignment.Center
-            _bind_fg(hicon, 'Blue')
+            _bind_icon(hicon, 'Blue')
             head_row.Children.Add(hicon)
 
             hdr = TextBlock()

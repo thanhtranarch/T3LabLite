@@ -2871,13 +2871,14 @@ class ExportManagerWindow(T3WPFWindow):
             arrow = getattr(self, arrow_name)
             border = getattr(self, border_name)
             from System.Windows import Visibility
+            from GUI.t3_code_ui import set_icon
             if body.Visibility == Visibility.Collapsed:
                 body.Visibility = Visibility.Visible
-                arrow.Text = "\uE70E"
+                set_icon(arrow, "\uE70E")
                 border.BorderBrush = self.FindResource("T3.Ink")
             else:
                 body.Visibility = Visibility.Collapsed
-                arrow.Text = "\uE70D"
+                set_icon(arrow, "\uE70D")
                 border.BorderBrush = self.FindResource("T3.Border")
         except Exception as ex:
             logger.debug("Error toggling panel {}: {}".format(body_name, ex))

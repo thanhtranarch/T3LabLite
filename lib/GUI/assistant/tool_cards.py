@@ -34,7 +34,8 @@ from GUI.assistant.constants import (_CONFIRM_TIMEOUT, _ICON_AMBER, _ICON_EDIT,
 from GUI.assistant.deps import ContextScout
 from GUI.assistant.lang import _ui_viet
 from GUI.assistant.text import _call_summary, _exc_text, _json_text
-from GUI.assistant.theme import _bind_bg, _bind_border, _bind_fg, _trgb
+from GUI.assistant.theme import (_bind_bg, _bind_border, _bind_fg, _trgb, _icon_el,
+                                 _bind_icon, _set_icon)
 
 
 class AssistantToolCards(object):
@@ -113,13 +114,10 @@ class AssistantToolCards(object):
         head.ColumnDefinitions.Add(c2)
 
         folded = not self._chat_verbosity()[0]
-        chevron = TextBlock()
-        chevron.Text       = u"" if folded else u""  # ChevronRight / Down
-        chevron.FontFamily = FontFamily(u"Segoe MDL2 Assets")
-        chevron.FontSize   = 10
+        chevron = _icon_el(u"\ue76c" if folded else u"\ue70d")  # ChevronRight / Down
         chevron.Margin     = Thickness(0, 0, 8, 0)
         chevron.VerticalAlignment = VerticalAlignment.Center
-        _bind_fg(chevron, 'Faint')
+        _bind_icon(chevron, 'Faint')
         Grid.SetColumn(chevron, 0)
         head.Children.Add(chevron)
 
@@ -171,7 +169,7 @@ class AssistantToolCards(object):
     def _fold_steps(self, group, fold):
         group['rows'].Visibility = (Visibility.Collapsed if fold
                                     else Visibility.Visible)
-        group['chevron'].Text = u"" if fold else u""
+        _set_icon(group['chevron'], u"\ue76c" if fold else u"\ue70d")
         self.win._scroll_to_bottom()
 
     def _refresh_tool_group_label(self, group):
@@ -211,13 +209,10 @@ class AssistantToolCards(object):
             row.ColumnDefinitions.Add(c0)
             row.ColumnDefinitions.Add(c1)
 
-            glyph = TextBlock()
-            glyph.Text       = _ICON_SYNC
-            glyph.FontFamily = FontFamily(u"Segoe MDL2 Assets")
-            glyph.FontSize   = 16
+            glyph = _icon_el(_ICON_SYNC)
             glyph.Margin     = Thickness(0, 1, 10, 0)
             glyph.VerticalAlignment = VerticalAlignment.Top
-            _bind_fg(glyph, 'Brand')
+            _bind_icon(glyph, 'Brand')
             Grid.SetColumn(glyph, 0)
             row.Children.Add(glyph)
 
@@ -274,14 +269,14 @@ class AssistantToolCards(object):
             # Declined on its approval card: neither success nor failure.
             declined = isinstance(result, dict) and bool(result.get("cancelled"))
             if declined:
-                glyph.Text = _ICON_STOP
-                _bind_fg(glyph, 'Muted')
+                _set_icon(glyph, _ICON_STOP)
+                _bind_icon(glyph, 'Muted')
             elif ok:
-                glyph.Text = u""   # MDL2 CompletedSolid
-                _bind_fg(glyph, 'Brand')
+                _set_icon(glyph, u"\uec61")   # CompletedSolid
+                _bind_icon(glyph, 'Brand')
             else:
-                glyph.Text = u""   # MDL2 ErrorBadge
-                _bind_fg(glyph, 'Danger')
+                _set_icon(glyph, u"\uea39")   # ErrorBadge
+                _bind_icon(glyph, 'Danger')
 
             outcome = result_text(result)
             if outcome:

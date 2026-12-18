@@ -34,40 +34,31 @@ from Autodesk.Revit.DB import (FilteredElementCollector, View, ViewType, Viewpor
 def _brush(hex_color):
     return BrushConverter().ConvertFromString(hex_color)
 
-GOLD      = _brush("#0F172A")
-CREAM     = _brush("#F8FAFC")
-BORDER    = _brush("#CBD5E1")
-DARK      = _brush("#5D4E37")
+# T3 v2 tokens (GUI/t3_code_ui.TOKENS); names kept from the old palette.
+GOLD      = _brush("#FFFFFF")    # bars: Surface
+CREAM     = _brush("#FAFAFA")    # Canvas
+BORDER    = _brush("#14000000")
+DARK      = _brush("#0A0A0A")    # Text
 WHITE     = _brush("#FFFFFF")
-LIGHT_ROW = _brush("#F1F5F9")
-BLUE_SEL  = _brush("#3A7BD5")
-GREEN     = _brush("#2E7D32")
-RED_      = _brush("#C62828")
-GRAY      = _brush("#9E9E9E")
+LIGHT_ROW = _brush("#F5F5F5")
+BLUE_SEL  = _brush("#0B9DB8")
+GREEN     = _brush("#24722F")
+RED_      = _brush("#D93A2B")
+GRAY      = _brush("#5F5F69")
 
 
 # ─── Helpers ─────────────────────────────────────────────────────────────────
 def _btn(text, width=110, primary=True):
+    from GUI import t3_code_ui
     b = Button()
     b.Content = text
-    b.Width = width
-    b.Height = 32
+    b.MinWidth = width
     b.Margin = Thickness(4, 0, 4, 0)
-    b.FontSize = 12
-    b.FontWeight = FontWeights.SemiBold
-    if primary:
-        b.Background = GOLD
-        b.Foreground = DARK
-    else:
-        b.Background = WHITE
-        b.Foreground = DARK
-    b.BorderBrush = BORDER
-    b.BorderThickness = Thickness(1)
-    b.Cursor = System.Windows.Input.Cursors.Hand
+    t3_code_ui.style(b, 'T3.Button.Primary' if primary else 'T3.Button.Secondary')
     return b
 
 
-def _label(text, bold=False, size=12):
+def _label(text, bold=False, size=12.5):
     lbl = Label()
     lbl.Content = text
     lbl.FontSize = size
@@ -98,6 +89,8 @@ class PlaceViewsDialog(Window):
         self.Height = 680
         self.Background = CREAM
         self.WindowStartupLocation = System.Windows.WindowStartupLocation.CenterScreen
+        from GUI import t3_code_ui
+        t3_code_ui.skin(self)
         self.ResizeMode = System.Windows.ResizeMode.CanResize
 
         outer = Grid()
@@ -113,7 +106,7 @@ class PlaceViewsDialog(Window):
         hdr = Border()
         hdr.Background = GOLD
         hdr.BorderBrush = BORDER
-        hdr.BorderThickness = Thickness(0, 0, 0, 2)
+        hdr.BorderThickness = Thickness(0, 0, 0, 1)
         hdr_sp = StackPanel()
         hdr_sp.Orientation = Orientation.Horizontal
         hdr_sp.VerticalAlignment = VerticalAlignment.Center
@@ -122,12 +115,12 @@ class PlaceViewsDialog(Window):
         title_lbl = Label()
         title_lbl.Content = "Place Views on Sheets"
         title_lbl.FontSize = 15
-        title_lbl.FontWeight = FontWeights.Bold
+        title_lbl.FontWeight = FontWeights.SemiBold
         title_lbl.Foreground = DARK
         hdr_sp.Children.Add(title_lbl)
 
         self._subtitle_lbl = Label()
-        self._subtitle_lbl.FontSize = 12
+        self._subtitle_lbl.FontSize = 12.5
         self._subtitle_lbl.Foreground = DARK
         self._subtitle_lbl.Margin = Thickness(12, 0, 0, 0)
         hdr_sp.Children.Add(self._subtitle_lbl)
@@ -277,7 +270,7 @@ class PlaceViewsDialog(Window):
 
         manual_hint = Label()
         manual_hint.Content = "Select views and placement mode below"
-        manual_hint.FontSize = 10
+        manual_hint.FontSize = 11
         manual_hint.Foreground = GRAY
         manual_hint.Margin = Thickness(16, 0, 0, 6)
 
@@ -289,7 +282,7 @@ class PlaceViewsDialog(Window):
 
         excel_hint = Label()
         excel_hint.Content = "Load Sheet → View mapping from Excel"
-        excel_hint.FontSize = 10
+        excel_hint.FontSize = 11
         excel_hint.Foreground = GRAY
         excel_hint.Margin = Thickness(16, 0, 0, 0)
 
@@ -385,7 +378,7 @@ class PlaceViewsDialog(Window):
 
         self._grid_hint = Label()
         self._grid_hint.Content = "Views will be arranged in a 2x2 grid\non each sheet"
-        self._grid_hint.FontSize = 10
+        self._grid_hint.FontSize = 11
         self._grid_hint.Foreground = GRAY
         self._grid_hint.Margin = Thickness(0, 4, 0, 0)
         arr_sp.Children.Add(self._grid_hint)
@@ -459,7 +452,7 @@ class PlaceViewsDialog(Window):
         right_grid.Children.Add(self._sheet_grid)
 
         self._sheet_count_lbl = Label()
-        self._sheet_count_lbl.FontSize = 10
+        self._sheet_count_lbl.FontSize = 11
         self._sheet_count_lbl.Foreground = GRAY
         self._sheet_count_lbl.VerticalAlignment = VerticalAlignment.Center
         Grid.SetRow(self._sheet_count_lbl, 1)

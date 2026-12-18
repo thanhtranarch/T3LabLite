@@ -761,7 +761,7 @@ def test_settings_dialog():
         '{http://schemas.microsoft.com/winfx/2006/xaml}Name'
     groups, boxes, group = {}, {}, None
     for node in ET.fromstring(xaml.encode('utf-8')).iter():      # document order
-        if node.tag == ui + 'TextBlock' and node.get('FontSize') == '12.5':
+        if node.tag == ui + 'TextBlock' and node.get('Style') == '{StaticResource T3.BodyStrong}':
             group = node.get('Text')
         elif node.tag == ui + 'CheckBox' and (node.get(xname) or '').startswith('opt_'):
             groups.setdefault(group, []).append(node.get(xname)[4:])
@@ -790,13 +790,14 @@ def test_settings_dialog():
     def title_bar(text):
         bar = text.split('<Border Grid.Row="0" Style="{StaticResource T3.TitleBar}">', 1)[1]
         bar = bar.split('<!-- ══════════════════ ROW 1', 1)[0]
-        return re.sub(r'<TextBlock Text="[^"]*" (Style="\{StaticResource T3\.(Title|Subtitle)\}")',
-                      r'<TextBlock Text="…" \1', ' '.join(bar.split()))
+        return re.sub(r'<TextBlock ((?:Margin="[^"]*" )?)Text="[^"]*" (Style="\{StaticResource T3\.(Title|Subtitle)\}")',
+                      r'<TextBlock \1Text="…" \2', ' '.join(bar.split()))
     batchout = open(os.path.join(LIB, 'GUI', 'Tools', 'ExportManager.xaml'), encoding='utf-8').read()
     check("title bar = BatchOut's, letter for letter but for its two texts (owner, 2026-11-19)",
           title_bar(xaml) == title_bar(batchout) and title_bar(xaml).count('Text="…"') == 2)
-    check('so: logo, minimize / maximize / close (X = Esc), the title area drags the window',
-          all(t in body for t in ('x:Name="logo_image"', 'Click="minimize_button_clicked"',
+    check('so: no logo (owner, 2026-12-18), minimize / maximize / close (X = Esc), the title area drags the window',
+          'x:Name="logo_image"' not in body
+          and all(t in body for t in ('Click="minimize_button_clicked"',
                                   'Click="maximize_button_clicked"', 'Click="close_button_clicked"'))
           and re.search(r'x:Name="btn_close"[^>]*IsCancel="True"', body) is not None
           and 'ResizeMode="CanResize"' in xaml and 'ShowInTaskbar="True"' in xaml)

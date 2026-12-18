@@ -1,6 +1,23 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-icon-style="t3space">
-  <!-- family nguon (ink-2) -> family dich (ink); mui ten cong la signal -->
-  <path d="M10 4l6 3v6l-6 3-6-3v-6zM4 7l6 3 6-3M10 10v6" stroke="#666666"/>
-  <path d="M22 16l6 3v6l-6 3-6-3v-6zM16 19l6 3 6-3M22 22v6" stroke="#000000"/>
-  <path d="M19 6h2a4 4 0 0 1 4 4v2M22 9l3 3 3-3" stroke="#EA680C"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" data-icon-style="t3clay">
+  <!-- family nguon mist -> family dich ink; mui ten coral -->
+<!-- T3 CLAY DEFS - sinh boi dev/build_icons.py tu dev/icons/tokens.json, khong sua tay -->
+<defs>
+<linearGradient id="g-coral" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#DE7D78"/><stop offset="1" stop-color="#D1645F"/></linearGradient>
+<linearGradient id="g-ink" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#34484C"/><stop offset="1" stop-color="#1F3135"/></linearGradient>
+<linearGradient id="g-mist" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#D5DADB"/><stop offset="1" stop-color="#B3BCBE"/></linearGradient>
+<linearGradient id="g-paper" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#ECEFEF"/></linearGradient>
+<linearGradient id="g-slate" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7B878A"/><stop offset="1" stop-color="#5C686B"/></linearGradient>
+<filter id="sh" x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="1.5" stdDeviation="1.2" flood-color="#0B1214" flood-opacity="0.28"/></filter>
+</defs>
+<!-- /T3 CLAY DEFS -->
+  <g filter="url(#sh)">
+    <path d="M7 14.5l11 5.5v12.65l-11 -5.5z" fill="#B3BCBE"/>
+    <path d="M29 14.5l-11 5.5v12.65l11 -5.5z" fill="#7B878A"/>
+    <path d="M18 9l11 5.5l-11 5.5l-11 -5.5z" fill="#D5DADB"/>
+    <path d="M33 36l12 6v13.8l-12 -6z" fill="#34484C"/>
+    <path d="M57 36l-12 6v13.8l12 -6z" fill="#1F3135"/>
+    <path d="M45 30l12 6l-12 6l-12 -6z" fill="#5C686B"/>
+    <path d="M13 37c0 6 3 10 9 10" fill="none" stroke="url(#g-coral)" stroke-width="5" stroke-linecap="round"/>
+    <path d="M21 41l8 6-8 6z" fill="#D1645F" stroke="#D1645F" stroke-width="2" stroke-linejoin="round"/>
+  </g>
 </svg>

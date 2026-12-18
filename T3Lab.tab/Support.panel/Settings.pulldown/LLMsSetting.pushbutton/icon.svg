@@ -1,6 +1,18 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-icon-style="t3space">
-  <!-- chip AI: than chip + chan; loi chip la signal -->
-  <path d="M13 4v5M19 4v5M13 23v5M19 23v5M4 13h5M4 19h5M23 13h5M23 19h5" stroke="#666666"/>
-  <rect x="9" y="9" width="14" height="14" rx="2" stroke="#000000"/>
-  <rect x="13" y="13" width="6" height="6" fill="#EA680C"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" data-icon-style="t3clay">
+  <!-- chip AI ink + chan slate; loi chip coral -->
+<!-- T3 CLAY DEFS - sinh boi dev/build_icons.py tu dev/icons/tokens.json, khong sua tay -->
+<defs>
+<linearGradient id="g-coral" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#DE7D78"/><stop offset="1" stop-color="#D1645F"/></linearGradient>
+<linearGradient id="g-ink" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#34484C"/><stop offset="1" stop-color="#1F3135"/></linearGradient>
+<linearGradient id="g-mist" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#D5DADB"/><stop offset="1" stop-color="#B3BCBE"/></linearGradient>
+<linearGradient id="g-paper" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#ECEFEF"/></linearGradient>
+<linearGradient id="g-slate" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7B878A"/><stop offset="1" stop-color="#5C686B"/></linearGradient>
+<filter id="sh" x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="1.5" stdDeviation="1.2" flood-color="#0B1214" flood-opacity="0.28"/></filter>
+</defs>
+<!-- /T3 CLAY DEFS -->
+  <g filter="url(#sh)">
+    <path d="M24 6v8M32 6v8M40 6v8M24 50v8M32 50v8M40 50v8M6 24h8M6 32h8M6 40h8M50 24h8M50 32h8M50 40h8" fill="none" stroke="#5C686B" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="14" y="14" width="36" height="36" rx="7" fill="url(#g-ink)"/>
+    <rect x="24" y="24" width="16" height="16" rx="4" fill="url(#g-coral)"/>
+  </g>
 </svg>

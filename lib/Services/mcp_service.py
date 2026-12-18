@@ -445,6 +445,7 @@ def _host_outcome(code, result):
 #   ChatGPT (Codex)  ~/.codex/config.toml                TOML  [mcp_servers.X]
 #   Antigravity      ~/.gemini/antigravity-ide/
 #                        mcp_config.json                 JSON  "mcpServers"
+#   GitHub Copilot   ~/.copilot/mcp-config.json          JSON  "mcpServers"
 #
 # Cursor and Windsurf use the same JSON shape as Claude Desktop, so
 # config_snippet(fmt='json') can be pasted into those by hand as well.
@@ -642,6 +643,66 @@ def _antigravity_candidates():
     ]
 
 
+def _any_dir(paths, patterns=()):
+    """First existing folder of `paths` or of the glob `patterns`, else ''."""
+    import glob
+    for p in paths:
+        if p and os.path.isdir(p):
+            return p
+    for pat in patterns:
+        try:
+            hits = [h for h in glob.glob(pat) if os.path.isdir(h)]
+        except Exception:
+            hits = []
+        if hits:
+            return hits[0]
+    return ''
+
+
+def _claude_presence():
+    """Claude Desktop's own folders (classic installer, MSIX, user data)."""
+    import platform
+    if platform.system() == 'Darwin':
+        return _any_dir([os.path.join(_home(), 'Library', 'Application Support', 'Claude'),
+                         '/Applications/Claude.app'])
+    return _any_dir([os.path.join(_local_appdata(), 'AnthropicClaude'),
+                     os.path.join(_appdata(), 'Claude'),
+                     os.path.join(_home(), '.config', 'Claude')],
+                    [os.path.join(_local_appdata(), 'Packages', 'Claude_*')])
+
+
+def _codex_presence():
+    """Codex app / CLI: its home folder exists after the first run."""
+    return _any_dir([os.environ.get('CODEX_HOME') or '', os.path.join(_home(), '.codex')])
+
+
+def _antigravity_presence():
+    """Antigravity's install or user folders; not ~/.gemini alone (Gemini CLI uses it too)."""
+    return _any_dir([os.path.join(_local_appdata(), 'Programs', 'Antigravity'),
+                     os.path.join(_appdata(), 'Antigravity'),
+                     os.path.join(_home(), '.gemini', 'antigravity-ide'),
+                     os.path.join(_home(), '.gemini', 'antigravity'),
+                     os.path.join(_home(), '.antigravity')])
+
+
+def _copilot_candidates():
+    """GitHub Copilot's user file, read by Copilot CLI and by VS Code's Copilot
+    harness: $COPILOT_HOME/mcp-config.json, else ~/.copilot/mcp-config.json
+    (code.visualstudio.com/docs/copilot/reference/mcp-configuration)."""
+    out = []
+    copilot_home = os.environ.get('COPILOT_HOME')
+    if copilot_home:
+        out.append(os.path.join(copilot_home, 'mcp-config.json'))
+    out.append(os.path.join(_home(), '.copilot', 'mcp-config.json'))
+    return out
+
+
+def _copilot_presence():
+    """Copilot CLI's home, or the Copilot Chat extension of VS Code."""
+    return _any_dir([os.environ.get('COPILOT_HOME') or '', os.path.join(_home(), '.copilot')],
+                    [os.path.join(_home(), '.vscode', 'extensions', 'github.copilot*')])
+
+
 # key -> descriptor. `setting` is the mcp_paths.json key that overrides the
 # auto-detected path, so a non-standard install stays hand-editable.
 AI_CLIENTS = [
@@ -650,6 +711,7 @@ AI_CLIENTS = [
      'fmt': 'json',
      'setting': 'claude_desktop_config',
      'candidates': _claude_candidates,
+     'presence': _claude_presence,
      'agent': 'claude-desktop'},
     {'key': 'claudecode',
      'label': 'Claude Code',
@@ -657,19 +719,29 @@ AI_CLIENTS = [
      'setting': 'claude_code_config',
      'candidates': _claude_code_candidates,
      'installed': _claude_code_installed,
+     'presence': _claude_code_installed,
      'agent': 'claude-code'},
     {'key': 'chatgpt',
      'label': 'ChatGPT (Codex)',
      'fmt': 'toml',
      'setting': 'codex_config',
      'candidates': _codex_candidates,
+     'presence': _codex_presence,
      'agent': 'codex'},
     {'key': 'antigravity',
      'label': 'Antigravity',
      'fmt': 'json',
      'setting': 'antigravity_config',
      'candidates': _antigravity_candidates,
+     'presence': _antigravity_presence,
      'agent': 'antigravity'},
+    {'key': 'copilot',
+     'label': 'GitHub Copilot',
+     'fmt': 'json',
+     'setting': 'copilot_config',
+     'candidates': _copilot_candidates,
+     'presence': _copilot_presence,
+     'agent': 'github-copilot'},
 ]
 
 
@@ -1787,6 +1859,21 @@ class MCPService(object):
         return MCPService.app_bridge_status('autocad')
 
     @staticmethod
+    def scan_clients():
+        """[(key, label, installed)] for every AI_CLIENTS app, from its folders on
+        this PC. An app whose config file already exists counts as installed."""
+        out = []
+        for spec in AI_CLIENTS:
+            found = False
+            try:
+                found = bool(spec['presence']()) or any(
+                    os.path.isfile(p) for p in spec['candidates']())
+            except Exception:
+                found = False
+            out.append((spec['key'], spec['label'], found))
+        return out
+
+    @staticmethod
     def client_status(key, server='revit'):
         """
         Check one client's configuration status for `server` ('revit' or an AUTODESK_APPS key).
@@ -1960,16 +2047,17 @@ class MCPService(object):
             '{}: {}'.format(', '.join(labels), why) for why, labels in groups))
 
     @staticmethod
-    def configure_all_clients(port=None, server='revit'):
+    def configure_all_clients(port=None, server='revit', keys=None):
         """
-        Configure every registered client in one go.
+        Configure every registered client (or only `keys`) in one go.
 
         Returns:
             list[dict]: connect_result() per client (key, label, ok, ready, problem, path, message).
         """
         results = []
         note = ''
-        for i, spec in enumerate(AI_CLIENTS):
+        specs = [sp for sp in AI_CLIENTS if keys is None or sp['key'] in keys]
+        for i, spec in enumerate(specs):
             # One download for the whole round: the first client fetches the
             # add-in, the others find it fresh.
             ok, msg = MCPService.configure_client(spec['key'], port=port, server=server,

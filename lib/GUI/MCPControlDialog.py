@@ -6,15 +6,16 @@ Thin WPF wrapper around MCPService. All backend logic lives in
 Services/mcp_service.py and can be reused by any other tool.
 
 Layout — tabs, ordered by who needs them:
-  Connect       pick the app (Revit, or another app through its
-                T3Lab MCP, Services/mcp_service.py AUTODESK_APPS), then
-                the steps: start the server / install the add-in, connect an
-                AI app, ask it; manual config folded at the bottom.
-  Advanced      auto-start, port, security (read-only, confirmations, code
-                execution), file task watcher, teaching capture.
-The footer always states how ready the whole chain is. It has no button:
-Start/Stop Server sits in Step 1 and the title-bar X closes the window, so a
-footer "Start Server" / "Done" only repeated them.
+  Connect       design app (Revit, or another app through its T3Lab MCP,
+                Services/mcp_service.py AUTODESK_APPS) with its server / add-in
+                and active model; the AI apps found on this PC
+                (MCPService.scan_clients — the rest are named in one line);
+                manual config for any other app.
+  Settings      what AI apps may do (read-only, confirmations, code execution,
+                toolset), auto-start, port, file task watcher, teaching capture.
+Every status refreshes on a timer while the window is open (LIVE_MS), so the
+window shows what is on disk and on the port now. Footer: Connect all
+(Connect tab only).
 """
 
 import os
@@ -34,6 +35,13 @@ try:
     from System.Windows import WindowState
 except Exception:
     WindowState = None
+
+try:
+    from System import TimeSpan
+    from System.Windows import Visibility
+    from System.Windows.Threading import DispatcherTimer
+except Exception:
+    TimeSpan = Visibility = DispatcherTimer = None
 
 from GUI.WPF_Base import T3WPFWindow, set_items_source
 
@@ -57,10 +65,14 @@ try:
 except Exception:
     CLIENTS = [('claude', 'Claude Desktop'), ('claudecode', 'Claude Code'),
                ('chatgpt', 'ChatGPT (Codex)'),
-               ('antigravity', 'Antigravity')]
+               ('antigravity', 'Antigravity'), ('copilot', 'GitHub Copilot')]
 CLIENT_KEYS = [key for key, _label in CLIENTS]
 
 DEFAULT_PORT = 48884
+# Live refresh: config files and app folders every tick, the server probe and
+# open models every LIVE_SLOW ticks (a stopped server means a port scan).
+LIVE_MS = 3000
+LIVE_SLOW = 3
 
 def _get_logger():
     # pyrevit.script imports pyrevit.revit at module level. When the CPython
@@ -119,18 +131,19 @@ def _apply_btn_style(btn, style_key, resources=None):
 
 # ─── Status helpers shared with embedded widgets ───────────────────────────────
 
-def apply_server_status(status, indicator, label, btn, resources=None):
+def apply_server_status(status, indicator, label, btn, resources=None,
+                        start_style='T3.Button.Secondary', stop_style='T3.Button.Danger'):
     """
     Update server status widgets from an MCPService.server_status() dict.
     All widget args may be None (skipped gracefully).
 
-    Start is Secondary and Stop is Danger.
+    Start / Stop use `start_style` / `stop_style` (Secondary / Danger by default).
     """
     if not status:
         status = {}
     if status.get('error'):
         color, text = 'T3.Danger.Accent', 'Error: {}'.format(status['error'])
-        btn_content, btn_style_key = 'Start Server', 'T3.Button.Secondary'
+        btn_content, btn_style_key = 'Start Server', start_style
         enabled = True
     elif status.get('running') and status.get('foreign'):
         # Live and serving, but owned by another pyRevit engine in this Revit
@@ -140,17 +153,17 @@ def apply_server_status(status, indicator, label, btn, resources=None):
         text        = ('Running on port {} — started by another pyRevit engine; '
                        'restart Revit to stop it').format(status.get('port', 48884))
         btn_content = 'Stop Server'
-        btn_style_key = 'T3.Button.Danger'
+        btn_style_key = stop_style
         enabled     = False
     elif status.get('running'):
         color       = 'T3.Success.Accent'
         text        = 'Running on port {}'.format(status.get('port', 48884))
         btn_content = 'Stop Server'
-        btn_style_key = 'T3.Button.Danger'
+        btn_style_key = stop_style
         enabled     = True
     else:
         color, text = 'T3.TextMuted', 'Stopped'
-        btn_content, btn_style_key = 'Start Server', 'T3.Button.Secondary'
+        btn_content, btn_style_key = 'Start Server', start_style
         enabled = True
 
     if indicator:
@@ -165,7 +178,8 @@ def apply_server_status(status, indicator, label, btn, resources=None):
         _apply_btn_style(btn, btn_style_key, resources)
 
 
-def apply_watcher_status(status, indicator, label, btn, resources=None):
+def apply_watcher_status(status, indicator, label, btn, resources=None,
+                         start_style='T3.Button.Secondary', stop_style='T3.Button.Danger'):
     """
     Update watcher status widgets from an MCPService.watcher_status() dict.
     """
@@ -186,11 +200,11 @@ def apply_watcher_status(status, indicator, label, btn, resources=None):
     if status.get('running'):
         color = 'T3.Success.Accent'
         text  = 'Running — watching task.json'
-        btn_content, btn_style_key = 'Stop Watcher', 'T3.Button.Danger'
+        btn_content, btn_style_key = 'Stop Watcher', stop_style
     else:
         color = 'T3.TextMuted'
         text  = 'Stopped'
-        btn_content, btn_style_key = 'Start Watcher', 'T3.Button.Secondary'
+        btn_content, btn_style_key = 'Start Watcher', start_style
 
     if indicator:
         b = _brush(color, indicator, resources)
@@ -214,12 +228,9 @@ class MCPControlWindow(T3WPFWindow):
     def __init__(self):
         T3WPFWindow.__init__(self, _XAML)
 
-        # Last known state of each step — the footer summary is derived from
-        # these, never re-queried on its own.
+        # Last known state of each step.
         self._server_state  = {}
         self._server_error  = None     # last Start/Stop failure, shown in step 1
-        self._client_states = {}
-        self._app_client_states = {}   # the picked app's rows (footer when not Revit)
         self._active_doc_ok = False
         self._auto_start    = True
 
@@ -246,8 +257,10 @@ class MCPControlWindow(T3WPFWindow):
         for key in CLIENT_KEYS:
             btn = self.FindName('configure_{}_btn'.format(key))
             self._client_widgets[key] = {
+                'row':       self.FindName('{}_row'.format(key)),
                 'indicator': self.FindName('{}_cfg_indicator'.format(key)),
                 'label':     self.FindName('{}_cfg_label'.format(key)),
+                'status':    self.FindName('{}_cfg_status'.format(key)),
                 'button':    btn,
                 'tooltip':   btn.ToolTip if btn else None,
             }
@@ -256,6 +269,9 @@ class MCPControlWindow(T3WPFWindow):
                 self._client_handlers.append(handler)
                 btn.Click += handler
 
+        self._installed = set(CLIENT_KEYS)     # MCPService.scan_clients(), every tick
+        self._not_found_label = self.FindName('not_found_label')
+        self._apps_empty      = self.FindName('apps_empty')
         self._configure_all_label = self.FindName('configure_all_label')
         # Kept on self: _refresh_clients() enables/disables it per app.
         self._configure_all_btn   = self.FindName('configure_all_btn')
@@ -275,6 +291,10 @@ class MCPControlWindow(T3WPFWindow):
             self.copy_btn.Click += self._on_copy
         if self._snippet_format_cb:
             self._snippet_format_cb.SelectionChanged += self._on_snippet_format_changed
+        self._manual_body = self.FindName('manual_body')
+        self._manual_btn  = self.FindName('manual_toggle_btn')
+        if self._manual_btn:
+            self._manual_btn.Click += self._on_manual_toggle
 
         # Advanced tab · server
         self._auto_start_toggle = self.FindName('auto_start_toggle')
@@ -361,16 +381,22 @@ class MCPControlWindow(T3WPFWindow):
             self._app_cb.SelectionChanged += self._on_app_changed
         self._apply_app_panels()
 
-        # Footer
-        self._footer_dot    = self.FindName('footer_dot')
-        self._footer_status = self.FindName('footer_status')
-        refresh_btn         = self.FindName('refresh_btn')
+        refresh_btn = self.FindName('refresh_btn')
         if refresh_btn:
             refresh_btn.Click += self._on_refresh
 
-
         self._init_port()
         self._refresh_all()
+
+        # Live refresh while the window is open (stopped in _on_window_closed).
+        self._live_ticks = 0
+        self._live_timer = None
+        if DispatcherTimer is not None:
+            self._live_timer = DispatcherTimer()
+            self._live_timer.Interval = TimeSpan.FromMilliseconds(LIVE_MS)
+            self._live_timer.Tick += self._on_live_tick
+            self._live_timer.Start()
+        self.Closed += self._on_window_closed
 
     # ── Window chrome ──────────────────────────────────────────────────────────
 
@@ -388,6 +414,10 @@ class MCPControlWindow(T3WPFWindow):
             self._tab_control.SelectedIndex = int(str(sender.Tag))
         except Exception as ex:
             logger.debug('Tab switch failed: {}'.format(ex))
+            return
+        if self._configure_all_btn is not None and Visibility is not None:
+            self._configure_all_btn.Visibility = (
+                Visibility.Visible if self._tab_control.SelectedIndex == 0 else Visibility.Collapsed)
 
     # ── Small helpers ──────────────────────────────────────────────────────────
 
@@ -424,8 +454,7 @@ class MCPControlWindow(T3WPFWindow):
     # ── Refresh ────────────────────────────────────────────────────────────────
 
     def _refresh_all(self):
-        # Order matters: the step-1 hint reads the auto-start flag, and the
-        # footer reads every step's state.
+        # Order matters: the step-1 hint reads the auto-start flag.
         for name, refresh in (('auto-start',  self._refresh_auto_start),
                               ('server',      self._refresh_server),
                               ('documents',   self._refresh_documents),
@@ -438,7 +467,6 @@ class MCPControlWindow(T3WPFWindow):
                 refresh()
             except Exception as ex:
                 logger.debug('Error refreshing {}: {}'.format(name, ex))
-        self._refresh_footer()
 
     def _refresh_server(self):
         if not HAS_SERVICE:
@@ -460,6 +488,8 @@ class MCPControlWindow(T3WPFWindow):
             self.status_label,
             self.toggle_btn,
             self.Resources,
+            start_style='T3.Button.Soft',
+            stop_style='T3.Button.Soft',
         )
 
         running = bool(status.get('running'))
@@ -474,7 +504,7 @@ class MCPControlWindow(T3WPFWindow):
             elif self._auto_start:
                 hint = 'Starts by itself when a model opens in Revit.'
             else:
-                hint = 'Auto-start is off (Advanced) — start it here each session.'
+                hint = 'Auto-start is off (Settings) — start it here each session.'
             self._server_hint.Text = hint
 
         # A running server has its port fixed: show the real one and lock the
@@ -512,33 +542,50 @@ class MCPControlWindow(T3WPFWindow):
             self._set_dot(self._doc_indicator, 'T3.TextDisabled')
             self._doc_label.Text = 'No model open — open one in Revit first'
 
+    def _scan_clients(self):
+        """Which AI apps are on this PC: hide the rest and name them in one line."""
+        try:
+            found = MCPService.scan_clients()
+        except Exception as ex:
+            logger.debug('AI app scan failed: {}'.format(ex))
+            return
+        self._installed = set(key for key, _label, ok in found if ok)
+        missing = [label for _key, label, ok in found if not ok]
+        for key, widgets in self._client_widgets.items():
+            self._show(widgets.get('row'), key in self._installed)
+        self._show(self._apps_empty, not self._installed)
+        if self._not_found_label is not None:
+            self._not_found_label.Text = (
+                'Not on this PC: {}'.format(', '.join(missing)) if missing else '')
+            self._show(self._not_found_label, bool(missing))
+
+    @staticmethod
+    def _show(element, show):
+        if element is not None and Visibility is not None:
+            element.Visibility = Visibility.Visible if show else Visibility.Collapsed
+
     def _refresh_clients(self):
-        """Refresh every AI app row (Claude Desktop, Claude Code, ChatGPT/Codex, Antigravity)."""
+        """Refresh the row of every AI app found on this PC."""
         if not HAS_SERVICE:
             for widgets in self._client_widgets.values():
                 self._set_dot(widgets.get('indicator'), 'T3.TextDisabled')
-                if widgets.get('label'):
-                    widgets['label'].Text = 'Service unavailable'
+                if widgets.get('status'):
+                    widgets['status'].Text = 'Service unavailable'
                 if widgets.get('button'):
                     widgets['button'].IsEnabled = False
             return
 
+        self._scan_clients()
         revit = self._app == 'revit'
         _label, server_name = self._app_spec()
         for key, widgets in self._client_widgets.items():
+            if key not in self._installed:
+                continue
             try:
-                revit_status = MCPService.client_status(key)
+                status = (MCPService.client_status(key) if revit
+                          else MCPService.client_status(key, server=self._app))
             except Exception as ex:
-                revit_status = {'error': str(ex)}
-            self._client_states[key] = revit_status     # the footer is about Revit
-            if revit:
-                status = revit_status
-            else:
-                try:
-                    status = MCPService.client_status(key, server=self._app)
-                except Exception as ex:
-                    status = {'error': str(ex)}
-            self._app_client_states[key] = status
+                status = {'error': str(ex)}
             self._apply_client_row(
                 widgets, status, 'T3Lab' if revit else server_name,
                 'Rewrite the T3Lab entry — use after changing the port' if revit
@@ -546,46 +593,50 @@ class MCPControlWindow(T3WPFWindow):
                     _label, server_name),
                 enabled=revit or self._addin_installed or self._addin_installable)
         if self._configure_all_btn is not None:
-            self._configure_all_btn.IsEnabled = (revit or self._addin_installed
-                                                 or self._addin_installable)
+            self._configure_all_btn.IsEnabled = bool(self._installed) and (
+                revit or self._addin_installed or self._addin_installable)
 
     def _apply_client_row(self, widgets, status, entry, update_tip, enabled=True):
-        """Dot, words and button of one AI app row from a client_status() dict."""
+        """One AI app row from a client_status() dict: a warning line under the
+        name when something is wrong, and on the right either "Connected" or
+        the Connect / Update button."""
         path = status.get('path') or ''
+        note, tone = '', 'T3.TextMuted'
         if status.get('error'):
-            color   = 'T3.Danger.Accent'
-            text    = 'Error: {}'.format(status['error'])
-            btn_txt = 'Connect'
-            tip     = path
+            note, tone = 'Error: {}'.format(status['error']), 'T3.Danger.Text'
+            btn_txt, tip = 'Connect', path
         elif status.get('configured') and status.get('problem'):
             # The entry is there but would not start: never green.
-            color   = 'T3.Warning.Accent'
-            text    = 'Not working · {}'.format(status['problem'])
+            note, tone = 'Not working · {}'.format(status['problem']), 'T3.Warning.Text'
             btn_txt = 'Update'
-            tip     = '{} entry in {}, but {}'.format(entry, path, status['problem'])
+            tip = '{} entry in {}, but {}'.format(entry, path, status['problem'])
         elif status.get('configured'):
-            color   = 'T3.Success.Accent'
-            text    = 'Connected'
-            btn_txt = 'Update'
-            tip     = '{} entry found in {}'.format(entry, path)
+            btn_txt, tip = None, '{} entry found in {}'.format(entry, path)
         elif not status.get('file_exists'):
-            color   = 'T3.TextMuted'
-            text    = 'Not connected · no config file yet'
             btn_txt = 'Connect'
-            tip     = '{} does not exist yet — Connect creates it.'.format(path)
+            tip = '{} does not exist yet — Connect creates it.'.format(path)
         else:
-            color   = 'T3.Warning.Accent'
-            text    = 'Not connected'
-            btn_txt = 'Connect'
-            tip     = 'No {} entry in {}'.format(entry, path)
+            btn_txt, tip = 'Connect', 'No {} entry in {}'.format(entry, path)
 
-        self._set_dot(widgets.get('indicator'), color)
-        if widgets.get('label'):
-            widgets['label'].Text = text
-            widgets['label'].ToolTip = tip or None
+        connected = btn_txt is None
+        self._set_dot(widgets.get('indicator'), 'T3.Success.Accent')
+        self._show(widgets.get('indicator'), connected)
+        if widgets.get('status'):
+            widgets['status'].Text = 'Connected'
+            widgets['status'].ToolTip = tip or None
+            self._show(widgets['status'], connected)
+        label = widgets.get('label')
+        if label is not None:
+            label.Text = note
+            label.ToolTip = tip or None
+            b = _brush(tone, resources=self.Resources)
+            if b is not None:
+                label.Foreground = b
+            self._show(label, bool(note))
         btn = widgets.get('button')
         if btn:
-            btn.Content = btn_txt
+            self._show(btn, not connected)
+            btn.Content = btn_txt or 'Update'
             btn.IsEnabled = enabled
             btn.ToolTip = update_tip if btn_txt == 'Update' else widgets.get('tooltip')
 
@@ -601,59 +652,12 @@ class MCPControlWindow(T3WPFWindow):
             self._watcher_label,
             self._watcher_btn,
             self.Resources,
+            start_style='T3.Button.Soft',
+            stop_style='T3.Button.Soft',
         )
         if self._dir_label:
             data_dir = status.get('data_dir') if status else None
             self._dir_label.Text = data_dir or MCPService.data_dir()
-
-    def _refresh_footer(self):
-        """Overall readiness: the first step that is not done yet, in words."""
-        state     = self._server_state or {}
-        total     = len(self._client_states) or len(CLIENT_KEYS)
-        connected = sum(1 for s in self._client_states.values() if s.get('ready'))
-        error     = state.get('error') or (None if state.get('running') else self._server_error)
-
-        if HAS_SERVICE and self._app != 'revit':
-            # Another Autodesk app: its add-in is Step 1, not the Revit server
-            # (t3lab_dev 5d7d852: with AutoCAD picked it read "Server stopped").
-            app_label, server_name = self._app_spec()
-            states = self._app_client_states
-            done = sum(1 for s in states.values() if s.get('ready'))
-            if not self._addin_installed:
-                tone, text, tip = ('T3.Warning.Accent',
-                                   '{} add-in not installed'.format(app_label),
-                                   'Step 1 — install the T3Lab add-in for {}.'.format(app_label))
-            elif done == 0:
-                tone, text, tip = ('T3.Warning.Accent', 'No AI app connected',
-                                   'Step 2 — connect the AI app you use to {}.'.format(app_label))
-            else:
-                tone, text = 'T3.Success.Accent', 'Ready · {}'.format(server_name)
-                tip = '{} of {} AI apps connected. Restart an app if it was open while you connected it.'.format(
-                    done, len(states) or len(CLIENT_KEYS))
-        elif not HAS_SERVICE:
-            tone, text, tip = ('T3.Danger.Accent', 'Service unavailable',
-                               'The MCP service failed to load: {}'.format(_SVC_ERR_MSG))
-        elif error:
-            tone, text, tip = 'T3.Danger.Accent', 'Server error', error
-        elif not state.get('running'):
-            tone, text, tip = ('T3.TextMuted', 'Server stopped',
-                               'Step 1 — start the server.')
-        elif connected == 0:
-            tone, text, tip = ('T3.Warning.Accent', 'No AI app connected',
-                               'Step 2 — connect the AI app you use.')
-        elif not self._active_doc_ok:
-            tone, text, tip = ('T3.Warning.Accent', 'No active model',
-                               'Step 3 — open a model in Revit.')
-        else:
-            tone = 'T3.Success.Accent'
-            text = 'Ready · port {}'.format(state.get('port', DEFAULT_PORT))
-            tip  = '{} of {} AI apps connected. Restart an app if it was open while you connected it.'.format(
-                connected, total)
-
-        self._set_dot(self._footer_dot, tone)
-        if self._footer_status:
-            self._footer_status.Text = text
-            self._footer_status.ToolTip = tip
 
     # ── Server ─────────────────────────────────────────────────────────────────
 
@@ -724,14 +728,14 @@ class MCPControlWindow(T3WPFWindow):
         if self._configure_all_label:
             self._configure_all_label.Text = text + self._addin_note()
         self._refresh_clients()
-        self._refresh_footer()
 
     def _on_configure_all(self, sender, e):
         if not HAS_SERVICE:
             return
         app_label, server_name = self._app_spec()
         results = MCPService.configure_all_clients(port=self._current_port(),
-                                                   server=self._app)
+                                                   server=self._app,
+                                                   keys=sorted(self._installed))
         self._refresh_addin()
         for r in results:
             if not r['ready']:
@@ -741,7 +745,6 @@ class MCPControlWindow(T3WPFWindow):
             self._configure_all_label.Text = (
                 MCPService.connect_message(results, app_label, server_name) + self._addin_note())
         self._refresh_clients()
-        self._refresh_footer()
 
     def _addin_note(self):
         """' <what Connect installed or updated>' for the status line, or ''."""
@@ -809,7 +812,6 @@ class MCPControlWindow(T3WPFWindow):
     def _apply_app_panels(self):
         """Revit: server step + ask step. Other apps: their add-in step."""
         try:
-            from System.Windows import Visibility
             revit = self._app == 'revit'
             for panel, show in ((self._revit_server_panel, revit),
                                 (self._ask_panel, revit),
@@ -836,7 +838,6 @@ class MCPControlWindow(T3WPFWindow):
             self._refresh_addin()
             self._refresh_clients()
             self._refresh_snippet()
-            self._refresh_footer()
         except Exception as ex:
             logger.error('App switch failed: {}'.format(ex))
 
@@ -1026,6 +1027,38 @@ class MCPControlWindow(T3WPFWindow):
             logger.info('Sandbox document set: {}'.format(
                 info.get('title') if info else ''))
         self._refresh_teaching()
+
+    # ── Manual config (Other AI apps) ────────────────────────────────────────
+
+    def _on_manual_toggle(self, sender, e):
+        if self._manual_body is None or Visibility is None:
+            return
+        show = self._manual_body.Visibility != Visibility.Visible
+        self._show(self._manual_body, show)
+        if self._manual_btn is not None:
+            self._manual_btn.Content = 'Hide' if show else 'Show'
+
+    # ── Live refresh ──────────────────────────────────────────────────────────
+
+    def _on_live_tick(self, sender, e):
+        """Re-read the state while the window is open; the slow probes only
+        every LIVE_SLOW ticks."""
+        self._live_ticks += 1
+        try:
+            if self._live_ticks % LIVE_SLOW == 0:
+                self._refresh_server()
+                self._refresh_documents()
+                self._refresh_watcher()
+                self._refresh_teaching()
+            if self._app != 'revit':
+                self._refresh_addin()
+            self._refresh_clients()
+        except Exception as ex:
+            logger.debug('Live refresh failed: {}'.format(ex))
+
+    def _on_window_closed(self, sender, e):
+        if self._live_timer is not None:
+            self._live_timer.Stop()
 
 
 def show_mcp_control_dialog():

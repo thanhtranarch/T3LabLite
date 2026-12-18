@@ -268,61 +268,56 @@ def test_dialog_attrs_assigned():
         src = f.read()
     reads = set(re.findall(r'self\.(_?\w+)', src))
     assigned = set(re.findall(r'self\.(_?\w+)\s*(?:=[^=]|,)', src))
-    assigned |= set(re.findall(r'def (\w+)\(self', src))
+    assigned |= set(re.findall(r'def (\w+)\(', src))
     assigned |= set(re.findall(r'^\s{4}(_?\w+)\s*=', src, re.M))
-    base = {'Close', 'FindName'}
+    base = {'Close', 'FindName', 'Closed'}                    # WPF Window members
     missing = sorted(reads - assigned - base)
     check('no unassigned attributes', not missing, missing)
     check('Connect All button kept on self',
           "self._configure_all_btn   = self.FindName('configure_all_btn')" in src)
 
 
-def test_footer_follows_picked_app():
-    """With AutoCAD picked the footer read Revit's state ("Server stopped -
-    Step 1 - start the server", a hidden panel). t3lab_dev 5d7d852."""
+def test_live_window():
+    """MCP Control (t3lab_dev 2026-12-18): rows only for AI apps found on this
+    PC, a live refresh that stops with the window, no footer status line."""
     import ast
-    from types import SimpleNamespace
-    print('[MCP Control footer follows the app picked in Connect]')
+    import shutil
+    import tempfile
+    print('[MCP Control live scan]')
+    from Services import mcp_service as M
+    saved = dict(os.environ)
+    tmp = tempfile.mkdtemp()
+    try:
+        for k in ('USERPROFILE', 'HOME', 'APPDATA', 'LOCALAPPDATA'):
+            os.environ[k] = tmp
+        for k in ('CODEX_HOME', 'COPILOT_HOME', 'CLAUDE_CONFIG_DIR'):
+            os.environ.pop(k, None)
+        found = dict((k, ok) for k, _l, ok in M.MCPService.scan_clients())
+        check('nothing installed -> nothing found', not any(found.values()), found)
+        os.makedirs(os.path.join(tmp, '.codex'))
+        os.makedirs(os.path.join(tmp, '.vscode', 'extensions', 'github.copilot-chat-1.0'))
+        found = dict((k, ok) for k, _l, ok in M.MCPService.scan_clients())
+        check('Codex found from ~/.codex', found['chatgpt'])
+        check('Copilot found from the VS Code extension', found['copilot'])
+        check('Claude not found', not found['claude'])
+    finally:
+        os.environ.clear()
+        os.environ.update(saved)
+        shutil.rmtree(tmp, ignore_errors=True)
     path = os.path.join(LIB, 'GUI', 'MCPControlDialog.py')
     with open(path, encoding='utf-8') as f:
         tree = ast.parse(f.read())
-    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'MCPControlWindow')
-    meth = [n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == '_refresh_footer']
-    scope = {'HAS_SERVICE': True, 'CLIENT_KEYS': ['claude', 'chatgpt'], 'DEFAULT_PORT': 48884,
-             '_SVC_ERR_MSG': ''}
-    exec(compile(ast.Module(body=meth, type_ignores=[]), path, 'exec'), scope)
-    footer = scope['_refresh_footer']
-
-    def run(app, addin, app_states, revit_states=None, running=False):
-        dots = []
-        win = SimpleNamespace(
-            _app=app, _addin_installed=addin, _app_client_states=app_states,
-            _client_states=revit_states or {}, _server_state={'running': running},
-            _server_error=None, _active_doc_ok=True, _footer_dot=None,
-            _footer_status=SimpleNamespace(Text='', ToolTip=''),
-            _app_spec=lambda: ('AutoCAD', 't3lab-cad-mcp'),
-            _set_dot=lambda dot, tone: dots.append(tone))
-        footer(win)
-        return win._footer_status.Text, dots[-1]
-
-    check('add-in missing is step 1', run('autocad', False, {}) ==
-          ('AutoCAD add-in not installed', 'T3.Warning.Accent'))
-    check('no app connected', run('autocad', True, {'claude': {'configured': False}})[0] ==
-          'No AI app connected')
-    ready = {'claude': {'configured': True, 'ready': True}}
-    check('entry that would not start is not connected',
-          run('autocad', True, {'claude': {'configured': True, 'ready': False,
-                                           'problem': 'Python not found'}})[0] == 'No AI app connected')
-    check('ready names the app server', run('autocad', True, ready) ==
-          ('Ready · t3lab-cad-mcp', 'T3.Success.Accent'))
-    check('Revit unchanged', run('revit', True, ready, ready)[0] == 'Server stopped')
+    closed = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == '_on_window_closed')
+    check('closing the window stops the live timer', '_live_timer.Stop' in ast.unparse(closed))
+    names = [n.name for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)]
+    check('no footer status line', '_refresh_footer' not in names)
 
 
 def main():
     for t in (test_needs_bridge, test_json_keeps_revit_and_others,
               test_desktop_running_guard, test_toml, test_legacy_name_replaced, test_snippets_and_revit_default,
               test_other_autodesk_apps, test_dialog_attrs_assigned,
-              test_footer_follows_picked_app):
+              test_live_window):
         t()
     if FAILURES:
         print('\n{} FAILED: {}'.format(len(FAILURES), ', '.join(FAILURES)))

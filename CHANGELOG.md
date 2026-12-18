@@ -19,6 +19,10 @@ Releasing a new version:
 
 ## [Unreleased]
 
+### Changed
+
+- FamiGen Studio follows the T3 Design System v2, like the other tools: T3Lab wordmark in the title bar, pill buttons, grey input fields, new checkboxes and view switch, panels as cards.
+
 ## [2.11.0] - 2026-12-18
 
 ### Added

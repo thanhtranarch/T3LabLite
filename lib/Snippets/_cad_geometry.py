@@ -35,6 +35,7 @@ TOL = 0.01              # ft (~3 mm): two points closer than this are the same
 MERGE_TOL = 0.15        # ft (~46 mm): collinear gap / offset that still merges
 PARALLEL_TOL = 0.998    # |cos| above this = parallel (~3.6 deg)
 MAX_WALL_THICKNESS = 2.0  # ft (~610 mm)
+MAX_OPENING = 3000.0 / 304.8  # ft: widest door / window gap bridged by one wall
 
 
 def mm(value_mm):
@@ -325,6 +326,96 @@ def find_parallel_pairs(segs, max_sep=MAX_WALL_THICKNESS, min_sep=TOL,
 
     unpaired = [segs[k] for k in range(n) if not paired[k]]
     return centerlines, unpaired
+
+
+def bridge_openings(walls, max_gap=MAX_OPENING, offset_tol=None, thk_tol=None):
+    """Join collinear wall centerlines of one thickness across a gap <= max_gap.
+
+    CAD breaks both faces of a wall at every door / window, so pairing gives
+    one wall each side of the opening; Revit needs one host wall through it.
+    `walls`: (x0, y0, x1, y1, thickness, layer). Returns (walls, openings bridged).
+    """
+    if offset_tol is None:
+        offset_tol = mm(20)
+    if thk_tol is None:
+        thk_tol = mm(5)
+    result = [tuple(w) for w in walls if seg_length(w) >= TOL]
+    bridged = 0
+    merged = True
+    while merged:
+        merged = False
+        out = []
+        used = [False] * len(result)
+        for i in range(len(result)):
+            if used[i]:
+                continue
+            used[i] = True
+            x0, y0, x1, y1, thk, layer = result[i]
+            length = math.hypot(x1 - x0, y1 - y0)
+            dx, dy = (x1 - x0) / length, (y1 - y0) / length
+            for j in range(i + 1, len(result)):
+                if used[j]:
+                    continue
+                ox0, oy0, ox1, oy1, othk, _ol = result[j]
+                if abs(othk - thk) > thk_tol:
+                    continue
+                olen = math.hypot(ox1 - ox0, oy1 - oy0)
+                if abs(dx * (ox1 - ox0) / olen + dy * (oy1 - oy0) / olen) < PARALLEL_TOL:
+                    continue
+                if (abs((ox0 - x0) * dy - (oy0 - y0) * dx) > offset_tol or
+                        abs((ox1 - x0) * dy - (oy1 - y0) * dx) > offset_tol):
+                    continue
+                ta = (ox0 - x0) * dx + (oy0 - y0) * dy
+                tb = (ox1 - x0) * dx + (oy1 - y0) * dy
+                lo, hi = min(ta, tb), max(ta, tb)
+                gap = max(lo - length, -hi)
+                if gap > max_gap:
+                    continue
+                if gap > TOL:
+                    bridged += 1
+                t_start, t_end = min(0.0, lo), max(length, hi)
+                x0, y0, x1, y1 = (x0 + dx * t_start, y0 + dy * t_start,
+                                  x0 + dx * t_end, y0 + dy * t_end)
+                length = math.hypot(x1 - x0, y1 - y0)
+                dx, dy = (x1 - x0) / length, (y1 - y0) / length
+                used[j] = True
+                merged = True
+            out.append((x0, y0, x1, y1, thk, layer))
+        result = out
+    return result, bridged
+
+
+def _inside_wall(s, wall, tol):
+    x0, y0, x1, y1, thk = wall[:5]
+    length = math.hypot(x1 - x0, y1 - y0)
+    if length < TOL:
+        return False
+    dx, dy = (x1 - x0) / length, (y1 - y0) / length
+    for px, py in ((s[0], s[1]), (s[2], s[3])):
+        t = (px - x0) * dx + (py - y0) * dy
+        d = abs((px - x0) * dy - (py - y0) * dx)
+        if t < -tol or t > length + tol or d > thk / 2.0 + tol:
+            return False
+    return True
+
+
+def drop_inside_walls(walls, unpaired, tol=None):
+    """Drop what lies inside a wall's footprint: door jambs, end caps, a face piece
+    the pairing left over, a jamb pair read as a short cross wall.
+
+    Returns (walls, unpaired) without them.
+    """
+    if tol is None:
+        tol = mm(20)
+    keep = []
+    for i, w in enumerate(walls):
+        lw = seg_length(w)
+        if any(j != i and seg_length(o) > lw and _inside_wall(w, o, tol)
+               for j, o in enumerate(walls)):
+            continue
+        keep.append(w)
+    rest = [s for s in unpaired if not any(_inside_wall(s, w, tol) for w in keep)]
+    return keep, rest
 
 
 def group_by_size(items, size_of, step_mm=1):

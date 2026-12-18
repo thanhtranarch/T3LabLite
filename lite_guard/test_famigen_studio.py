@@ -361,7 +361,7 @@ class PageTests(unittest.TestCase):
     def test_one_self_contained_file(self):
         self.assertNotIn('/*__', self.html)
         self.assertNotIn('__T3_LOGO_DATA__', self.html)
-        self.assertIn('src="data:image/png;base64,', self.html)
+        self.assertIn('src="data:image/svg+xml;base64,', self.html)
         self.assertEqual(self.html.count('<script>'), 2)
         self.assertNotRegex(self.html, r'<script[^>]+src=')        # nothing loaded from outside
         self.assertNotRegex(self.html, r'https?://(?!threejs\.org)[^"\s]+\.(js|css)')
@@ -686,13 +686,12 @@ class ReferenceAnalysisTests(unittest.TestCase):
 
 
 class T3StyleTests(unittest.TestCase):
-    """studio.css stays inside the T3 design system (docs/ui-governance/08-design-system-authority.md)."""
+    """studio.css stays inside T3 Design System v2 (pyRevit UI Design System/T3Lab.Styles.xaml)."""
 
-    TOKENS = {'#18181B', '#FFFFFF', '#27272A', '#52525B', '#71717A', '#9A9AA2', '#DCDCE0', '#A1A1AA',
-              '#F4F4F6', '#E4E4E7', '#FAFAFB', '#F1F1F4', '#EAF8F0', '#22A85C', '#157038', '#FFF6E6',
-              '#F5CE5A', '#8A6308', '#FDECEC', '#F87171', '#D23B3B', '#F6D5D5', '#ECECEF', '#C2410C',
-              '#F59E0B', '#2563EB', '#D97706', '#059669', '#DC2626', '#7C3AED', '#0891B2', '#C026D3',
-              '#65A30D', '#C7C7CE', '#000000'}       # palette + Plot.* + Plot.Off + Primary hover
+    TOKENS = {'#0A0A0A', '#FFFFFF', '#52525B', '#5F5F69', '#A1A1AA', '#EBEBEB', '#D6D6D6', '#F5F5F5',
+              '#FAFAFA', '#E6F3E8', '#2E9A41', '#24722F', '#F6F2E0', '#B08F00', '#816A03', '#FAE7E6',
+              '#D93A2B', '#E3E3E3', '#EDEDED', '#0B9DB8', '#6E4FD6', '#D2681A', '#2563EB',
+              '#C42B7E', '#7A7A84', '#D4D4D8', '#2C2C2C', '#E9F6F9', '#0B8FAA'}       # palette + Plot.* + Plot.Off + Primary hover
 
     @classmethod
     def setUpClass(cls):
@@ -731,8 +730,10 @@ class T3StyleTests(unittest.TestCase):
     def test_type_scale(self):
         sizes = set(re.findall(r'font-size:\s*([0-9.]+)px', self.css)) | \
             set(re.findall(r'--fs-[a-z]+:\s*([0-9.]+)px', self.css))
-        self.assertLessEqual(sizes, {'19', '15', '13', '11.5', '11', '12.5'})
-        self.assertLessEqual(set(re.findall(r'font-weight:\s*(\d+)', self.css)), {'400', '600'})
+        self.assertLessEqual(sizes, {'28', '19.5', '15', '13', '12', '11'})        # v2 type roles
+        self.assertLessEqual(set(re.findall(r'font-weight:\s*(\d+)', self.css)), {'400', '500', '600'})
+        self.assertIn('Inter', self.css)
+        self.assertIn('font-family: var(--display)', self.css)               # window title = Barlow
 
     def test_spacing_in_steps_of_four(self):
         bad = []
@@ -746,9 +747,21 @@ class T3StyleTests(unittest.TestCase):
         for effect in ('box-shadow', 'transition', 'gradient', 'filter:'):
             self.assertNotIn(effect, self.css)
         radii = set(re.findall(r'border-radius:\s*([^;]+);', self.css))
-        self.assertLessEqual(radii, {'var(--r-window)', 'var(--r-control)', 'var(--r-pill)', '18px', '50%'})
-        self.assertIn('--h-row: 26px', self.css)
-        self.assertIn('outline: 1px solid var(--ink)', self.css)
+        self.assertLessEqual(radii, {'var(--r-window)', 'var(--r-card)', 'var(--r-button)', 'var(--r-seg)',
+                                     'var(--r-control)', 'var(--r-pill)', '50%'})
+        for token in ('--h-row: 32px', '--h-control: 30px', '--h-bar: 52px', '--r-window: 14px',
+                      '--r-card: 10px', '--r-button: 15px', '--r-control: 7px'):
+            self.assertIn(token, self.css)
+        self.assertIn('outline: 1px solid var(--focus)', self.css)
+
+    def test_v2_controls(self):
+        btn = re.search(r'\.btn \{([^}]*)\}', self.css).group(1)
+        self.assertIn('border-radius: var(--r-button)', btn)                 # pill buttons
+        sel = re.search(r'(?m)^select \{([^}]*)\}', self.css).group(1)
+        self.assertIn('var(--sunken)', sel)                                  # inputs sit on SurfaceSunken
+        self.assertIn('appearance: none', re.search(r'\.toggle input \{([^}]*)\}', self.css).group(1))
+        bar = re.search(r'\.titlebar \{([^}]*)\}', self.css).group(1)
+        self.assertNotIn('border', bar)                                      # v2 title bar: no rule
 
 
 def _box(part_id, x0, y0, x1, y1, z0, z1, **extra):

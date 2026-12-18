@@ -15,13 +15,11 @@
 <body>
 <div class="app" id="app">
 
-  <!-- ═══ Title bar: same anatomy as every T3 tool (logo · title · subtitle · AI badge) ═══ -->
-  <!-- ═══ Title bar = T3.TitleBar (48 px, SurfaceSunken, bottom rule): logo 28 · Title ·
-       Subtitle · AI badge (T3.Pill) … window controls (T3.WinCtrl 40 × 32) ═══ -->
+  <!-- ═══ Title bar = T3.TitleBar v2 (52 px, Canvas, no rule): wordmark 14 + title on line 1,
+       subtitle on line 2 · AI badge … window controls (T3.WinCtrl 40 × 32) ═══ -->
   <header class="titlebar">
-    <img class="logo" alt="T3Lab" src="__T3_LOGO_DATA__">
     <div class="titles">
-      <div class="title">FamiGen Studio</div>
+      <div class="title-line"><img class="logo" alt="T3Lab" src="__T3_LOGO_DATA__"><span class="title">FamiGen Studio</span></div>
       <div class="subtitle">Create Revit families with Claude · describe, review in 3D, create</div>
     </div>
     <span class="ai-badge" id="claude-pill" title=""><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 12.5h4M6.5 14.5h3M8 1.5a4.5 4.5 0 0 0-2.6 8.2c.4.3.6.7.6 1.1v.7h4v-.7c0-.4.2-.8.6-1.1A4.5 4.5 0 0 0 8 1.5z"/></svg><span id="ai-text">AI …</span></span>

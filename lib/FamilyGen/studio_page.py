@@ -16,8 +16,8 @@ from FamilyGen.studio_controller import MIN_PYREVIT
 
 STUDIO_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'studio')
 PAGE_NAME = 'famigen_studio.html'
-# The same logo every T3 window shows in its title bar.
-LOGO_PATH = os.path.join(os.path.dirname(STUDIO_DIR), os.pardir, 'GUI', 'T3Lab_logo.png')
+# The T3Lab wordmark every T3 window shows in its title bar (t3lab-designsystem brand/t3lab-wordmark.svg).
+LOGO_PATH = os.path.join(os.path.dirname(STUDIO_DIR), os.pardir, 'GUI', 'T3Lab_wordmark.svg')
 LOGO_MARKER = '__T3_LOGO_DATA__'
 MARKERS = (('/*__STUDIO_CSS__*/', ('studio.css',)),
            ('/*__THREE_JS__*/', ('vendor', 'three.min.js')),
@@ -129,7 +129,7 @@ def inline_page():
         logo = base64.b64encode(handle.read()).decode('ascii')
     if LOGO_MARKER not in html:
         raise RuntimeError('studio.html lost its logo marker')
-    return html.replace(LOGO_MARKER, 'data:image/png;base64,' + logo, 1)
+    return html.replace(LOGO_MARKER, 'data:image/svg+xml;base64,' + logo, 1)
 
 
 def build_page(folder=None):

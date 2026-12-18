@@ -22,6 +22,13 @@ Releasing a new version:
 ### Changed
 
 - FamiGen Studio follows the T3 Design System v2, like the other tools: T3Lab wordmark in the title bar, pill buttons, grey input fields, new checkboxes and view switch, panels as cards.
+- **Sharp ribbon icons on laptops:** at 125 % or 150 % Windows display scale the T3Lab icons were soft, because pyRevit stretches a 32 px image. Each button now gets an icon drawn at the exact size for your screen, in the light or dark Revit theme. To go back to pyRevit's icons, create the file `%APPDATA%\T3LabAI\ribbon_icons.disabled`.
+- **Datum Sync is now a large button** on the Model & Datum panel; **Point Cloud to Model** moved into Tools > Modify.
+- Tool window titles sit on the same line as the T3Lab logo (they were about 1.5 px higher).
+
+### Fixed
+
+- **BatchOut did not open** ("Failed to parse XAML ... 'Style' property has already been set"). The same error is fixed in the Family Manager thumbnail view.
 
 ## [2.11.0] - 2026-12-18
 

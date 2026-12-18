@@ -25,7 +25,7 @@ python dev/audit_revit_compat.py --quiet
 # Ribbon Gate (every tab/panel: 2–6 slots, large before stacks, stacks of 2–3, tab ≤ 1250 px except the waived single T3Lab_Dev tab, layout complete):
 python dev/audit_ribbon.py --quiet
 
-# Ribbon Icon Gate (T3 Space Line standard + the 4 frozen icons byte-for-byte unchanged):
+# Ribbon Icon Gate (T3 Clay standard + the 4 frozen icons byte-for-byte unchanged):
 python dev/audit_icons.py --quiet
 
 # Run test suites:
@@ -82,7 +82,7 @@ python lite_guard/test_tools_create_domain.py
 python lite_guard/test_tools_launch.py
 python lite_guard/test_assistant_steps.py
 python lite_guard/test_assistant_pane_hidden.py
-python dev/test_icons_t3space.py
+python dev/test_icons_t3clay.py
 ```
 
 ## Core Architecture & Rules

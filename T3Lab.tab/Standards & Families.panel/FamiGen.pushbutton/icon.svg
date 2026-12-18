@@ -1,5 +1,20 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-icon-style="t3space">
-  <!-- khoi family (luc giac + Y) + dau cong tao moi -->
-  <path d="M12 4l8 4v9l-8 4-8-4v-9zM4 8l8 4 8-4M12 12v9" stroke="#000000"/>
-  <path d="M24 20v8M20 24h8" stroke="#EA680C"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" data-icon-style="t3clay">
+  <!-- khoi family ink; badge coral dau cong tao moi -->
+<!-- T3 CLAY DEFS - sinh boi dev/build_icons.py tu dev/icons/tokens.json, khong sua tay -->
+<defs>
+<linearGradient id="g-coral" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#DE7D78"/><stop offset="1" stop-color="#D1645F"/></linearGradient>
+<linearGradient id="g-ink" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#34484C"/><stop offset="1" stop-color="#1F3135"/></linearGradient>
+<linearGradient id="g-mist" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#D5DADB"/><stop offset="1" stop-color="#B3BCBE"/></linearGradient>
+<linearGradient id="g-paper" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#ECEFEF"/></linearGradient>
+<linearGradient id="g-slate" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7B878A"/><stop offset="1" stop-color="#5C686B"/></linearGradient>
+<filter id="sh" x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="1.5" stdDeviation="1.2" flood-color="#0B1214" flood-opacity="0.28"/></filter>
+</defs>
+<!-- /T3 CLAY DEFS -->
+  <g filter="url(#sh)">
+    <path d="M11 17.5l17 8.5v19.55l-17 -8.5z" fill="#34484C"/>
+    <path d="M45 17.5l-17 8.5v19.55l17 -8.5z" fill="#1F3135"/>
+    <path d="M28 9l17 8.5l-17 8.5l-17 -8.5z" fill="#5C686B"/>
+    <circle cx="46" cy="46" r="12" fill="url(#g-coral)"/>
+    <path d="M46 40.6v10.8M40.6 46h10.8" fill="none" stroke="#FFFFFF" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
 </svg>

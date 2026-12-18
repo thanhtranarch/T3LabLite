@@ -1252,6 +1252,28 @@ def _load_tool_cli():
 _tc = _load_tool_cli()
 
 
+def _load_ms_copilot():
+    """core/ms_copilot.py (Windows Copilot), in-extension or deployed next to
+    the bridge. None = `bridge.py copilot` and --static-manifest are off."""
+    try:
+        from core import ms_copilot
+        return ms_copilot
+    except ImportError:
+        pass
+    try:
+        import importlib.util
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ms_copilot.py')
+        spec = importlib.util.spec_from_file_location('ms_copilot', path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+    except Exception:
+        return None
+
+
+_ms = _load_ms_copilot()
+
+
 def _arg_error(name, args):
     """Missing required arguments, or a name one typo away from a real one, of
     a Revit tool (cached schema): refused here, so nothing waits on Revit and
@@ -1536,7 +1558,7 @@ def _cli_current(rest):
 # ─── CLI for agents with a shell (docs/cli.md; pattern from HKUDS/CLI-Anything,
 # ideas only): discover with tools / help, call with typed flags, lean output,
 # verify exported files. A call is one tools/call through _answer, as from an AI app.
-CLI_COMMANDS = ('call', 'instances', 'tools', 'help', 'verify', 'skill')
+CLI_COMMANDS = ('call', 'instances', 'tools', 'help', 'verify', 'skill', 'copilot')
 # Lines of tool_cli.SKILL_MD (shared with t3lab_dev, unchanged) about dev-only
 # features -> Lite's text. lite_guard/test_tool_cli.py fails when one stops matching.
 SKILL_LITE = (
@@ -1705,6 +1727,8 @@ def _cli(argv):
         return _verify_cmd(rest)
     if cmd == 'skill':
         return _skill_cmd(rest)
+    if cmd == 'copilot':
+        return _copilot_cmd(rest)
     positional = _cli_positional(rest)
     current = _cli_current(rest)
     token = _read_token()
@@ -1738,6 +1762,58 @@ def _cli(argv):
     return 2 if isinstance(out, dict) and out.get('error_code') == 'bad_arguments' else 1
 
 
+def _copilot_windows(action, rest):
+    """Windows Copilot (on-device agent registry, odr.exe): register writes an
+    MCPB manifest whose static answers the bridge serves (--static-manifest)."""
+    port = int(_cli_value(rest, 'port', str(PORT_MIN)) or PORT_MIN)
+    if action == 'status':
+        code, out = _ms.odr(['mcp', 'list'])
+        return {'registered': code == 0 and _ms.MCPB_NAME in out, 'odr': out[-400:],
+                'windows_build': _ms.windows_build()}
+    if action == 'unregister':
+        code, out = _ms.odr(['mcp', 'remove', _ms.MCPB_NAME])
+        return {'ok': code == 0, 'odr': out[-400:]}
+    current = {'port': port, 'client': _ms.WINDOWS_AGENT, 'agent_explicit': True}
+    tools = _handle_tools_list({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'},
+                               current, _read_token())['result']['tools']
+    if len(tools) <= len(BRIDGE_TOOLS):
+        return _hub_error('No T3Lab tool list yet: open a model in Revit with T3Lab once, '
+                          'then register again.', 'revit_unreachable')
+    init = _handle_initialize_local({'params': {'protocolVersion': LEGACY_PROTOCOLS[0]}})
+    folder = os.path.join(_data_dir(), 'copilot')
+    if not os.path.isdir(folder):
+        os.makedirs(folder)
+    path = os.path.join(folder, _ms.MCPB_NAME + '.mcpb.json')
+    manifest = _ms.mcpb_manifest(sys.executable, os.path.abspath(__file__), port,
+                                 BRIDGE_VERSION, init['result'], tools, path)
+    with open(path, 'w', encoding='utf-8') as f:
+        f.write(json.dumps(manifest, indent=2, ensure_ascii=False))
+    _ms.odr(['mcp', 'remove', _ms.MCPB_NAME])     # re-register: tools change with T3Lab
+    code, out = _ms.odr(['mcp', 'add', path])
+    result = {'ok': code == 0, 'manifest': path, 'tools': len(tools), 'odr': out[-400:]}
+    if code == 0:
+        result['note'] = ('Registered. Windows runs servers from a bundle only when '
+                          'Settings > System > Advanced > AI components allows it; '
+                          'register again after a T3Lab update.')
+    return result
+
+
+def _copilot_cmd(rest):
+    """copilot windows register|unregister|status [--port=N]. Copilot Studio and
+    Microsoft 365 Copilot are t3lab_dev only (they need its HTTP transport)."""
+    if _ms is None:
+        _say(json.dumps(_hub_error('ms_copilot.py is not next to the bridge.', 'unavailable')))
+        return 1
+    positional = _cli_positional(rest)
+    if (positional or [''])[0] != 'windows':
+        _say(json.dumps(_hub_error(' '.join((_copilot_cmd.__doc__ or '').split()),
+                                   'bad_arguments')))
+        return 2
+    result = _copilot_windows((positional[1:] or ['register'])[0], rest)
+    _say(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0 if result.get('ok') or result.get('registered') is not None else 1
+
+
 def _handle(request, current, token):
     """One request -> response. Modern requests (version in params._meta)
     are checked here and their results get the modern fields."""
@@ -1769,6 +1845,9 @@ def _dispatch(request, current, token):
     method = request.get('method')
     if method == 'initialize':
         _remember_client(request, current)
+        if current.get('static'):
+            return {'jsonrpc': '2.0', 'id': request.get('id'),
+                    'result': current['static']['initialize']}
         return _handle_initialize_local(request)
     if method == 'server/discover':
         return _handle_discover_local(request)
@@ -1779,6 +1858,10 @@ def _dispatch(request, current, token):
     if method in READ_METHODS:
         return _handle_read(request, current, token)
     if method == 'tools/list':
+        if current.get('static'):
+            # Windows ODR: exactly the tools the registered manifest declares.
+            return {'jsonrpc': '2.0', 'id': request.get('id'),
+                    'result': current['static']['tools/list']}
         return _handle_tools_list(request, current, token)
     if method == 'tools/call':
         name = (request.get('params') or {}).get('name')
@@ -1851,6 +1934,9 @@ def main():
         current['host'] = host_agent(current['ancestors'], os.path.expanduser('~'))
         if current['host']:
             current['client'] = current['host']
+    for arg in sys.argv[1:]:
+        if arg.startswith('--static-manifest=') and _ms is not None:
+            current['static'] = _ms.load_static(arg.split('=', 1)[1])
     token = _read_token()
 
     # Clients send UTF-8. Launched with -I / -E, Windows Python decodes a

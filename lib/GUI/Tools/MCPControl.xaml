@@ -2407,6 +2407,10 @@
                                  Style="{StaticResource T3.Tab}"
                                  Checked="tab_chip_checked" Tag="1"
                                  ToolTip="What AI apps may do, port, auto-start, file task watcher and teaching capture"/>
+                    <RadioButton x:Name="chip_tab_agents" Content="Agents" GroupName="mcp_tabs"
+                                 Style="{StaticResource T3.Tab}"
+                                 Checked="tab_chip_checked" Tag="2"
+                                 ToolTip="Turbo per document"/>
                 </StackPanel>
             </Border>
 
@@ -2690,6 +2694,44 @@
                                             <TextBlock x:Name="not_found_label" Style="{StaticResource T3.Caption}"
                                                        TextWrapping="Wrap" Visibility="Collapsed"/>
                                         </StackPanel>
+                                    </Border>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Microsoft Copilot (Revit only): Windows Copilot through odr.exe.
+                                 Copilot Studio / Microsoft 365 are t3lab_dev only (HTTP transport). -->
+                            <Border x:Name="ms_panel" Style="{StaticResource T3.Group}">
+                                <StackPanel>
+                                    <Border Style="{StaticResource T3.Group.Header}">
+                                        <StackPanel>
+                                            <TextBlock Text="Microsoft Copilot" Style="{StaticResource T3.BodyStrong}"/>
+                                            <TextBlock Text="Windows Copilot works on the live model, with the same rules as the other AI apps."
+                                                       Style="{StaticResource T3.Caption}" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Style="{StaticResource T3.Group.Row}">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <Border Grid.Column="0" Style="{StaticResource T3.AppTile}">
+                                                <Image Source="{StaticResource T3.Logo.MSCopilot}" Style="{StaticResource T3.AppLogo}"/>
+                                            </Border>
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0">
+                                                <TextBlock Text="Windows Copilot" Style="{StaticResource T3.BodyStrong}"
+                                                           ToolTip="Windows 11 build 26220 or later"/>
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Border x:Name="ms_windows_indicator" Style="{StaticResource T3.StatusDot}"/>
+                                                    <TextBlock x:Name="ms_windows_label" Text="Not registered."
+                                                               Style="{StaticResource T3.Caption}" TextWrapping="Wrap"/>
+                                                </StackPanel>
+                                            </StackPanel>
+                                            <Button Grid.Column="2" x:Name="ms_windows_btn" Content="Register"
+                                                    Style="{StaticResource T3.Button.Soft}" VerticalAlignment="Center"
+                                                    ToolTip="Register T3Lab with the Windows agent registry (odr.exe)"/>
+                                        </Grid>
                                     </Border>
                                 </StackPanel>
                             </Border>
@@ -2979,6 +3021,62 @@
                                        Style="{StaticResource T3.Caption}" TextWrapping="Wrap" Margin="0,12,0,0"/>
                         </StackPanel>
                     </ScrollViewer>
+                </TabItem>
+
+                <!-- ════════ TAB 2: AGENTS ════════
+                     No ScrollViewer: the block holds a DataGrid (luật 11). -->
+                <TabItem>
+                    <Grid Margin="16">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+
+                        <!-- Turbo per document -->
+                        <TextBlock Grid.Row="0" Text="Turbo per document" Style="{StaticResource T3.BodyStrong}"/>
+                        <TextBlock Grid.Row="1"
+                                   Text="Turbo skips Revit warnings and dialogs for these documents. Errors still roll back. Off by default. Calls that need your consent are still asked in Revit."
+                                   Style="{StaticResource T3.Caption}" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                        <Grid Grid.Row="2">
+                            <DataGrid x:Name="turbo_grid" Style="{StaticResource T3.DataGrid}"
+                                      SelectionMode="Extended"
+                                      HorizontalScrollBarVisibility="Disabled"
+                                      EnableRowVirtualization="True">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="DOCUMENT PATTERN" Width="*" Binding="{Binding glob}"/>
+                                    <DataGridTextColumn Header="AGENTS" Width="100" Binding="{Binding agents}"/>
+                                    <DataGridTextColumn Header="EXPIRES" Width="110" Binding="{Binding expires}"
+                                                        ElementStyle="{StaticResource T3.Cell.Mono}"/>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                            <TextBlock x:Name="turbo_empty" Style="{StaticResource T3.Empty}" IsHitTestVisible="False"
+                                       Text="No document is in turbo.&#x0a;Open the model in Revit, then click Turbo on for active document."
+                                       Margin="16,32,16,8" Visibility="Collapsed"/>
+                        </Grid>
+                        <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
+                            <Button x:Name="turbo_remove_btn" Content="Remove selected"
+                                    Style="{StaticResource T3.Button.Soft}" IsEnabled="False" Margin="0,0,8,0"
+                                    ToolTip="Turn turbo off for the selected documents"/>
+                            <Button x:Name="turbo_on_btn" Content="Turbo on for active document"
+                                    Style="{StaticResource T3.Button.Soft}"
+                                    ToolTip="Every agent, for 24 hours — remove it here when you are done"/>
+                        </StackPanel>
+
+                        <!-- Last action on this tab: dot + words -->
+                        <Grid Grid.Row="4" Margin="0,8,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Border x:Name="agents_status_dot" Grid.Column="0" Style="{StaticResource T3.StatusDot}"/>
+                            <TextBlock x:Name="agents_status_label" Grid.Column="1"
+                                       Text="Select a row to remove it."
+                                       Style="{StaticResource T3.Caption}" TextWrapping="Wrap"/>
+                        </Grid>
+                    </Grid>
                 </TabItem>
 
             </TabControl>

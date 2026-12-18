@@ -10,9 +10,11 @@ Layout — tabs, ordered by who needs them:
                 Services/mcp_service.py AUTODESK_APPS) with its server / add-in
                 and active model; the AI apps found on this PC
                 (MCPService.scan_clients — the rest are named in one line);
-                manual config for any other app.
+                Windows Copilot (`bridge.py copilot windows`); manual config
+                for any other app.
   Settings      what AI apps may do (read-only, confirmations, code execution,
                 toolset), auto-start, port, file task watcher, teaching capture.
+  Agents        turbo per document (Services/mcp_agent_settings.py).
 Every status refreshes on a timer while the window is open (LIVE_MS), so the
 window shows what is on disk and on the port now. Footer: Connect all
 (Connect tab only).
@@ -20,6 +22,7 @@ window shows what is on disk and on the port now. Footer: Connect all
 
 import os
 import sys
+import time
 
 try:
     import clr
@@ -58,6 +61,12 @@ except Exception as _svc_err:
     HAS_SERVICE  = False
     _SVC_ERR_MSG = str(_svc_err)
 
+try:
+    from Services import mcp_agent_settings as agent_settings
+except Exception as _agent_err:
+    agent_settings = None
+    _AGENT_ERR_MSG = str(_agent_err)
+
 # Auto-configurable MCP clients, in the order their rows appear in the XAML.
 # Read from the service so adding a client there needs no change here.
 try:
@@ -69,6 +78,8 @@ except Exception:
 CLIENT_KEYS = [key for key, _label in CLIENTS]
 
 DEFAULT_PORT = 48884
+# `bridge.py copilot windows` runs as a child process polled on the UI thread.
+JOB_POLL_MS = 250
 # Live refresh: config files and app folders every tick, the server probe and
 # open models every LIVE_SLOW ticks (a stopped server means a port scan).
 LIVE_MS = 3000
@@ -86,6 +97,16 @@ def _get_logger():
         return logging.getLogger("T3Lab.MCPControl")
 
 logger = _get_logger()
+
+
+class TurboRow(object):
+    """One turbo_docs.json entry; plain str attributes for DataGrid text columns."""
+
+    def __init__(self, entry):
+        self.glob = entry.get('glob') or ''
+        agents = entry.get('agents') or ['*']
+        self.agents = 'All agents' if '*' in agents else ', '.join(agents)
+        self.expires = agent_settings.expires_text(entry.get('expires_at'))
 
 
 def _brush(key, target=None, resources=None):
@@ -385,6 +406,31 @@ class MCPControlWindow(T3WPFWindow):
         if refresh_btn:
             refresh_btn.Click += self._on_refresh
 
+        # Windows Copilot (Revit only) — `bridge.py copilot windows` child process
+        self._ms_panel         = self.FindName('ms_panel')
+        self._ms_windows_dot   = self.FindName('ms_windows_indicator')
+        self._ms_windows_label = self.FindName('ms_windows_label')
+        self._ms_windows_btn   = self.FindName('ms_windows_btn')
+        self._ms_job = None         # (BridgeJob, on_done, started)
+        self._ms_timer = None
+        if self._ms_windows_btn:
+            self._ms_windows_btn.Click += self._on_ms_windows
+        self._init_ms_rows()
+
+        # Agents tab · turbo per document
+        self.turbo_grid        = self.FindName('turbo_grid')
+        self._turbo_empty      = self.FindName('turbo_empty')
+        self._turbo_on_btn     = self.FindName('turbo_on_btn')
+        self._turbo_remove_btn = self.FindName('turbo_remove_btn')
+        self._agents_dot       = self.FindName('agents_status_dot')
+        self._agents_status    = self.FindName('agents_status_label')
+        if self._turbo_on_btn:
+            self._turbo_on_btn.Click += self._on_turbo_on
+        if self._turbo_remove_btn:
+            self._turbo_remove_btn.Click += self._on_turbo_remove
+        if self.turbo_grid:
+            self.turbo_grid.SelectionChanged += self._on_turbo_selection
+
         self._init_port()
         self._refresh_all()
 
@@ -418,6 +464,8 @@ class MCPControlWindow(T3WPFWindow):
         if self._configure_all_btn is not None and Visibility is not None:
             self._configure_all_btn.Visibility = (
                 Visibility.Visible if self._tab_control.SelectedIndex == 0 else Visibility.Collapsed)
+        if self._tab_control.SelectedIndex == 2:
+            self._refresh_agents()
 
     # ── Small helpers ──────────────────────────────────────────────────────────
 
@@ -815,6 +863,7 @@ class MCPControlWindow(T3WPFWindow):
             revit = self._app == 'revit'
             for panel, show in ((self._revit_server_panel, revit),
                                 (self._ask_panel, revit),
+                                (self._ms_panel, revit),
                                 (self._addin_panel, not revit)):
                 if panel is not None:
                     panel.Visibility = Visibility.Visible if show else Visibility.Collapsed
@@ -1042,7 +1091,9 @@ class MCPControlWindow(T3WPFWindow):
 
     def _on_live_tick(self, sender, e):
         """Re-read the state while the window is open; the slow probes only
-        every LIVE_SLOW ticks."""
+        every LIVE_SLOW ticks. Skipped while the Windows Copilot job runs."""
+        if self._ms_job is not None:
+            return
         self._live_ticks += 1
         try:
             if self._live_ticks % LIVE_SLOW == 0:
@@ -1056,9 +1107,175 @@ class MCPControlWindow(T3WPFWindow):
         except Exception as ex:
             logger.debug('Live refresh failed: {}'.format(ex))
 
+    # ── Agents · turbo per document ───────────────────────────────────────────
+
+    def _agents_say(self, text, tone='T3.TextMuted'):
+        """Tab status line: dot + words, never colour alone."""
+        self._set_dot(self._agents_dot, tone)
+        if self._agents_status is not None:
+            self._agents_status.Text = text
+
+    @staticmethod
+    def _selected_rows(grid):
+        try:
+            return [item for item in grid.SelectedItems] if grid is not None else []
+        except Exception:
+            return []
+
+    def _refresh_agents(self):
+        if agent_settings is None:
+            for btn in (self._turbo_on_btn, self._turbo_remove_btn):
+                if btn is not None:
+                    btn.IsEnabled = False
+            self._agents_say('Agent settings unavailable: {} — restart Revit and try again.'.format(
+                _AGENT_ERR_MSG), 'T3.Danger.Accent')
+            return
+        turbo = [TurboRow(e) for e in agent_settings.list_turbo_docs()]
+        set_items_source(self.turbo_grid, turbo)
+        self._show(self._turbo_empty, not turbo)
+        self._on_turbo_selection(None, None)
+
+    def _on_turbo_selection(self, sender, e):
+        if self._turbo_remove_btn is not None:
+            self._turbo_remove_btn.IsEnabled = bool(self._selected_rows(self.turbo_grid))
+
+    def _active_doc_title(self):
+        """Title of the active Revit document, or None."""
+        if HAS_SERVICE:
+            try:
+                docs, _err = MCPService.list_open_documents()
+            except Exception:
+                docs = None
+            title = next((d.get('title') for d in (docs or []) if d.get('is_active')), None)
+            if title:
+                return title
+        try:
+            from pyrevit import HOST_APP
+            doc = HOST_APP.doc
+            return doc.Title if doc is not None else None
+        except Exception as ex:
+            logger.debug('HOST_APP.doc unavailable: {}'.format(ex))
+            return None
+
+    def _on_turbo_on(self, sender, e):
+        if agent_settings is None:
+            return
+        title = self._active_doc_title()
+        if not title:
+            self._agents_say('No active model — open the model in Revit, then click Turbo on again.',
+                             'T3.Warning.Accent')
+            return
+        try:
+            entry = agent_settings.turbo_on(agent_settings.title_glob(title),
+                                           hours=agent_settings.UI_TURBO_HOURS)
+        except Exception as ex:
+            logger.error('Turbo on failed: {}'.format(ex))
+            self._agents_say('Could not turn turbo on for "{}": {} — check that {} is writable.'.format(
+                title, ex, agent_settings.data_dir()), 'T3.Danger.Accent')
+            return
+        self._refresh_agents()
+        self._agents_say('Turbo on for "{}" — all agents, until {}. Remove it here when you are done.'
+                         .format(entry['glob'], agent_settings.expires_text(entry['expires_at'])),
+                         'T3.Success.Accent')
+
+    def _on_turbo_remove(self, sender, e):
+        rows = self._selected_rows(self.turbo_grid)
+        if agent_settings is None or not rows:
+            return
+        try:
+            removed = agent_settings.turbo_off([row.glob for row in rows])
+        except Exception as ex:
+            logger.error('Turbo off failed: {}'.format(ex))
+            self._agents_say('Could not remove turbo: {} — check that {} is writable.'.format(
+                ex, agent_settings.data_dir()), 'T3.Danger.Accent')
+            return
+        self._refresh_agents()
+        self._agents_say('Turbo off for {} document{}.'.format(removed, '' if removed == 1 else 's'),
+                         'T3.Success.Accent')
+
+    # ── Windows Copilot ───────────────────────────────────────────────────────
+
+    def _ms_say(self, text, tone):
+        self._set_dot(self._ms_windows_dot, tone)
+        if self._ms_windows_label is not None:
+            self._ms_windows_label.Text = text
+
+    def _init_ms_rows(self):
+        if agent_settings is None:
+            return
+        try:
+            if agent_settings.windows_copilot_registered():
+                self._ms_say('Registered earlier. Register again after a T3Lab update.',
+                             'T3.Success.Accent')
+        except Exception as ex:
+            logger.debug('Windows Copilot row: {}'.format(ex))
+
+    def _ms_start(self, args, on_done):
+        """Run `bridge.py <args>`; on_done((code, payload) or None) on the UI thread."""
+        try:
+            job = agent_settings.start_bridge(args)
+        except Exception as ex:
+            on_done((1, {'error': 'Could not start the bridge: {} — check that Python 3 is '
+                                  'installed (Settings > Python).'.format(ex)}))
+            return
+        self._ms_job = (job, on_done, time.time())
+        if self._ms_windows_btn is not None:
+            self._ms_windows_btn.IsEnabled = False
+        if DispatcherTimer is None:
+            self._on_ms_tick(None, None, wait=True)
+            return
+        if self._ms_timer is None:
+            self._ms_timer = DispatcherTimer()
+            self._ms_timer.Interval = TimeSpan.FromMilliseconds(JOB_POLL_MS)
+            self._ms_timer.Tick += self._on_ms_tick
+        self._ms_timer.Start()
+
+    def _on_ms_tick(self, sender, e, wait=False):
+        if self._ms_job is None:
+            if self._ms_timer is not None:
+                self._ms_timer.Stop()
+            return
+        job, on_done, started = self._ms_job
+        result = job.wait(90) if wait else job.poll()
+        if result is None and not wait and time.time() - started < 90:
+            return
+        if self._ms_timer is not None:
+            self._ms_timer.Stop()
+        self._ms_job = None
+        if self._ms_windows_btn is not None:
+            self._ms_windows_btn.IsEnabled = True
+        on_done(result)
+
+    @staticmethod
+    def _ms_error(result, fallback):
+        if result is None:
+            return 'The bridge did not answer in 90 s — try again.'
+        payload = result[1]
+        if isinstance(payload, dict):
+            return payload.get('error') or payload.get('odr') or fallback
+        return u'{}'.format(payload or fallback)[-300:]
+
+    def _on_ms_windows(self, sender, e):
+        if agent_settings is None or self._ms_job is not None:
+            return
+        self._ms_say('Registering with Windows...', 'T3.Progress.Fill')
+
+        def done(result):
+            payload = result[1] if result else None
+            if result and result[0] == 0 and isinstance(payload, dict) and payload.get('ok'):
+                self._ms_say('Registered ({} tools). Open Copilot on Windows and ask about '
+                             'the open model.'.format(payload.get('tools')), 'T3.Success.Accent')
+            else:
+                self._ms_say('Not registered: {}'.format(
+                    self._ms_error(result, 'odr.exe failed.')), 'T3.Danger.Accent')
+        port = self._current_port() or DEFAULT_PORT
+        self._ms_start(['copilot', 'windows', 'register', '--port={}'.format(port)], done)
+
     def _on_window_closed(self, sender, e):
         if self._live_timer is not None:
             self._live_timer.Stop()
+        if self._ms_timer is not None:      # the bridge child finishes on its own
+            self._ms_timer.Stop()
 
 
 def show_mcp_control_dialog():

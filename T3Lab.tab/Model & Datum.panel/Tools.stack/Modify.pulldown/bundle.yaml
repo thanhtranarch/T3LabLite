@@ -4,5 +4,5 @@ layout:
   - AutoJoin
   - SplitElements
   - Wall Cut Profile
-  - DatumSync
+  - PointCloud
   - Wall_Adjust Base

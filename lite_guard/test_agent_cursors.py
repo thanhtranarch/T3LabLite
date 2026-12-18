@@ -790,8 +790,10 @@ def test_settings_dialog():
     def title_bar(text):
         bar = text.split('<Border Grid.Row="0" Style="{StaticResource T3.TitleBar}">', 1)[1]
         bar = bar.split('<!-- ══════════════════ ROW 1', 1)[0]
-        return re.sub(r'<TextBlock ((?:Margin="[^"]*" )?)Text="[^"]*" (Style="\{StaticResource T3\.(Title|Subtitle)\}")',
-                      r'<TextBlock \1Text="…" \2', ' '.join(bar.split()))
+        bar = re.sub(r'<TextBlock ((?:Margin="[^"]*" )?)Text="[^"]*" (Style="\{StaticResource T3\.(Title|Subtitle)\}")',
+                     r'<TextBlock \1Text="…" \2', ' '.join(bar.split()))
+        # The title is a <Run> beside the wordmark, in one T3.Title TextBlock.
+        return re.sub(r'<Run((?: x:Name="[^"]*")?) Text="[^"]*"/>', r'<Run\1 Text="…"/>', bar)
     batchout = open(os.path.join(LIB, 'GUI', 'Tools', 'ExportManager.xaml'), encoding='utf-8').read()
     check("title bar = BatchOut's, letter for letter but for its two texts (owner, 2026-11-19)",
           title_bar(xaml) == title_bar(batchout) and title_bar(xaml).count('Text="…"') == 2)

@@ -40,6 +40,7 @@ python dev/test_audit_ribbon.py
 python dev/test_mcp_host_engine.py
 python dev/test_assistant_pane.py
 python lite_guard/test_ribbon_memory.py
+python lite_guard/test_ribbon_icons.py
 python lite_guard/test_batchout_refs.py
 python lite_guard/test_batchout_pdf24.py
 python lite_guard/test_batchout_sheet_sets.py
@@ -131,6 +132,7 @@ python dev/test_icons_t3clay.py
    - Anything else that must keep running after a tool returns (servers, listeners) runs in IronPython. The MCP HTTP server is hosted by `lib/core/mcp_ipy_host.py`; `MCPService.start_server()` / `stop_server()` route there from CPython, and `core.server.T3LabAIServer.start_server()` refuses to bind under CPython inside Revit. Test: `python dev/test_mcp_host_engine.py`.
    - The server's `/mcp` slot is `lib/core/conductor.py`: a fair queue, round robin per agent (`t3lab/agent`), a call stamped with a wait budget that cannot start in time gets `revit_busy`. Test: `lite_guard/test_conductor.py`.
    - Same for the ribbon: every `.splitbutton` (e.g. `PDFMarkup.splitbutton` — Bluebeam Status · T3Lab PDF Markup) keeps its last-used button across Revit restarts through `lib/ribbon_memory.py`, installed by `startup.py` (IronPython): saved on `ApplicationClosing` to `%APPDATA%\T3LabAI\ribbon_state.json`, put back on the first `Idling` (startup scripts run before pyRevit 6.5.5 builds the ribbon). Test: `python lite_guard/test_ribbon_memory.py`.
+   - Ribbon icons are pixel-exact at any display scale through `lib/ribbon_icons.py` (from t3lab_dev, unchanged; IronPython, installed by `startup.py`): pyRevit 6.5.5 / 7.x rescale `icon.png` and never read `icon.svg`, so DPI strips in `lib/GUI/Resources/ribbon_icons/` (rendered from this repo's icons with t3lab_dev's `dev/build_icons.py`) are set on every T3Lab button by an Idling watchdog. Redraw or add an icon = render the strips again. Opt-out: env `T3LAB_NO_CRISP_ICONS=1` or file `%APPDATA%\T3LabAI\ribbon_icons.disabled`. Test: `python lite_guard/test_ribbon_icons.py`.
 
 9. **Frozen ribbon icons — never touch (owner's request, 2026-10-09):**
    - The 3 cloud-link icons (`Autodesk Forma.urlbutton`, `Autodesk Health.urlbutton`, `Bluebeam Status.urlbutton` in `Support.panel/CloudLinks.stack`, Bluebeam inside `PDFMarkup.splitbutton` since 2026-10-12 — moved with its bytes unchanged) and the `T3LabAssistant.pushbutton` icon stay exactly as they are — no edit, redraw, restyle, new variant or deletion, including during a full icon redesign.

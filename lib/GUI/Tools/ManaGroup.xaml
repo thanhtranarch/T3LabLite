@@ -151,7 +151,7 @@
           </Style>
 
           <!-- Tên cửa sổ trên title bar (chủ extension chọn, 2026-12-18): dòng 1 = wordmark T3.Wordmark (cao 14,
-               InlineUIContainer trên baseline trong một TextBlock T3.Title) + tên tool cách 4, không vạch ngăn;
+               InlineUIContainer trên baseline, Margin phải 4) + tên tool là Run trong CÙNG TextBlock T3.Title (chung baseline), không vạch ngăn;
                19.5 = cỡ Barlow có chữ hoa cao bằng chữ hoa wordmark (700/716 × 14 ÷ 0.7) → đỉnh và chân chữ
                ngang logo. Dòng 2 = mô tả T3.Subtitle. Tiêu đề trong nội dung dùng T3.Heading. -->
           <sys:Double x:Key="T3.Size.WinTitle">19.5</sys:Double>
@@ -2375,10 +2375,7 @@
                     <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center"
                                 shell:WindowChrome.IsHitTestVisibleInChrome="True">
                         <StackPanel Orientation="Vertical" VerticalAlignment="Center">
-                            <StackPanel Orientation="Horizontal">
-                                <TextBlock Style="{StaticResource T3.Title}" Margin="0,0,4,0"><InlineUIContainer BaselineAlignment="Baseline"><Image Source="{StaticResource T3.Wordmark}" Height="14"/></InlineUIContainer></TextBlock>
-                                <TextBlock Text="Group Manager" Style="{StaticResource T3.Title}"/>
-                            </StackPanel>
+                            <TextBlock Style="{StaticResource T3.Title}"><InlineUIContainer BaselineAlignment="Baseline"><Image Source="{StaticResource T3.Wordmark}" Height="14" Margin="0,0,4,0"/></InlineUIContainer><Run Text="Group Manager"/></TextBlock>
                             <TextBlock Text="Rename groups, set their workset, clean up unused types, and see where they sit on the plan"
                                        Style="{StaticResource T3.Subtitle}"/>
                         </StackPanel>

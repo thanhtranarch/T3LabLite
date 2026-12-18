@@ -50,6 +50,9 @@ RETIRED = (
     'T3Lab.tab/Support.panel/CloudLinks.stack/Bluebeam Status.urlbutton',
     # After 2.9.0: the BIM Harness button was removed.
     'T3Lab.tab/Support.panel/Harness.pushbutton',
+    # Datum Sync and Point Cloud swapped places (2026-12-18).
+    'T3Lab.tab/Model & Datum.panel/PointCloud.pushbutton',
+    'T3Lab.tab/Model & Datum.panel/Tools.stack/Modify.pulldown/DatumSync.pushbutton',
 )
 
 # All present = the new layout is on disk. A half-applied update leaves the
@@ -61,6 +64,8 @@ NEW_LAYOUT = (
     'T3Lab.tab/Annotation & Data.panel/bundle.yaml',
     'T3Lab.tab/Views & Sheets.panel/ViewTools.stack/bundle.yaml',
     'T3Lab.tab/Support.panel/CloudLinks.stack/PDFMarkup.splitbutton/Bluebeam Status.urlbutton/bundle.yaml',
+    'T3Lab.tab/Model & Datum.panel/DatumSync.pushbutton/bundle.yaml',
+    'T3Lab.tab/Model & Datum.panel/Tools.stack/Modify.pulldown/PointCloud.pushbutton/bundle.yaml',
 )
 
 # Where the leftovers go, inside the extension folder (never a `*.tab`).

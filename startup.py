@@ -19,6 +19,8 @@ Responsibilities:
  1b. Split buttons (e.g. PDFMarkup.splitbutton: Bluebeam Status / T3Lab PDF
      Markup) keep their last-used button across Revit restarts
      (lib/ribbon_memory.py: Idling + ApplicationClosing, IronPython).
+ 1c. Ribbon icons pixel-exact at 125-150 % display scale (lib/ribbon_icons.py:
+     DPI strips in lib/GUI/Resources/ribbon_icons, set on Idling).
   2. Auto-patch pyRevit `sessionmgr.py` via `lib/pyrevit_patches.py` so pyRevit
      Reload does not disable CPython engine ("This property must be set before
      runtime is initialized").
@@ -446,6 +448,19 @@ def install_ribbon_memory():
         return "failed", str(exc)
 
 
+def install_ribbon_icons():
+    """T3Lab ribbon icons pixel-exact at the screen's display scale
+    (lib/ribbon_icons.py, applied on Idling once the ribbon exists).
+    Returns (state, detail)."""
+    icons = _load_lib_module("ribbon_icons")
+    if icons is None:
+        return "failed", "lib/ribbon_icons.py not found"
+    try:
+        return icons.install(_revit_handle())
+    except Exception as exc:
+        return "failed", str(exc)
+
+
 def refresh_mcp_bridge():
     """Keep the deployed MCP bridge (%APPDATA%\\T3LabAI\\bridge.py + hub_store.py)
     in step with this extension, so a new bridge tool needs no visit to MCP
@@ -516,6 +531,11 @@ def main():
     if state == "failed":
         _log("Split buttons will not remember the last-used button across "
              "Revit sessions: %s" % detail)
+
+    # ─── 2b2. pyRevit rescales icon.png, so icons are soft at 125-150 % ─────
+    state, detail = install_ribbon_icons()
+    if state == "failed":
+        _log("Ribbon icons stay as pyRevit scales them (soft at 125-150 %%): %s" % detail)
 
     # ─── 2c. MCP clients start the deployed bridge, not the one in lib/core ───
     state, detail = refresh_mcp_bridge()

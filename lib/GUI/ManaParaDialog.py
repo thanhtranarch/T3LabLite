@@ -54,6 +54,8 @@ def _hex_brush(hex_color):
 # ============================================================================
 from Snippets._compat import make_eid, eid_value
 from Snippets._project_params import definition_key, delete_project_parameters
+from Snippets import param_transfer as pt
+from Snippets import family_transfer as ft
 
 def _eid_int(element_id):
     """ElementId integer value — compatible across Revit 2020-2027+."""
@@ -1654,6 +1656,86 @@ class LoaderGridRow(_Reactive):
 
 
 # ============================================================================
+# FILE-TO-FILE TRANSFER GRID ROW
+# ============================================================================
+
+XFER_KIND_ALL = "All parameters"
+XFER_KIND_SHARED = "Shared only"
+XFER_KIND_PROJECT = "Project only"
+XFER_SHOW_ALL = "All"
+XFER_SHOW_NEW = "Not in target"
+XFER_SHOW_EXISTING = "Already in target"
+
+
+class XferRow(_Reactive):
+    """WPF-bindable row for dg_xfer_params: one parameter of the source file."""
+
+    def __init__(self, info):
+        self._handlers = []
+        self.info = info
+        self._is_selected = False
+        self._target_status = ""
+        self.action = None
+
+    def add_PropertyChanged(self, handler):
+        self._handlers.append(handler)
+
+    def remove_PropertyChanged(self, handler):
+        if handler in self._handlers:
+            self._handlers.remove(handler)
+
+    def OnPropertyChanged(self, prop_name):
+        for h in self._handlers:
+            try:
+                h(self, PropertyChangedEventArgs(prop_name))
+            except:
+                pass
+
+    @property
+    def is_selected(self):
+        return self._is_selected
+
+    @is_selected.setter
+    def is_selected(self, value):
+        self._is_selected = bool(value)
+        self.OnPropertyChanged("is_selected")
+
+    @property
+    def name(self):
+        return self.info.name
+
+    @property
+    def kind(self):
+        return self.info.kind_label
+
+    @property
+    def binding(self):
+        return self.info.binding_label
+
+    @property
+    def data_type(self):
+        return self.info.data_type
+
+    @property
+    def categories(self):
+        cats = self.info.category_names
+        if not cats:
+            return "(none)"
+        if len(cats) <= 3:
+            return ", ".join(cats)
+        return ", ".join(cats[:3]) + " +{}".format(len(cats) - 3)
+
+    @property
+    def target_status(self):
+        return self._target_status
+
+    def set_action(self, action):
+        self.action = action
+        self._target_status = pt.status_label(action) if action is not None else ""
+        self.OnPropertyChanged("target_status")
+
+
+# ============================================================================
 # MAIN WINDOW
 # ============================================================================
 
@@ -1680,6 +1762,7 @@ class ManaParaWindow(T3WPFWindow):
         # Sidebar navigation
         self.btn_nav_browse.Checked += self._on_nav_browse
         self.btn_nav_transfer.Checked += self._on_nav_transfer
+        self.btn_nav_values.Checked += self._on_nav_values
         self.btn_nav_loader.Checked += self._on_nav_loader
 
         # Browse Parameters tab — populate ComboBox items from Python
@@ -1708,6 +1791,7 @@ class ManaParaWindow(T3WPFWindow):
         self._all_categories = []
 
         # Initialize new tabs
+        self._init_file_transfer_tab()
         self._init_transfer_tab()
         self._init_loader_tab()
 
@@ -1762,9 +1846,15 @@ class ManaParaWindow(T3WPFWindow):
 
     def _on_nav_transfer(self, s, e):
         self.tab_main.SelectedIndex = 1
+        if not self._xfer_loaded:
+            self._xfer_loaded = True
+            self._xfer_load_source()
+
+    def _on_nav_values(self, s, e):
+        self.tab_main.SelectedIndex = 2
 
     def _on_nav_loader(self, s, e):
-        self.tab_main.SelectedIndex = 2
+        self.tab_main.SelectedIndex = 3
 
     # ------------------------------------------------------------------
     # Browse Parameters helpers
@@ -2061,7 +2151,312 @@ class ManaParaWindow(T3WPFWindow):
                          owner=self)
 
     # ------------------------------------------------------------------
-    # Transfer Parameters tab
+    # Transfer Parameters tab: copy parameters from one file to another
+    # ------------------------------------------------------------------
+
+    def _init_file_transfer_tab(self):
+        self._xfer_rows = []
+        self._xfer_sources = []
+        self._xfer_targets = []
+        self._xfer_source = None
+        self._xfer_target = None
+        self._xfer_index = pt.TargetIndex()
+        self._xfer_opened = []          # documents this window opened in the background
+        self._xfer_loaded = False       # source is read when the tab is first shown
+        self._xfer_busy = False
+
+        for text in (XFER_KIND_ALL, XFER_KIND_SHARED, XFER_KIND_PROJECT):
+            self.cmb_xfer_kind.Items.Add(text)
+        self.cmb_xfer_kind.SelectedIndex = 0
+        for text in (XFER_SHOW_ALL, XFER_SHOW_NEW, XFER_SHOW_EXISTING):
+            self.cmb_xfer_show.Items.Add(text)
+        self.cmb_xfer_show.SelectedIndex = 0
+
+        self.txt_xfer_search.TextChanged += self._xfer_filter_changed
+        self.cmb_xfer_kind.SelectionChanged += self._xfer_filter_changed
+        self.cmb_xfer_show.SelectionChanged += self._xfer_filter_changed
+        self.btn_xfer_browse.Click += self._xfer_browse
+        self.rb_xfer_skip.Checked += self._xfer_options_changed
+        self.rb_xfer_merge.Checked += self._xfer_options_changed
+        self.chk_xfer_project_as_shared.Click += self._xfer_options_changed
+        self.btn_xfer_run.Click += self._xfer_run
+        self.enable_bulk_tick(self.dg_xfer_params, "is_selected",
+                              on_change=self._xfer_update_count)
+        self.Closed += self._xfer_close_opened
+
+        self._xfer_fill_sources(prefer=self._doc)
+        self.cmb_xfer_source.SelectionChanged += self._xfer_source_changed
+        self.cmb_xfer_target.SelectionChanged += self._xfer_target_changed
+
+    # ── files ──
+    def _xfer_projects(self):
+        """Open projects that can receive parameters (not the ones opened here to read)."""
+        try:
+            projects = ft.open_projects(self._doc.Application)
+        except Exception:
+            projects = [self._doc]
+        return [d for d in projects
+                if not any(ft.same_doc(d, o) for o in self._xfer_opened)]
+
+    def _xfer_fill_sources(self, prefer=None):
+        try:
+            projects = ft.open_projects(self._doc.Application)
+        except Exception:
+            projects = [self._doc]
+        sources = ft.list_sources(projects)
+        for entry in sources:
+            if any(ft.same_doc(entry.doc, o) for o in self._xfer_opened):
+                entry.label = u"File: {}".format(entry.doc.Title)
+        self._xfer_sources = sources
+        self.cmb_xfer_source.Items.Clear()
+        for entry in sources:
+            self.cmb_xfer_source.Items.Add(entry.label)
+        pick = 0
+        if prefer is not None:
+            for i, entry in enumerate(sources):
+                if ft.same_doc(entry.doc, prefer):
+                    pick = i
+                    break
+        self._xfer_source = sources[pick].doc if sources else None
+        if sources:
+            self.cmb_xfer_source.SelectedIndex = pick
+        self._xfer_fill_targets()
+
+    def _xfer_fill_targets(self):
+        previous = self._xfer_target
+        self._xfer_targets = [d for d in self._xfer_projects()
+                              if not ft.same_doc(d, self._xfer_source)]
+        self.cmb_xfer_target.Items.Clear()
+        for d in self._xfer_targets:
+            self.cmb_xfer_target.Items.Add(d.Title)
+        self._xfer_target = None
+        if self._xfer_targets:
+            pick = 0
+            for i, d in enumerate(self._xfer_targets):
+                if ft.same_doc(d, previous):
+                    pick = i
+            self.cmb_xfer_target.SelectedIndex = pick
+            self._xfer_target = self._xfer_targets[pick]
+        self._xfer_read_target()
+
+    def _xfer_read_target(self):
+        try:
+            self._xfer_index = (pt.target_index(self._xfer_target)
+                                if self._xfer_target is not None else pt.TargetIndex())
+        except Exception as ex:
+            self._xfer_index = pt.TargetIndex()
+            self.txt_xfer_summary.Text = u"Could not read the target: {}".format(ex)
+
+    def _xfer_load_source(self):
+        self._xfer_rows = []
+        if self._xfer_source is not None:
+            try:
+                self._xfer_rows = [XferRow(i) for i in pt.collect_params(self._xfer_source)]
+            except Exception as ex:
+                self.txt_xfer_summary.Text = u"Could not read the source: {}".format(ex)
+        if self._xfer_source is None:
+            self.dg_xfer_empty.Text = "Choose a source file to list its parameters."
+        elif not self._xfer_rows:
+            self.dg_xfer_empty.Text = u"'{}' has no project or shared parameters.".format(
+                self._xfer_source.Title)
+        else:
+            self.dg_xfer_empty.Text = "No parameters match the filter."
+        self._xfer_replan()
+
+    def _xfer_source_changed(self, sender, e):
+        i = self.cmb_xfer_source.SelectedIndex
+        if i < 0 or i >= len(self._xfer_sources):
+            return
+        doc = self._xfer_sources[i].doc
+        if ft.same_doc(doc, self._xfer_source):
+            return
+        self._xfer_source = doc
+        self._xfer_fill_targets()
+        self._xfer_load_source()
+
+    def _xfer_target_changed(self, sender, e):
+        i = self.cmb_xfer_target.SelectedIndex
+        if i < 0 or i >= len(self._xfer_targets):
+            return
+        if ft.same_doc(self._xfer_targets[i], self._xfer_target):
+            return
+        self._xfer_target = self._xfer_targets[i]
+        self._xfer_read_target()
+        self._xfer_replan()
+
+    def _xfer_browse(self, sender, e):
+        from Microsoft.Win32 import OpenFileDialog
+        dlg = OpenFileDialog()
+        dlg.Title = "Source file to copy parameters from"
+        dlg.Filter = "Revit project (*.rvt)|*.rvt"
+        if not dlg.ShowDialog(self):
+            return
+        path = dlg.FileName
+        app = self._doc.Application
+        for d in app.Documents:
+            try:
+                if d.PathName and os.path.normcase(d.PathName) == os.path.normcase(path):
+                    self._xfer_fill_sources(prefer=d)
+                    self._xfer_load_source()
+                    return
+            except Exception:
+                continue
+        self._set_status(u"Opening {} ...".format(os.path.basename(path)))
+        try:
+            doc = pt.open_source_file(app, path)
+        except Exception as ex:
+            self._set_status("Ready")
+            show_error(u"Could not open the file.", title="Transfer Parameters",
+                       details=u"{}\n\n{}".format(path, ex), owner=self)
+            return
+        if doc is None:
+            self._set_status("Ready")
+            return
+        self._xfer_opened.append(doc)
+        self._xfer_fill_sources(prefer=doc)
+        self._xfer_load_source()
+        self._set_status(u"Opened {} in the background (closed without saving when this window closes).".format(
+            doc.Title))
+
+    def _xfer_close_opened(self, sender, e):
+        for doc in self._xfer_opened:
+            try:
+                doc.Close(False)
+            except Exception:
+                pass
+        self._xfer_opened = []
+
+    # ── plan + view ──
+    def _xfer_mode(self):
+        return pt.MODE_SKIP if self.rb_xfer_skip.IsChecked else pt.MODE_MERGE
+
+    def _xfer_project_as_shared(self):
+        return bool(self.chk_xfer_project_as_shared.IsChecked)
+
+    def _xfer_replan(self):
+        mode, as_shared = self._xfer_mode(), self._xfer_project_as_shared()
+        for row in self._xfer_rows:
+            row.set_action(pt.plan_one(row.info, self._xfer_index, mode, as_shared))
+        self._xfer_apply_filters()
+
+    def _xfer_options_changed(self, sender, e):
+        if hasattr(self, "_xfer_rows"):
+            self._xfer_replan()
+
+    def _xfer_filter_changed(self, sender, e):
+        if hasattr(self, "_xfer_rows"):
+            self._xfer_apply_filters()
+
+    def _xfer_apply_filters(self):
+        text = (self.txt_xfer_search.Text or "").strip().lower()
+        kind = str(self.cmb_xfer_kind.SelectedItem or XFER_KIND_ALL)
+        show = str(self.cmb_xfer_show.SelectedItem or XFER_SHOW_ALL)
+        rows = []
+        for row in self._xfer_rows:
+            if text and text not in row.name.lower():
+                continue
+            if kind == XFER_KIND_SHARED and not row.info.is_shared:
+                continue
+            if kind == XFER_KIND_PROJECT and row.info.is_shared:
+                continue
+            exists = row.action is not None and row.action.existing is not None
+            if show == XFER_SHOW_NEW and exists:
+                continue
+            if show == XFER_SHOW_EXISTING and not exists:
+                continue
+            rows.append(row)
+        self.dg_xfer_params.ItemsSource = to_items_source(rows)
+        self.dg_xfer_empty.Visibility = self._vis('Collapsed' if rows else 'Visible')
+        self._xfer_update_count()
+
+    def select_all_dg_xfer_params_clicked(self, sender, e):
+        self.toggle_all_rows(self.dg_xfer_params, "is_selected", sender.IsChecked)
+        self._xfer_update_count()
+
+    def xfer_row_checkbox_clicked(self, sender, e):
+        self._xfer_update_count()
+
+    def _xfer_ticked(self):
+        return [r for r in self._xfer_rows if r.is_selected]
+
+    def _xfer_update_count(self):
+        ticked = self._xfer_ticked()
+        work = [r for r in ticked if r.action is not None and r.action.kind in (pt.ADD, pt.MERGE)]
+        self.sync_header_checkbox(self.chk_all_dg_xfer_params, self.dg_xfer_params, "is_selected")
+        if self._xfer_source is not None and self._xfer_target is None:
+            self.txt_xfer_status.Text = "Open the project that should receive the parameters - it is the target."
+        else:
+            self.txt_xfer_status.Text = u"{} selected - {} to add or update".format(len(ticked), len(work))
+        self.btn_xfer_run.IsEnabled = bool(work) and self._xfer_target is not None and not self._xfer_busy
+        src = self._xfer_source.Title if self._xfer_source is not None else "-"
+        tgt = self._xfer_target.Title if self._xfer_target is not None else "-"
+        new = sum(1 for r in self._xfer_rows if r.action is not None and r.action.kind == pt.ADD)
+        self.txt_xfer_summary.Text = u"{} parameters in {}. {} not yet in {}.".format(
+            len(self._xfer_rows), src, new, tgt)
+
+    # ── run ──
+    def _xfer_run(self, sender, e):
+        if self._xfer_busy or self._xfer_target is None:
+            return
+        rows = self._xfer_ticked()
+        actions = pt.plan_transfer([r.info for r in rows], self._xfer_index,
+                                   self._xfer_mode(), self._xfer_project_as_shared())
+        work = [a for a in actions if a.kind in (pt.ADD, pt.MERGE)]
+        if not work:
+            return
+        adds = sum(1 for a in work if a.kind == pt.ADD)
+        merges = len(work) - adds
+        lines = [u"From: {}".format(self._xfer_source.Title),
+                 u"To:   {}".format(self._xfer_target.Title), u""]
+        if adds:
+            lines.append(u"Add {} parameter{}".format(adds, "" if adds == 1 else "s"))
+        if merges:
+            lines.append(u"Add missing categories to {} parameter{}".format(
+                merges, "" if merges == 1 else "s"))
+        skipped = len(actions) - len(work)
+        if skipped:
+            lines.append(u"{} ticked parameter{} will be skipped".format(
+                skipped, "" if skipped == 1 else "s"))
+        if not t3_confirm(u"\n".join(lines), title="Transfer Parameters",
+                          ok_text="Transfer", owner=self):
+            return
+
+        self._xfer_busy = True
+        self.btn_xfer_run.IsEnabled = False
+
+        def step(index, total, name):
+            self.txt_xfer_status.Text = u"{}/{}  {}".format(index + 1, total, name)
+
+        try:
+            results = pt.execute(self._xfer_target, actions, step=step)
+        except Exception as ex:
+            self._xfer_busy = False
+            show_error(u"The transfer stopped. Nothing was changed.",
+                       title="Transfer Parameters", details=str(ex), owner=self)
+            self._xfer_update_count()
+            return
+        self._xfer_busy = False
+
+        added, merged, skipped, failed = pt.summarize(results)
+        self._xfer_read_target()
+        self._xfer_replan()
+        if self._xfer_target is not None and ft.same_doc(self._xfer_target, self._doc):
+            self._load_param_data()
+        message = u"{} added, {} updated, {} skipped, {} failed.".format(added, merged, skipped, failed)
+        self.txt_xfer_status.Text = message
+        self._set_status(u"Transfer to {}: {}".format(self._xfer_target.Title, message))
+        problems = [(n, m) for n, o, m in results if o in ("failed", "skipped") and m]
+        notes = [(n, m) for n, o, m in results if o in ("added", "merged") and m]
+        if problems or notes:
+            details = u"\n".join(u"{} - {}".format(n, m) for n, m in problems + notes)
+            if failed:
+                show_warning(message, title="Transfer Parameters", details=details, owner=self)
+            else:
+                from GUI.T3Dialog import show_info
+                show_info(message, title="Transfer Parameters", details=details, owner=self)
+
+    # ------------------------------------------------------------------
+    # Copy Values tab (this model): one parameter's values into another
     # ------------------------------------------------------------------
 
     def _init_transfer_tab(self):

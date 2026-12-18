@@ -72,6 +72,7 @@ python lite_guard/test_write_verify.py
 python lite_guard/test_doc_switch.py
 python lite_guard/test_sheet_export.py
 python lite_guard/test_batch_link.py
+python lite_guard/test_param_transfer.py
 python lite_guard/test_tools_standards_domain.py
 python lite_guard/test_tools_rebar_domain.py
 python lite_guard/test_tools_views_domain.py

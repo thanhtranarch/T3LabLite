@@ -1,7 +1,8 @@
 title: "Mana\nPara"
-tooltip: "Parameter Manager - Transfer values, text-to-element, and values-to-region tools."
+tooltip: "Parameter Manager - browse parameters, transfer them from one file to another, copy values and load parameters."
 description: |
-  Parameter Transfer: copy parameter values between elements by rule
+  Transfer Parameters: pick parameters, a source file (open project, link or .rvt) and a target file, then copy them
+  Copy Values: copy one parameter's values into another, in this model
   Text to Element: assign Text Note content to element parameters via spatial overlap
   Values to Region: write schedule values into filled region parameters
 author: "T3Lab"

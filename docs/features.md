@@ -177,7 +177,7 @@ Reinforce rectangular beams, columns and pad footings from a preset: beam bottom
 
 #### manaData (ManaSched · ManaPara · ManaContains)
 - **ManaSched** — import an Excel or Google Sheets range as a schedule, drafting view or legend with its formatting and keep it linked (Update Tables); export schedule values to Excel, edit, review every change and apply in one undo step.
-- **ManaPara** — Parameter Manager — transfer parameter values between elements by rule, assign Text Note content to element parameters via spatial overlap, and write schedule values into filled region parameters.
+- **ManaPara** — Parameter Manager — transfer project and shared parameters from a source file (open project, loaded link or an .rvt opened in the background) into a target project, copy parameter values between elements by rule, assign Text Note content to element parameters via spatial overlap, and write schedule values into filled region parameters.
 - **ManaContains** — find elements contained in Rooms, Areas, Spaces, Zones, Masses, or Scope Boxes. Assign parameter values to contained elements from their container, or aggregate element data back into the container.
 
 #### ManaAnno

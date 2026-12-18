@@ -125,6 +125,8 @@ jobs:
         run: python3 lite_guard/test_sheet_export.py
       - name: Test Batch Link (link step shared with the link_models tool)
         run: python3 lite_guard/test_batch_link.py
+      - name: Test Parameter Manager file-to-file parameter transfer
+        run: python3 lite_guard/test_param_transfer.py
       - name: Test the AI tools per domain (standards, rebar, views, data, model, create, launch)
         run: |
           python3 lite_guard/test_tools_standards_domain.py

@@ -150,28 +150,17 @@ def _get_parameter_data_type(definition):
     return "Unknown"
 
 
-def _get_shared_parameter_guids():
-    """Return set of shared parameter names found in the document."""
-    shared_names = set()
+def _is_shared_definition(doc, definition):
+    """True when the bound definition is a shared parameter.
+
+    Decided by the element behind the definition, not by the name: a project
+    parameter that has the name of an entry in the user's shared parameter
+    file (or of another shared parameter) is still a project parameter.
+    """
     try:
-        doc = revit.doc
-        collector = DB.FilteredElementCollector(doc).OfClass(DB.SharedParameterElement)
-        for elem in collector:
-            try:
-                shared_names.add(elem.GetDefinition().Name)
-            except:
-                pass
-        try:
-            def_file = doc.Application.OpenSharedParameterFile()
-            if def_file:
-                for grp in def_file.Groups:
-                    for defn in grp.Definitions:
-                        shared_names.add(defn.Name)
-        except:
-            pass
-    except:
-        pass
-    return shared_names
+        return isinstance(doc.GetElement(definition.Id), DB.SharedParameterElement)
+    except Exception:
+        return False
 
 
 def _get_all_parameter_groups():
@@ -1162,6 +1151,24 @@ def _bind_param_insert(document, defn, binding, pg_key="PG_IFC"):
     return False
 
 
+def _loader_summary(results):
+    """One status line from ParameterAdder results. A parameter that was
+    already there (SKIP) is not a failure."""
+    if not results:
+        return "Done."
+    counts = {}
+    for r in results:
+        st = r.get('status')
+        counts[st] = counts.get(st, 0) + 1
+    parts = ["{} added".format(counts.get('OK', 0))]
+    if counts.get('UPDATED'):
+        parts.append("{} got more categories".format(counts['UPDATED']))
+    if counts.get('SKIP'):
+        parts.append("{} skipped".format(counts['SKIP']))
+    parts.append("{} failed".format(counts.get('ERROR', 0)))
+    return "Done: " + ", ".join(parts) + "."
+
+
 class ParameterAdder(object):
     """Add shared parameters to Revit model."""
 
@@ -1190,11 +1197,14 @@ class ParameterAdder(object):
         return sp_file
 
     def _restore_shared_param_file(self):
-        if self._original_sp_path:
-            try:
-                self.app.SharedParametersFilename = self._original_sp_path
-            except:
-                pass
+        # Also when it was empty: otherwise Revit keeps pointing at the
+        # T3Lab temp file after the tool closes.
+        if self._original_sp_path is None:
+            return
+        try:
+            self.app.SharedParametersFilename = self._original_sp_path or ""
+        except:
+            pass
 
     def _find_definition_in_file(self, sp_file, param_name):
         for group in sp_file.Groups:
@@ -1233,6 +1243,12 @@ class ParameterAdder(object):
             return [{'name': 'setup', 'status': 'ERROR',
                      'message': 'Could not create shared parameter file'}]
 
+        try:
+            return self._add_selected(sp_file, requirements, results, progress_callback)
+        finally:
+            self._restore_shared_param_file()
+
+    def _add_selected(self, sp_file, requirements, results, progress_callback):
         selected = [r for r in requirements if r.selected]
         total = len(selected)
 
@@ -1301,6 +1317,7 @@ class ParameterAdder(object):
                     if changed:
                         self.doc.ParameterBindings.ReInsert(defn, existing_binding)
                         req.status = "updated"
+                        result['status'] = 'UPDATED'
                     else:
                         req.status = "exists"
                         result['status'] = 'SKIP'
@@ -1338,7 +1355,6 @@ class ParameterAdder(object):
             if progress_callback:
                 progress_callback(idx + 1, total)
 
-        self._restore_shared_param_file()
         return results
 
 
@@ -1884,14 +1900,13 @@ class ManaParaWindow(T3WPFWindow):
         self._all_param_items = []
         try:
             doc = revit.doc
-            shared_names = _get_shared_parameter_guids()
             param_bindings = doc.ParameterBindings
             iterator = param_bindings.ForwardIterator()
             while iterator.MoveNext():
                 definition = iterator.Key
                 binding = iterator.Current
                 param_name = definition.Name
-                is_shared = param_name in shared_names
+                is_shared = _is_shared_definition(doc, definition)
                 param_type = "Shared" if is_shared else "Project"
                 data_type = _get_parameter_data_type(definition)
                 group_name, group_id = _get_group_name_from_definition(definition)
@@ -2691,22 +2706,41 @@ class ManaParaWindow(T3WPFWindow):
             items.append((name, border, txt))
         return items
 
+    def _t3_brush(self, key, fallback):
+        """A brush from the T3 resource dictionary, else the fallback hex."""
+        try:
+            b = self.TryFindResource(key)
+            if b is not None:
+                return b
+        except Exception:
+            pass
+        return _hex_brush(fallback)
+
+    def _paint_param_item(self, border, txt, selected):
+        """Selected = Ink fill with Surface text; otherwise Surface fill, Text."""
+        if selected:
+            border.Background = self._t3_brush("T3.Ink", "#18181B")
+            border.BorderBrush = self._t3_brush("T3.BorderStrong", "#A1A1AA")
+            txt.Foreground = self._t3_brush("T3.Surface", "#FFFFFF")
+        else:
+            border.Background = self._t3_brush("T3.Surface", "#FFFFFF")
+            border.BorderBrush = _hex_brush("Transparent")
+            txt.Foreground = self._t3_brush("T3.Text", "#27272A")
+
     def _make_param_item(self, name, click_handler, role):
         """Create a clickable border+textblock parameter row."""
         border = WPFBorder()
         border.Padding = Thickness(8, 5, 8, 5)
         border.Margin = Thickness(1)
-        border.Background = _hex_brush("#FFFFFF")
         border.Cursor = System.Windows.Input.Cursors.Hand
         border.BorderThickness = Thickness(1)
-        border.BorderBrush = _hex_brush("Transparent")
 
         txt = TextBlock()
         txt.Text = name
         txt.FontSize = 11.5
         txt.VerticalAlignment = VerticalAlignment.Center
         txt.TextTrimming = System.Windows.TextTrimming.CharacterEllipsis
-        txt.Foreground = _hex_brush("#18181B")
+        self._paint_param_item(border, txt, False)
         border.Child = txt
 
         # Capture variables for closure
@@ -2720,14 +2754,11 @@ class ManaParaWindow(T3WPFWindow):
 
     def _on_source_param_selected(self, name, border, txt, data, role):
         """Deselect previous source, select this one."""
-        # Deselect old
+        # Deselect old (text colour too: white text on white was invisible)
         for n, b, t in self._transfer_source_items:
-            b.Background = _hex_brush("#FFFFFF")
-            b.BorderBrush = _hex_brush("Transparent")
+            self._paint_param_item(b, t, False)
         self._selected_source = name
-        border.Background = _hex_brush("#18181B")
-        border.BorderBrush = _hex_brush("#3B82F6")
-        txt.Foreground = _hex_brush("#FFFFFF")
+        self._paint_param_item(border, txt, True)
         try:
             self.txt_transfer_src_info.Text = "Source: {}".format(name)
         except:
@@ -2737,13 +2768,9 @@ class ManaParaWindow(T3WPFWindow):
     def _on_target_param_selected(self, name, border, txt, data, role):
         """Deselect previous target, select this one."""
         for n, b, t in self._transfer_target_items:
-            b.Background = _hex_brush("#FFFFFF")
-            b.BorderBrush = _hex_brush("Transparent")
-            t.Foreground = _hex_brush("#18181B")
+            self._paint_param_item(b, t, False)
         self._selected_target = name
-        border.Background = _hex_brush("#18181B")
-        border.BorderBrush = _hex_brush("#3B82F6")
-        txt.Foreground = _hex_brush("#FFFFFF")
+        self._paint_param_item(border, txt, True)
         try:
             self.txt_transfer_tgt_info.Text = "Target: {}".format(name)
         except:
@@ -2764,7 +2791,8 @@ class ManaParaWindow(T3WPFWindow):
         self._transfer_source_items = self._populate_param_panel(
             self.pnl_transfer_source, param_names, filter_text,
             self._on_source_param_selected, 'source')
-        self._selected_source = None
+        self._selected_source = self._reselect(
+            self._transfer_source_items, self._selected_source)
         self._check_enable_run()
 
     def _on_transfer_tgt_search(self, s, e):
@@ -2775,8 +2803,17 @@ class ManaParaWindow(T3WPFWindow):
         self._transfer_target_items = self._populate_param_panel(
             self.pnl_transfer_target, param_names, filter_text,
             self._on_target_param_selected, 'target')
-        self._selected_target = None
+        self._selected_target = self._reselect(
+            self._transfer_target_items, self._selected_target)
         self._check_enable_run()
+
+    def _reselect(self, items, name):
+        """Highlight `name` again after a search refill; None if filtered out."""
+        for n, b, t in items or []:
+            if n == name:
+                self._paint_param_item(b, t, True)
+                return name
+        return None
 
     def _init_ai_mode(self):
         self.init_ai_badge()
@@ -2880,14 +2917,12 @@ class ManaParaWindow(T3WPFWindow):
 
     def _on_transfer_preview(self, s, e):
         if not self._selected_source or not self._selected_target:
-            MessageBox.Show("Please select both Source and Target parameters.",
-                            "Missing Selection",
-                            MessageBoxButton.OK, MessageBoxImage.Warning)
+            show_warning("Select a source and a target parameter.",
+                         title="Copy Values", owner=self)
             return
         if self._selected_source == self._selected_target:
-            MessageBox.Show("Source and Target must be different parameters.",
-                            "Same Parameter",
-                            MessageBoxButton.OK, MessageBoxImage.Warning)
+            show_warning("Source and target must be different parameters.",
+                         title="Copy Values", owner=self)
             return
 
         src_name = self._selected_source
@@ -3024,9 +3059,11 @@ class ManaParaWindow(T3WPFWindow):
                 except Exception:
                     return False
             elif tgt_st == DB.StorageType.Double:
+                # SetValueString reads the text in the project's display
+                # units ("1200" -> 1200 mm). Set(float) would take it as
+                # internal units (1200 ft).
                 try:
-                    tgt_param.Set(float(src_str))
-                    return True
+                    return bool(tgt_param.SetValueString(src_str))
                 except Exception:
                     return False
             elif tgt_st == DB.StorageType.ElementId:
@@ -3043,25 +3080,22 @@ class ManaParaWindow(T3WPFWindow):
 
     def _on_transfer_run(self, s, e):
         if not self._selected_source or not self._selected_target:
-            MessageBox.Show("Please select both Source and Target parameters.",
-                            "Missing Selection",
-                            MessageBoxButton.OK, MessageBoxImage.Warning)
+            show_warning("Select a source and a target parameter.",
+                         title="Copy Values", owner=self)
             return
         if self._selected_source == self._selected_target:
-            MessageBox.Show("Source and Target must be different parameters.",
-                            "Same Parameter",
-                            MessageBoxButton.OK, MessageBoxImage.Warning)
+            show_warning("Source and target must be different parameters.",
+                         title="Copy Values", owner=self)
             return
 
-        confirm = MessageBox.Show(
-            "Transfer values:\n  Source: {}\n  Target: {}\n  Elements: {}\n\nProceed?".format(
-                self._selected_source, self._selected_target, len(self._transfer_elements)),
-            "Confirm Transfer",
-            MessageBoxButton.YesNo, MessageBoxImage.Question)
-        if confirm != MessageBoxResult.Yes:
+        if not t3_confirm(
+                u"Copy values on {} element(s):\n  From: {}\n  To: {}".format(
+                    len(self._transfer_elements), self._selected_source,
+                    self._selected_target),
+                title="Copy Values", ok_text="Copy Values", owner=self):
             return
 
-        t = DB.Transaction(self._doc, "T3Lab: Transfer Parameter Values")
+        t = DB.Transaction(self._doc, "T3Lab: Copy Parameter Values")
         t.Start()
         success_count = 0
         fail_count = 0
@@ -3079,7 +3113,7 @@ class ManaParaWindow(T3WPFWindow):
                 pass
             self.txt_transfer_status.Text = "Error: {}".format(str(ex))
             return
-        self.txt_transfer_status.Text = "Transferred {} element(s). {} failed.".format(
+        self.txt_transfer_status.Text = "Copied values on {} element(s). {} failed.".format(
             success_count, fail_count)
         # Refresh preview after run
         self._on_transfer_preview(None, None)
@@ -3129,14 +3163,7 @@ class ManaParaWindow(T3WPFWindow):
             return
         try:
             self._loader_requirements = RequirementParser.from_xml(dlg.FileName)
-            self.txt_loader_filepath.Text = dlg.FileName
-            self._refresh_loader_grid()
-            has_reqs = len(self._loader_requirements) > 0
-            self.btn_loader_add.IsEnabled = has_reqs
-            self.txt_loader_stats.Text = "{} parameter(s) loaded".format(
-                len(self._loader_requirements))
-            self.txt_loader_status.Text = "Loaded {} requirements from XML.".format(
-                len(self._loader_requirements))
+            self._loader_loaded(dlg.FileName, "XML")
         except Exception as ex:
             self.txt_loader_status.Text = "Error loading XML: {}".format(str(ex))
 
@@ -3154,16 +3181,38 @@ class ManaParaWindow(T3WPFWindow):
                 return
             self._loader_requirements = RequirementParser.from_excel(
                 dlg.FileName, mapper.column_map)
-            self.txt_loader_filepath.Text = dlg.FileName
-            self._refresh_loader_grid()
-            has_reqs = len(self._loader_requirements) > 0
-            self.btn_loader_add.IsEnabled = has_reqs
-            self.txt_loader_stats.Text = "{} parameter(s) loaded".format(
-                len(self._loader_requirements))
-            self.txt_loader_status.Text = "Loaded {} requirements from Excel.".format(
-                len(self._loader_requirements))
+            self._loader_loaded(dlg.FileName, "Excel")
         except Exception as ex:
             self.txt_loader_status.Text = "Error: {}".format(str(ex))
+
+    def _mark_loader_existing(self):
+        """already_exists = a parameter with that name is bound in the project."""
+        names = set()
+        try:
+            it = self._doc.ParameterBindings.ForwardIterator()
+            it.Reset()
+            while it.MoveNext():
+                try:
+                    names.add(it.Key.Name)
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        for r in self._loader_requirements:
+            r.already_exists = r.name in names
+        return sum(1 for r in self._loader_requirements if r.already_exists)
+
+    def _loader_loaded(self, path, source):
+        """Common tail of the XML and Excel import."""
+        self.txt_loader_filepath.Text = path
+        existing = self._mark_loader_existing()
+        self._refresh_loader_grid()
+        total = len(self._loader_requirements)
+        self.btn_loader_add.IsEnabled = total > 0
+        self.txt_loader_stats.Text = "{} parameter(s) loaded".format(total)
+        self.txt_loader_status.Text = (
+            "Loaded {} requirement(s) from {}: {} new, {} already in the project."
+            .format(total, source, total - existing, existing))
 
     def _refresh_loader_grid(self):
         """Populate dg_loader_params with current requirements."""
@@ -3194,16 +3243,14 @@ class ManaParaWindow(T3WPFWindow):
 
         selected = [r for r in self._loader_requirements if r.selected]
         if not selected:
-            MessageBox.Show("No parameters selected.", "Info",
-                            MessageBoxButton.OK, MessageBoxImage.Information)
+            show_warning("Tick at least one parameter.", title="Add Parameters",
+                         owner=self)
             return
 
-        confirm = MessageBox.Show(
-            "Add {} parameter(s) to the model?\n\nThis operation can be undone (Ctrl+Z).".format(
-                len(selected)),
-            "Confirm Add Parameters",
-            MessageBoxButton.YesNo, MessageBoxImage.Question)
-        if confirm != MessageBoxResult.Yes:
+        if not t3_confirm(
+                u"Add {} parameter(s) to the project?\n\nUndo with Ctrl+Z.".format(
+                    len(selected)),
+                title="Add Parameters", ok_text="Add", owner=self):
             return
 
         self.btn_loader_add.IsEnabled = False
@@ -3231,14 +3278,8 @@ class ManaParaWindow(T3WPFWindow):
                 self.txt_loader_status.Text = "Transaction error: {}".format(str(tx_ex))
                 return
 
-            if results[0]:
-                added = sum(1 for r in results[0] if r.get('status') == 'OK')
-                failed = len(results[0]) - added
-                self.txt_loader_status.Text = "Done: {} added, {} failed.".format(
-                    added, failed)
-            else:
-                self.txt_loader_status.Text = "Done."
-
+            self.txt_loader_status.Text = _loader_summary(results[0])
+            self._mark_loader_existing()
             self._refresh_loader_grid()
 
         except Exception as ex:

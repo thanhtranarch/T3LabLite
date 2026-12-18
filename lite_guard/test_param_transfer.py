@@ -125,6 +125,35 @@ check('side panel labels match View Template Transfer',
       'Text="FROM PROJECT OR LINK"' in xaml and 'Text="TO PROJECTS"' in xaml
       and 'Content="Include Revit links"' in xaml)
 
+print('mana para fixes')
+import ast
+_tree = ast.parse(code)
+_ns = {}
+for _node in _tree.body:
+    if isinstance(_node, ast.FunctionDef) and _node.name == '_loader_summary':
+        exec(compile(ast.Module(body=[_node], type_ignores=[]), 'ManaParaDialog', 'exec'), _ns)
+summary = _ns['_loader_summary']
+check('loader: an existing parameter is skipped, not failed',
+      summary([{'status': 'OK'}, {'status': 'SKIP'}, {'status': 'UPDATED'}])
+      == 'Done: 1 added, 1 got more categories, 1 skipped, 0 failed.',
+      summary([{'status': 'OK'}, {'status': 'SKIP'}, {'status': 'UPDATED'}]))
+check('loader: errors are counted', summary([{'status': 'ERROR'}]) == 'Done: 0 added, 1 failed.')
+check('loader: already_exists is set from the project', 'r.already_exists = r.name in names' in code)
+check('loader: user shared parameter file is put back in finally',
+      'finally:\n            self._restore_shared_param_file()' in code
+      and 'self._original_sp_path or ""' in code)
+check('browse: shared/project decided by the element, not by name',
+      '_get_shared_parameter_guids' not in code
+      and 'isinstance(doc.GetElement(definition.Id), DB.SharedParameterElement)' in code)
+check('copy values: deselect resets the text colour',
+      'self._paint_param_item(b, t, False)' in code
+      and code.count('self._paint_param_item(b, t, False)') == 2)
+check('copy values: text into a number goes through display units',
+      'tgt_param.SetValueString(src_str)' in code and 'tgt_param.Set(float(src_str))' not in code)
+check('copy values: search keeps the selection', code.count('self._reselect(') == 2)
+check('copy values is not called Transfer', 'Content="Copy Values"' in xaml
+      and 'Transfer Values' not in xaml and '"Confirm Transfer"' not in code)
+
 print('')
 if FAILURES:
     print('{} FAILED'.format(len(FAILURES)))

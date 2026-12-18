@@ -2316,7 +2316,7 @@
                                           Style="{StaticResource T3.DataGrid}" BorderThickness="0"/>
                                 <TextBlock x:Name="dg_transfer_empty" Grid.Row="1"
                                            Style="{StaticResource T3.Empty}"
-                                           Text="No transfer preview records available."
+                                           Text="Pick a source and a target parameter, then Preview."
                                            Margin="16" Visibility="Collapsed"/>
                             </Grid>
 
@@ -2332,7 +2332,7 @@
                                     <TextBlock x:Name="txt_transfer_status" Grid.Column="0"
                                                Style="{StaticResource T3.Caption}" VerticalAlignment="Center"/>
                                     <Button x:Name="btn_transfer_run" Grid.Column="1"
-                                            Content="Transfer Values" Style="{StaticResource T3.Button.Secondary}"
+                                            Content="Copy Values" Style="{StaticResource T3.Button.Secondary}"
                                             IsEnabled="False"/>
                                 </Grid>
                             </Border>

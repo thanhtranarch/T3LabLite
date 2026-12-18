@@ -26,6 +26,11 @@ Releasing a new version:
 ### Changed
 - **MCP Control — AutoCAD / Civil 3D server name is now `t3lab-cad-mcp`** (same as the add-in's own Connect AI). Connect replaces an old `t3lab-autocad` entry that runs the T3LabCAD bridge; an entry with that name that runs something else is left alone. The add-in now downloads from `thanhtranarch/t3lab_mcp-cad`.
 
+### Fixed
+- **Parameter Manager — Browse:** a project parameter is no longer shown as **Shared** because a shared parameter with the same name is in your shared parameter file.
+- **Parameter Manager — Copy Values:** the parameter you picked before no longer turns invisible (white on white) when you pick another one in the source list. Searching keeps your pick while it is still in the list. Text copied into a number parameter is read in the project's units ("1200" is 1200 mm, not 1200 ft). The button and dialogs now say **Copy Values**, so the tab is not confused with Transfer Parameters.
+- **Parameter Manager — Parameter Loader:** the Status column and **New Only** now know which parameters the project already has. The result line counts a parameter that was already there as skipped, not failed. Your own shared parameter file is set back after the tool runs, also when none was set before.
+
 ## [2.10.0] - 2026-12-03
 
 ### Changed

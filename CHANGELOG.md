@@ -19,25 +19,23 @@ Releasing a new version:
 
 ## [Unreleased]
 
-### Added
-- **MCP Control — Windows Copilot:** the Connect tab has a Microsoft Copilot group. **Register** adds T3Lab to the Windows agent registry (Windows 11 build 26220 or later), so Copilot on Windows can work on the open model with the same rules as your other AI apps. Register again after a T3Lab update.
-- **MCP Control — Agents tab, turbo per document:** **Turbo on for active document** lets AI apps work on that model without stopping at Revit warnings and dialogs, for 24 hours. Warnings are dismissed, dialogs are answered (Cancel unless you set an answer), and a Revit error rolls the change back and is reported to the AI app. Calls that need your consent are still asked in Revit. Remove the document from the list when you are done.
-
-### Changed
-- **New look for every tool window (T3Lab Design System v2):** white-first surfaces, one T3Lab title bar with the tool name, a single solid icon set, the same type scale, buttons, cards and tables everywhere, and aligned grids and footers. The T3Lab Assistant stays docked in Revit and keeps following its Light / Dark theme.
-
-### Fixed
-- **CAD to Elements — walls no longer break at doors and windows:** one wall now runs through each opening (up to 3000 mm), and door jambs and wall end lines no longer turn into small stray walls.
+## [2.11.0] - 2026-12-18
 
 ### Added
 - **Parameter Manager — Transfer Parameters between files:** like Family Transfer, pick a source file (an open project, a loaded link, or an .rvt you browse to, opened in the background and closed without saving) and a target (an open project, or a non-workshared .rvt you browse to, saved after the transfer), tick the parameters, and copy them with their GUID, data type, group, instance/type binding and categories. A parameter already in the target is skipped or gets its missing categories. Project parameters are copied as shared parameters (Revit's API cannot add project parameters). One Undo. The old value copy is now its own **Copy Values** tab.
 - **MCP Control — Connect installs and connects every T3Lab MCP:** besides AutoCAD and Civil 3D, the app list now has **SketchUp** (2021-2026), **Archicad** (25+), **Tekla Structures** (2023-2026) and the **T3Lab Revit MCP add-in** (Revit 2022-2027, beside T3Lab). Connect downloads the package from its GitHub release, installs it and writes the AI-app entry; Step 1 lists the versions found on this PC. Installed AI apps also get the entry of every T3Lab MCP already installed when Revit starts.
+- **MCP Control — Windows Copilot:** the Connect tab has a Microsoft Copilot group. **Register** adds T3Lab to the Windows agent registry (Windows 11 build 26220 or later), so Copilot on Windows can work on the open model with the same rules as your other AI apps. Register again after a T3Lab update.
+- **MCP Control — Agents tab, turbo per document:** **Turbo on for active document** lets AI apps work on that model without stopping at Revit warnings and dialogs, for 24 hours. Warnings are dismissed, dialogs are answered (Cancel unless you set an answer), and a Revit error rolls the change back and is reported to the AI app. Calls that need your consent are still asked in Revit. Remove the document from the list when you are done.
+- **MCP Control — GitHub Copilot:** Connect writes the T3Lab entry to GitHub Copilot's MCP config (`~/.copilot/mcp-config.json`), like the other AI apps.
 
 ### Changed
+- **New look for every tool window (T3Lab Design System v2):** white-first surfaces, one T3Lab title bar with the tool name, a single solid icon set, the same type scale, buttons, cards and tables everywhere, and aligned grids and footers. The T3Lab Assistant stays docked in Revit and keeps following its Light / Dark theme.
 - **New ribbon icons (T3 Clay):** every T3Lab button has a new icon: a soft, slightly flat object in dark slate, grey and coral, with a matching light and dark theme version. The panel title bar is now a light slate grey instead of orange. The Autodesk Forma, Autodesk Health, Bluebeam and T3Lab Assistant icons are unchanged.
+- **MCP Control — shows what is on this PC, live:** the AI apps list has a row only for the apps installed on this PC (the others are named in one line), with their real logos. Every status (server, active model, AI apps, add-ins) refreshes every 3 s while the window is open. **Connect all** is on the Connect tab and connects only the apps found. The Settings tab groups "What AI apps may do" (read only, ask before deleting, run Python code, ask before each run, toolset) as switches; changes apply from the next tool call. Assistant Settings has the same look.
 - **MCP Control — AutoCAD / Civil 3D server name is now `t3lab-cad-mcp`** (same as the add-in's own Connect AI). Connect replaces an old `t3lab-autocad` entry that runs the T3LabCAD bridge; an entry with that name that runs something else is left alone. The add-in now downloads from `thanhtranarch/t3lab_mcp-cad`.
 
 ### Fixed
+- **CAD to Elements — walls no longer break at doors and windows:** one wall now runs through each opening (up to 3000 mm), and door jambs and wall end lines no longer turn into small stray walls.
 - **Parameter Manager — Browse:** a project parameter is no longer shown as **Shared** because a shared parameter with the same name is in your shared parameter file.
 - **Parameter Manager — Copy Values:** the parameter you picked before no longer turns invisible (white on white) when you pick another one in the source list. Searching keeps your pick while it is still in the list. Text copied into a number parameter is read in the project's units ("1200" is 1200 mm, not 1200 ft). The button and dialogs now say **Copy Values**, so the tab is not confused with Transfer Parameters.
 - **Parameter Manager — Parameter Loader:** the Status column and **New Only** now know which parameters the project already has. The result line counts a parameter that was already there as skipped, not failed. Your own shared parameter file is set back after the tool runs, also when none was set before.

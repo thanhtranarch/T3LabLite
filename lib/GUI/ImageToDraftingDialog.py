@@ -88,6 +88,7 @@ if _lib_dir not in sys.path:
     sys.path.insert(0, _lib_dir)
 
 from GUI.ProgressPauseMixin import ProgressPauseMixin
+from GUI.T3Dialog import show_error, show_warning
 # Output width = model coordinates of the detail lines (the drafting view's
 # scale is not applied), so it is a project-unit length.
 from Snippets._units import project_length_unit
@@ -1266,11 +1267,11 @@ class ImageToDraftingWindow(T3WPFWindow):
         if self.gs_path is None:
             self.gs_path = find_ghostscript()
         if not self.gs_path:
-            forms.alert(
-                "Ghostscript not found.\n\n"
+            show_warning("Ghostscript not found.\n\n"
                 "PDF support requires Ghostscript to be installed.\n"
                 "Download from: https://www.ghostscript.com/\n\n"
-                "Tip: Install the 64-bit version to C:\\Program Files\\gs\\")
+                "Tip: Install the 64-bit version to C:\\Program Files\\gs\\",
+                         owner=self)
             return
 
         # Page count
@@ -1290,7 +1291,7 @@ class ImageToDraftingWindow(T3WPFWindow):
         else:
             self.ImagePreview.Source = None
             self.image_path = None
-            forms.alert("PDF preview failed:\n" + (err or "Unknown error"))
+            show_error("PDF preview failed:\n" + (err or "Unknown error"), owner=self)
 
     # ── settings events ────────────────────────────────────────────────────────
     def TracingMode_SelectionChanged(self, sender, e):
@@ -1319,21 +1320,21 @@ class ImageToDraftingWindow(T3WPFWindow):
     def Create_Click(self, sender, args):
         view_name = self.ViewNameInput.Text.strip()
         if not view_name:
-            forms.alert("Enter a Drafting View name."); return
+            show_warning("Enter a Drafting View name.", owner=self); return
 
         width_text = (self.WidthInput.Text or "").strip() or \
             self._unit.default_text(DEFAULT_WIDTH_MM)
         try:
             width_mm = self._unit.parse_mm(width_text)
         except ValueError as ex:
-            forms.alert("Output Width: {}".format(ex)); return
+            show_warning("Output Width: {}".format(ex), owner=self); return
         if width_mm <= 0:
-            forms.alert("Output Width must be greater than zero."); return
+            show_warning("Output Width must be greater than zero.", owner=self); return
 
         try:
             thickness = max(1, int(float(self.ThicknessInput.Text.strip() or '2')))
         except ValueError:
-            forms.alert("Thickness/Pruning must be a positive integer."); return
+            show_warning("Thickness/Pruning must be a positive integer.", owner=self); return
 
         # Read settings
         tracing_mode = self.TracingModeInput.SelectedIndex  # 0: Centerline, 1: Outline
@@ -1346,18 +1347,19 @@ class ImageToDraftingWindow(T3WPFWindow):
                 threshold_val = int(float(self.ManualThresholdInput.Text.strip() or '210'))
                 threshold_val = max(0, min(255, threshold_val))
             except ValueError:
-                forms.alert("Threshold must be an integer between 0 and 255."); return
+                show_warning("Threshold must be an integer between 0 and 255.", owner=self); return
 
         try:
             rdp_tolerance = float(self.RdpToleranceInput.Text.strip() or '1.0')
             if rdp_tolerance < 0: raise ValueError
         except ValueError:
-            forms.alert("Tolerance must be a non-negative number."); return
+            show_warning("Tolerance must be a non-negative number.", owner=self); return
 
         invert_colors = bool(self.InvertInput.IsChecked)
 
         if tracing_mode == 1 and not os.path.exists(self.potrace_path):
-            forms.alert("potrace.exe not found next to this button. Cannot run Outline Mode."); return
+            show_warning("potrace.exe not found next to this button. Cannot run Outline Mode.",
+                         owner=self); return
 
         # ── resolve source BMP ─────────────────────────────────────────────────
         if self.pdf_path:
@@ -1365,21 +1367,21 @@ class ImageToDraftingWindow(T3WPFWindow):
             if not self.gs_path:
                 self.gs_path = find_ghostscript()
             if not self.gs_path:
-                forms.alert("Ghostscript not found. Cannot export PDF."); return
+                show_warning("Ghostscript not found. Cannot export PDF.", owner=self); return
             try:
                 page_num = max(1, int(self.txt_pdf_page.Text.strip() or '1'))
             except ValueError:
-                forms.alert("Page number must be a positive integer."); return
+                show_warning("Page number must be a positive integer.", owner=self); return
 
             bmp_path, err = pdf_to_bmp(
                 self.pdf_path, page_num, dpi=150, gs_path=self.gs_path)
             if not bmp_path:
-                forms.alert("PDF conversion failed:\n" + (err or "Unknown")); return
+                show_error("PDF conversion failed:\n" + (err or "Unknown"), owner=self); return
             self.temp_files.append(bmp_path)
             img_path = bmp_path
         else:
             if not self.image_path:
-                forms.alert("Load or paste an image first."); return
+                show_warning("Load or paste an image first.", owner=self); return
             img_path = self.image_path
 
         self.Close()
@@ -1395,13 +1397,13 @@ class ImageToDraftingWindow(T3WPFWindow):
             try:
                 Vectorizer = get_vectorizer_class()
             except Exception as exc:
-                forms.alert("Failed to compile C# vectorizer:\n" + str(exc))
+                show_error("Failed to compile C# vectorizer:\n" + str(exc), owner=self)
                 return
 
             try:
                 raw_array, w, h, stride = get_bitmap_bytes(img_path)
             except Exception as exc:
-                forms.alert("Failed to read image pixels:\n" + str(exc))
+                show_error("Failed to read image pixels:\n" + str(exc), owner=self)
                 return
 
             try:
@@ -1412,11 +1414,11 @@ class ImageToDraftingWindow(T3WPFWindow):
                     thickness_px, rdp_tolerance
                 )
             except Exception as exc:
-                forms.alert("Centerline vectorization error:\n" + str(exc))
+                show_error("Centerline vectorization error:\n" + str(exc), owner=self)
                 return
 
             if not lines or len(lines) == 0:
-                forms.alert("No line paths detected.")
+                show_warning("No line paths detected.", owner=self)
                 return
 
             # Map coordinates to Revit feet
@@ -1443,13 +1445,13 @@ class ImageToDraftingWindow(T3WPFWindow):
             try:
                 Vectorizer = get_vectorizer_class()
             except Exception as exc:
-                forms.alert("Failed to compile C# vectorizer:\n" + str(exc))
+                show_error("Failed to compile C# vectorizer:\n" + str(exc), owner=self)
                 return
 
             try:
                 raw_array, w, h, stride = get_bitmap_bytes(img_path)
             except Exception as exc:
-                forms.alert("Failed to read image pixels:\n" + str(exc))
+                show_error("Failed to read image pixels:\n" + str(exc), owner=self)
                 return
 
             # Use C# to binarize/invert/erode the image
@@ -1460,7 +1462,7 @@ class ImageToDraftingWindow(T3WPFWindow):
                     max(0, thickness_px // 3)
                 )
             except Exception as exc:
-                forms.alert("Failed to binarize image:\n" + str(exc))
+                show_error("Failed to binarize image:\n" + str(exc), owner=self)
                 return
 
             # Save the preprocessed binary image to a temp file
@@ -1469,7 +1471,7 @@ class ImageToDraftingWindow(T3WPFWindow):
             try:
                 save_binary_bmp(pre_path, binary_bytes, w, h, stride)
             except Exception as exc:
-                forms.alert("Failed to save binary preview image:\n" + str(exc))
+                show_error("Failed to save binary preview image:\n" + str(exc), owner=self)
                 return
 
             # Run Potrace on the C#-preprocessed binary image
@@ -1484,22 +1486,23 @@ class ImageToDraftingWindow(T3WPFWindow):
                     shell=False
                 )
             except Exception as exc:
-                forms.alert("Potrace error:\n" + str(exc))
+                show_error("Potrace error:\n" + str(exc), owner=self)
                 return
 
             if not os.path.exists(svg_path) or os.path.getsize(svg_path) < 50:
-                forms.alert("Potrace produced no output.\n"
-                            "Use an image with dark lines on a white background.")
+                show_warning("Potrace produced no output.\n"
+                            "Use an image with dark lines on a white background.",
+                             owner=self)
                 return
 
             # Parse SVG → Revit segments (uses existing parsing + dedup logic)
             segments, err = svg_to_revit_segments(svg_path, width_mm, thickness_px)
             if err:
-                forms.alert("SVG parse error:\n" + err)
+                show_error("SVG parse error:\n" + err, owner=self)
                 return
 
         if not segments:
-            forms.alert("No line paths detected.")
+            show_warning("No line paths detected.", owner=self)
             return
 
         # 3 ── Find Drafting view type
@@ -1508,7 +1511,7 @@ class ImageToDraftingWindow(T3WPFWindow):
              if t.ViewFamily == DB.ViewFamily.Drafting), None
         )
         if not vft:
-            forms.alert("No Drafting view family type found."); return
+            show_warning("No Drafting view family type found.", owner=self); return
 
         existing   = {v.Name for v in DB.FilteredElementCollector(doc).OfClass(DB.View)}
         final_name = view_name
@@ -1565,7 +1568,7 @@ class ImageToDraftingWindow(T3WPFWindow):
 def show_image_to_drafting_dialog(doc=None):
     d = doc or revit.doc
     if not d:
-        forms.alert("No active Revit document.", title="Image to Drafting")
+        show_warning("No active Revit document.", title="Image to Drafting")
         return
     xaml_file = os.path.join(os.path.dirname(__file__), 'Tools', 'ImageToDrafting.xaml')
     win = ImageToDraftingWindow(xaml_file, doc_param=d)

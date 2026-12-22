@@ -59,6 +59,15 @@ def is_elevation_or_section(view):
     )
 
 
+def datum_kind(view):
+    """'plan', 'vertical' or None: datums are copied inside one kind only."""
+    if is_plan_view(view):
+        return "plan"
+    if is_elevation_or_section(view):
+        return "vertical"
+    return None
+
+
 def get_view_grids_data(doc, view):
     """Collect 2D datum information of all grids visible in the given view."""
     collector = (DB.FilteredElementCollector(doc, view.Id)

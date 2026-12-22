@@ -40,6 +40,7 @@ import System
 
 from pyrevit import forms, DB, script, revit
 from GUI.WPF_Base import T3WPFWindow, to_items_source
+from GUI.T3Dialog import confirm, show_error, show_info, show_warning
 
 logger = script.get_logger()
 from Autodesk.Revit.DB import (
@@ -894,8 +895,6 @@ class MetricDetailWindow(T3WPFWindow):
         if text is not None:
             self.txt_detail_status.Foreground = text
 
-        self.btn_detail_check_all.Click += self.on_check_all
-        self.btn_detail_uncheck_all.Click += self.on_uncheck_all
         self.btn_detail_select.Click += self.on_select_in_model
         self.btn_detail_export.Click += self.on_export
 
@@ -944,20 +943,6 @@ class MetricDetailWindow(T3WPFWindow):
     def select_all_dg_detail_elements_clicked(self, sender, e):
         self.toggle_all_rows(self.dg_detail_elements, "is_selected", sender.IsChecked)
 
-    def on_check_all(self, sender, e):
-        for row in self.rows:
-            row["is_selected"] = True
-        self.dg_detail_elements.Items.Refresh()
-        self.sync_header_checkbox(self.chk_all_dg_detail_elements,
-                                  self.dg_detail_elements, "is_selected")
-
-    def on_uncheck_all(self, sender, e):
-        for row in self.rows:
-            row["is_selected"] = False
-        self.dg_detail_elements.Items.Refresh()
-        self.sync_header_checkbox(self.chk_all_dg_detail_elements,
-                                  self.dg_detail_elements, "is_selected")
-
     def on_select_in_model(self, sender, e):
         picked = [row.eid for row in self.rows if row.get("is_selected", False)]
         scope = "ticked"
@@ -966,7 +951,7 @@ class MetricDetailWindow(T3WPFWindow):
             scope = "all"
 
         if not picked:
-            forms.alert("There are no elements to select.", title="Metric Detail")
+            show_warning("There are no elements to select.", title="Metric Detail", owner=self)
             return
 
         try:
@@ -974,8 +959,8 @@ class MetricDetailWindow(T3WPFWindow):
             self.uidoc.ShowElements(_eid_list(picked))
         except Exception as ex:
             self.status_text.Text = "Could not select those elements."
-            forms.alert("Could not select the elements:\n\n{}".format(ex),
-                        title="Metric Detail")
+            show_error("Could not select the elements:\n\n{}".format(ex),
+                       title="Metric Detail", owner=self)
             return
 
         self.status_text.Text = "Selected {} {} element{} in the model.".format(
@@ -984,7 +969,7 @@ class MetricDetailWindow(T3WPFWindow):
 
     def on_export(self, sender, e):
         if not self.rows:
-            forms.alert("Nothing to export.", title="Metric Detail")
+            show_warning("Nothing to export.", title="Metric Detail", owner=self)
             return
         filepath = forms.save_file(file_ext="csv", default_name="metric_elements.csv")
         if not filepath:
@@ -1001,7 +986,7 @@ class MetricDetailWindow(T3WPFWindow):
                     writer.writerow([_csv_cell(_eid_int(eid)), "", "(not listed)"])
             self.status_text.Text = "Exported to {}".format(os.path.basename(filepath))
         except Exception as ex:
-            forms.alert("Export failed:\n\n{}".format(ex), title="Metric Detail")
+            show_error("Export failed:\n\n{}".format(ex), title="Metric Detail", owner=self)
 
 
 # ============================================================================
@@ -1066,8 +1051,6 @@ class ModelAuditorWindow(T3WPFWindow):
         self.dg_warning_groups.SelectionChanged += self.on_warning_group_changed
 
         # 3. Smart Purge tab
-        self.btn_smart_purge_check_all.Click += self.on_smart_purge_check_all
-        self.btn_smart_purge_uncheck_all.Click += self.on_smart_purge_uncheck_all
         self.btn_smart_purge_run.Click += self.on_smart_purge_run
 
         # The health scan starts by itself, but only once the window has
@@ -1118,9 +1101,10 @@ class ModelAuditorWindow(T3WPFWindow):
             # with it, and this one runs before the user has touched anything.
             self.end_progress()
             self.status_text.Text = "Health analysis failed — click Re-Analyze to retry."
-            forms.alert("The health analysis could not finish:\n\n{}\n\n"
+            show_error("The health analysis could not finish:\n\n{}\n\n"
                         "The other tabs still work; click 'Re-Analyze' to try "
-                        "again.".format(ex), title="Model Health Check")
+                        "again.".format(ex),
+                       title="Model Health Check", owner=self)
             logger.debug(traceback.format_exc())
 
     def on_sidebar_clicked(self, sender, e):
@@ -1205,9 +1189,9 @@ class ModelAuditorWindow(T3WPFWindow):
 
     def on_health_run(self, sender, e):
         if self.health_analyzer is None:
-            forms.alert("No Revit project is open, so there is nothing to analyse.\n\n"
+            show_warning("No Revit project is open, so there is nothing to analyse.\n\n"
                         "Open a project and run Model Auditor again.",
-                        title="Model Health Check")
+                         title="Model Health Check", owner=self)
             return
         self.status_text.Text = "Running model health analysis..."
         # Progress bar + Pause/Stop while the scan runs
@@ -1427,9 +1411,9 @@ class ModelAuditorWindow(T3WPFWindow):
             element_ids = self.health_analyzer.element_ids.get(metric_key, [])
 
         if not element_ids:
-            forms.alert("{} has no elements to list.\n\n"
+            show_warning("{} has no elements to list.\n\n"
                         "{}".format(label, info.get("recommendation", "")),
-                        title="Model Health Check")
+                         title="Model Health Check", owner=self)
             return
 
         fill_token, text_token = _STATUS_TOKENS.get(
@@ -1443,13 +1427,14 @@ class ModelAuditorWindow(T3WPFWindow):
             self.status_text.Text = window.status_text.Text
         except Exception as ex:
             self.status_text.Text = "Could not open the detail view."
-            forms.alert("Could not open the detail view for {}:\n\n{}".format(label, ex),
-                        title="Model Health Check")
+            show_error("Could not open the detail view for {}:\n\n{}".format(label, ex),
+                       title="Model Health Check", owner=self)
             logger.debug(traceback.format_exc())
 
     def on_health_export(self, sender, e):
         if not hasattr(self, 'health_results') or not self.health_results:
-            forms.alert("Please run the diagnostics first.", title="Model Health Check")
+            show_warning("Please run the diagnostics first.",
+                         title="Model Health Check", owner=self)
             return
         
         try:
@@ -1472,9 +1457,10 @@ class ModelAuditorWindow(T3WPFWindow):
                         _csv_cell(getattr(row, 'status', '')),
                         _csv_cell(getattr(row, 'recommendation', ''))
                     ])
-            forms.alert("Health report exported successfully to:\n\n{}".format(filepath), title="Model Health Check")
+            show_info("Health report exported successfully to:\n\n{}".format(filepath),
+                      title="Model Health Check", owner=self)
         except Exception as ex:
-            forms.alert("Failed to export health report:\n{}".format(ex))
+            show_error("Failed to export health report:\n{}".format(ex), owner=self)
 
     # ========================================================================
     # TAB 2: COMPLIANCE CHECKER
@@ -1512,8 +1498,8 @@ class ModelAuditorWindow(T3WPFWindow):
                 total, len(grid_data))
         except Exception as ex:
             self.status_text.Text = "Failed to read model warnings."
-            forms.alert("Failed to read the warning list from the model:\n\n{}".format(ex),
-                        title="Warning Manager")
+            show_error("Failed to read the warning list from the model:\n\n{}".format(ex),
+                       title="Warning Manager", owner=self)
             logger.debug(traceback.format_exc())
 
     def on_warning_group_changed(self, sender, e):
@@ -1572,15 +1558,16 @@ class ModelAuditorWindow(T3WPFWindow):
         if not elem_ids:
             group = self.dg_warning_groups.SelectedItem
             if not group:
-                forms.alert("Select a warning group, or one or more elements in "
-                            "the list on the right.", title="Warning Manager")
+                show_warning("Select a warning group, or one or more elements in "
+                            "the list on the right.",
+                             title="Warning Manager", owner=self)
                 return
             elem_ids = [_make_eid(eid) for eid in group.get("element_ids", [])]
             scope = "from the whole group"
 
         if not elem_ids:
-            forms.alert("That warning has no elements to select.",
-                        title="Warning Manager")
+            show_warning("That warning has no elements to select.",
+                         title="Warning Manager", owner=self)
             return
 
         self.uidoc.Selection.SetElementIds(_eid_list(elem_ids))
@@ -1600,7 +1587,8 @@ class ModelAuditorWindow(T3WPFWindow):
                         overlapping_pairs.append(list(w.GetFailingElements()))
             
             if not overlapping_pairs:
-                forms.alert("No overlapping duplicate warnings found in model.", title="Warning Manager")
+                show_info("No overlapping duplicate warnings found in model.",
+                          title="Warning Manager", owner=self)
                 return
             
             to_delete = set()
@@ -1611,17 +1599,17 @@ class ModelAuditorWindow(T3WPFWindow):
                         to_delete.add(pair[i])
             
             if not to_delete:
-                forms.alert("No duplicate elements could be collected for deletion.", title="Warning Manager")
+                show_warning("No duplicate elements could be collected for deletion.",
+                             title="Warning Manager", owner=self)
                 return
 
             # Destructive, so it asks first: the previous build deleted straight
             # off the button click with no way back except Ctrl+Z.
-            if not forms.alert(
-                    "Delete {} duplicated elements from {} overlap warnings?\n\n"
+            if not confirm("Delete {} duplicated elements from {} overlap warnings?\n\n"
                     "One element of each overlapping pair is kept, the rest are "
                     "deleted. Undo restores the whole operation in one step.".format(
                         len(to_delete), len(overlapping_pairs)),
-                    title="Warning Manager", yes=True, no=True):
+                           title="Warning Manager", ok_text="Delete", danger=True, owner=self):
                 self.status_text.Text = "Duplicate resolution cancelled — model unchanged."
                 return
 
@@ -1645,18 +1633,19 @@ class ModelAuditorWindow(T3WPFWindow):
             msg = "Deleted {} duplicate elements.".format(count)
             if skipped:
                 msg += " {} could not be deleted (pinned, in a group, or already gone).".format(skipped)
-            forms.alert(msg, title="Warning Manager")
+            show_info(msg, title="Warning Manager", owner=self)
             self.status_text.Text = msg
             self.on_warning_reload(None, None)
         except Exception as ex:
             self.status_text.Text = "Failed to resolve duplicates — see the message for details."
-            forms.alert("Error resolving duplicates:\n\n{}".format(ex), title="Warning Manager")
+            show_error("Error resolving duplicates:\n\n{}".format(ex),
+                       title="Warning Manager", owner=self)
             logger.debug(traceback.format_exc())
 
     def on_warning_export(self, sender, e):
         groups = self.dg_warning_groups.ItemsSource
         if not groups:
-            forms.alert("No warnings to export.", title="Warning Manager")
+            show_warning("No warnings to export.", title="Warning Manager", owner=self)
             return
         
         filepath = forms.save_file(file_ext="csv", default_name="warnings_report.csv")
@@ -1674,9 +1663,9 @@ class ModelAuditorWindow(T3WPFWindow):
                         g.get("count", 0),
                         ids_str
                     ])
-            forms.alert("Warnings report exported successfully.", title="Warning Manager")
+            show_info("Warnings report exported successfully.", title="Warning Manager", owner=self)
         except Exception as ex:
-            forms.alert("Failed to export report:\n{}".format(ex))
+            show_error("Failed to export report:\n{}".format(ex), owner=self)
 
     # ========================================================================
     # TAB 4: MODEL CLEANUP
@@ -1731,29 +1720,17 @@ class ModelAuditorWindow(T3WPFWindow):
         except Exception as ex:
             self.end_progress()
             self.status_text.Text = "Smart Purge scan failed."
-            forms.alert("Failed to scan the model for unused items:\n\n{}".format(ex),
-                        title="Smart Purge")
+            show_error("Failed to scan the model for unused items:\n\n{}".format(ex),
+                       title="Smart Purge", owner=self)
             logger.debug(traceback.format_exc())
-
-    def on_smart_purge_check_all(self, sender, e):
-        if hasattr(self, 'purge_items') and self.purge_items:
-            for item in self.purge_items:
-                item["is_selected"] = True
-            self.dg_smart_purge.Items.Refresh()
-
-    def on_smart_purge_uncheck_all(self, sender, e):
-        if hasattr(self, 'purge_items') and self.purge_items:
-            for item in self.purge_items:
-                item["is_selected"] = False
-            self.dg_smart_purge.Items.Refresh()
 
     def on_smart_purge_run(self, sender, e):
         if not self.purge_items:
-            forms.alert("Nothing to purge yet.\n\n"
+            show_info("Nothing to purge yet.\n\n"
                         "{}".format("The last scan found no unused items."
                                     if self._purge_scanned else
                                     "Open the Smart Purge tab to scan the model first."),
-                        title="Smart Purge")
+                      title="Smart Purge", owner=self)
             return
 
         # Group the ticked rows back under the category that found them.
@@ -1772,15 +1749,14 @@ class ModelAuditorWindow(T3WPFWindow):
 
         total = sum(len(v) for v in buckets.values())
         if not total:
-            forms.alert("No deletable items are ticked.{}".format(
+            show_warning("No deletable items are ticked.{}".format(
                 " {} ticked items are marked as protected.".format(blocked) if blocked else ""),
-                title="Smart Purge")
+                         title="Smart Purge", owner=self)
             return
 
-        if not forms.alert(
-                "Purge {} items across {} categories?\n\n"
+        if not confirm("Purge {} items across {} categories?\n\n"
                 "Undo restores the whole operation in one step.".format(total, len(buckets)),
-                title="Smart Purge", yes=True, no=True):
+                       title="Smart Purge", ok_text="Purge", danger=True, owner=self):
             self.status_text.Text = "Purge cancelled — model unchanged."
             return
 
@@ -1807,7 +1783,8 @@ class ModelAuditorWindow(T3WPFWindow):
         except Exception as ex:
             self.end_progress()
             self.status_text.Text = "Purge failed — model unchanged."
-            forms.alert("Purge failed, nothing was deleted:\n\n{}".format(ex), title="Smart Purge")
+            show_error("Purge failed, nothing was deleted:\n\n{}".format(ex),
+                       title="Smart Purge", owner=self)
             logger.debug(traceback.format_exc())
             return
 
@@ -1815,7 +1792,7 @@ class ModelAuditorWindow(T3WPFWindow):
         # progress run, otherwise its begin_progress() drops the record of the
         # controls disabled here and the Purge button never re-enables.
         self.end_progress()
-        forms.alert(msg, title="Smart Purge")
+        show_info(msg, title="Smart Purge", owner=self)
         self.load_smart_purge()
         self.status_text.Text = msg
 
@@ -1826,11 +1803,13 @@ class ModelAuditorWindow(T3WPFWindow):
 def show_model_auditor(script_dir, revit):
     doc = revit.ActiveUIDocument.Document if (revit and getattr(revit, 'ActiveUIDocument', None)) else None
     if doc is None:
-        forms.alert("Model Auditor needs an open Revit project.\n\n"
-                    "Open a project and run the tool again.", title="Model Auditor")
+        show_warning("Model Auditor needs an open Revit project.\n\n"
+                    "Open a project and run the tool again.",
+                     title="Model Auditor")
         return
     if doc.IsFamilyDocument:
-        forms.alert("Model Auditor audits project files, not family files.\n\n"
-                    "Open a project (.rvt) and run the tool again.", title="Model Auditor")
+        show_warning("Model Auditor audits project files, not family files.\n\n"
+                    "Open a project (.rvt) and run the tool again.",
+                     title="Model Auditor")
         return
     ModelAuditorWindow(script_dir, revit).ShowDialog()

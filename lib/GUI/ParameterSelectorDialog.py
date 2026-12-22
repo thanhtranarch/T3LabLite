@@ -34,6 +34,7 @@ from System import Uri, UriKind
 
 from pyrevit import revit, DB, forms
 from GUI.WPF_Base import T3WPFWindow
+from GUI.T3Dialog import show_error, show_warning
 from Autodesk.Revit.DB import (
     BuiltInParameter, ViewSheet, View,
     StorageType
@@ -160,7 +161,7 @@ class ParameterSelectorDialog(T3WPFWindow):
         # Get a sample element to extract parameters from
         sample_element = self._get_sample_element()
         if not sample_element:
-            forms.alert("No {} found in the project.".format(self.element_type))
+            show_warning("No {} found in the project.".format(self.element_type), owner=self)
             return
 
         # Collect all parameters
@@ -543,5 +544,5 @@ class ParameterSelectorDialog(T3WPFWindow):
                 return dialog.selected_result
             return None
         except Exception as e:
-            forms.alert("Error showing dialog: {}".format(str(e)))
+            show_error("Error showing dialog: {}".format(str(e)))
             return None

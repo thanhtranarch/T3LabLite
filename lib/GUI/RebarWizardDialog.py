@@ -38,12 +38,14 @@ from System import Uri, UriKind
 from System.Windows import Visibility
 from System.Windows.Media.Imaging import BitmapImage, BitmapCacheOption
 
+from GUI.PresetBar import PresetBar
 from GUI.WPF_Base import T3WPFWindow, to_items_source
 from GUI.T3Dialog import confirm as t3_confirm, show_warning as t3_warning
 
 from Snippets import _rebar_wizard as wiz
 from Snippets._assembly import select_in_revit, STATUS_FAILED, STATUS_OK
 from Snippets._compat import disposing, eid_value, elem_name, make_eid, short_error
+from Snippets._picking import pick_element_ids
 
 GUI_DIR = os.path.dirname(__file__)
 XAML_FILE = os.path.join(GUI_DIR, 'Tools', 'RebarWizard.xaml')
@@ -156,14 +158,16 @@ class RebarWizardDialog(T3WPFWindow):
         self._bars, self._hooks = types if types is not None else wiz.resolve_types(doc)
         self._dia_values = []           # nominal Ø (mm) behind every diameter combo
         self._hook_names = []           # names behind every hook combo
-        self._presets = {}              # stored presets {name: {kind: dict}}
-        self._preset_names = []
-        self._preset_path = None
+        path = wiz.preset_path()
+        load, save = wiz.preset_io(path)
+        self.presets = PresetBar(
+            self, [(wiz.DEFAULT_PRESET, wiz.default_preset())], lambda: (load(), None, []),
+            lambda presets, _last: save(presets), self._read_all, self._write_all, path,
+            u"the Beam, Column and Pad footing tabs")
 
         self._load_logo()
         self._load_types()
-        self._load_presets()
-        self._write_all(wiz.default_preset())
+        self.presets.load()
         ids = self._selection_ids()
         note = self._load_hosts(ids, source=u"selection") if ids else None
         self._loading = False
@@ -283,36 +287,16 @@ class RebarWizardDialog(T3WPFWindow):
         finally:
             self._loading = was
 
-    # ── PRESETS ──────────────────────────────────────────────────────────────
-
-    def _load_presets(self, select=None):
-        try:
-            self._preset_path = wiz.preset_path()
-            self._presets = wiz.load_presets(self._preset_path)
-        except Exception:
-            self._preset_path = None
-            self._presets = {}
-        stored = sorted(n for n in self._presets if n != wiz.DEFAULT_PRESET)
-        self._preset_names = [wiz.DEFAULT_PRESET] + stored
-        was = self._loading
-        self._loading = True
-        try:
-            self.cb_preset.ItemsSource = to_items_source(list(self._preset_names))
-            self.cb_preset.SelectedIndex = (self._preset_names.index(select)
-                                            if select in self._preset_names else 0)
-        finally:
-            self._loading = was
-
-    def _preset_values(self, name):
-        if name in self._presets:
-            return self._presets[name]
-        return wiz.default_preset()
-
-    def _selected_preset(self):
-        index = self.cb_preset.SelectedIndex
-        if 0 <= index < len(self._preset_names):
-            return self._preset_names[index]
-        return wiz.DEFAULT_PRESET
+    def _read_all(self):
+        """({kind: field dict}, None), or (None, the first problem) for a preset."""
+        values = {}
+        for kind in TAB_KINDS:
+            inp = self._read_form(kind)
+            problems = inp.validate()
+            if problems:
+                return None, u"%s tab — %s" % (wiz.KIND_LABELS[kind][0].capitalize(), problems[0])
+            values[kind] = inp.to_dict()
+        return values, None
 
     # ── HOSTS ────────────────────────────────────────────────────────────────
 
@@ -621,103 +605,34 @@ class RebarWizardDialog(T3WPFWindow):
             self._set_status(u"Cannot reach the Revit UI to pick elements. Close this window, "
                              u"select the hosts, then open Rebar Wizard again.", "Danger")
             return
-        from Autodesk.Revit.UI.Selection import ObjectType
-        picked = None
-        self.Hide()
-        try:
-            refs = uidoc.Selection.PickObjects(
-                ObjectType.Element, wiz.host_filter(),
-                "Pick beams, columns or pad footings, then press Finish")
-            picked = [r.ElementId for r in refs]
-        except Exception as exc:
-            # OperationCanceledException (Esc) keeps the current list.
-            if type(exc).__name__ != "OperationCanceledException":
-                self._set_status(u"Pick in model failed: %s" % short_error(exc), "Danger")
-        finally:
-            self.Show()
-        if picked:
+        self.request_pick(self._pick_hosts)
+
+    def _pick_hosts(self):
+        picked, error = pick_element_ids(
+            self._uidoc(), "Pick beams, columns or pad footings, then press Finish",
+            wiz.host_filter())
+        if error:
+            self._set_status(u"Pick in model failed: %s" % error, "Danger")
+        if picked:                      # Esc keeps the current list
             note = self._load_hosts(picked, source=u"pick")
             self._recompute()
             self._set_status(*note)
 
     def preset_changed(self, sender, e):
-        if getattr(self, '_loading', True):
+        if getattr(self, '_loading', True) or not self.presets.changed():
             return
-        name = self._selected_preset()
-        self._write_all(self._preset_values(name))
         self._recompute()
-        self._set_status(u"Preset \"%s\" loaded." % name)
+        self._set_status(u"Preset \"%s\" loaded." % self.presets.current)
 
     def preset_save_clicked(self, sender, e):
-        if self._busy:
-            return
-        values = {}
-        for kind in TAB_KINDS:
-            inp = self._read_form(kind)
-            problems = inp.validate()
-            if problems:
-                self._set_status(u"Not saved: %s tab — %s" % (
-                    wiz.KIND_LABELS[kind][0].capitalize(), problems[0]), "Danger")
-                return
-            values[kind] = inp.to_dict()
-        current = self._selected_preset()
-        try:
-            from pyrevit import forms
-            name = forms.ask_for_string(
-                default=current if current != wiz.DEFAULT_PRESET else u"My preset",
-                prompt=u"Preset name (saves the Beam, Column and Pad footing tabs):",
-                title=u"Save preset")
-        except Exception as exc:
-            self._set_status(u"Could not ask for a preset name: %s" % short_error(exc), "Danger")
-            return
-        name = (name or u"").strip()
-        if not name:
-            return
-        if name == wiz.DEFAULT_PRESET:
-            self._set_status(u"\"Default\" is the built-in preset and cannot be overwritten. "
-                             u"Save under another name.", "Warning")
-            return
-        if self._preset_path is None:
-            self._set_status(u"Presets cannot be saved: the T3Lab settings folder is not "
-                             u"available on this machine.", "Danger")
-            return
-        if name in self._presets and not t3_confirm(
-                u"Replace the preset \"%s\"?" % name, title=u"Save preset",
-                ok_text=u"Replace preset", owner=self):
-            return
-        presets = dict(self._presets)
-        presets[name] = values
-        error = wiz.save_presets(self._preset_path, presets)
-        if error:
-            self._set_status(u"Preset not saved: %s. Check that %s is writable."
-                             % (error, self._preset_path), "Danger")
-            return
-        self._load_presets(select=name)
-        self._set_status(u"Saved preset \"%s\" to %s." % (name, self._preset_path), "Success")
+        if not self._busy:
+            self.presets.save_clicked()
 
     def preset_delete_clicked(self, sender, e):
-        if self._busy:
-            return
-        name = self._selected_preset()
-        if name not in self._presets:
-            self._set_status(u"\"%s\" is the built-in preset and cannot be deleted." % name,
-                             "Warning")
-            return
-        if not t3_confirm(u"Delete the preset \"%s\"?" % name, title=u"Delete preset",
-                          ok_text=u"Delete preset", danger=True,
-                          details=u"Only the saved values are removed - no rebar in the model "
-                                  u"changes.", owner=self):
-            return
-        presets = dict(self._presets)
-        presets.pop(name, None)
-        error = wiz.save_presets(self._preset_path, presets)
-        if error:
-            self._set_status(u"Preset not deleted: %s." % error, "Danger")
-            return
-        self._load_presets(select=wiz.DEFAULT_PRESET)
-        self._write_all(self._preset_values(wiz.DEFAULT_PRESET))
-        self._recompute()
-        self._set_status(u"Deleted preset \"%s\"." % name, "Success")
+        name = None if self._busy else self.presets.delete_clicked()
+        if name:
+            self._recompute()
+            self._set_status(u"Deleted preset \"%s\"." % name, "Success")
 
     def select_clicked(self, sender, e):
         if not self._created_ids:
@@ -773,4 +688,4 @@ def show_rebar_wizard(doc):
                    details=u"Rebar Wizard maps every diameter of a preset to a Rebar Bar Type "
                            u"of the same nominal diameter.")
         return
-    RebarWizardDialog(doc, types).ShowDialog()
+    RebarWizardDialog(doc, types).show_dialog_with_picks()

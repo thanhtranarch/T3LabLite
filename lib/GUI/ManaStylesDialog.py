@@ -36,8 +36,12 @@ from Autodesk.Revit.DB import (
 from pyrevit import forms, revit
 from GUI.WPF_Base import T3WPFWindow
 from GUI.inline_rename import InlineRenameController
+from GUI.RenameDialog import ask_rename
+from GUI.T3Dialog import confirm, show_error, show_info, show_warning
 # Line-pattern dashes are printed sizes: shown in the paper unit (mm in a
 # metric project, inches in an imperial one). Read per window.
+from Snippets import usage
+from Snippets._compat import committed, disposing, short_error
 from Snippets._units import project_paper_unit, MILLIMETERS
 from Services.style_naming import (
     LINE_STYLE, LINE_PATTERN, FILL_PATTERN,
@@ -46,7 +50,8 @@ from Services.style_naming import (
 from Services.style_rename import (
     rename_line_style, rename_line_pattern, rename_fill_pattern)
 from System.Windows.Input import Key
-from System.Windows import WindowState, Visibility, Thickness, CornerRadius, GridLength, GridUnitType, MessageBox, MessageBoxButton, MessageBoxImage, MessageBoxResult
+from System.Windows import (WindowState, Visibility, Thickness, CornerRadius, GridLength,
+                            GridUnitType)
 from System.Windows.Media import SolidColorBrush, Color, DoubleCollection
 from System.Windows.Controls import (
     Grid,
@@ -1170,17 +1175,13 @@ class ManaStylesWindow(T3WPFWindow):
         self.txt_search_style.TextChanged += self._on_style_filter_changed
         self.btn_style_calc_usage.Click += self._on_style_calc_usage
         self.btn_style_refresh.Click += self._on_style_refresh
-        self.btn_style_select_all.Click += self._on_style_select_all
         self.btn_style_select_custom.Click += self._on_style_select_custom
-        self.btn_style_clear_all.Click += self._on_style_clear_all
         self.btn_style_rename.Click += self._on_style_rename
         self.btn_style_delete.Click += self._on_style_delete
         
         self.txt_search_pattern.TextChanged += self._on_pattern_filter_changed
         self.btn_pattern_refresh.Click += self._on_pattern_refresh
-        self.btn_pattern_select_all.Click += self._on_pattern_select_all
         self.btn_pattern_select_custom.Click += self._on_pattern_select_custom
-        self.btn_pattern_clear_all.Click += self._on_pattern_clear_all
         self.btn_pattern_rename.Click += self._on_pattern_rename
         self.btn_pattern_duplicate.Click += self._on_pattern_duplicate
         self.btn_pattern_delete.Click += self._on_pattern_delete
@@ -1188,9 +1189,7 @@ class ManaStylesWindow(T3WPFWindow):
         self.txt_search_fill.TextChanged += self._on_fill_filter_changed
         self.cmb_type_fill.SelectionChanged += self._on_fill_filter_changed
         self.btn_fill_refresh.Click += self._on_fill_refresh
-        self.btn_fill_select_all.Click += self._on_fill_select_all
         self.btn_fill_select_custom.Click += self._on_fill_select_custom
-        self.btn_fill_clear_all.Click += self._on_fill_clear_all
         self.btn_fill_rename.Click += self._on_fill_rename
         self.btn_fill_duplicate.Click += self._on_fill_duplicate
         self.btn_fill_delete.Click += self._on_fill_delete
@@ -1355,9 +1354,9 @@ class ManaStylesWindow(T3WPFWindow):
                     for p in self._CAD_STYLE_PATTERNS)
         ]
         if not cad_items:
-            forms.alert("No imported CAD line styles found "
+            show_warning("No imported CAD line styles found "
                         "(prefixes $0$, A-, C-, S-, M-, E-, P-, I-, DEFPOINTS, 0_).",
-                        title="Select CAD Styles")
+                         title="Select CAD Styles", owner=self)
             return
         for item in cad_items:
             item.is_selected = True
@@ -1464,11 +1463,10 @@ class ManaStylesWindow(T3WPFWindow):
                 new_sub, moved = rename_line_style(doc, item.category, new_name)
         except Exception as ex:
             self.status_text.Text = "Rename failed: {} '{}' was not changed.".format(label, old_name)
-            MessageBox.Show(
-                "Could not rename {} '{}' to '{}'.\n\n{}\n\n"
+            show_error("Could not rename {} '{}' to '{}'.\n\n{}\n\n"
                 "Nothing was changed in the model. Fix the cause above and "
                 "try again.".format(label, old_name, new_name, ex),
-                "Rename {}".format(label.title()), MessageBoxButton.OK, MessageBoxImage.Error)
+                       title="Rename {}".format(label.title()), owner=self)
             return None
 
         extra = "({} line(s) moved to it)".format(moved) if moved else ""
@@ -1536,21 +1534,22 @@ class ManaStylesWindow(T3WPFWindow):
             pass
 
     def _rename_ticked(self, kind, title):
-        """Footer Rename button: the one ticked row, name asked in a prompt,
-        then the same validation + Revit path as the inline editor."""
+        """Footer Rename button: a prompt for one ticked row, the batch window for
+        several, then the same validation + Revit path as the inline editor."""
         rows = getattr(self, self._RENAME_KINDS[kind][0])
         selected = [item for item in rows if item.is_selected]
-        if len(selected) != 1:
-            MessageBox.Show(
-                "Tick exactly one {} to rename ({} ticked).\n\n"
-                "Tip: double-click a name (or press F2) to rename it in place."
-                .format(kind_label(kind), len(selected)),
-                title, MessageBoxButton.OK, MessageBoxImage.Warning)
+        if not selected:
+            show_warning("No {} is ticked. Tick at least one, or double-click a name "
+                         "(or press F2) to rename it in place.".format(kind_label(kind)),
+                         title=title, owner=self)
+            return
+        if len(selected) > 1:
+            self._rename_batch(kind, title, rows, selected)
             return
         item = selected[0]
         ok, message = check_renamable(kind, item.name, item.is_system)
         if not ok:
-            MessageBox.Show(message, title, MessageBoxButton.OK, MessageBoxImage.Error)
+            show_error(message, title=title, owner=self)
             return
         new_name = forms.ask_for_string(prompt="Enter new name:", default=item.name, title=title)
         if new_name is None:
@@ -1558,17 +1557,44 @@ class ManaStylesWindow(T3WPFWindow):
         ok, clean, message = self._validate_rename(kind, item, new_name)
         if not ok:
             if message:
-                MessageBox.Show(message, title, MessageBoxButton.OK, MessageBoxImage.Warning)
+                show_warning(message, title=title, owner=self)
             return
         self._apply_rename(kind, item, clean)
+
+    def _rename_batch(self, kind, title, rows, selected):
+        custom = [item for item in selected if check_renamable(kind, item.name, item.is_system)[0]]
+        if not custom:
+            show_warning("The ticked rows are system elements and cannot be renamed.",
+                         title=title, owner=self)
+            return
+        picked = set(id(item) for item in custom)
+        names = ask_rename([item.name for item in custom], kind_label(kind),
+                           taken=[item.name for item in rows if id(item) not in picked], owner=self)
+        if names is None:
+            return
+        todo = [(item, new) for item, new in zip(custom, names) if new != item.name]
+        renamed, problems = 0, []
+        with disposing(TransactionGroup(doc, "T3Lab: " + title)) as group:
+            group.Start()
+            for item, new in todo:
+                old = item.name
+                ok, clean, message = self._validate_rename(kind, item, new)
+                if ok and self._apply_rename(kind, item, clean) is not None:
+                    renamed += 1
+                else:
+                    problems.append("- {}: {}".format(old, message or "not renamed"))
+            if renamed:
+                group.Assimilate()
+            else:
+                group.RollBack()
+        self.status_text.Text = "Renamed {} of {}.".format(renamed, len(todo))
+        if problems:
+            show_warning(self.status_text.Text, title=title, details="\n".join(problems[:10]),
+                         owner=self)
 
     # ========================================================================
     # ACTIONS HANDLERS (LINE STYLES)
     # ========================================================================
-    def _on_style_select_all(self, s, e):
-        for item in self.filtered_line_styles: item.is_selected = True
-    def _on_style_clear_all(self, s, e):
-        for item in self.line_styles: item.is_selected = False
     def _on_style_select_custom(self, s, e):
         for item in self.filtered_line_styles: item.is_selected = not item.is_system
 
@@ -1577,85 +1603,77 @@ class ManaStylesWindow(T3WPFWindow):
 
 
     def _on_style_calc_usage(self, s, e):
-        for item in self.line_styles:
-            item.usage_count = 0
-            
-        lookup = {}
-        for item in self.line_styles:
-            if item.category:
-                lookup[_eid_int(item.category.Id)] = item
-                
         try:
-            col = FilteredElementCollector(doc).OfClass(CurveElement)
-            usage_dict = {}
-            for curve in col:
-                try:
-                    style_param = curve.get_Parameter(BuiltInParameter.BUILDING_CURVE_GSTYLE)
-                    if style_param:
-                        style_id = style_param.AsElementId()
-                        if style_id and _eid_int(style_id) > 0:
-                            style_elem = doc.GetElement(style_id)
-                            if style_elem and hasattr(style_elem, 'GraphicsStyleCategory'):
-                                style_cat = style_elem.GraphicsStyleCategory
-                                if style_cat:
-                                    cat_id = _eid_int(style_cat.Id)
-                                    if cat_id in lookup:
-                                        usage_dict[cat_id] = usage_dict.get(cat_id, 0) + 1
-                except:
-                    pass
-            
-            for cat_id, count in usage_dict.items():
-                item = lookup.get(cat_id)
-                if item: item.usage_count = count
-                
-            self._filter_line_styles()
-            MessageBox.Show("Usage calculation completed!", "Success", MessageBoxButton.OK, MessageBoxImage.Information)
+            counts = usage.line_style_counts(doc)
         except Exception as ex:
-            MessageBox.Show("Error calculating usage: {}".format(str(ex)), "Error", MessageBoxButton.OK, MessageBoxImage.Error)
+            show_error("Could not count the lines of each style.", details=short_error(ex), owner=self)
+            return
+        for item in self.line_styles:
+            item.usage_count = counts.get(_eid_int(item.category.Id), 0) if item.category else 0
+        self._filter_line_styles()
+        used = sum(1 for item in self.line_styles if item.usage_count)
+        show_info("{} of {} line styles are used by a line.".format(used, len(self.line_styles)),
+                  title="Usage", owner=self)
+
+    def _delete_ticked(self, items, what, transaction_name, used, effect, target, reload_rows):
+        """Delete the ticked custom rows in one undo step; says how many are in use.
+
+        used() gives the ids in use, target(item) the id to delete. Revit deletes a
+        style or pattern in use without asking, so the count is in the question.
+        """
+        ticked = [item for item in items if item.is_selected]
+        rows = [item for item in ticked if not item.is_system]
+        if not rows:
+            show_warning("The ticked rows are system elements and cannot be deleted." if ticked
+                         else "No {0} is ticked. Tick at least one {0} in the list.".format(what),
+                         owner=self)
+            return
+        try:
+            in_use = used()
+            busy = [item for item in rows if _eid_int(target(item)) in in_use]
+            details = ("{} of them {} in use: {}. {}".format(
+                len(busy), "is" if len(busy) == 1 else "are",
+                ", ".join(item.name for item in busy[:5]) + (", ..." if len(busy) > 5 else ""),
+                effect) if busy else "None of them is in use.")
+        except Exception as ex:
+            details = "Could not check whether they are in use: {}".format(short_error(ex))
+        count = "{} {}{}".format(len(rows), what, "" if len(rows) == 1 else "s")
+        if not confirm("Delete {}?".format(count), title="Confirm Delete",
+                       ok_text="Delete " + count, danger=True, details=details, owner=self):
+            return
+        deleted, failures = 0, []
+        with disposing(Transaction(doc, transaction_name)) as t:
+            try:
+                t.Start()
+                for item in rows:
+                    try:
+                        doc.Delete(target(item))
+                        deleted += 1
+                    except Exception as ex:
+                        failures.append("- {}: {}".format(item.name, short_error(ex)))
+                if not committed(t):
+                    raise RuntimeError("Revit rolled the change back")
+            except Exception as ex:
+                show_error("Nothing was deleted.", details=short_error(ex), owner=self)
+                return
+        reload_rows()
+        say = show_warning if failures else show_info
+        say("Deleted {} of {}.".format(deleted, count), title="Result",
+            details="\n".join(failures[:10]) or None, owner=self)
 
     def _on_style_rename(self, s, e):
         self._rename_ticked(LINE_STYLE, "Rename Line Style")
 
     def _on_style_delete(self, s, e):
-        selected = [item for item in self.line_styles if item.is_selected]
-        if not selected:
-            MessageBox.Show("Please select at least one item to delete!", "Warning", MessageBoxButton.OK, MessageBoxImage.Warning)
-            return
-            
-        custom_selected = [i for i in selected if not i.is_system]
-        if not custom_selected:
-            MessageBox.Show("None of the selected items can be deleted (system elements).", "Error", MessageBoxButton.OK, MessageBoxImage.Error)
-            return
-            
-        res = MessageBox.Show("Delete {} custom line style(s)?".format(len(custom_selected)), "Confirm Delete", MessageBoxButton.YesNo, MessageBoxImage.Question)
-        if res != MessageBoxResult.Yes:
-            return
-            
-        t = Transaction(doc, "Delete Line Styles")
-        t.Start()
-        try:
-            deleted = 0
-            failed = 0
-            for item in custom_selected:
-                try:
-                    doc.Delete(item.category.Id)
-                    deleted += 1
-                except:
-                    failed += 1
-            t.Commit()
-            self._load_line_styles()
-            MessageBox.Show("Deleted: {}\nFailed: {} (may be in use)".format(deleted, failed), "Result", MessageBoxButton.OK, MessageBoxImage.Information)
-        except Exception as ex:
-            t.RollBack()
-            MessageBox.Show("Error: {}".format(str(ex)), "Error", MessageBoxButton.OK, MessageBoxImage.Error)
+        self._delete_ticked(self.line_styles, "line style", "Delete Line Styles",
+                            lambda: usage.line_style_counts(doc),
+                            "Their lines lose the style.", lambda item: item.category.Id,
+                            self._load_line_styles)
+
 
     # ========================================================================
     # ACTIONS HANDLERS (LINE PATTERNS)
     # ========================================================================
-    def _on_pattern_select_all(self, s, e):
-        for item in self.filtered_line_patterns: item.is_selected = True
-    def _on_pattern_clear_all(self, s, e):
-        for item in self.line_patterns: item.is_selected = False
     def _on_pattern_select_custom(self, s, e):
         for item in self.filtered_line_patterns: item.is_selected = not item.is_system
 
@@ -1668,7 +1686,7 @@ class ManaStylesWindow(T3WPFWindow):
     def _on_pattern_duplicate(self, s, e):
         selected = [item for item in self.line_patterns if item.is_selected]
         if not selected:
-            MessageBox.Show("Please select at least one item to duplicate!", "Warning", MessageBoxButton.OK, MessageBoxImage.Warning)
+            show_warning("Please select at least one item to duplicate!", owner=self)
             return
             
         t = Transaction(doc, "Duplicate Line Patterns")
@@ -1684,51 +1702,21 @@ class ManaStylesWindow(T3WPFWindow):
                     pass
             t.Commit()
             self._load_line_patterns()
-            MessageBox.Show("Duplicated {} line patterns!".format(success), "Result", MessageBoxButton.OK, MessageBoxImage.Information)
+            show_info("Duplicated {} line patterns!".format(success), title="Result", owner=self)
         except Exception as ex:
             t.RollBack()
-            MessageBox.Show("Error: {}".format(str(ex)), "Error", MessageBoxButton.OK, MessageBoxImage.Error)
+            show_error("Error: {}".format(str(ex)), owner=self)
 
     def _on_pattern_delete(self, s, e):
-        selected = [item for item in self.line_patterns if item.is_selected]
-        if not selected:
-            MessageBox.Show("Please select at least one item to delete!", "Warning", MessageBoxButton.OK, MessageBoxImage.Warning)
-            return
-            
-        custom_selected = [i for i in selected if not i.is_system]
-        if not custom_selected:
-            MessageBox.Show("None of the selected items can be deleted (system elements).", "Error", MessageBoxButton.OK, MessageBoxImage.Error)
-            return
-            
-        res = MessageBox.Show("Delete {} custom line pattern(s)?".format(len(custom_selected)), "Confirm Delete", MessageBoxButton.YesNo, MessageBoxImage.Question)
-        if res != MessageBoxResult.Yes:
-            return
-            
-        t = Transaction(doc, "Delete Line Patterns")
-        t.Start()
-        try:
-            deleted = 0
-            failed = 0
-            for item in custom_selected:
-                try:
-                    doc.Delete(item.element.Id)
-                    deleted += 1
-                except:
-                    failed += 1
-            t.Commit()
-            self._load_line_patterns()
-            MessageBox.Show("Deleted: {}\nFailed: {} (may be in use)".format(deleted, failed), "Result", MessageBoxButton.OK, MessageBoxImage.Information)
-        except Exception as ex:
-            t.RollBack()
-            MessageBox.Show("Error: {}".format(str(ex)), "Error", MessageBoxButton.OK, MessageBoxImage.Error)
+        self._delete_ticked(self.line_patterns, "line pattern", "Delete Line Patterns",
+                            lambda: usage.line_patterns_in_use(doc),
+                            "Those lines turn solid.", lambda item: item.element.Id,
+                            self._load_line_patterns)
+
 
     # ========================================================================
     # ACTIONS HANDLERS (FILL PATTERNS)
     # ========================================================================
-    def _on_fill_select_all(self, s, e):
-        for item in self.filtered_fill_patterns: item.is_selected = True
-    def _on_fill_clear_all(self, s, e):
-        for item in self.fill_patterns: item.is_selected = False
     def _on_fill_select_custom(self, s, e):
         for item in self.filtered_fill_patterns: item.is_selected = not item.is_system
 
@@ -1741,7 +1729,7 @@ class ManaStylesWindow(T3WPFWindow):
     def _on_fill_duplicate(self, s, e):
         selected = [item for item in self.fill_patterns if item.is_selected]
         if not selected:
-            MessageBox.Show("Please select at least one item to duplicate!", "Warning", MessageBoxButton.OK, MessageBoxImage.Warning)
+            show_warning("Please select at least one item to duplicate!", owner=self)
             return
             
         t = Transaction(doc, "Duplicate Fill Patterns")
@@ -1757,43 +1745,16 @@ class ManaStylesWindow(T3WPFWindow):
                     pass
             t.Commit()
             self._load_fill_patterns()
-            MessageBox.Show("Duplicated {} patterns!", "Result", MessageBoxButton.OK, MessageBoxImage.Information)
+            show_info("Duplicated {} patterns!".format(success), title="Result", owner=self)
         except Exception as ex:
             t.RollBack()
-            MessageBox.Show("Error: {}".format(str(ex)), "Error", MessageBoxButton.OK, MessageBoxImage.Error)
+            show_error("Error: {}".format(str(ex)), owner=self)
 
     def _on_fill_delete(self, s, e):
-        selected = [item for item in self.fill_patterns if item.is_selected]
-        if not selected:
-            MessageBox.Show("Please select at least one item to delete!", "Warning", MessageBoxButton.OK, MessageBoxImage.Warning)
-            return
-            
-        custom_selected = [i for i in selected if not i.is_system]
-        if not custom_selected:
-            MessageBox.Show("None of the selected items can be deleted (system elements).", "Error", MessageBoxButton.OK, MessageBoxImage.Error)
-            return
-            
-        res = MessageBox.Show("Delete {} custom fill pattern(s)?".format(len(custom_selected)), "Confirm Delete", MessageBoxButton.YesNo, MessageBoxImage.Question)
-        if res != MessageBoxResult.Yes:
-            return
-            
-        t = Transaction(doc, "Delete Fill Patterns")
-        t.Start()
-        try:
-            deleted = 0
-            failed = 0
-            for item in custom_selected:
-                try:
-                    doc.Delete(item.element.Id)
-                    deleted += 1
-                except:
-                    failed += 1
-            t.Commit()
-            self._load_fill_patterns()
-            MessageBox.Show("Deleted: {}\nFailed: {} (may be in use)".format(deleted, failed), "Result", MessageBoxButton.OK, MessageBoxImage.Information)
-        except Exception as ex:
-            t.RollBack()
-            MessageBox.Show("Error: {}".format(str(ex)), "Error", MessageBoxButton.OK, MessageBoxImage.Error)
+        self._delete_ticked(self.fill_patterns, "fill pattern", "Delete Fill Patterns",
+                            lambda: usage.fill_patterns_in_use(doc),
+                            "Those materials and types lose the pattern.", lambda item: item.element.Id,
+                            self._load_fill_patterns)
 
 
     # ========================================================================
@@ -2016,7 +1977,7 @@ class ManaStylesWindow(T3WPFWindow):
 
     def _on_legend_clicked(self, s, e):
         if not self.sorted_values or not self.color_map:
-            forms.alert("No data to create legend.", title="Color Splasher")
+            show_warning("No data to create legend.", title="Color Splasher", owner=self)
             return
             
         sel = self.lbParams.SelectedItem
@@ -2038,7 +1999,8 @@ class ManaStylesWindow(T3WPFWindow):
                 continue
                 
         if not existing_legend:
-            forms.alert("No Legend view found in project.\nPlease create one manually first.", title="Color Splasher")
+            show_warning("No Legend view found in project.\nPlease create one manually first.",
+                         title="Color Splasher", owner=self)
             return
             
         t = Transaction(doc, "T3Lab - Create Color Legend")
@@ -2076,7 +2038,7 @@ class ManaStylesWindow(T3WPFWindow):
                     break
             if not txt_type_id:
                 t.RollBack()
-                forms.alert("No TextNote type found.", title="Color Splasher")
+                show_warning("No TextNote type found.", title="Color Splasher", owner=self)
                 return
                 
             filled_type = None
@@ -2102,7 +2064,7 @@ class ManaStylesWindow(T3WPFWindow):
                         if solid: filled_type.ForegroundPatternId = solid.Id
             if not filled_type:
                 t.RollBack()
-                forms.alert("No FilledRegion type available.", title="Color Splasher")
+                show_warning("No FilledRegion type available.", title="Color Splasher", owner=self)
                 return
                 
             from pyrevit.framework import List as FWList
@@ -2177,19 +2139,22 @@ class ManaStylesWindow(T3WPFWindow):
                     uidoc.RequestViewChange(new_legend)
                 except:
                     pass
-            forms.alert("Legend created: '{}'".format(new_legend.Name), title="Color Splasher")
+            show_info("Legend created: '{}'".format(new_legend.Name),
+                      title="Color Splasher", owner=self)
         except Exception as ex:
             if t.HasStarted(): t.RollBack()
-            forms.alert("Error creating legend:\n{}".format(str(ex)), title="Color Splasher")
+            show_error("Error creating legend:\n{}".format(str(ex)),
+                       title="Color Splasher", owner=self)
 
     def _on_filters_clicked(self, s, e):
         if _active_view_blocks_overrides():
-            forms.alert("Not supported in schedule, sheet, legend, or rendering views — "
-                        "switch to a plan/section/3D view first.", title="Color Splasher")
+            show_warning("Not supported in schedule, sheet, legend, or rendering views — "
+                        "switch to a plan/section/3D view first.",
+                         title="Color Splasher", owner=self)
             return
 
         if not self.sorted_values or not self.color_map:
-            forms.alert("No data to create filters.", title="Color Splasher")
+            show_warning("No data to create filters.", title="Color Splasher", owner=self)
             return
 
         sel = self.lbParams.SelectedItem
@@ -2198,11 +2163,13 @@ class ManaStylesWindow(T3WPFWindow):
         cat = self.categories[idx][1] if idx >= 0 else None
         
         if not cat or not pname:
-            forms.alert("Select a category and parameter first.", title="Color Splasher")
+            show_warning("Select a category and parameter first.",
+                         title="Color Splasher", owner=self)
             return
             
         if pname in SPECIAL_PARAMS:
-            forms.alert("Cannot create View Filters for computed parameter '{}'.".format(pname), title="Color Splasher")
+            show_warning("Cannot create View Filters for computed parameter '{}'.".format(pname),
+                         title="Color Splasher", owner=self)
             return
             
         active_view = doc.ActiveView
@@ -2296,28 +2263,35 @@ class ManaStylesWindow(T3WPFWindow):
                     except:
                         continue
             t.Commit()
-            forms.alert("Created/Applied {} view filters in active view.".format(created), title="Color Splasher")
+            show_info("Created/Applied {} view filters in active view.".format(created),
+                      title="Color Splasher", owner=self)
         except Exception as ex:
             if t.HasStarted(): t.RollBack()
-            forms.alert("Error creating filters: {}".format(str(ex)), title="Color Splasher")
+            show_error("Error creating filters: {}".format(str(ex)),
+                       title="Color Splasher", owner=self)
 
     def _on_reset_clicked(self, s, e):
         if _active_view_blocks_overrides():
-            forms.alert("Not supported in schedule, sheet, legend, or rendering views — "
-                        "switch to a plan/section/3D view first.", title="Color Splasher")
+            show_warning("Not supported in schedule, sheet, legend, or rendering views — "
+                        "switch to a plan/section/3D view first.",
+                         title="Color Splasher", owner=self)
             return
-        if forms.alert("Clear ALL overrides in active view?", title="Color Splasher", yes=True, no=True):
+        if confirm("Clear ALL overrides in active view?",
+                   title="Color Splasher", ok_text="Clear", owner=self):
             count = clear_overrides()
-            forms.alert("Cleared overrides for {} elements.".format(count), title="Color Splasher")
+            show_info("Cleared overrides for {} elements.".format(count),
+                      title="Color Splasher", owner=self)
 
     def _on_apply_clicked(self, s, e):
         if not self.elements_by_value:
-            forms.alert("Select a category and parameter first.", title="Color Splasher")
+            show_warning("Select a category and parameter first.",
+                         title="Color Splasher", owner=self)
             return
 
         if _active_view_blocks_overrides():
-            forms.alert("Not supported in schedule, sheet, legend, or rendering views — "
-                        "switch to a plan/section/3D view first.", title="Color Splasher")
+            show_warning("Not supported in schedule, sheet, legend, or rendering views — "
+                        "switch to a plan/section/3D view first.",
+                         title="Color Splasher", owner=self)
             return
 
         if self.selected_link:
@@ -2333,7 +2307,7 @@ class ManaStylesWindow(T3WPFWindow):
         pn = str(sel) if sel else ""
         msg = "Applied overrides to {} {} elements".format(count, src)
         if pn: msg += " by '{}'".format(pn)
-        forms.alert(msg + "." + note, title="Color Splasher")
+        show_info(msg + "." + note, title="Color Splasher", owner=self)
 
     # ── Select-all o header cot checkbox ────────────────────────────────
     # toggle_all_rows() nam trong T3WPFWindow: no chay tren grid.Items nen chi
@@ -2365,4 +2339,5 @@ def show_visual_settings(script_dir, revit):
         win.ShowDialog()
     except Exception as e:
         import traceback
-        MessageBox.Show("Fatal Error starting Visual & Style Manager:\n\n{}\n\n{}".format(str(e), traceback.format_exc()), "Fatal Error", MessageBoxButton.OK, MessageBoxImage.Error)
+        show_error("Fatal Error starting Visual & Style Manager:\n\n{}\n\n{}".format(str(e), traceback.format_exc()),
+                   title="Fatal Error")

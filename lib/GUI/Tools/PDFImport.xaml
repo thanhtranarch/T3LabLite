@@ -2542,16 +2542,6 @@
                                 <TextBlock Text=" · " Style="{StaticResource T3.Caption}"/>
                                 <TextBlock x:Name="txt_selected_count" Text="0 selected" Style="{StaticResource T3.BodyStrong}" Foreground="{StaticResource T3.Success.Accent}"/>
                             </StackPanel>
-
-                            <!-- Select All / None -->
-                            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                                <Button x:Name="btn_select_all" Style="{StaticResource T3.Button.Secondary}"
-                                        Content="Select All" Margin="0,0,8,0"
-                                        Click="select_all_clicked"/>
-                                <Button x:Name="btn_select_none" Style="{StaticResource T3.Button.Secondary}"
-                                        Content="Select None"
-                                        Click="select_none_clicked"/>
-                            </StackPanel>
                         </Grid>
                     </Border>
 
@@ -2637,37 +2627,30 @@
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
 
-                    <!-- Left: Progress track (if busy) + Status + Copyright -->
-                    <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                        <!-- Progress bar (hidden when idle) -->
-                        <Grid x:Name="pnl_progress" Visibility="Collapsed" Margin="0,0,16,8">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="240"/>
-                                <ColumnDefinition Width="8"/>
-                                <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
-                            <Border Grid.Column="0" x:Name="pnl_progress_track"
-                                    Background="{StaticResource T3.Progress.Track}" CornerRadius="4" Height="6">
-                                <Border x:Name="bar_progress" Background="{StaticResource T3.Success.Accent}" CornerRadius="4"
-                                        HorizontalAlignment="Left" Width="0"/>
-                            </Border>
-                            <TextBlock Grid.Column="2" x:Name="txt_progress_pct"
-                                       Text="0%" Style="{StaticResource T3.BodyStrong}"
-                                       Foreground="{StaticResource T3.Success.Accent}" VerticalAlignment="Center"/>
-                        </Grid>
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Style="{StaticResource T3.Copyright}"/>
+                        <Border Width="1" Height="16" Background="{StaticResource T3.Border}" Margin="12,0"/>
+                        <TextBlock x:Name="txt_status" Text="Select a PDF file and choose target views"
+                                   Style="{StaticResource T3.FooterStatus}" VerticalAlignment="Center"/>
+                    </StackPanel>
 
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <TextBlock Style="{StaticResource T3.Copyright}"/>
-                            <Border Width="1" Height="16" Background="{StaticResource T3.Border}" Margin="12,0"/>
-                            <TextBlock x:Name="txt_status" Text="Select a PDF file and choose target views"
-                                       Style="{StaticResource T3.FooterStatus}" VerticalAlignment="Center"/>
-                        </StackPanel>
+                    <StackPanel x:Name="progress_panel" Grid.Column="1" Orientation="Horizontal"
+                                VerticalAlignment="Center" Margin="0,0,16,0" Visibility="Collapsed">
+                        <ProgressBar x:Name="pb_run" Style="{StaticResource T3.ProgressBar}" Width="160"
+                                     VerticalAlignment="Center" Margin="0,0,8,0"/>
+                        <Button x:Name="btn_stop" Style="{StaticResource T3.Button.Secondary}" Click="stop_clicked" ToolTip="Stop after the current page">
+                            <StackPanel Orientation="Horizontal">
+                                <Path Data="{StaticResource T3.Glyph.stop}" Style="{StaticResource T3.Glyph.Lead}"/>
+                                <TextBlock Text="Stop" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
                     </StackPanel>
 
                     <!-- Right: Action buttons -->
-                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                         <Button x:Name="btn_import" Style="{StaticResource T3.Button.Primary}" IsDefault="True"
                                 Content="Import PDF" IsEnabled="False"
                                 Click="import_clicked"/>

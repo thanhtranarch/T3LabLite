@@ -14,15 +14,16 @@ import math
 from Services.point_cloud_analysis import (
     DetectedColumn, DetectedFloor, DetectedOpening, DetectedRoof, DetectedStair,
     DetectedWall, mm_to_ft)
-from Snippets._compat import clr_namespace, committed, disposing
+from Snippets._builders import create_ceiling, create_floor, create_footprint_roof
+from Snippets._compat import committed, disposing
+from Snippets.revit_handlers import silence_warnings
 
 try:
-    import clr
     import Autodesk.Revit.DB as DB
     from System.Collections.Generic import List
     from Autodesk.Revit.DB import (
         BuiltInCategory, BuiltInParameter, CurveArray, CurveLoop, FamilySymbol,
-        FilteredElementCollector, Floor, FloorType, Level, Line, Transaction,
+        FilteredElementCollector, FloorType, Level, Line, Transaction,
         TransactionGroup, Wall, WallType, XYZ)
     try:
         from Autodesk.Revit.DB import StructuralType
@@ -31,67 +32,12 @@ try:
 except Exception:   # outside Revit: only the pure half is used
     pass
 
-def _footprint_roof(doc, curves, level, roof_type):
-    """NewFootPrintRoof; its last parameter is `out ModelCurveArray`."""
-    box = getattr(clr, 'Reference', None)
-    if box is not None:                     # IronPython: a StrongBox for the out value
-        return doc.Create.NewFootPrintRoof(curves, level, roof_type, box[DB.ModelCurveArray]())
-    # pythonnet 3 has no clr.Reference: pass a placeholder, get (roof, curves) back.
-    out = doc.Create.NewFootPrintRoof(curves, level, roof_type, DB.ModelCurveArray())
-    return out[0] if isinstance(out, tuple) else out
-
-
 try:
     from pyrevit import script as _script
     logger = _script.get_logger()
 except Exception:   # outside pyRevit
     import logging
     logger = logging.getLogger('T3Lab.point_cloud_build')
-
-
-_SWALLOWER = []
-
-
-def _warning_swallower():
-    """IFailuresPreprocessor class, built once on first use (tests never touch .NET).
-
-    Scan-derived geometry is noisy, so nearly every element raises a warning
-    (walls off axis, overlapping corners, openings not fully in their host).
-    Without it each one stops the batch on a modal dialog with a
-    TransactionGroup open. Warnings are deleted; errors are resolved and the
-    commit proceeds.
-    """
-    if _SWALLOWER:
-        return _SWALLOWER[0]
-    from Autodesk.Revit.DB import (IFailuresPreprocessor, FailureProcessingResult,
-                                   FailureSeverity)
-
-    class WarningSwallower(IFailuresPreprocessor):
-        __namespace__ = clr_namespace('PointCloudBuild')
-
-        def PreprocessFailures(self, failuresAccessor):
-            fail_list = failuresAccessor.GetFailureMessages()
-            if fail_list.Count == 0:
-                return FailureProcessingResult.Continue
-
-            has_error = False
-            for failure in fail_list:
-                severity = failure.GetSeverity()
-                if severity == FailureSeverity.Warning:
-                    failuresAccessor.DeleteWarning(failure)
-                elif severity == FailureSeverity.Error:
-                    has_error = True
-                    try:
-                        failuresAccessor.ResolveFailure(failure)
-                    except Exception:
-                        pass
-
-            if has_error:
-                return FailureProcessingResult.ProceedWithCommit
-            return FailureProcessingResult.Continue
-
-    _SWALLOWER.append(WarningSwallower)
-    return WarningSwallower
 
 
 def _eid(element):
@@ -103,26 +49,23 @@ class ElementBuilder(object):
     """Creates Revit elements from DetectedElement data inside named Transactions."""
 
     def __init__(self, document):
-        from Snippets._compat import revit_year
         self.doc         = document
-        self._year        = revit_year(document)
         self._wall_types  = self._load_wall_types()
         self._floor_types = self._load_floor_types()
         self._levels      = self._load_levels()
 
     def _start(self, t):
-        """Start a transaction with warnings suppressed.
+        """Start a transaction with warnings dismissed and errors resolved.
 
+        Scan-derived geometry is noisy: nearly every element raises a warning,
+        and each would stop the batch on a modal dialog.
         Must run after Start(): the options object is per-transaction, and a
         rollback has to clear its own failures or the next commit inherits
         them.
         """
         t.Start()
         try:
-            opts = t.GetFailureHandlingOptions()
-            opts.SetFailuresPreprocessor(_warning_swallower()())
-            opts.SetClearAfterRollback(True)
-            t.SetFailureHandlingOptions(opts)
+            silence_warnings(t, resolve_errors=True, clear_after_rollback=True)
         except Exception as ex:
             logger.debug("failure handling options: {}".format(ex))
 
@@ -186,6 +129,12 @@ class ElementBuilder(object):
                 cl.Append(Line.CreateBound(p1, p2))
         return cl
 
+    @staticmethod
+    def _loops(curve_loop):
+        loops = List[CurveLoop]()
+        loops.Add(curve_loop)
+        return loops
+
     def build_wall(self, elem, height_ft=None):
         d = elem._data
         angle      = d['angle']
@@ -233,18 +182,8 @@ class ElementBuilder(object):
         with disposing(Transaction(self.doc, "T3Lab: Create Floor")) as t:
             self._start(t)
             try:
-                if self._year >= 2022:
-                    profile = List[CurveLoop]()
-                    profile.Add(cl)
-                    floor = Floor.Create(self.doc, profile, ft.Id, lv.Id)
-                else:
-                    ca = CurveArray()
-                    for curve in cl:
-                        ca.Append(curve)
-                    floor = self.doc.Create.NewFloor(ca, ft, lv, False)
-                self._set_offset_from_level(
-                    floor, BuiltInParameter.FLOOR_HEIGHTABOVELEVEL_PARAM,
-                    d['z_ft'] - lv.Elevation)
+                floor = create_floor(self.doc, self._loops(cl), ft.Id, lv.Id,
+                                     d['z_ft'] - lv.Elevation)
                 if not committed(t):
                     return None           # rolled back by Revit
                 return floor
@@ -254,7 +193,7 @@ class ElementBuilder(object):
                 return None
 
     def build_ceiling(self, elem):
-        """Create a ceiling (Revit 2022+ Ceiling.Create, else floor-based fallback)."""
+        """Create a ceiling of the first ceiling type."""
         d  = elem._data
         lv = self._get_level(elem.LevelName)
         if not lv:
@@ -264,29 +203,13 @@ class ElementBuilder(object):
         with disposing(Transaction(self.doc, "T3Lab: Create Ceiling")) as t:
             self._start(t)
             try:
-                if self._year >= 2022:
-                    from Autodesk.Revit.DB import Ceiling, CeilingType
-                    ceil_types = FilteredElementCollector(self.doc) \
-                        .OfClass(CeilingType).ToElements()
-                    if not ceil_types:
-                        t.RollBack()
-                        return None
-                    ct = ceil_types[0]
-                    profile = List[CurveLoop]()
-                    profile.Add(cl)
-                    ceiling = Ceiling.Create(self.doc, profile, ct.Id, lv.Id)
-                    self._set_offset_from_level(
-                        ceiling, BuiltInParameter.CEILING_HEIGHTABOVELEVEL_PARAM,
-                        d['z_ft'] - lv.Elevation)
-                else:
-                    ft = self._best_floor_type()
-                    if not ft:
-                        t.RollBack()
-                        return None
-                    ca = CurveArray()
-                    for curve in cl:
-                        ca.Append(curve)
-                    ceiling = self.doc.Create.NewFloor(ca, ft, lv, False)
+                from Autodesk.Revit.DB import CeilingType
+                ct = FilteredElementCollector(self.doc).OfClass(CeilingType).FirstElement()
+                if ct is None:
+                    t.RollBack()
+                    return None
+                ceiling = create_ceiling(self.doc, self._loops(cl), ct.Id, lv.Id,
+                                         d['z_ft'] - lv.Elevation)
                 if not committed(t):
                     return None           # rolled back by Revit
                 return ceiling
@@ -411,7 +334,7 @@ class ElementBuilder(object):
                     p2 = pts[(i + 1) % n]
                     if p1.DistanceTo(p2) > 0.01:
                         ca.Append(Line.CreateBound(p1, p2))
-                roof = _footprint_roof(self.doc, ca, lv, rt)
+                roof = create_footprint_roof(self.doc, ca, lv, rt)
                 self._set_offset_from_level(
                     roof, BuiltInParameter.ROOF_LEVEL_OFFSET_PARAM,
                     z_ft - lv.Elevation)

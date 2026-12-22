@@ -65,7 +65,6 @@ from Autodesk.Revit.DB import (
     SpatialElementBoundaryOptions,
     SpatialElementBoundaryLocation,
 )
-from Autodesk.Revit.UI import TaskDialog
 from GUI.WPF_Base import T3WPFWindow, to_items_source
 # Crop offset = model length (project unit); header strip = paper size (mm
 # in a metric project, inches in an imperial one). Read per window.
@@ -112,6 +111,7 @@ if lib_dir not in sys.path:
 XAML_FILE  = os.path.join(os.path.dirname(__file__), 'Tools', 'SheetGen.xaml')
 
 from GUI.ProgressPauseMixin import ProgressPauseMixin
+from GUI.T3Dialog import show_error, show_info, show_warning
 
 # Defaults the tool has always used, in mm: 1 m of model space around the
 # room, a 70 mm title-block header strip on paper.
@@ -780,29 +780,12 @@ class CreateRoomPlanWindow(T3WPFWindow):
                 selected_sheet = self._generated_sheets[selected_idx]
                 uidoc.ActiveView = selected_sheet
             else:
-                TaskDialog.Show("Create Room Plan", "Please select a valid generated sheet from the list.")
+                show_warning("Please select a valid generated sheet from the list.",
+                             title="Create Room Plan", owner=self)
         except Exception as ex:
             logger.error("Open sheet error: {}".format(ex))
 
     # ── Toolbar handlers ──────────────────────────────
-    def select_all_clicked(self, sender, e):
-        for r in self._all_rooms:
-            r.IsSelected = True
-        self.room_datagrid.Items.Refresh()
-        self._update_status()
-        # Giu checkbox select-all o header khop voi nut nay.
-        self.sync_header_checkbox(
-            self.FindName("chk_all_room_datagrid"), self.room_datagrid, "IsSelected")
-
-    def select_none_clicked(self, sender, e):
-        for r in self._all_rooms:
-            r.IsSelected = False
-        self.room_datagrid.Items.Refresh()
-        self._update_status()
-        # Giu checkbox select-all o header khop voi nut nay.
-        self.sync_header_checkbox(
-            self.FindName("chk_all_room_datagrid"), self.room_datagrid, "IsSelected")
-
     def search_changed(self, sender, e):
         """Filter room list by search text."""
         query = self.txt_search.Text.strip().upper()
@@ -828,8 +811,8 @@ class CreateRoomPlanWindow(T3WPFWindow):
             self._create_plans(sender, e)
         except (Exception, sg.SheetGenPending) as ex:
             logger.exception("SheetGen creation interrupted: {}".format(ex))
-            TaskDialog.Show("Create Room Plan",
-                            "Creation interrupted. Previously committed results remain.\n{}".format(ex))
+            show_error("Creation interrupted. Previously committed results remain.\n{}".format(ex),
+                       title="Create Room Plan", owner=self)
         finally:
             self._sheetgen_running = False
             self.end_progress()
@@ -842,7 +825,7 @@ class CreateRoomPlanWindow(T3WPFWindow):
         """Create plan views (and optionally lay them out on sheets) for selected rooms."""
         selected_rooms = self._get_selected_rooms()
         if not selected_rooms:
-            TaskDialog.Show("Create Room Plan", "Please select at least one room.")
+            show_warning("Please select at least one room.", title="Create Room Plan", owner=self)
             return
 
         do_floor      = bool(self.chk_floor_plan.IsChecked)
@@ -851,7 +834,8 @@ class CreateRoomPlanWindow(T3WPFWindow):
         do_layout     = bool(self.chk_layout_on_sheet.IsChecked)
 
         if not do_floor and not do_ceiling and not do_elevations:
-            TaskDialog.Show("Create Room Plan", "Please select at least one view type.")
+            show_warning("Please select at least one view type.",
+                         title="Create Room Plan", owner=self)
             return
 
         missing = []
@@ -864,8 +848,9 @@ class CreateRoomPlanWindow(T3WPFWindow):
         tb_name = self.cmb_titleblock.SelectedItem
         tb_id = self._titleblock_map.get(tb_name) if tb_name else None
         if missing or (do_layout and tb_id is None):
-            TaskDialog.Show("Create Room Plan", "Missing required types: " +
-                            ", ".join(missing + (["Title Block"] if do_layout and tb_id is None else [])))
+            show_warning("Missing required types: " +
+                            ", ".join(missing + (["Title Block"] if do_layout and tb_id is None else [])),
+                         title="Create Room Plan", owner=self)
             return
         try:
             try:
@@ -880,7 +865,8 @@ class CreateRoomPlanWindow(T3WPFWindow):
                     if qty < 0 or float(item.GenQty) != qty:
                         raise ValueError("Floor plan quantity must be a non-negative integer.")
         except (ValueError, TypeError, OverflowError) as ex:
-            TaskDialog.Show("Create Room Plan", "Invalid creation settings: {}".format(ex))
+            show_warning("Invalid creation settings: {}".format(ex),
+                         title="Create Room Plan", owner=self)
             return
 
         def template_id(combo, mapping):
@@ -954,7 +940,7 @@ class CreateRoomPlanWindow(T3WPFWindow):
             msg += "\n{} error(s) — see output for details.".format(error_count)
 
         self.status_text.Text = msg
-        TaskDialog.Show("Create Room Plan", msg)
+        show_info(msg, title="Create Room Plan", owner=self)
         if not do_layout:
             self.Close()          # with a layout the window stays for Open Selected Sheet
 
@@ -968,6 +954,7 @@ class CreateRoomPlanWindow(T3WPFWindow):
     def select_all_room_datagrid_clicked(self, sender, e):
         """Header checkbox: chon/bo chon moi dong dang hien thi cua room_datagrid."""
         self.toggle_all_rows(self.room_datagrid, "IsSelected", sender.IsChecked)
+        self._update_status()
 
 
 # ╔╦╗╔═╗╦╔╗╔
@@ -982,7 +969,7 @@ def show_sheet_gen_dialog(doc=None, uidoc=None):
         except Exception:
             d = None
     if d is None:
-        forms.alert("No active Revit document found.", title="SheetGen")
+        show_warning("No active Revit document found.", title="SheetGen")
         return
     u = uidoc
     if u is None:

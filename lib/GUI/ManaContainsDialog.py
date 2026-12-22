@@ -27,10 +27,11 @@ import System.Windows
 
 from pyrevit import revit, DB, forms
 from GUI.WPF_Base import T3WPFWindow
+from GUI.T3Dialog import show_error, show_info, show_warning
+from Snippets import param_values
 from Autodesk.Revit.DB import FilteredElementCollector, BuiltInCategory, BuiltInParameter
 from Autodesk.Revit.DB import Transaction, StorageType, XYZ, SpatialElementBoundaryOptions, ElementId
 from Autodesk.Revit.DB import SpatialElementBoundaryLocation, CurveLoop, AreaVolumeSettings
-from Autodesk.Revit.UI import TaskDialog
 
 # ── Paths ─────────────────────────────────────────────────────────────────────
 GUI_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -128,20 +129,7 @@ def get_room_parameters(elem):
     return sorted(params)
 
 def get_param_value(elem, param_name):
-    try:
-        p = elem.LookupParameter(param_name)
-        if p and p.HasValue:
-            if p.StorageType == StorageType.String:
-                return p.AsString() or ""
-            elif p.StorageType == StorageType.Integer:
-                return str(p.AsInteger())
-            elif p.StorageType == StorageType.Double:
-                return str(round(p.AsDouble(), 2))
-            elif p.StorageType == StorageType.ElementId:
-                return str(_eid_int(p.AsElementId()))
-    except:
-        pass
-    return ""
+    return param_values.read_text(param_values.lookup(elem, param_name))
 
 def get_boundary_elements(spatial_elem):
     boundary_ids = set()
@@ -639,30 +627,6 @@ def get_element_params(elements):
             pass
     return sorted(list(params))
 
-def get_param_value_str(elem, param_name):
-    try:
-        p = elem.LookupParameter(param_name)
-        if p and p.HasValue:
-            if p.StorageType == StorageType.String:
-                return p.AsString() or ""
-            elif p.StorageType == StorageType.Integer:
-                return str(p.AsInteger())
-            elif p.StorageType == StorageType.Double:
-                # Format units if possible
-                try:
-                    return p.AsValueString() or str(round(p.AsDouble(), 2))
-                except:
-                    return str(round(p.AsDouble(), 2))
-            elif p.StorageType == StorageType.ElementId:
-                eid = p.AsElementId()
-                if eid and _eid_int(eid) != -1:
-                    e = doc.GetElement(eid)
-                    if e: return e.Name
-                    return str(_eid_int(eid))
-    except:
-        pass
-    return ""
-
 def get_param_value_numeric(elem, param_name):
     try:
         p = elem.LookupParameter(param_name)
@@ -681,11 +645,20 @@ def aggregate_values(elements, param_name, agg_type):
     if agg_type == AGG_COUNT:
         return str(len(elements))
 
-    # Read values
+    # Read values. Numbers are summed in internal units, then shown in the project's.
     vals_str = []
     vals_num = []
+
+    def shown(number):
+        for elem in elements:
+            p = param_values.lookup(elem, param_name)
+            if p is not None and p.StorageType == StorageType.Double:
+                return param_values.format_number(doc, p, number)
+        return str(round(number, 2)).replace(".0", "") if number == int(number) \
+            else str(round(number, 2))
+
     for elem in elements:
-        v_str = get_param_value_str(elem, param_name)
+        v_str = get_param_value(elem, param_name)
         if v_str:
             vals_str.append(v_str)
         v_num = get_param_value_numeric(elem, param_name)
@@ -693,19 +666,19 @@ def aggregate_values(elements, param_name, agg_type):
             vals_num.append(v_num)
 
     if agg_type == AGG_SUM:
-        return str(round(sum(vals_num), 2)) if vals_num else "0"
+        return shown(sum(vals_num)) if vals_num else "0"
     elif agg_type == AGG_AVERAGE:
-        return str(round(sum(vals_num)/len(vals_num), 2)) if vals_num else "0"
+        return shown(sum(vals_num) / len(vals_num)) if vals_num else "0"
     elif agg_type == AGG_MIN:
-        if vals_num: return str(round(min(vals_num), 2))
+        if vals_num: return shown(min(vals_num))
         return str(min(vals_str)) if vals_str else ""
     elif agg_type == AGG_MAX:
-        if vals_num: return str(round(max(vals_num), 2))
+        if vals_num: return shown(max(vals_num))
         return str(max(vals_str)) if vals_str else ""
     elif agg_type == AGG_FIRST:
-        return get_param_value_str(elements[0], param_name) if elements else ""
+        return get_param_value(elements[0], param_name) if elements else ""
     elif agg_type == AGG_LAST:
-        return get_param_value_str(elements[-1], param_name) if elements else ""
+        return get_param_value(elements[-1], param_name) if elements else ""
     elif agg_type == AGG_LIST:
         return ", ".join(vals_str)
     elif agg_type == AGG_UNIQUE:
@@ -949,8 +922,8 @@ class DefineValueDialog(T3WPFWindow):
     def ok_clicked(self, sender, e):
         params = _list_items(self.selected_list)
         if not params:
-            TaskDialog.Show("Configure Defined Value",
-                            "No parameter selected. Add at least one parameter to build the value.")
+            show_warning("No parameter selected. Add at least one parameter to build the value.",
+                         title="Configure Defined Value", owner=self)
             return
         self.result = {"params": params, "separator": self.txt_sep.Text}
         self.DialogResult = True
@@ -997,7 +970,8 @@ class SetParamDialog(T3WPFWindow):
     def ok_clicked(self, sender, e):
         param = (self.param_cb.Text or "").strip()
         if not param:
-            TaskDialog.Show("Set Parameter", "No target parameter. Pick or type a parameter name.")
+            show_warning("No target parameter. Pick or type a parameter name.",
+                         title="Set Parameter", owner=self)
             return
         self.result = {"mode": "custom", "param": param}
         self.DialogResult = True
@@ -1491,12 +1465,12 @@ class ManaContainsWindow(T3WPFWindow):
     def _t1_viz(self, s, e):
         sel = [i for i in self.t1_spatial_items if i.is_selected]
         if not sel:
-            TaskDialog.Show("Visualize", "Please select spatial element(s) first.")
+            show_warning("Please select spatial element(s) first.", title="Visualize", owner=self)
             return
         ids = List[ElementId]()
         for i in sel: ids.Add(i.element.Id)
         uidoc.Selection.SetElementIds(ids)
-        TaskDialog.Show("Visualize", "Selected " + str(len(sel)) + " element(s).")
+        show_info("Selected " + str(len(sel)) + " element(s).", title="Visualize", owner=self)
 
     def _t1_cfg_define(self, s, e):
         dlg = DefineValueDialog(self.t1_available_params, self.t1_define_params, self.t1_define_separator)
@@ -1510,11 +1484,11 @@ class ManaContainsWindow(T3WPFWindow):
     def _t1_find(self, s, e):
         sel_sp = [i for i in self.t1_spatial_items if i.is_selected]
         if not sel_sp:
-            TaskDialog.Show("Find", "Please select spatial element(s) first.")
+            show_warning("Please select spatial element(s) first.", title="Find", owner=self)
             return
         sel_cat = [i for i in self.t1_cat_items if i.is_selected]
         if not sel_cat:
-            TaskDialog.Show("Find", "Please select category(ies) first.")
+            show_warning("Please select category(ies) first.", title="Find", owner=self)
             return
         
         self.t1_result_groups = []
@@ -1546,14 +1520,15 @@ class ManaContainsWindow(T3WPFWindow):
             self._t1_ucards()
             
             total = sum([g.count for g in self.t1_all_groups])
-            TaskDialog.Show("Find Results", "Found " + str(total) + " element(s) in " + str(len(self.t1_all_groups)) + " groups.")
+            show_info("Found " + str(total) + " element(s) in " + str(len(self.t1_all_groups)) + " groups.",
+                      title="Find Results", owner=self)
         except Exception as ex:
-            TaskDialog.Show("Error", "Error during find: " + str(ex))
+            show_error("Error during find: " + str(ex), owner=self)
 
     def _t1_set(self, s, e):
         sel_groups = [g for g in self.t1_result_groups if g.is_selected]
         if not sel_groups:
-            TaskDialog.Show("Set Parameter", "No elements selected.")
+            show_warning("No elements selected.", title="Set Parameter", owner=self)
             return
         dlg = SetParamDialog(sel_groups, self.t1_spatial_type, self.t1_define_params, self.t1_define_separator)
         dlg.Owner = self
@@ -1565,33 +1540,28 @@ class ManaContainsWindow(T3WPFWindow):
         t = Transaction(doc, "Set Parameters - Contains Manager")
         t.Start()
         try:
-            ok, fail = 0, 0
+            tally = param_values.Tally()
             for grp in sel_groups:
                 val = grp.get_define_value(self.t1_define_params, self.t1_define_separator)
                 for elem in grp.elements:
-                    try:
-                        p = elem.LookupParameter(param)
-                        if p and not p.IsReadOnly:
-                            p.Set(val)
-                            ok += 1
-                        else: fail += 1
-                    except: fail += 1
+                    tally.add(param_values.set_named(elem, param, val))
             t.Commit()
-            TaskDialog.Show("Set Parameter", "Updated: " + str(ok) + "\nFailed: " + str(fail))
+            (show_warning if tally.failed else show_info)(
+                tally.message, title="Set Parameter", details=tally.details or None, owner=self)
         except Exception as ex:
             t.RollBack()
-            TaskDialog.Show("Error", str(ex))
+            show_error(str(ex), owner=self)
 
     def _t1_sel(self, s, e):
         sel_groups = [g for g in self.t1_result_groups if g.is_selected]
         if not sel_groups:
-            TaskDialog.Show("Select", "No elements selected.")
+            show_warning("No elements selected.", title="Select", owner=self)
             return
         ids = List[ElementId]()
         for grp in sel_groups:
             for elem in grp.elements: ids.Add(elem.Id)
         uidoc.Selection.SetElementIds(ids)
-        TaskDialog.Show("Select", "Selected " + str(ids.Count) + " element(s).")
+        show_info("Selected " + str(ids.Count) + " element(s).", title="Select", owner=self)
 
 
     # =====================================================================
@@ -1799,10 +1769,12 @@ class ManaContainsWindow(T3WPFWindow):
         sel_spatial = [si for si in self.t2_spatial_items if si.is_selected]
         sel_cats = [ci for ci in self.t2_cat_items if ci.is_selected]
         if not sel_spatial:
-            TaskDialog.Show("Room Data Collector", "Please select at least one spatial element.")
+            show_warning("Please select at least one spatial element.",
+                         title="Room Data Collector", owner=self)
             return
         if not sel_cats:
-            TaskDialog.Show("Room Data Collector", "Please select at least one element category.")
+            show_warning("Please select at least one element category.",
+                         title="Room Data Collector", owner=self)
             return
             
         src_param = ""
@@ -1864,7 +1836,8 @@ class ManaContainsWindow(T3WPFWindow):
                 
         self._t2_refresh_results()
         self._t2_update_cards()
-        TaskDialog.Show("Room Data Collector", "Collected data for " + str(len(sel_spatial)) + " spatial elements.\nTotal elements found: " + str(total_found))
+        show_info("Collected data for " + str(len(sel_spatial)) + " spatial elements.\nTotal elements found: " + str(total_found),
+                  title="Room Data Collector", owner=self)
 
     def _t2_refresh_results(self, filter_text=""):
         self.tab2_result_panel.Children.Clear()
@@ -1961,43 +1934,39 @@ class ManaContainsWindow(T3WPFWindow):
     def _t2_on_apply(self, s, e):
         sel_res = [r for r in self.t2_results if r.is_selected]
         if not sel_res:
-            TaskDialog.Show("Apply Data", "No results selected.")
+            show_warning("No results selected.", title="Apply Data", owner=self)
             return
             
         tgt_param = self.tab2_cmb_target_param.Text
         if not tgt_param:
-            TaskDialog.Show("Apply Data", "Please specify a target parameter.")
+            show_warning("Please specify a target parameter.", title="Apply Data", owner=self)
             return
             
         t = Transaction(doc, "Apply Collected Data to Rooms")
         t.Start()
         try:
-            ok, fail = 0, 0
+            tally = param_values.Tally()
             for r in sel_res:
-                try:
-                    p = r.spatial.element.LookupParameter(tgt_param)
-                    if p and not p.IsReadOnly:
-                        p.Set(r.agg_value)
-                        ok += 1
-                    else: fail += 1
-                except: fail += 1
+                tally.add(param_values.set_named(r.spatial.element, tgt_param, r.agg_value))
             t.Commit()
-            TaskDialog.Show("Apply Data", "Updated: " + str(ok) + "\nFailed: " + str(fail))
+            (show_warning if tally.failed else show_info)(
+                tally.message, title="Apply Data", details=tally.details or None, owner=self)
         except Exception as ex:
             t.RollBack()
-            TaskDialog.Show("Error", str(ex))
+            show_error(str(ex), owner=self)
 
     def _t2_on_select(self, s, e):
         sel_res = [r for r in self.t2_results if r.is_selected]
         if not sel_res:
-            TaskDialog.Show("Select Elements", "No results selected.")
+            show_warning("No results selected.", title="Select Elements", owner=self)
             return
         ids = List[ElementId]()
         for r in sel_res:
             for elem in r.elements:
                 ids.Add(elem.Id)
         uidoc.Selection.SetElementIds(ids)
-        TaskDialog.Show("Select Elements", "Selected " + str(ids.Count) + " element(s) in active view/model.")
+        show_info("Selected " + str(ids.Count) + " element(s) in active view/model.",
+                  title="Select Elements", owner=self)
 
 
 def main():
@@ -2005,7 +1974,7 @@ def main():
         win = ManaContainsWindow()
         win.ShowDialog()
     except Exception as ex:
-        TaskDialog.Show("Error", str(ex))
+        show_error(str(ex))
 
 if __name__ == "__main__":
     main()

@@ -24,6 +24,16 @@ class ViewCropData(object):
         self.height = height
 
 
+def has_crop_region(view):
+    """Sheets, schedules and legends have none."""
+    if not hasattr(view, "GetCropRegionShapeManager") or not hasattr(view, "CropBoxActive"):
+        return False
+    try:
+        return view.GetCropRegionShapeManager() is not None
+    except Exception:
+        return False
+
+
 def get_view_crop_data(view):
     """Retrieve detailed crop region parameters and geometry for a given view."""
     if not hasattr(view, "GetCropRegionShapeManager"):

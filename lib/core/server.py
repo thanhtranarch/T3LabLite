@@ -5229,10 +5229,8 @@ class T3LabAIServer(object):
         except Exception:
             return ''
         if key not in cache:
-            try:
-                cache[key] = doc.GetWorksetTable().GetWorkset(wid).Name
-            except Exception:
-                cache[key] = ''
+            from Snippets._workset import workset_name
+            cache[key] = workset_name(doc, elem)
         return cache[key]
 
     def _element_type_name(self, doc, elem):
@@ -6111,7 +6109,9 @@ class T3LabAIServer(object):
             t.Start()
             try:
                 new_wall = Wall.Create(doc, wall_line, target_wall_type.Id, target_level.Id, height_ft, 0.0, False, False)
-                t.Commit()
+                from Snippets._compat import committed
+                if not committed(t):
+                    return {'error': 'Revit rolled the wall back; nothing was created.'}
                 return {
                     'success': True,
                     'wall_id': eid_value(new_wall.Id),
@@ -6788,9 +6788,10 @@ class T3LabAIServer(object):
 
         # ── create_surface_based_element ─────────────────────────────────────
         elif tool_name == 'create_surface_based_element':
-            from Autodesk.Revit.DB import (XYZ, Line, CurveArray, CurveLoop,
-                                           Transaction, Floor, FloorType)
-            from System.Collections.Generic import List as NetList
+            from Autodesk.Revit.DB import XYZ, Line, CurveArray, Transaction, FloorType
+            from Snippets._builders import (create_ceiling, create_floor,
+                                            create_footprint_roof, make_loops)
+            from Snippets._compat import committed
             elem_type = (arguments.get('element_type') or 'floor').lower()
             boundary  = arguments.get('boundary_points', [])
             lvl_name  = arguments.get('level_name')
@@ -6816,11 +6817,6 @@ class T3LabAIServer(object):
                         break
             if target_level is None:
                 return {'error': 'No levels found in the document'}
-
-            try:
-                rev_ver = int(doc.Application.VersionNumber)
-            except Exception:
-                rev_ver = 0
 
             # Build the boundary at the level's elevation so the sketch sits
             # on the level (offset 0) instead of at absolute Z=0.
@@ -6850,25 +6846,17 @@ class T3LabAIServer(object):
             t.Start()
             try:
                 if elem_type == 'ceiling':
-                    if rev_ver < 2022:
-                        t.RollBack()
-                        return {'error': 'Ceiling creation via API requires Revit 2022 or newer (running {}).'.format(rev_ver or 'unknown')}
-                    from Autodesk.Revit.DB import Ceiling, CeilingType
+                    from Autodesk.Revit.DB import CeilingType
                     ceil_types = list(FilteredElementCollector(doc).OfClass(CeilingType).ToElements())
                     ct = _pick_type(ceil_types)
                     if ct is None:
                         t.RollBack()
                         return {'error': 'No ceiling types found in the document'}
-                    loop = CurveLoop()
-                    for seg in segments:
-                        loop.Append(seg)
-                    profile = NetList[CurveLoop]()
-                    profile.Add(loop)
-                    new_elem = Ceiling.Create(doc, profile, ct.Id, target_level.Id)
+                    new_elem = create_ceiling(doc, make_loops([segments]), ct.Id, target_level.Id)
                     type_used = elem_name(ct)
 
                 elif elem_type == 'roof':
-                    from Autodesk.Revit.DB import RoofType, ModelCurveArray, BuiltInCategory as _BIC
+                    from Autodesk.Revit.DB import RoofType, BuiltInCategory as _BIC
                     roof_types = list(FilteredElementCollector(doc)
                                       .OfCategory(_BIC.OST_Roofs)
                                       .OfClass(RoofType).ToElements())
@@ -6879,8 +6867,7 @@ class T3LabAIServer(object):
                     ca = CurveArray()
                     for seg in segments:
                         ca.Append(seg)
-                    ma = ModelCurveArray()
-                    new_elem = doc.Create.NewFootPrintRoof(ca, target_level, rt, ma)
+                    new_elem = create_footprint_roof(doc, ca, target_level, rt)
                     type_used = elem_name(rt)
 
                 else:  # floor (default)
@@ -6889,21 +6876,11 @@ class T3LabAIServer(object):
                     if ft is None:
                         t.RollBack()
                         return {'error': 'No floor types found in the document'}
-                    if rev_ver >= 2022:
-                        loop = CurveLoop()
-                        for seg in segments:
-                            loop.Append(seg)
-                        profile = NetList[CurveLoop]()
-                        profile.Add(loop)
-                        new_elem = Floor.Create(doc, profile, ft.Id, target_level.Id)
-                    else:
-                        ca = CurveArray()
-                        for seg in segments:
-                            ca.Append(seg)
-                        new_elem = doc.Create.NewFloor(ca, ft, target_level, False)
+                    new_elem = create_floor(doc, make_loops([segments]), ft.Id, target_level.Id)
                     type_used = elem_name(ft)
 
-                t.Commit()
+                if not committed(t):
+                    return {'error': 'Revit rolled the {} back; nothing was created.'.format(elem_type)}
                 return {'success': True, 'element_id': eid_value(new_elem.Id),
                         'element_type': elem_type, 'type_used': type_used,
                         'level': target_level.Name}
@@ -9683,8 +9660,9 @@ class T3LabAIServer(object):
         # ── set_element_workset ──────────────────────────────────────────────
         elif tool_name == 'set_element_workset':
             try:
-                from Autodesk.Revit.DB import (Transaction, FilteredWorksetCollector,
-                                               WorksetKind, WorksetId)
+                from Autodesk.Revit.DB import Transaction
+                from Snippets._compat import committed, disposing
+                from Snippets._workset import get_host_worksets, set_element_workset
                 if not doc.IsWorkshared:
                     return {'error': 'Document is not workshared'}
                 ws_name  = arguments.get('workset_name', '')
@@ -9704,32 +9682,33 @@ class T3LabAIServer(object):
                         return {'error': 'No {} elements found in the '
                                          'model.'.format(cat_arg)}
                 # Find target workset
-                worksets = FilteredWorksetCollector(doc).OfKind(WorksetKind.UserWorkset).ToWorksets()
-                target_ws = None
-                for ws in worksets:
-                    if ws.Name == ws_name:
-                        target_ws = ws
-                        break
-                if not target_ws:
-                    return {'error': 'Workset not found: {}'.format(ws_name)}
-                t = Transaction(doc, 'T3Lab AI Set Workset')
-                t.Start()
-                try:
-                    count = 0
+                worksets = get_host_worksets(doc)
+                target = next((ws for ws in worksets if ws.name == ws_name), None)
+                if target is None:
+                    return {'error': 'Workset not found: {}'.format(ws_name),
+                            'worksets_in_model': [ws.name for ws in worksets][:40]}
+                count = already = failed = 0
+                reasons = {}
+                with disposing(Transaction(doc, 'T3Lab AI Set Workset')) as t:
+                    t.Start()
                     for raw_id in ids_raw:
-                        elem = doc.GetElement(make_eid(int(raw_id)))
-                        if elem:
-                            ws_param = elem.get_Parameter(
-                                __import__('Autodesk.Revit.DB', fromlist=['BuiltInParameter']).BuiltInParameter.ELEM_PARTITION_PARAM
-                            )
-                            if ws_param and not ws_param.IsReadOnly:
-                                ws_param.Set(eid_value(target_ws.Id))
-                                count += 1
-                    t.Commit()
-                    return {'success': True, 'moved_count': count, 'workset': ws_name}
-                except Exception as e:
-                    t.RollBack()
-                    return {'error': str(e)}
+                        ok, note = set_element_workset(
+                            doc, doc.GetElement(make_eid(int(raw_id))), target.workset_id)
+                        if not ok:
+                            failed += 1
+                            reasons[note] = reasons.get(note, 0) + 1
+                        elif note == 'Moved':
+                            count += 1
+                        else:
+                            already += 1
+                    if not committed(t):
+                        return {'error': 'Revit rolled the change back; no element was moved.'}
+                out = {'success': bool(count or already), 'moved_count': count,
+                       'already_there': already, 'workset': ws_name}
+                if failed:
+                    out['failed_count'] = failed
+                    out['failed_reasons'] = reasons
+                return out
             except Exception as e:
                 return {'error': str(e)}
 

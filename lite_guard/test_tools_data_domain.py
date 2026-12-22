@@ -336,7 +336,7 @@ L.LinkLoadResultType = NS(LinkLoaded=LOADED, UsedExisting='UsedExisting')
 L.AttachmentType = NS(Overlay='Overlay', Attachment='Attachment')
 L.ImportPlacement = NS(Origin='O', Shared='S', Site='Si', Centered='C')
 L.RevitLinkOptions = lambda rel: ('opts', rel)
-L.WarningSwallower = lambda: None
+L.silence_warnings = lambda t, **kw: t.SetFailureHandlingOptions(t.GetFailureHandlingOptions())
 L.RevitLinkType = NS(Create=lambda doc, mp, opts: NS(LoadResult=mp['result'],
                                                      ElementId=Eid(mp.get('type', 50))))
 

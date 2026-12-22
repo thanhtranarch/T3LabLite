@@ -29,6 +29,7 @@ from System.Windows import WindowState, Clipboard
 
 from pyrevit import revit, forms, script
 from GUI.WPF_Base import T3WPFWindow
+from GUI.T3Dialog import show_error, show_info, show_warning
 
 _XAML = os.path.join(os.path.dirname(__file__), 'Tools', 'Feedback.xaml')
 
@@ -164,12 +165,10 @@ class FeedbackWindow(T3WPFWindow):
         try:
             _open_mailto(FEEDBACK_RECIPIENT, subject, body)
             self._set_status("Opened your email client -- please press Send to deliver.")
-            forms.alert(
-                "Your default email client has opened with the feedback "
+            show_info("Your default email client has opened with the feedback "
                 "ready to send to {}.\n\nPlease press Send in that window "
                 "to deliver it.".format(FEEDBACK_RECIPIENT),
-                title="Feedback ready to send",
-            )
+                      title="Feedback ready to send", owner=self)
             self.Close()
         except Exception as ex:
             logger.error("Could not open mail client: {}".format(ex))
@@ -179,22 +178,18 @@ class FeedbackWindow(T3WPFWindow):
                     FEEDBACK_RECIPIENT, subject, body
                 )
                 Clipboard.SetText(clipboard_payload)
-                forms.alert(
-                    "Could not open a mail client automatically.\n\n"
+                show_warning("Could not open a mail client automatically.\n\n"
                     "The feedback message has been copied to your clipboard. "
                     "Please paste it into an email to {}.".format(FEEDBACK_RECIPIENT),
-                    title="Feedback -- manual send",
-                )
+                             title="Feedback -- manual send", owner=self)
                 self._set_status("Mail client unavailable -- copied to clipboard.", error=True)
             except Exception as cex:
                 logger.error("Clipboard copy also failed: {}".format(cex))
-                forms.alert(
-                    "Could not open a mail client or copy to clipboard.\n\n"
+                show_error("Could not open a mail client or copy to clipboard.\n\n"
                     "Please email {} manually.\n\nError: {}".format(
                         FEEDBACK_RECIPIENT, ex
                     ),
-                    title="Feedback -- send failed",
-                )
+                           title="Feedback -- send failed", owner=self)
 
 
 def show_feedback_dialog():

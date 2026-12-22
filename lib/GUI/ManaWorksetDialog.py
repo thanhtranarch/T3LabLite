@@ -6,6 +6,7 @@ import sys
 
 from pyrevit import revit, forms, script
 from GUI.WPF_Base import T3WPFWindow, to_items_source
+from GUI.T3Dialog import confirm, show_error, show_info, show_warning
 from Snippets._compat import eid_value
 from Snippets._host import get_revit_version
 
@@ -43,7 +44,6 @@ from Autodesk.Revit.DB import (
     ViewFamily,
     WorksetVisibility,
 )
-from Autodesk.Revit.UI import TaskDialog, TaskDialogCommonButtons, TaskDialogResult
 
 XAML_FILE = os.path.join(os.path.dirname(__file__), 'Tools', 'ManaWorkset.xaml')
 DEFAULT_LIST_FILE = os.path.join(os.path.dirname(__file__), 'workset_list.txt')
@@ -189,17 +189,10 @@ def _remove_workset(doc, ws_delete_name, ws_move_name, all_worksets):
         return False
     ok, error = delete_workset(doc, ws_delete_name, ws_move_name)
     if not ok:
-        forms.alert("Failed to delete '{}':\n{}".format(ws_delete_name, error))
+        show_error("Failed to delete '{}':\n{}".format(ws_delete_name, error))
     return ok
 
 
-
-
-def _confirm(message, title="Confirm"):
-    td = TaskDialog(title)
-    td.MainContent = message
-    td.CommonButtons = TaskDialogCommonButtons.Yes | TaskDialogCommonButtons.No
-    return td.Show() == TaskDialogResult.Yes
 
 
 class WorksetManagerWindow(T3WPFWindow):
@@ -602,12 +595,13 @@ class WorksetManagerWindow(T3WPFWindow):
             pass
 
     def btn_enable_ws_click(self, sender, e):
-        if not _confirm(
+        if not confirm(
             "Enable worksharing on this document?\n\n"
             "This will create two default worksets:\n"
             "  • _SHARED LEVELS & GRIDS\n"
             "  • _ARCHITECT",
-            title="Enable Worksharing"
+            title="Enable Worksharing",
+            ok_text="Enable Worksharing", owner=self
         ):
             return
         if enable_worksharing(self._doc):
@@ -627,7 +621,7 @@ class WorksetManagerWindow(T3WPFWindow):
             return
         existing = get_workset_names(self._doc)
         if name in existing:
-            forms.alert("Workset '{}' already exists.".format(name), title="Duplicate")
+            show_warning("Workset '{}' already exists.".format(name), title="Duplicate", owner=self)
             return
         created = create_worksets(self._doc, [name], existing)
         if created:
@@ -637,14 +631,15 @@ class WorksetManagerWindow(T3WPFWindow):
     def btn_delete_click(self, sender, e):
         selected = list(self.ws_grid.SelectedItems)
         if not selected:
-            forms.alert("Select one or more worksets to delete.", title="No Selection")
+            show_warning("Select one or more worksets to delete.", title="No Selection", owner=self)
             return
         names = [item.Name for item in selected]
-        if not _confirm(
+        if not confirm(
             "Delete {} workset(s)?\n\n{}\n\n"
             "Elements will be moved to the closest matching workset.".format(
                 len(names), "\n".join("  • " + n for n in names)),
-            title="Delete Workset(s)"
+            title="Delete Workset(s)",
+            ok_text="Delete", danger=True, owner=self
         ):
             return
         all_names = get_workset_names(self._doc)
@@ -658,10 +653,8 @@ class WorksetManagerWindow(T3WPFWindow):
                     all_names = keep
                     deleted += 1
             else:
-                forms.alert(
-                    "Cannot delete '{}': no other workset to move elements to.".format(name),
-                    title="Delete Failed"
-                )
+                show_warning("Cannot delete '{}': no other workset to move elements to.".format(name),
+                             title="Delete Failed", owner=self)
         self._refresh_worksets()
         self.status_text.Text = "Deleted {} of {} workset(s).".format(deleted, len(names))
 
@@ -678,14 +671,13 @@ class WorksetManagerWindow(T3WPFWindow):
         existing = get_workset_names(self._doc)
         to_create = [n for n in workset_list if n not in existing]
         if not to_create:
-            forms.alert(
-                "All {} worksets in the list already exist.".format(len(workset_list)),
-                title="Nothing to Create"
-            )
+            show_warning("All {} worksets in the list already exist.".format(len(workset_list)),
+                         title="Nothing to Create", owner=self)
             return
-        if not _confirm(
+        if not confirm(
             "Create {} new workset(s) from:\n{}?".format(len(to_create), self.list_file_path),
-            title="Create from List"
+            title="Create from List",
+            ok_text="Create", owner=self
         ):
             return
         created = create_worksets(self._doc, to_create, existing)
@@ -698,11 +690,11 @@ class WorksetManagerWindow(T3WPFWindow):
         existing_names = [ws.Name for ws in existing_ws]
         unused = [ws for ws in existing_ws if ws.Name not in workset_list]
         if not unused:
-            forms.alert("No unused worksets found.", title="Remove Unused")
+            show_info("Every workset is in the source list.", title="Remove Unlisted", owner=self)
             return
         selected_names = forms.SelectFromList.show(
             sorted([ws.Name for ws in unused]),
-            title="Remove Unused Worksets",
+            title="Remove Unlisted Worksets",
             button_name="Remove Selected",
             multiselect=True,
         )
@@ -725,7 +717,7 @@ class WorksetManagerWindow(T3WPFWindow):
         self.status_text.Text = "Creating workset views…"
         created, skipped, error = create_workset_views(self._doc)
         if error:
-            forms.alert("Error: {}".format(error), title="Create Workset Views")
+            show_error("Error: {}".format(error), title="Create Workset Views", owner=self)
             self.status_text.Text = "Error creating views."
             return
         msg = "Created {} view(s).".format(len(created))
@@ -741,10 +733,10 @@ class WorksetManagerWindow(T3WPFWindow):
 def quick_remove_unused(doc=None):
     d = doc or revit.doc
     if not d:
-        TaskDialog.Show("Workset Manager", "No active Revit document found.")
+        show_warning("No active Revit document found.", title="Workset Manager")
         return
     if not d.IsWorkshared:
-        TaskDialog.Show("Workset Manager", "Document is not workshared.")
+        show_warning("Document is not workshared.", title="Workset Manager")
         return
 
     workset_list = load_workset_list()
@@ -753,12 +745,12 @@ def quick_remove_unused(doc=None):
     unused = [ws for ws in existing_worksets if ws.Name not in workset_list]
 
     if not unused:
-        TaskDialog.Show("Workset Manager", "No unused worksets found.")
+        show_info("Every workset is in the source list.", title="Workset Manager")
         return
 
     selected_names = forms.SelectFromList.show(
         sorted([ws.Name for ws in unused]),
-        title="Remove Unused Worksets",
+        title="Remove Unlisted Worksets",
         button_name="Remove Selected",
         multiselect=True,
     )
@@ -776,24 +768,19 @@ def quick_remove_unused(doc=None):
         else:
             logger.warning("No destination found for '{}', skipping".format(name))
 
-    TaskDialog.Show(
-        "Workset Manager",
-        "Removed {} of {} selected workset(s).".format(deleted, len(selected_names)),
-    )
+    show_info("Removed {} of {} selected workset(s).".format(deleted, len(selected_names)),
+              title="Workset Manager")
 
 
 def show_workset_manager(doc=None):
     d = doc or revit.doc
     if not d:
-        TaskDialog.Show("Workset Manager", "No active Revit document found.")
+        show_warning("No active Revit document found.", title="Workset Manager")
         return
     if not d.IsWorkshared:
-        res = TaskDialog.Show(
-            "Workset Manager",
-            "Document is not workshared.\n\nWould you like to enable worksharing now?",
-            TaskDialogCommonButtons.Yes | TaskDialogCommonButtons.No
-        )
-        if res == TaskDialogResult.Yes:
+        res = confirm("Document is not workshared.\n\nWould you like to enable worksharing now?",
+                      title="Workset Manager", ok_text="Enable Worksharing")
+        if res:
             if enable_worksharing(d):
                 win = WorksetManagerWindow(d)
                 win.ShowDialog()

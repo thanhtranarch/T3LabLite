@@ -26,6 +26,7 @@ import zipfile
 from xml.etree import ElementTree as ET
 
 from Snippets import xlsx_table as xt
+from Snippets.param_values import read_text, write_text
 
 EID_HEADER = 'Element ID'
 _EID_ALIASES = ('element id', 'elementid', 'element_id', 'id')
@@ -69,7 +70,8 @@ def _is_number(text):
 
 
 def write_xlsx(path, sheets):
-    """sheets: [{'name', 'headers', 'rows', 'locked': set(col index)}].
+    """sheets: [{'name', 'headers', 'rows', 'locked': set(col index),
+    'fills': {(row, col): 'RRGGBB'}}]; the last two are optional.
 
     Header row bold on grey, frozen; Element ID column and read-only fields
     shaded so the user sees what will not be imported; column widths fitted.
@@ -89,29 +91,36 @@ def write_xlsx(path, sheets):
     def tostr(el):
         return ET.tostring(el, encoding='unicode')
 
-    # styles: 0 normal · 1 header · 2 locked (grey text on light fill)
+    # styles: 0 normal · 1 header · 2 locked (grey text on light fill) · 3+ one per fill
+    colors = sorted({c for sd in sheets for c in sd.get('fills', {}).values()})
+    style_of = {color: str(3 + i) for i, color in enumerate(colors)}
     styles = (
         '<styleSheet xmlns="{ns}">'
         '<fonts count="3"><font><sz val="11"/><name val="Calibri"/></font>'
         '<font><b/><sz val="11"/><name val="Calibri"/></font>'
         '<font><sz val="11"/><color rgb="FF6B6B6B"/><name val="Calibri"/></font></fonts>'
-        '<fills count="4"><fill><patternFill patternType="none"/></fill>'
+        '<fills count="{nf}"><fill><patternFill patternType="none"/></fill>'
         '<fill><patternFill patternType="gray125"/></fill>'
         '<fill><patternFill patternType="solid"><fgColor rgb="FFD9D9D9"/></patternFill></fill>'
-        '<fill><patternFill patternType="solid"><fgColor rgb="FFF2F2F2"/></patternFill></fill></fills>'
+        '<fill><patternFill patternType="solid"><fgColor rgb="FFF2F2F2"/></patternFill></fill>{fills}</fills>'
         '<borders count="2"><border><left/><right/><top/><bottom/></border>'
         '<border><left/><right/><top/><bottom style="thin"><color rgb="FF808080"/></bottom></border></borders>'
         '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
-        '<cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
+        '<cellXfs count="{nx}"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
         '<xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"/>'
-        '<xf numFmtId="0" fontId="2" fillId="3" borderId="0" xfId="0" applyFont="1" applyFill="1"/></cellXfs>'
+        '<xf numFmtId="0" fontId="2" fillId="3" borderId="0" xfId="0" applyFont="1" applyFill="1"/>{xfs}</cellXfs>'
         '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>'
-        '</styleSheet>').format(ns=ns)
+        '</styleSheet>').format(
+            ns=ns, nf=4 + len(colors), nx=3 + len(colors),
+            fills=''.join('<fill><patternFill patternType="solid"><fgColor rgb="FF{}"/>'
+                          '</patternFill></fill>'.format(c) for c in colors),
+            xfs=''.join('<xf numFmtId="0" fontId="0" fillId="{}" borderId="0" xfId="0" '
+                        'applyFill="1"/>'.format(4 + i) for i in range(len(colors))))
 
     sheet_xml = []
     for sd in sheets:
         headers, rows = sd['headers'], sd['rows']
-        locked = sd.get('locked', set())
+        locked, fills = sd.get('locked', set()), sd.get('fills', {})
         ws = ET.Element('worksheet', {'xmlns': ns})
         views = ET.SubElement(ET.SubElement(ws, 'sheetViews'), 'sheetView', {'workbookViewId': '0'})
         ET.SubElement(views, 'pane', {'ySplit': '1', 'topLeftCell': 'A2',
@@ -136,6 +145,8 @@ def write_xlsx(path, sheets):
                 attrs = {'r': '{}{}'.format(xt.col_letter(c + 1), rn)}
                 if c in locked:
                     attrs['s'] = '2'
+                if (r, c) in fills:
+                    attrs['s'] = style_of[fills[(r, c)]]
                 if _is_number(text):
                     cel = ET.SubElement(row_el, 'c', attrs)
                     ET.SubElement(cel, 'v').text = text
@@ -336,31 +347,6 @@ def _find_param(doc, elem, field, cache):
         return None
 
 
-def _display(param):
-    DB = _db()
-    from Snippets._compat import eid_value
-    try:
-        val = param.AsValueString()
-        if val:
-            return val
-        st = param.StorageType
-        if st == DB.StorageType.String:
-            return param.AsString() or ''
-        if st == DB.StorageType.Integer:
-            return str(param.AsInteger())
-        if st == DB.StorageType.Double:
-            return str(round(param.AsDouble(), 6))
-        if st == DB.StorageType.ElementId:
-            eid = param.AsElementId()
-            if eid is not None and eid_value(eid) != -1:
-                ref = param.Element.Document.GetElement(eid)
-                if ref is not None:
-                    return ref.Name
-        return ''
-    except Exception:
-        return ''
-
-
 def schedule_values(doc, schedule):
     """(fields, {element_id: [display value per field]}, [element_id in order])."""
     from Snippets._compat import eid_value
@@ -372,7 +358,7 @@ def schedule_values(doc, schedule):
         row = []
         for f in fields:
             p = _find_param(doc, elem, f, cache)
-            row.append(_display(p) if p is not None else '')
+            row.append(read_text(p))
         values[eid] = row
         order.append(eid)
     return fields, values, order
@@ -442,34 +428,6 @@ def read_changes(doc, path, schedules, fallback=None):
     return changes, report
 
 
-def _set_value(param, value):
-    """Write a display value into a parameter. Returns '' or an error."""
-    DB = _db()
-    if param.IsReadOnly:
-        return "read-only"
-    st = param.StorageType
-    try:
-        if st == DB.StorageType.String:
-            param.Set(value)
-        elif st == DB.StorageType.Integer:
-            try:
-                param.Set(int(float(value or 0)))
-            except ValueError:
-                if not param.SetValueString(value):     # "Yes" / enum display names
-                    return "'{}' is not a valid value".format(value)
-        elif st == DB.StorageType.Double:
-            # Exported as AsValueString (project units); read it back the same way.
-            if not value:
-                param.Set(0.0)
-            elif not param.SetValueString(value):
-                return "'{}' is not a valid value".format(value)
-        else:
-            return "element references cannot be set from text"
-    except Exception as ex:
-        return str(ex)
-    return ''
-
-
 def apply_changes(doc, changes):
     """Write `changes` in one transaction.
 
@@ -492,7 +450,7 @@ def apply_changes(doc, changes):
                     errors.append("ID {}: '{}' not found".format(ch['element_id'], ch['field']))
                     failed.append(ch)
                     continue
-                err = _set_value(param, ch['new'])
+                err = write_text(param, ch['new'], blank_is_zero=True)
                 if err:
                     errors.append("ID {}: {} — {}".format(ch['element_id'], ch['field'], err))
                     failed.append(ch)
@@ -515,7 +473,7 @@ def read_back(doc, changes):
     for ch in changes:
         elem = doc.GetElement(make_eid(ch['element_id']))
         param = _find_param(doc, elem, ch['field_def'], cache) if elem is not None else None
-        got = (_display(param) if param is not None else '').strip()
+        got = read_text(param).strip()
         new = (ch['new'] or '').strip()
         if got != new and not _same_number(got, new) and _lead_number(got) != _lead_number(new):
             out.append(dict(ch, now=got))

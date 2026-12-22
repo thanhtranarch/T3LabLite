@@ -13,10 +13,10 @@ flowchart LR
   T(["T3Lab tab"])
   T --> S["<b>Support</b><br/>T3Lab Assistant · Settings<br/>Cloud Links · PDF Markup"]
   T --> F["<b>Standards & Families</b><br/>Model Auditor · ManaStyles<br/>ManaWorkset · ManaLoca<br/>ManaGroup · BatchLink<br/>ManaFami · FamiGen<br/>Family Transfer"]
-  T --> M["<b>Model & Datum</b><br/>CAD to Elements<br/>Point Cloud to Model<br/>Room To Floor · Tile Layout<br/>DatumSync · Auto Join"]
+  T --> M["<b>Model & Datum</b><br/>CAD to Elements<br/>Point Cloud to Model<br/>View Sync · Finish Floors<br/>Tile Layout · Auto Join"]
   T --> RB["<b>Rebar & Assembly</b><br/>Cast Unit · Clone Drawing<br/>Rebar Check · BVBS Export<br/>Rebar Wizard"]
   T --> A["<b>Annotation & Data</b><br/>ManaDWG · ManaSelect<br/>ManaAnno · ManaSched<br/>ManaPara · Make Pattern<br/>Auto Dimension<br/>IFC-SG Suite"]
-  T --> V["<b>Views & Sheets</b><br/>SheetGen · CropSync<br/>PDF Import · BatchOut<br/>ManaViews · ManaSheets"]
+  T --> V["<b>Views & Sheets</b><br/>SheetGen · PDF Import<br/>BatchOut<br/>ManaViews · ManaSheets"]
 ```
 
 Long batches (BatchOut, Model Auditor, ManaSheets, FamiGen …) show progress with **Pause** and **Stop**.

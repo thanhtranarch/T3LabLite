@@ -51,7 +51,6 @@ __title__ = "Drawing Clone"
 
 import io
 import json
-from core import jsonsafe
 import math
 import os
 import time
@@ -74,6 +73,7 @@ from Snippets._compat import (
     net_list,
     short_error,
     to_mm,
+    write_json,
 )
 from Snippets._rebar import local_center, match_by_fingerprint
 
@@ -436,15 +436,7 @@ def save_presets(path, presets, last):
     payload = {"version": PRESET_VERSION, "last": last,
                "presets": dict((name, s.to_dict()) for name, s in presets.items()
                                if name not in BUILTIN_PRESET_NAMES)}
-    try:
-        folder = os.path.dirname(path)
-        if folder and not os.path.isdir(folder):
-            os.makedirs(folder)
-        with io.open(path, "w", encoding="utf-8") as handle:
-            handle.write(jsonsafe.dumps(payload, indent=2, sort_keys=True))
-    except (IOError, OSError, TypeError, ValueError) as exc:
-        return short_error(exc)
-    return None
+    return write_json(path, payload)
 
 
 def preset_path():

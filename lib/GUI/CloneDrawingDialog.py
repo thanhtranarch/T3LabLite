@@ -39,6 +39,7 @@ clr.AddReference('WindowsBase')
 from System.Windows import Clipboard, RoutedEventHandler, Visibility
 from System.Windows.Controls import CheckBox, Orientation, StackPanel, TextBlock
 
+from GUI.PresetBar import PresetBar
 from GUI.WPF_Base import T3WPFWindow
 from GUI.T3Dialog import confirm, show_error
 
@@ -189,16 +190,19 @@ class CloneDrawingDialog(T3WPFWindow):
         self._rows = []
         self._results = []
         self._log_entries = []        # [(level, stamp, text)]
-        self._presets = {}            # user presets {name: CloneSettings}
-        self._preset_names = []       # combo order (builtins first)
-        self._preset_path = dc.preset_path()
+        path = dc.preset_path()
+        builtins = dc.builtin_presets()
+        self.presets = PresetBar(
+            self, [(name, builtins[name]) for name in dc.BUILTIN_PRESET_NAMES],
+            lambda: dc.load_presets(path), lambda presets, last: dc.save_presets(path, presets, last),
+            self._settings, self._apply_settings, path, u"every row of the Clone settings page")
 
         self._wire_row_events()
         try:
             self.Closing += self._on_closing
         except Exception:
             pass
-        self._load_presets()
+        self.presets.load()
         self._load_sources()
         self._loading = False
         self._apply_log_filter()
@@ -227,56 +231,6 @@ class CloneDrawingDialog(T3WPFWindow):
             return self.FindResource(key)
         except Exception:
             return None
-
-    # ── PRESETS ──────────────────────────────────────────────────────────────
-
-    def _load_presets(self):
-        presets, last, warnings = dc.load_presets(self._preset_path)
-        self._presets = presets
-        self._fill_preset_combo(last)
-        for warning in warnings:
-            self._set_status(warning, "Warning")
-        self._apply_settings(self._preset_settings(last))
-
-    def _fill_preset_combo(self, select_name):
-        self._preset_names = list(dc.BUILTIN_PRESET_NAMES) + sorted(self._presets.keys())
-        self._loading_presets = True
-        try:
-            self.set_items_source(self.cb_preset, list(self._preset_names))
-            index = self._preset_names.index(select_name) if select_name in self._preset_names else 0
-            self.cb_preset.SelectedIndex = index
-        finally:
-            self._loading_presets = False
-
-    def _preset_settings(self, name):
-        builtins = dc.builtin_presets()
-        if name in builtins:
-            return builtins[name]
-        return self._presets.get(name) or builtins[dc.PRESET_TEKLA]
-
-    def _current_preset_name(self):
-        index = self.cb_preset.SelectedIndex
-        if 0 <= index < len(self._preset_names):
-            return self._preset_names[index]
-        return dc.PRESET_TEKLA
-
-    def _combo_value(self, combo, default):
-        try:
-            item = combo.SelectedItem
-            tag = getattr(item, "Tag", None)
-            return u"%s" % tag if tag else default
-        except Exception:
-            return default
-
-    def _set_combo(self, combo, value):
-        try:
-            for index in range(combo.Items.Count):
-                if u"%s" % getattr(combo.Items[index], "Tag", u"") == value:
-                    combo.SelectedIndex = index
-                    return
-            combo.SelectedIndex = 0
-        except Exception:
-            pass
 
     def _apply_settings(self, settings):
         """Push a CloneSettings onto the page controls."""
@@ -544,10 +498,7 @@ class CloneDrawingDialog(T3WPFWindow):
             if n else u"Clone"
         ok = self._source is not None and n > 0 and settings is not None
         self.btn_clone.IsEnabled = ok
-        try:
-            self.btn_preset_delete.IsEnabled = self._current_preset_name() not in dc.BUILTIN_PRESET_NAMES
-        except Exception:
-            pass
+        self.presets.update_delete()
         if self._source is None:
             self._set_status(u"No source yet — an assembly needs views before it can be cloned.",
                              "Warning")
@@ -561,7 +512,7 @@ class CloneDrawingDialog(T3WPFWindow):
                              % (_plural(len([s for s in self._src_specs if not s.skip_reason]),
                                         u"view"),
                                 self._source.mark, _plural(n, u"assembly", u"assemblies"),
-                                self._current_preset_name()),
+                                self.presets.current),
                              "Success")
 
     # ── RUN ──────────────────────────────────────────────────────────────────
@@ -822,52 +773,20 @@ class CloneDrawingDialog(T3WPFWindow):
         self._refresh_state()
 
     def preset_changed(self, sender, e):
-        if getattr(self, '_loading', True) or getattr(self, '_loading_presets', False):
+        if getattr(self, '_loading', True) or not self.presets.changed():
             return
-        name = self._current_preset_name()
-        self._apply_settings(self._preset_settings(name))
-        self.tb_preset_name.Text = u"" if name in dc.BUILTIN_PRESET_NAMES else name
         self._update_statuses(reset_ticks=False)
-        self._set_status(u"Preset %s applied." % name, "Success")
+        self._set_status(u"Preset %s applied." % self.presets.current, "Success")
 
     def preset_save_clicked(self, sender, e):
-        name = (self.tb_preset_name.Text or u"").strip()
-        if not name:
-            self._set_status(u"Type a preset name next to the preset list, then press Save.",
-                             "Warning")
-            return
-        if name in dc.BUILTIN_PRESET_NAMES:
-            self._set_status(u"%s is a built-in preset — choose another name." % name, "Warning")
-            return
-        settings, error = self._settings()
-        if settings is None:
-            self._set_status(error, "Warning")
-            return
-        self._presets[name] = settings
-        error = dc.save_presets(self._preset_path, self._presets, name)
-        if error:
-            self._set_status(u"Preset %s not saved: %s. Check %s." % (name, error, self._preset_path),
-                             "Danger")
-            return
-        self._fill_preset_combo(name)
-        self._set_status(u"Preset %s saved (%d user presets)." % (name, len(self._presets)), "Success")
+        if not self._busy:
+            self.presets.save_clicked()
 
     def preset_delete_clicked(self, sender, e):
-        name = self._current_preset_name()
-        if name in dc.BUILTIN_PRESET_NAMES or name not in self._presets:
-            self._set_status(u"%s is built in and cannot be deleted." % name, "Warning")
-            return
-        if not confirm(u"Delete preset %s?" % name, title=TITLE, ok_text=u"Delete", danger=True,
-                       details=u"The clone settings on this page stay as they are."):
-            return
-        del self._presets[name]
-        error = dc.save_presets(self._preset_path, self._presets, dc.PRESET_TEKLA)
-        self._fill_preset_combo(dc.PRESET_TEKLA)
-        if error:
-            self._set_status(u"Preset %s removed from the list but the file was not updated: %s"
-                             % (name, error), "Danger")
-        else:
-            self._set_status(u"Preset %s deleted." % name, "Success")
+        name = None if self._busy else self.presets.delete_clicked()
+        if name:
+            self._update_statuses(reset_ticks=False)
+            self._set_status(u"Deleted preset \"%s\"." % name, "Success")
         self._refresh_state()
 
     def log_filter_checked(self, sender, e):

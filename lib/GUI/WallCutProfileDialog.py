@@ -8,17 +8,17 @@ models" adds the ticked Revit links (several at once).
 import os
 import sys
 
-from pyrevit import forms
-
-
 import System
 
+from GUI.T3Dialog import confirm, show_error, show_info, show_warning
 from GUI.WPF_Base import T3WPFWindow, set_items_source
 from Snippets._compat import eid_value
+from Snippets._picking import pick_element_ids
 from Snippets._units import project_length_unit
 # Revit side shared with the cut_wall_openings tool (core/tools/model.py).
-from Snippets.wall_tools import (execute_openings, is_cut_wall, opening_symbols,
-                                 symbol_label)
+from Snippets.wall_tools import (METHOD_FAMILY, METHOD_OPENING, collect_cutters,
+                                 execute_openings, find_hits, is_cut_wall,
+                                 opening_symbols, symbol_label)
 
 _XAML = os.path.join(os.path.dirname(__file__), 'Tools', 'WallCutProfile.xaml')
 _TITLE = "Wall Cut Profile"
@@ -40,7 +40,7 @@ try:
         FailureProcessingResult,
         FailureSeverity,
     )
-    from Autodesk.Revit.UI.Selection import ObjectType, ISelectionFilter
+    from Autodesk.Revit.UI.Selection import ISelectionFilter
 except Exception:
     DB = None
 
@@ -122,8 +122,7 @@ class WallCutProfileWindow(T3WPFWindow):
         self.txt_offset.Text = self._unit.default_text(25)
 
     def _init_controls(self):
-        methods = ["Place Opening Family", "Edit Wall Profile", "Wall Opening"]
-        set_items_source(self.cmb_method, methods)
+        set_items_source(self.cmb_method, [METHOD_FAMILY, METHOD_OPENING])
         self.cmb_method.SelectedIndex = 0
         title = getattr(self._doc, 'Title', None)
         if title:
@@ -205,21 +204,16 @@ class WallCutProfileWindow(T3WPFWindow):
     def btn_pick_links_clicked(self, sender, e):
         if not self._uidoc or not self._links:
             return
-        refs = None
-        self.Hide()
-        try:
-            refs = self._uidoc.Selection.PickObjects(
-                ObjectType.Element,
-                LinkFilter(),
-                "Select linked models, then click Finish"
-            )
-        except Exception:
-            pass    # Esc cancels the pick
-        finally:
-            self.Show()
-        if not refs:
+        self.request_pick(self._pick_links)
+
+    def _pick_links(self):
+        ids, error = pick_element_ids(self._uidoc, "Select linked models, then click Finish",
+                                      LinkFilter())
+        if error:
+            self.txt_status.Text = u"Pick links failed: {}".format(error)
+        if not ids:
             return
-        picked = set(eid_value(r.ElementId) for r in refs)
+        picked = set(eid_value(i) for i in ids)
         for item, box in self._link_boxes:
             item.checked = eid_value(item.instance.Id) in picked
             box.IsChecked = item.checked
@@ -230,25 +224,18 @@ class WallCutProfileWindow(T3WPFWindow):
     def btn_pick_walls_clicked(self, sender, e):
         if not self._uidoc:
             return
-        self.Hide()
-        try:
-            refs = self._uidoc.Selection.PickObjects(
-                ObjectType.Element,
-                WallFilter(),
-                "Select target walls, then click Finish"
-            )
-            walls = []
-            if refs:
-                for r in refs:
-                    w = self._doc.GetElement(r.ElementId)
-                    if w:
-                        walls.append(w)
-            self._picked_walls = walls
-            self.rb_walls_sel.IsChecked = True
-        except Exception:
-            pass
-        finally:
-            self.Show()
+        self.request_pick(self._pick_walls)
+
+    def _pick_walls(self):
+        ids, error = pick_element_ids(self._uidoc, "Select target walls, then click Finish",
+                                      WallFilter())
+        if error:
+            self.txt_status.Text = u"Pick walls failed: {}".format(error)
+        if ids is None:
+            return
+        walls = [self._doc.GetElement(i) for i in ids]
+        self._picked_walls = [w for w in walls if w]
+        self.rb_walls_sel.IsChecked = True
         self._update_wall_status()
         self._update_status()
 
@@ -293,16 +280,16 @@ class WallCutProfileWindow(T3WPFWindow):
 
     def cmb_method_changed(self, sender, e):
         method = str(self.cmb_method.SelectedItem or "")
-        if "Place Opening Family" in method:
+        if METHOD_FAMILY in method:
             self.panel_family.Visibility = System.Windows.Visibility.Visible
         else:
             self.panel_family.Visibility = System.Windows.Visibility.Collapsed
 
     def btn_apply_clicked(self, sender, e):
         if self.chk_include_links.IsChecked and not self._ticked_links():
-            forms.alert("Include linked models is on but no linked model is ticked. "
+            show_warning("Include linked models is on but no linked model is ticked. "
                         "Tick at least one link, or clear Include linked models to scan only this model.",
-                        title=_TITLE)
+                        title=_TITLE, owner=self)
             return
         sources = self._sources()
 
@@ -311,8 +298,8 @@ class WallCutProfileWindow(T3WPFWindow):
         if self.rb_walls_sel.IsChecked:
             walls = self._picked_walls
             if not walls:
-                forms.alert("No walls picked. Click Pick Walls, or choose 'All walls in current view'.",
-                            title=_TITLE)
+                show_warning("No walls picked. Click Pick Walls, or choose 'All walls in current view'.",
+                            title=_TITLE, owner=self)
                 return
         else:
             coll = FilteredElementCollector(self._doc, self._doc.ActiveView.Id).OfCategory(BuiltInCategory.OST_Walls).WhereElementIsNotElementType()
@@ -323,8 +310,8 @@ class WallCutProfileWindow(T3WPFWindow):
                     walls.append(w)
 
         if not walls:
-            forms.alert("No walls to cut in the current view (curtain and stacked walls are skipped). "
-                        "Open a view that shows the walls, or pick them with Pick Walls.", title=_TITLE)
+            show_warning("No walls to cut in the current view (curtain and stacked walls are skipped). "
+                        "Open a view that shows the walls, or pick them with Pick Walls.", title=_TITLE, owner=self)
             return
 
         # Selected categories
@@ -336,7 +323,7 @@ class WallCutProfileWindow(T3WPFWindow):
         if self.chk_columns.IsChecked: sel_cats.append(("Columns", BuiltInCategory.OST_Columns))
 
         if not sel_cats:
-            forms.alert("Tick at least one intersecting category.", title=_TITLE)
+            show_warning("Tick at least one intersecting category.", title=_TITLE, owner=self)
             return
 
         # Bare number = project unit; "25 mm" or "1\"" work in any project.
@@ -345,40 +332,58 @@ class WallCutProfileWindow(T3WPFWindow):
         except ValueError as ex:
             msg = "Clearance: {}".format(ex)
             self.txt_status.Text = msg
-            forms.alert(msg, title=_TITLE)
+            show_warning(msg, title=_TITLE, owner=self)
             return
 
-        method = str(self.cmb_method.SelectedItem or "Place Opening Family")
+        method = str(self.cmb_method.SelectedItem or METHOD_FAMILY)
         sel_symbol = None
-        if "Place Opening Family" in method:
+        if METHOD_FAMILY in method:
             fam_idx = self.cmb_families.SelectedIndex
             if fam_idx >= 0 and fam_idx < len(self._opening_families):
                 sel_symbol = self._opening_families[fam_idx].symbol
             else:
-                forms.alert("Choose an opening family. Load a wall-hosted void family "
-                            "if the list is empty.", title=_TITLE)
+                show_warning("Choose an opening family. Load a wall-hosted void family "
+                            "if the list is empty.", title=_TITLE, owner=self)
                 return
 
         self.txt_status.Text = "Scanning intersections..."
-        created, errors = self._execute_openings(walls, sources, sel_cats, method, offset_ft, sel_symbol)
-
+        hits = self._find_hits(walls, sources, sel_cats, offset_ft)
+        self._update_status()
         links = len(sources) - 1
         scanned = "this model" + (" + " + _plural(links, "linked model") if links else "")
-        msg = "Created {} in {} (scanned {}).".format(
-            _plural(created, "opening"), _plural(len(walls), "wall"), scanned)
-        if errors > 0:
-            msg += "\nFailed: {}.".format(_plural(errors, "item"))
-        self.Close()
-        forms.alert(msg, title="Wall Profile Cut Results")
+        if not hits:
+            show_info("Nothing to cut: no ticked category crosses {} (scanned {}).".format(
+                _plural(len(walls), "wall"), scanned), title=_TITLE, owner=self)
+            return
+        n_walls = len(set(eid_value(w.Id) for w, _ in hits))
+        if not confirm("Create {} in {}?".format(_plural(len(hits), "opening"),
+                                                 _plural(n_walls, "wall")),
+                       title=_TITLE, ok_text="Create openings",
+                       details="Method: {}. Scanned {}. One Ctrl+Z undoes the whole run.".format(
+                           method, scanned), owner=self):
+            return
+        created, errors = self._execute_openings(walls, sources, sel_cats, method, offset_ft,
+                                                 sel_symbol, hits)
 
-    def _execute_openings(self, walls, sources, categories, method, offset_ft, symbol):
-        """sources: [(document, transform or None)] — see _sources()."""
-        return execute_openings(self._doc, walls, sources, categories, method, offset_ft, symbol)
+        msg = "Created {} in {} (scanned {}).".format(
+            _plural(created, "opening"), _plural(n_walls, "wall"), scanned)
+        if errors > 0:
+            msg += " Failed: {}.".format(_plural(errors, "opening"))
+        self.Close()
+        (show_info if created else show_error)(msg, title=_TITLE)
+
+    def _find_hits(self, walls, sources, categories, offset_ft):
+        """[(wall, cutter)]; sources: [(document, transform or None)], see _sources()."""
+        return find_hits(walls, collect_cutters(sources, categories), offset_ft)
+
+    def _execute_openings(self, walls, sources, categories, method, offset_ft, symbol, hits):
+        return execute_openings(self._doc, walls, sources, categories, method, offset_ft,
+                                symbol, hits=hits)
 
 
 def show_wall_cut_profile(doc, uidoc):
     if not doc or not uidoc:
-        forms.alert("No active Revit document found.", title=_TITLE)
+        show_warning("No active Revit document found. Open a project first.", title=_TITLE)
         return
     win = WallCutProfileWindow(doc, uidoc)
-    win.ShowDialog()
+    win.show_dialog_with_picks()

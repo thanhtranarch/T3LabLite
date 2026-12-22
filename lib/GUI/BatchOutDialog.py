@@ -49,9 +49,10 @@ from System.ComponentModel import INotifyPropertyChanged, PropertyChangedEventAr
 from System.Threading import Thread, ThreadStart
 from System.Windows.Threading import DispatcherPriority
 
-from pyrevit import revit, DB, UI, forms, script, EXEC_PARAMS
+from pyrevit import revit, DB, UI, forms, script
 from GUI.WPF_Base import T3WPFWindow, to_items_source
 from GUI.InputLock import ThreadInputLock
+from GUI.T3Dialog import choose, confirm, show_error, show_info, show_warning
 from Autodesk.Revit.DB import (
     Transaction, FilteredElementCollector, BuiltInCategory,
     ViewSheet, ViewSheetSet, DWGExportOptions, DWFExportOptions,
@@ -214,27 +215,8 @@ from Services import sheet_export as _sheet_export                           # n
 _sheet_export.logger = logger     # DWG option warnings to the pyRevit output, as before
 
 
-def detect_persistent_engine():
-    """True only when __persistentengine__ is baked into the loaded command
-    metadata (pyRevit bakes it at ribbon build — needs a Reload).
+from Snippets._host import detect_persistent_engine      # noqa: E402
 
-    Accessor differs per pyRevit runtime build (2026-07-15: needs_persistent_engine
-    raised AttributeError on a 2023 runtime):
-    - newer: EXEC_PARAMS.needs_persistent_engine (EngineConfigs.PersistentEngine)
-    - older: script_runtime.ScriptRuntimeConfigs.EngineConfigs, JSON with "persistent"
-    Defaults to False (modal fallback) when undetectable.
-    """
-    try:
-        return bool(EXEC_PARAMS.needs_persistent_engine)
-    except Exception:
-        pass
-    try:
-        cfg_json = EXEC_PARAMS.script_runtime.ScriptRuntimeConfigs.EngineConfigs
-        if cfg_json:
-            return bool(json.loads(cfg_json).get('persistent', False))
-    except Exception as ex:
-        logger.debug("Persistent engine detection failed: {}".format(ex))
-    return False
 
 # F6: the api_learner import ran before `logger` existed; surface its failure once.
 if not HAS_API_LEARNER:
@@ -865,9 +847,9 @@ class ExportManagerWindow(T3WPFWindow):
         try:
             data = batchout_profiles.read_profile_file(source)
         except (OSError, ValueError) as ex:
-            forms.alert("'{}' was not imported: {}.\n\nChoose a .json file saved with "
+            show_warning("'{}' was not imported: {}.\n\nChoose a .json file saved with "
                         "BatchOut's Save As button.".format(os.path.basename(source), ex),
-                        title="Profile Not Imported")
+                         title="Profile Not Imported", owner=self)
             return
         try:
             same_folder = os.path.normcase(os.path.dirname(os.path.abspath(source))) == \
@@ -881,9 +863,10 @@ class ExportManagerWindow(T3WPFWindow):
                 batchout_profiles.write_profile_file(
                     batchout_profiles.unique_profile_path(self.profiles_folder, name), data)
         except (OSError, ValueError) as ex:
-            forms.alert("The profile was read but could not be saved to\n{}\n\n{}\n\n"
+            show_error("The profile was read but could not be saved to\n{}\n\n{}\n\n"
                         "Check that the folder is writable, then import again.".format(
-                            self.profiles_folder, ex), title="Profile Not Imported")
+                            self.profiles_folder, ex),
+                       title="Profile Not Imported", owner=self)
             return
         self.load_profiles(select_name=name)
         self.apply_profile_to_ui(ExportProfile.from_dict(data))
@@ -911,8 +894,9 @@ class ExportManagerWindow(T3WPFWindow):
         try:
             batchout_profiles.write_profile_file(path, profile.to_dict())
         except OSError as ex:
-            forms.alert("The profile was not saved to\n{}\n\n{}\n\nChoose a folder you can "
-                        "write to and try again.".format(path, ex), title="Profile Not Saved")
+            show_error("The profile was not saved to\n{}\n\n{}\n\nChoose a folder you can "
+                        "write to and try again.".format(path, ex),
+                       title="Profile Not Saved", owner=self)
             return
         if os.path.normcase(os.path.abspath(folder)) == os.path.normcase(
                 os.path.abspath(self.profiles_folder)):
@@ -1131,7 +1115,7 @@ class ExportManagerWindow(T3WPFWindow):
 
         except Exception as ex:
             logger.error("Error applying profile to UI: {}".format(ex))
-            forms.alert("Error applying profile:\n{}".format(str(ex)))
+            show_error("Error applying profile:\n{}".format(str(ex)), owner=self)
 
 
     # size_name -> (width_mm, height_mm), landscape
@@ -1897,19 +1881,16 @@ class ExportManagerWindow(T3WPFWindow):
         except Exception:
             pass
 
-        SAFE_OPT = "Export them with safe mode (recommended)"
-        FULL_OPT = "Export them at full fidelity"
-        SKIP_OPT = "Skip them (files will be missing)"
-        options = ([SAFE_OPT] if recoverable else []) + [FULL_OPT, SKIP_OPT]
-
-        choice = forms.alert(message, title="Items that crashed Revit before",
-                             options=options)
+        SAFE_OPT, FULL_OPT, SKIP_OPT = "Use Safe Mode", "Full Fidelity", "Skip Them"
+        message += "\n\nSkip Them leaves those files out of this export."
+        choice = choose(message, ([SAFE_OPT] if recoverable else []) + [FULL_OPT, SKIP_OPT],
+                        title="Items that crashed Revit before", owner=self)
         if choice == SKIP_OPT:
             self._skip_fatal = True
         elif choice == FULL_OPT:
             self._safe_mode = False
         else:
-            # SAFE_OPT or dismissed: safest choice that still exports everything
+            # SAFE_OPT or closed: safest choice that still exports everything
             self._safe_mode = bool(recoverable)
 
     # Rungs that REMOVE content ('wireframe'/'coarse' only change how it is drawn)
@@ -2312,7 +2293,7 @@ class ExportManagerWindow(T3WPFWindow):
         except Exception as ex:
             logger.error("Error loading sheets: {}".format(ex))
             # Không exitscript: SystemExit qua biên .NET (window modeless) có thể crash Revit.
-            forms.alert("Error loading sheets: {}".format(ex))
+            show_error("Error loading sheets: {}".format(ex), owner=self)
 
 
     def _lazy_load_chunk(self):
@@ -2410,7 +2391,7 @@ class ExportManagerWindow(T3WPFWindow):
         except Exception as ex:
             logger.error("Error loading views: {}".format(ex))
             # Không exitscript: SystemExit qua biên .NET (window modeless) có thể crash Revit.
-            forms.alert("Error loading views: {}".format(ex))
+            show_error("Error loading views: {}".format(ex), owner=self)
 
     def _fill_view_type_filter(self):
         """Fill the view-type dropdown from the loaded views' ViewItem.ViewType
@@ -2695,9 +2676,9 @@ class ExportManagerWindow(T3WPFWindow):
                 mode_name = "View"
 
             if not selected_items:
-                forms.alert("No {} selected.\n\nPlease select at least one {} first.".format(
+                show_warning("No {} selected.\n\nPlease select at least one {} first.".format(
                     mode_name.lower() + "s", mode_name.lower()),
-                    title="No Selection")
+                             title="No Selection", owner=self)
                 return
 
             set_name = forms.ask_for_string(
@@ -2728,13 +2709,13 @@ class ExportManagerWindow(T3WPFWindow):
             self.status_text.Text = "Saved '{}' with {} {}s".format(
                 set_name, len(selected_items), mode_name.lower())
 
-            forms.alert("Successfully saved '{}' with {} {}s".format(
+            show_info("Successfully saved '{}' with {} {}s".format(
                 set_name, len(selected_items), mode_name.lower()),
-                title="Success")
+                      title="Success", owner=self)
 
         except Exception as ex:
             logger.error("Error saving View/Sheet Set: {}".format(ex))
-            forms.alert("Error saving View/Sheet Set:\n{}".format(str(ex)), title="Error")
+            show_error("Error saving View/Sheet Set:\n{}".format(str(ex)), owner=self)
 
     def search_sheets(self, sender, e):
         self.apply_filters()
@@ -3017,7 +2998,7 @@ class ExportManagerWindow(T3WPFWindow):
 
         except Exception as ex:
             logger.error("Error editing filename pattern: {}".format(ex))
-            forms.alert("Error editing filename pattern:\n{}".format(str(ex)))
+            show_error("Error editing filename pattern:\n{}".format(str(ex)), owner=self)
 
 
     def reverse_order_changed(self, sender, e):
@@ -3043,13 +3024,15 @@ class ExportManagerWindow(T3WPFWindow):
                 if self.selection_mode == "sheets":
                     selected_items = [s for s in self.all_sheets if s.IsSelected]
                     if not selected_items:
-                        forms.alert("Please select at least one sheet to export.", title="No Sheets Selected")
+                        show_warning("Please select at least one sheet to export.",
+                                     title="No Sheets Selected", owner=self)
                         self.sync_navigation_footer(0)
                         return
                 else:  # views mode
                     selected_items = [v for v in self.all_views if v.IsSelected]
                     if not selected_items:
-                        forms.alert("Please select at least one view to export.", title="No Views Selected")
+                        show_warning("Please select at least one view to export.",
+                                     title="No Views Selected", owner=self)
                         self.sync_navigation_footer(0)
                         return
 
@@ -3488,21 +3471,23 @@ class ExportManagerWindow(T3WPFWindow):
                     'export_pdf', 'export_dwg', 'export_dwf', 'export_dgn',
                     'export_nwd', 'export_ifc', 'export_img')):
                 self.status_text.Text = "Choose at least one export format"
-                forms.alert("Choose at least one format in Settings before exporting.",
-                            title="No Export Format Selected")
+                show_warning("Choose at least one format in Settings before exporting.",
+                             title="No Export Format Selected", owner=self)
                 return
             self._ensure_titleblock_cache()
 
             if self.selection_mode == "sheets":
                 selected_items = [s for s in self.all_sheets if s.IsSelected]
                 if not selected_items:
-                    forms.alert("Please select at least one sheet to export.", title="No Sheets Selected")
+                    show_warning("Please select at least one sheet to export.",
+                                 title="No Sheets Selected", owner=self)
                     return
                 item_type_name = "sheets"
             else:
                 selected_items = [v for v in self.all_views if v.IsSelected]
                 if not selected_items:
-                    forms.alert("Please select at least one view to export.", title="No Views Selected")
+                    show_warning("Please select at least one view to export.",
+                                 title="No Views Selected", owner=self)
                     return
                 item_type_name = "views"
 
@@ -3511,7 +3496,8 @@ class ExportManagerWindow(T3WPFWindow):
 
             output_folder = self.output_folder.Text
             if not output_folder:
-                forms.alert("Please select an output folder.", title="No Output Folder")
+                show_warning("Please select an output folder.",
+                             title="No Output Folder", owner=self)
                 return
 
             if not os.path.exists(output_folder):
@@ -3658,10 +3644,9 @@ class ExportManagerWindow(T3WPFWindow):
                               "view/format pairs simply cannot be exported by Revit "
                               "(e.g. a schedule to DWG) and will always fail here.")
 
-            if forms.alert("{}{}{}{}{}\n\nDo you want to open the output folder?".format(
+            if confirm("{}{}{}{}{}\n\nDo you want to open the output folder?".format(
                               summary, fail_note, safe_note, skip_note, report_note),
-                          title=outcome,
-                          yes=True, no=True):
+                       title=outcome, ok_text="Open Folder", cancel_text="Not Now", owner=self):
                 os.startfile(output_folder)
 
         except Exception as ex:
@@ -3670,9 +3655,10 @@ class ExportManagerWindow(T3WPFWindow):
             report_note = ""
             if getattr(self, '_export_started_at', None) and self.output_folder.Text:
                 report_note = self._write_export_report(self.output_folder.Text)
-            forms.alert("Export stopped: {}\n\n{} earlier output(s) were confirmed. "
+            show_error("Export stopped: {}\n\n{} earlier output(s) were confirmed. "
                         "Existing output files were kept; review the output folder before retrying.{}".format(
-                            ex, total_exported, report_note), title="Export Error")
+                            ex, total_exported, report_note),
+                       title="Export Error", owner=self)
             self.status_text.Text = "Export failed"
             self.next_button.IsEnabled = True
             self.back_button.IsEnabled = True

@@ -6,6 +6,7 @@ Copyright © T3Lab
 """
 
 from Autodesk.Revit.DB import (FilteredElementCollector, ViewSheet)
+from Snippets import param_values
 
 
 class CustomParametersService(object):
@@ -67,47 +68,15 @@ class CustomParametersService(object):
     
     
     def set_parameter_value(self, sheet, param_name, value):
-        """Set parameter value on a sheet"""
-        from Autodesk.Revit.DB import StorageType
-        
-        try:
-            param = sheet.LookupParameter(param_name)
-            if param and not param.IsReadOnly:
-                # Use enum comparison, not string
-                if param.StorageType == StorageType.String:
-                    param.Set(str(value))
-                    print("DEBUG: Set String param '{}' = '{}'".format(param_name, value))
-                elif param.StorageType == StorageType.Integer:
-                    param.Set(int(value))
-                    print("DEBUG: Set Integer param '{}' = '{}'".format(param_name, value))
-                elif param.StorageType == StorageType.Double:
-                    param.Set(float(value))
-                    print("DEBUG: Set Double param '{}' = '{}'".format(param_name, value))
-                else:
-                    print("DEBUG: Unsupported StorageType for '{}'".format(param_name))
-                    return False
-                return True
-            else:
-                if not param:
-                    print("DEBUG: Parameter '{}' not found".format(param_name))
-                elif param.IsReadOnly:
-                    print("DEBUG: Parameter '{}' is read-only".format(param_name))
-                return False
-        except Exception as e:
-            print("Error setting parameter '{}': {}".format(param_name, str(e)))
-            import traceback
-            try:                     # ScriptIO has no write() under CPython
-                traceback.print_exc()
-            except Exception:
-                pass
-            return False
-    
+        """Write text (project units) into a sheet parameter. '' or the reason."""
+        return param_values.set_named(sheet, param_name, value)
+
     def bulk_update_parameter(self, sheets, param_name, value):
         """Update parameter on multiple sheets"""
         try:
             success_count = 0
             for sheet in sheets:
-                if self.set_parameter_value(sheet, param_name, value):
+                if not self.set_parameter_value(sheet, param_name, value):
                     success_count += 1
             return success_count
         except Exception as e:

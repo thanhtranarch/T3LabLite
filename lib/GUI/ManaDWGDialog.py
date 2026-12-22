@@ -6,6 +6,7 @@ import sys
 
 from pyrevit import revit, forms, script
 from GUI.WPF_Base import T3WPFWindow, to_items_source
+from GUI.T3Dialog import confirm, show_error, show_warning
 
 try:
     from GUI import RevitTheme as _theme
@@ -45,7 +46,7 @@ def request_dwg_view(document, view_id):
         uidoc.RequestViewChange(view)
     except Exception as ex:
         logger.warning("Could not open CAD owner view: {}".format(ex))
-        forms.alert("Could not open view:\n{}".format(ex), title="ManaDWG")
+        show_error("Could not open view:\n{}".format(ex), title="ManaDWG")
 
 
 class DWGManagementWindow(T3WPFWindow):
@@ -87,7 +88,7 @@ class DWGManagementWindow(T3WPFWindow):
         try:
             self._all_items = collect_dwg_items(self._doc)
         except Exception as ex:
-            forms.alert("Error collecting CAD data:\n{}".format(ex), title="ManaDWG")
+            show_error("Error collecting CAD data:\n{}".format(ex), title="ManaDWG", owner=self)
             self._all_items = []
 
         self._apply_filter()
@@ -192,7 +193,7 @@ class DWGManagementWindow(T3WPFWindow):
         try:
             resolve_dwg_view(self._doc, item.OwnerViewId)
         except Exception as ex:
-            forms.alert("Could not open view:\n{}".format(ex), title="ManaDWG")
+            show_error("Could not open view:\n{}".format(ex), title="ManaDWG", owner=self)
             return
         self._requested_view_id = item.OwnerViewId
         self.Close()
@@ -203,19 +204,18 @@ class DWGManagementWindow(T3WPFWindow):
     def rename_button_clicked(self, sender, e):
         selected = self.DWGDataGrid.SelectedItem
         if selected is None:
-            forms.alert("Please select a CAD item in the list.", title="Rename")
+            show_warning("Please select a CAD item in the list.", title="Rename", owner=self)
             return
 
         if not selected.IsLink:
-            forms.alert(
-                "Rename is only supported for CAD Links, not CAD Imports.\n\n"
+            show_warning("Rename is only supported for CAD Links, not CAD Imports.\n\n"
                 "Selected item '{}' is a CAD Import.".format(selected.Name),
-                title="Rename"
-            )
+                         title="Rename", owner=self)
             return
 
         if selected.LinkType is None:
-            forms.alert("Cannot rename this item - its type element could not be found.", title="Rename")
+            show_error("Cannot rename this item - its type element could not be found.",
+                       title="Rename", owner=self)
             return
 
         new_name = forms.ask_for_string(
@@ -229,7 +229,7 @@ class DWGManagementWindow(T3WPFWindow):
 
         new_name = new_name.strip()
         if not new_name:
-            forms.alert("Name cannot be empty.", title="Rename")
+            show_warning("Name cannot be empty.", title="Rename", owner=self)
             return
 
         if new_name == selected.Name:
@@ -242,7 +242,8 @@ class DWGManagementWindow(T3WPFWindow):
             t.Commit()
         except Exception as ex:
             t.RollBack()
-            forms.alert("Failed to rename CAD link:\n{}".format(ex), title="Rename Error")
+            show_error("Failed to rename CAD link:\n{}".format(ex),
+                       title="Rename Error", owner=self)
             return
 
         self._load_data()
@@ -256,11 +257,9 @@ class DWGManagementWindow(T3WPFWindow):
                 selected_items = [grid_sel]
 
         if not selected_items:
-            forms.alert(
-                "Please select one or more CAD items to delete.\n\n"
+            show_warning("Please select one or more CAD items to delete.\n\n"
                 "Use the checkboxes or click a row to select.",
-                title="Delete"
-            )
+                         title="Delete", owner=self)
             return
 
         count = len(selected_items)
@@ -271,14 +270,10 @@ class DWGManagementWindow(T3WPFWindow):
         pinned = sum(1 for i in selected_items if i.Instance is not None and i.Instance.Pinned)
         pinned_note = "{} pinned item(s) will be unpinned and deleted.\n\n".format(pinned) if pinned else ""
 
-        confirmed = forms.alert(
-            "Delete {} CAD item(s)?\n\n{}\n\n{}"
+        confirmed = confirm("Delete {} CAD item(s)?\n\n{}\n\n{}"
             "For CAD Links, the link type will also be removed if no other views reference it.\n\n"
             "This action cannot be undone.".format(count, names, pinned_note),
-            title="Confirm Delete",
-            yes=True,
-            cancel=True
-        )
+                            title="Confirm Delete", ok_text="Delete", danger=True, owner=self)
 
         if not confirmed:
             return
@@ -286,11 +281,9 @@ class DWGManagementWindow(T3WPFWindow):
         try:
             deleted, failures = delete_cad_items(self._doc, selected_items)
         except Exception as ex:
-            forms.alert(
-                "Nothing was deleted: {}\n\n"
+            show_error("Nothing was deleted: {}\n\n"
                 "Check that no other user has these items borrowed, then try again.".format(ex),
-                title="Delete Error"
-            )
+                       title="Delete Error", owner=self)
             return
 
         self._load_data()
@@ -300,12 +293,10 @@ class DWGManagementWindow(T3WPFWindow):
             lines = "\n".join("  - {}: {}".format(name, reason) for name, reason in failures[:10])
             if len(failures) > 10:
                 lines += "\n  ... and {} more".format(len(failures) - 10)
-            forms.alert(
-                "Deleted {} of {} CAD item(s). {} could not be deleted and stay in the model:\n\n{}\n\n"
+            show_warning("Deleted {} of {} CAD item(s). {} could not be deleted and stay in the model:\n\n{}\n\n"
                 "Check that no other user has them borrowed, then try again.".format(
                     deleted, count, len(failures), lines),
-                title="Delete"
-            )
+                         title="Delete", owner=self)
 
     def minimize_button_clicked(self, sender, e):
         self.WindowState = WindowState.Minimized
@@ -323,7 +314,7 @@ class DWGManagementWindow(T3WPFWindow):
 def show_dwg_manager(doc=None):
     d = doc or revit.doc
     if not d:
-        forms.alert("No active Revit document found.", title="ManaDWG")
+        show_warning("No active Revit document found.", title="ManaDWG")
         return
     win = DWGManagementWindow(d)
     win.ShowDialog()

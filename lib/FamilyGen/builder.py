@@ -35,10 +35,10 @@ import re
 
 from Autodesk.Revit.DB import (
     Arc, BuiltInCategory, BuiltInParameter, Category, Color, CurveArrArray,
-    CurveArray, Ellipse, FailureProcessingResult, FailureSeverity,
+    CurveArray, Ellipse,
     FamilyElementVisibility, FamilyElementVisibilityType,
-    FilteredElementCollector, HermiteSpline, IFailuresPreprocessor,
-    IFamilyLoadOptions, FamilySource, Level, Line, Material, Options, Plane,
+    FilteredElementCollector, HermiteSpline,
+    Level, Line, Material, Options, Plane,
     PlanarFace, ProfilePlaneLocation, ReferenceArray, ReferencePlane, SaveAsOptions,
     SketchPlane, Solid, Transaction, View, ViewType, XYZ,
 )
@@ -62,41 +62,11 @@ class FamilyBuildError(Exception):
     """A family could not be created; the message is shown to the user."""
 
 
-from Snippets._compat import clr_namespace   # per-load .NET type name (CLAUDE.md rule 5)
-class _WarningSwallower(IFailuresPreprocessor):
-    __namespace__ = clr_namespace('FamilyBuilder')
-
-    def PreprocessFailures(self, failuresAccessor):
-        for failure in failuresAccessor.GetFailureMessages():
-            if failure.GetSeverity() == FailureSeverity.Warning:
-                failuresAccessor.DeleteWarning(failure)
-        return FailureProcessingResult.Continue
-
-
-class _OverwriteLoadOptions(IFamilyLoadOptions):
-    """Reload over an already loaded family, overwriting its parameter values."""
-    __namespace__ = clr_namespace('FamilyBuilder')
-
-    def OnFamilyFound(self, familyInUse, overwriteParameterValues):
-        try:                                   # IronPython: out param is a StrongBox
-            overwriteParameterValues.Value = True
-            return True
-        except AttributeError:                 # pythonnet 3: out values in the tuple
-            return (True, True)
-
-    def OnSharedFamilyFound(self, sharedFamily, familyInUse, source, overwriteParameterValues):
-        try:
-            source.Value = FamilySource.Family
-            overwriteParameterValues.Value = True
-            return True
-        except AttributeError:
-            return (True, FamilySource.Family, True)
+from Snippets.revit_handlers import overwrite_load_options, silence_warnings
 
 
 def _start(transaction):
-    options = transaction.GetFailureHandlingOptions()
-    options.SetFailuresPreprocessor(_WarningSwallower())
-    transaction.SetFailureHandlingOptions(options)
+    silence_warnings(transaction)
     transaction.Start()
 
 
@@ -1313,7 +1283,7 @@ def create_family(app, schema, output_folder, project_doc=None, load_into_projec
         report['loaded'] = False
         if load_into_project and project_doc is not None and not project_doc.IsFamilyDocument:
             try:
-                family = fam_doc.LoadFamily(project_doc, _OverwriteLoadOptions())
+                family = fam_doc.LoadFamily(project_doc, overwrite_load_options(True))
                 report['loaded'] = family is not None
             except Exception as ex:
                 report['warnings'].append(

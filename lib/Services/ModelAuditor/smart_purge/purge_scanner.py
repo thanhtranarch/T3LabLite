@@ -8,6 +8,7 @@ Copyright (c) 2025 T3Lab
 __author__ = "T3Lab"
 
 from Autodesk.Revit.DB import *
+from Snippets import usage
 from Snippets._compat import elem_name as _elem_name   # IronPython hides ElementType.Name
 
 try:
@@ -259,565 +260,123 @@ class BasePurgeScanner(object):
         
         return item
 
+    def collect_unused(self, elements, used, info, what, id_of=None):
+        """Items of the `elements` whose id is not in `used`; [] when cancelled.
+
+        info(element) gives the extra item fields; id_of(element) the id looked up
+        in `used` when it is not the element's own. An error is raised, not turned
+        into an empty list: "nothing unused" must be a result, not a crash.
+        """
+        elements = list(elements)
+        self.total_items = len(elements)
+        self.unused_items = []
+        for i, element in enumerate(elements):
+            if self.is_cancelled():
+                return []
+            self.report_progress(i, self.total_items,
+                                 "Analyzing {} ({}/{})...".format(what, i + 1, self.total_items))
+            if self.is_system_element(element):
+                continue
+            if _eid_int(id_of(element) if id_of else element.Id) in used:
+                continue
+            fields = info(element)
+            warning = fields.pop('warning', None)
+            item = self.create_item_dict(element, fields)
+            if warning and not item.get('warning'):
+                item['warning'] = warning
+            self.unused_items.append(item)
+        self.report_progress(self.total_items, self.total_items,
+                             "Scan complete. Found {} unused {}.".format(
+                                 len(self.unused_items), what))
+        return self.unused_items
+
+    def elements_of(self, cls):
+        return FilteredElementCollector(self.doc).OfClass(cls).ToElements()
+
 
 class MaterialScanner(BasePurgeScanner):
-    """Scanner for unused materials"""
-    
+    """Materials no type, object style, element or painted face uses."""
+
     def scan(self):
-        """Scan for unused materials"""
-        self.unused_items = []
-        
-        try:
-            # Get all materials
-            collector = FilteredElementCollector(self.doc)
-            all_materials = collector.OfClass(Material).ToElements()
-            
-            self.total_items = len(list(all_materials))
-            self.report_progress(0, self.total_items, "Collecting materials...")
-            
-            # Build usage dictionary from element types
-            usage_dict = {}
-            
-            # Check all element types for material assignments
-            type_collector = FilteredElementCollector(self.doc).OfClass(ElementType)
-            type_list = list(type_collector)
-            
-            for i, elem_type in enumerate(type_list):
-                if self.is_cancelled():
-                    return []
-                
-                if i % 50 == 0:
-                    self.report_progress(i, len(type_list), 
-                                       "Scanning element types ({}/{})...".format(i, len(type_list)))
-                
-                try:
-                    # Check MATERIAL_ID_PARAM parameter
-                    mat_param = elem_type.get_Parameter(BuiltInParameter.MATERIAL_ID_PARAM)
-                    if mat_param:
-                        mat_id = mat_param.AsElementId()
-                        if mat_id and _eid_int(mat_id) > 0:
-                            usage_dict[_eid_int(mat_id)] = True
-                    
-                    # For compound structures (walls, floors, etc.)
-                    if hasattr(elem_type, 'GetCompoundStructure'):
-                        try:
-                            compound = elem_type.GetCompoundStructure()
-                            if compound:
-                                for layer in compound.GetLayers():
-                                    mat_id = layer.MaterialId
-                                    if mat_id and _eid_int(mat_id) > 0:
-                                        usage_dict[_eid_int(mat_id)] = True
-                        except:
-                            pass
-                    
-                except Exception as e:
-                    continue
-            
-            # Check which materials are unused
-            material_list = list(all_materials)
-            for i, mat in enumerate(material_list):
-                if self.is_cancelled():
-                    return []
-                
-                self.report_progress(i, len(material_list), 
-                                   "Analyzing materials ({}/{})...".format(i + 1, len(material_list)))
-                
-                # Skip system materials
-                if self.is_system_element(mat):
-                    continue
-                
-                # Check if material is used
-                if _eid_int(mat.Id) not in usage_dict:
-                    item = self.create_item_dict(mat, {
-                        'type': 'Material',
-                        'class': mat.MaterialClass if hasattr(mat, 'MaterialClass') else "Unknown"
-                    })
-                    self.unused_items.append(item)
-            
-            self.report_progress(self.total_items, self.total_items, 
-                               "Scan complete. Found {} unused materials.".format(len(self.unused_items)))
-            
-            return self.unused_items
-            
-        except Exception as e:
-            self.report_progress(0, 0, "Error scanning materials: {}".format(str(e)))
-            return []
+        self.report_progress(0, 0, "Collecting materials...")
+        used = usage.materials_in_use(self.doc, lambda i, n: self.report_progress(
+            i, n, "Scanning elements ({}/{})...".format(i, n)))
+        return self.collect_unused(
+            self.elements_of(Material), used,
+            lambda m: {'type': 'Material', 'class': getattr(m, 'MaterialClass', 'Unknown')},
+            "materials")
 
 
 class LinePatternScanner(BasePurgeScanner):
-    """Scanner for unused line patterns"""
-    
+    """Line patterns no object style, type or view override uses."""
+
     def scan(self):
-        """Scan for unused line patterns"""
-        self.unused_items = []
-        
-        try:
-            # Get all line patterns
-            collector = FilteredElementCollector(self.doc)
-            all_patterns = collector.OfClass(LinePatternElement).ToElements()
-            
-            pattern_list = list(all_patterns)
-            self.total_items = len(pattern_list)
-            self.report_progress(0, self.total_items, "Collecting line patterns...")
-            
-            # Build usage dictionary from line styles (subcategories)
-            usage_dict = {}
-            
-            # Get Lines category
-            try:
-                lines_category = self.doc.Settings.Categories.get_Item(BuiltInCategory.OST_Lines)
-                
-                if lines_category and lines_category.SubCategories:
-                    subcat_list = list(lines_category.SubCategories)
-                    
-                    for i, subcat in enumerate(subcat_list):
-                        if self.is_cancelled():
-                            return []
-                        
-                        if i % 10 == 0:
-                            self.report_progress(i, len(subcat_list), 
-                                               "Scanning line styles ({}/{})...".format(i, len(subcat_list)))
-                        
-                        try:
-                            # Check projection line pattern
-                            pattern_id = subcat.GetLinePatternId(GraphicsStyleType.Projection)
-                            if pattern_id and _eid_int(pattern_id) > 0:
-                                usage_dict[_eid_int(pattern_id)] = True
-                            
-                            # Check cut line pattern
-                            pattern_id = subcat.GetLinePatternId(GraphicsStyleType.Cut)
-                            if pattern_id and _eid_int(pattern_id) > 0:
-                                usage_dict[_eid_int(pattern_id)] = True
-                                
-                        except Exception as e:
-                            continue
-                            
-            except Exception as e:
-                pass
-            
-            # Check which line patterns are unused
-            for i, pattern in enumerate(pattern_list):
-                if self.is_cancelled():
-                    return []
-                
-                self.report_progress(i, self.total_items, 
-                                   "Analyzing line patterns ({}/{})...".format(i + 1, self.total_items))
-                
-                # Skip system patterns
-                if self.is_system_element(pattern):
-                    continue
-                
-                # Check if pattern is used
-                if _eid_int(pattern.Id) not in usage_dict:
-                    # Get pattern details
-                    line_pattern = pattern.GetLinePattern()
-                    pattern_type = "Simple" if line_pattern.IsSimple() else "Complex"
-                    
-                    item = self.create_item_dict(pattern, {
-                        'type': 'Line Pattern',
-                        'pattern_type': pattern_type
-                    })
-                    self.unused_items.append(item)
-            
-            self.report_progress(self.total_items, self.total_items, 
-                               "Scan complete. Found {} unused line patterns.".format(len(self.unused_items)))
-            
-            return self.unused_items
-            
-        except Exception as e:
-            self.report_progress(0, 0, "Error scanning line patterns: {}".format(str(e)))
-            return []
+        self.report_progress(0, 0, "Scanning object styles and views...")
+        return self.collect_unused(
+            self.elements_of(LinePatternElement), usage.line_patterns_in_use(self.doc),
+            lambda p: {'type': 'Line Pattern', 'warning': usage.NOT_CHECKED},
+            "line patterns")
 
 
 class FillPatternScanner(BasePurgeScanner):
-    """Scanner for unused fill patterns"""
-    
+    """Fill patterns no material, type or view override uses."""
+
     def scan(self):
-        """Scan for unused fill patterns"""
-        self.unused_items = []
-        
-        try:
-            # Get all fill patterns
-            collector = FilteredElementCollector(self.doc)
-            all_patterns = collector.OfClass(FillPatternElement).ToElements()
-            
-            pattern_list = list(all_patterns)
-            self.total_items = len(pattern_list)
-            self.report_progress(0, self.total_items, "Collecting fill patterns...")
-            
-            # Build usage dictionary
-            usage_dict = {}
-            
-            # Check materials
-            mat_collector = FilteredElementCollector(self.doc).OfClass(Material)
-            mat_list = list(mat_collector)
-            
-            for i, mat in enumerate(mat_list):
-                if self.is_cancelled():
-                    return []
-                
-                if i % 50 == 0:
-                    self.report_progress(i, len(mat_list), 
-                                       "Scanning materials ({}/{})...".format(i, len(mat_list)))
-                
-                try:
-                    # Surface pattern
-                    surf_pattern_id = mat.SurfaceForegroundPatternId
-                    if surf_pattern_id and _eid_int(surf_pattern_id) > 0:
-                        usage_dict[_eid_int(surf_pattern_id)] = True
-                    
-                    # Cut pattern
-                    cut_pattern_id = mat.CutForegroundPatternId
-                    if cut_pattern_id and _eid_int(cut_pattern_id) > 0:
-                        usage_dict[_eid_int(cut_pattern_id)] = True
-                except:
-                    pass
-            
-            # Check filled regions
-            try:
-                filled_region_collector = FilteredElementCollector(self.doc).OfClass(FilledRegion)
-                for region in filled_region_collector:
-                    try:
-                        region_type = self.doc.GetElement(region.GetTypeId())
-                        if region_type:
-                            pattern_id = region_type.ForegroundPatternId
-                            if pattern_id and _eid_int(pattern_id) > 0:
-                                usage_dict[_eid_int(pattern_id)] = True
-                    except:
-                        pass
-            except:
-                pass
-            
-            # Check which patterns are unused
-            for i, pattern in enumerate(pattern_list):
-                if self.is_cancelled():
-                    return []
-                
-                self.report_progress(i, self.total_items, 
-                                   "Analyzing fill patterns ({}/{})...".format(i + 1, self.total_items))
-                
-                # Skip system patterns
-                if self.is_system_element(pattern):
-                    continue
-                
-                # Check if pattern is used
-                if _eid_int(pattern.Id) not in usage_dict:
-                    # Get pattern details
-                    fill_pattern = pattern.GetFillPattern()
-                    pattern_target = "Drafting" if fill_pattern.Target == FillPatternTarget.Drafting else "Model"
-                    
-                    item = self.create_item_dict(pattern, {
-                        'type': 'Fill Pattern',
-                        'pattern_target': pattern_target
-                    })
-                    self.unused_items.append(item)
-            
-            self.report_progress(self.total_items, self.total_items, 
-                               "Scan complete. Found {} unused fill patterns.".format(len(self.unused_items)))
-            
-            return self.unused_items
-            
-        except Exception as e:
-            self.report_progress(0, 0, "Error scanning fill patterns: {}".format(str(e)))
-            return []
+        def info(pattern):
+            drafting = pattern.GetFillPattern().Target == FillPatternTarget.Drafting
+            return {'type': 'Fill Pattern', 'pattern_target': 'Drafting' if drafting else 'Model',
+                    'warning': usage.NOT_CHECKED}
+
+        self.report_progress(0, 0, "Scanning materials and views...")
+        return self.collect_unused(self.elements_of(FillPatternElement),
+                                   usage.fill_patterns_in_use(self.doc), info, "fill patterns")
 
 
 class TextTypeScanner(BasePurgeScanner):
-    """Scanner for unused text note types"""
-    
+    """Text note types without a text note."""
+
     def scan(self):
-        """Scan for unused text note types"""
-        self.unused_items = []
-        
-        try:
-            # Get all text note types
-            collector = FilteredElementCollector(self.doc)
-            all_types = collector.OfClass(TextNoteType).ToElements()
-            
-            type_list = list(all_types)
-            self.total_items = len(type_list)
-            self.report_progress(0, self.total_items, "Collecting text note types...")
-            
-            # Build usage dictionary from text notes
-            usage_dict = {}
-            
-            text_collector = FilteredElementCollector(self.doc).OfClass(TextNote)
-            text_list = list(text_collector)
-            
-            for i, text in enumerate(text_list):
-                if self.is_cancelled():
-                    return []
-                
-                if i % 100 == 0:
-                    self.report_progress(i, len(text_list), 
-                                       "Scanning text notes ({}/{})...".format(i, len(text_list)))
-                
-                try:
-                    type_id = text.GetTypeId()
-                    if type_id and _eid_int(type_id) > 0:
-                        usage_dict[_eid_int(type_id)] = True
-                except:
-                    pass
-            
-            # Check which types are unused
-            for i, text_type in enumerate(type_list):
-                if self.is_cancelled():
-                    return []
-                
-                self.report_progress(i, self.total_items, 
-                                   "Analyzing text types ({}/{})...".format(i + 1, self.total_items))
-                
-                # Skip system types
-                if self.is_system_element(text_type):
-                    continue
-                
-                # Check if type is used
-                if _eid_int(text_type.Id) not in usage_dict:
-                    item = self.create_item_dict(text_type, {
-                        'type': 'Text Note Type'
-                    })
-                    self.unused_items.append(item)
-            
-            self.report_progress(self.total_items, self.total_items, 
-                               "Scan complete. Found {} unused text types.".format(len(self.unused_items)))
-            
-            return self.unused_items
-            
-        except Exception as e:
-            self.report_progress(0, 0, "Error scanning text types: {}".format(str(e)))
-            return []
+        return self.collect_unused(self.elements_of(TextNoteType),
+                                   usage.type_counts(self.doc, TextNote),
+                                   lambda t: {'type': 'Text Note Type'}, "text types")
 
 
 class DimensionTypeScanner(BasePurgeScanner):
-    """Scanner for unused dimension types"""
-    
+    """Dimension types without a dimension."""
+
     def scan(self):
-        """Scan for unused dimension types"""
-        self.unused_items = []
-        
-        try:
-            # Get all dimension types
-            collector = FilteredElementCollector(self.doc)
-            all_types = collector.OfClass(DimensionType).ToElements()
-            
-            type_list = list(all_types)
-            self.total_items = len(type_list)
-            self.report_progress(0, self.total_items, "Collecting dimension types...")
-            
-            # Build usage dictionary from dimensions
-            usage_dict = {}
-            
-            dim_collector = FilteredElementCollector(self.doc).OfClass(Dimension)
-            dim_list = list(dim_collector)
-            
-            for i, dim in enumerate(dim_list):
-                if self.is_cancelled():
-                    return []
-                
-                if i % 100 == 0:
-                    self.report_progress(i, len(dim_list), 
-                                       "Scanning dimensions ({}/{})...".format(i, len(dim_list)))
-                
-                try:
-                    type_id = dim.GetTypeId()
-                    if type_id and _eid_int(type_id) > 0:
-                        usage_dict[_eid_int(type_id)] = True
-                except:
-                    pass
-            
-            # Check which types are unused
-            for i, dim_type in enumerate(type_list):
-                if self.is_cancelled():
-                    return []
-                
-                self.report_progress(i, self.total_items, 
-                                   "Analyzing dimension types ({}/{})...".format(i + 1, self.total_items))
-                
-                # Skip system types
-                if self.is_system_element(dim_type):
-                    continue
-                
-                # Check if type is used
-                if _eid_int(dim_type.Id) not in usage_dict:
-                    item = self.create_item_dict(dim_type, {
-                        'type': 'Dimension Type',
-                        'style_type': dim_type.StyleType.ToString() if hasattr(dim_type, 'StyleType') else 'Unknown'
-                    })
-                    self.unused_items.append(item)
-            
-            self.report_progress(self.total_items, self.total_items, 
-                               "Scan complete. Found {} unused dimension types.".format(len(self.unused_items)))
-            
-            return self.unused_items
-            
-        except Exception as e:
-            self.report_progress(0, 0, "Error scanning dimension types: {}".format(str(e)))
-            return []
+        return self.collect_unused(
+            self.elements_of(DimensionType), usage.type_counts(self.doc, Dimension),
+            lambda t: {'type': 'Dimension Type',
+                       'style_type': '{}'.format(getattr(t, 'StyleType', 'Unknown'))},
+            "dimension types")
 
 
 class LineStyleScanner(BasePurgeScanner):
-    """Scanner for unused line styles (subcategories of Lines)"""
-    
+    """Line styles (subcategories of Lines) without a line."""
+
     def scan(self):
-        """Scan for unused line styles"""
-        self.unused_items = []
-        
-        try:
-            # Get Lines category
-            lines_cat = self.doc.Settings.Categories.get_Item(BuiltInCategory.OST_Lines)
-            if not lines_cat:
-                return []
-            
-            # Get all subcategories (line styles)
-            subcats = list(lines_cat.SubCategories)
-            self.total_items = len(subcats)
-            self.report_progress(0, self.total_items, "Collecting line styles...")
-            
-            # Build usage dictionary
-            usage_dict = {}
-            
-            # Check model lines
-            try:
-                model_lines = FilteredElementCollector(self.doc).OfClass(CurveElement)
-                for i, line in enumerate(model_lines):
-                    if self.is_cancelled():
-                        return []
-                    
-                    if i % 100 == 0:
-                        self.report_progress(i, self.total_items, 
-                                           "Scanning model lines...")
-                    
-                    try:
-                        gs = line.LineStyle
-                        if gs:
-                            usage_dict[_eid_int(gs.Id)] = True
-                    except:
-                        pass
-            except:
-                pass
-            
-            # Check detail lines  
-            try:
-                detail_lines = FilteredElementCollector(self.doc).OfClass(DetailCurve)
-                for line in detail_lines:
-                    try:
-                        gs = line.LineStyle
-                        if gs:
-                            usage_dict[_eid_int(gs.Id)] = True
-                    except:
-                        pass
-            except:
-                pass
-            
-            # Check which styles are unused
-            for i, subcat in enumerate(subcats):
-                if self.is_cancelled():
-                    return []
-                
-                self.report_progress(i, self.total_items, 
-                                   "Analyzing line styles ({}/{})...".format(i + 1, self.total_items))
-                
-                # Get GraphicsStyle from subcategory
-                try:
-                    gs = subcat.GetGraphicsStyle(GraphicsStyleType.Projection)
-                    if not gs:
-                        continue
-                    
-                    # Skip system styles
-                    if self.is_system_element(gs):
-                        continue
-                    
-                    # Check if used
-                    if _eid_int(gs.Id) not in usage_dict:
-                        item = self.create_item_dict(gs, {
-                            'type': 'Line Style',
-                            'category': subcat.Name
-                        })
-                        self.unused_items.append(item)
-                except:
-                    pass
-            
-            self.report_progress(self.total_items, self.total_items, 
-                               "Scan complete. Found {} unused line styles.".format(len(self.unused_items)))
-            
-            return self.unused_items
-            
-        except Exception as e:
-            self.report_progress(0, 0, "Error scanning line styles: {}".format(str(e)))
-            return []
+        lines = self.doc.Settings.Categories.get_Item(BuiltInCategory.OST_Lines)
+        styles = []
+        for sub in (lines.SubCategories if lines else ()):
+            style = sub.GetGraphicsStyle(GraphicsStyleType.Projection)
+            if style:
+                styles.append(style)
+        return self.collect_unused(
+            styles, usage.line_style_counts(self.doc),
+            lambda g: {'type': 'Line Style', 'category': g.GraphicsStyleCategory.Name},
+            "line styles", id_of=lambda g: g.GraphicsStyleCategory.Id)
 
 
 class ViewTemplateScanner(BasePurgeScanner):
-    """Scanner for unused view templates"""
-    
+    """View templates no view uses."""
+
     def scan(self):
-        """Scan for unused view templates"""
-        self.unused_items = []
-        
-        try:
-            # Get all view templates
-            collector = FilteredElementCollector(self.doc)
-            all_views = collector.OfClass(View).ToElements()
-            
-            templates = [v for v in all_views if v.IsTemplate]
-            self.total_items = len(templates)
-            self.report_progress(0, self.total_items, "Collecting view templates...")
-            
-            # Build usage dictionary from views
-            usage_dict = {}
-            
-            views = [v for v in all_views if not v.IsTemplate]
-            
-            for i, view in enumerate(views):
-                if self.is_cancelled():
-                    return []
-                
-                if i % 50 == 0:
-                    self.report_progress(i, len(views), 
-                                       "Scanning views ({}/{})...".format(i, len(views)))
-                
-                try:
-                    template_id = view.ViewTemplateId
-                    if template_id and _eid_int(template_id) > 0:
-                        usage_dict[_eid_int(template_id)] = True
-                except:
-                    pass
-            
-            # Check which templates are unused
-            for i, template in enumerate(templates):
-                if self.is_cancelled():
-                    return []
-                
-                self.report_progress(i, self.total_items, 
-                                   "Analyzing templates ({}/{})...".format(i + 1, self.total_items))
-                
-                # Skip if can't get name (protected)
-                try:
-                    name = template.Name
-                except:
-                    continue
-                
-                # Skip system templates
-                if self.is_system_element(template):
-                    continue
-                
-                # Check if used
-                if _eid_int(template.Id) not in usage_dict:
-                    item = self.create_item_dict(template, {
-                        'type': 'View Template',
-                        'view_type': template.ViewType.ToString()
-                    })
-                    item['warning'] = 'May be used for future views'
-                    self.unused_items.append(item)
-            
-            self.report_progress(self.total_items, self.total_items, 
-                               "Scan complete. Found {} unused templates.".format(len(self.unused_items)))
-            
-            return self.unused_items
-            
-        except Exception as e:
-            self.report_progress(0, 0, "Error scanning templates: {}".format(str(e)))
-            return []
+        return self.collect_unused(
+            [v for v in self.elements_of(View) if v.IsTemplate], usage.template_views(self.doc),
+            lambda t: {'type': 'View Template', 'view_type': '{}'.format(t.ViewType),
+                       'warning': 'May be used for future views'},
+            "view templates")
 
 
 class FilterScanner(BasePurgeScanner):

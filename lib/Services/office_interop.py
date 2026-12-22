@@ -2,12 +2,12 @@
 """
 Office interop guard.
 
-Excel is an OPTIONAL dependency: IFC-SG, Parameter Manager and Sheet Manager
-read and write .xlsx through Microsoft.Office.Interop.Excel, which only resolves
-when the desktop Excel is installed. On a machine without it,
-``clr.AddReference`` throws a raw .NET FileNotFoundException that Revit shows as
-the generic "Command Failure for External Command" dialog — telling the user
-nothing about what is actually missing.
+Only old .xls files still need Excel (Snippets/requirement_table.py converts them);
+.xlsx goes through Snippets/xlsx_table.py and Snippets/schedule_data.write_xlsx.
+Microsoft.Office.Interop.Excel only resolves when the desktop Excel is installed.
+On a machine without it, ``clr.AddReference`` throws a raw .NET
+FileNotFoundException that Revit shows as the generic "Command Failure for External
+Command" dialog — telling the user nothing about what is actually missing.
 
 Route every Excel import through ``require_excel()`` so that machine reports a
 sentence the user can act on instead.
@@ -24,8 +24,8 @@ __title__ = "Office Interop"
 EXCEL_MISSING_MESSAGE = (
     "Microsoft Excel is required for this action but is not available on this "
     "machine.\n\n"
-    "Install the Microsoft Excel desktop application, or use the CSV import / "
-    "export instead."
+    "Install the Microsoft Excel desktop application, or save the file as .xlsx "
+    "and open that instead."
 )
 
 

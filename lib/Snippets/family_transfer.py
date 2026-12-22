@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
 Family Transfer — copy loadable families (every type, or only some) from one
-open project to another.
+open project (or a loaded link) into one or more open projects.
 
 Hai nửa tách bạch:
   * plan_transfer()  — Python thuần: quyết định family nào copy / overwrite /
@@ -9,6 +9,10 @@ Hai nửa tách bạch:
                         (dev/test_family_transfer.py).
   * execute_plan()   — chạy kế hoạch trên Revit, gói trong MỘT TransactionGroup
                         ở project đích để Ctrl+Z gỡ cả lần chuyển bằng một bước.
+                        execute_plans() chạy nó cho từng project đích được tick.
+
+Nguồn / đích (project đang mở, link đã load) dùng chung với View Template
+Transfer: Snippets/doc_transfer.py.
 
 Hai cơ chế Revit:
   * COPY      ElementTransformUtils.CopyElements với id của các FamilySymbol
@@ -22,6 +26,12 @@ Author: T3Lab
 """
 
 from collections import namedtuple
+
+# Re-export: dialog và test vẫn gọi ft.same_doc / ft.list_sources / ...
+from Snippets.doc_transfer import (same_doc, SourceEntry, list_sources,   # noqa: F401
+                                   open_projects, pick_targets, run_targets,
+                                   rollback as _rollback,
+                                   error_text as _error_text)
 
 # Người dùng chọn cách xử lý family đã có trong project đích.
 SKIP = "skip"               # để nguyên family ở đích
@@ -153,113 +163,19 @@ def target_index(doc):
     return dict((f.name, set(f.types)) for f in collect_families(doc))
 
 
-def same_doc(a, b):
-    """True when `a` and `b` are the same open document.
-
-    Không dựa riêng vào reference hay Equals: document lấy từ `revit.doc` và
-    từ `app.Documents` có thể là hai wrapper khác nhau của cùng một model — so
-    sai ở đây là project nguồn lọt vào danh sách đích (copy vào chính nó).
-    """
-    if a is None or b is None:
-        return False
-    if a is b:
-        return True
-    try:
-        if a.Equals(b):
-            return True
-    except Exception:
-        pass
-    try:
-        path_a, path_b = a.PathName or u"", b.PathName or u""
-        if path_a or path_b:
-            return path_a == path_b
-        return a.Title == b.Title
-    except Exception:
-        return False
-
-
-class SourceEntry(object):
-    """A place families can be copied FROM: an open project, or a loaded link.
-
-    Linked models are read straight from the host through
-    RevitLinkInstance.GetLinkDocument() — the file never has to be opened.
-    `host` is the project that holds the link (None for an open project); it is
-    the natural target, since that is where the user is working.
-    """
-
-    def __init__(self, doc, label, host=None):
-        self.doc = doc
-        self.label = label
-        self.host = host
-
-    @property
-    def is_link(self):
-        return self.host is not None
-
-
-def _loaded_link_docs(host):
-    """Linked documents loaded in `host` (unloaded links have none)."""
-    from Autodesk.Revit.DB import FilteredElementCollector, RevitLinkInstance
-    docs = []
-    for inst in FilteredElementCollector(host).OfClass(RevitLinkInstance):
-        try:
-            link_doc = inst.GetLinkDocument()
-        except Exception:
-            link_doc = None
-        if link_doc is not None:
-            docs.append(link_doc)
-    return docs
-
-
-def list_sources(projects, link_docs_of=None):
-    """[SourceEntry]: every open project, then every loaded link of each of them.
-
-    A model linked into two projects (or linked twice) is listed once — Revit
-    shares one linked Document per file in a session.
-    """
-    link_docs_of = link_docs_of or _loaded_link_docs
-    entries = [SourceEntry(p, p.Title) for p in projects]
-    for host in projects:
-        try:
-            links = link_docs_of(host)
-        except Exception:
-            links = []
-        for link_doc in links:
-            if any(same_doc(e.doc, link_doc) for e in entries):
-                continue
-            entries.append(SourceEntry(
-                link_doc, u"Link: %s  (in %s)" % (link_doc.Title, host.Title), host))
-    return entries
-
-
-def open_projects(app):
-    """Các project đang mở (không phải family document, không phải link)."""
-    out = []
-    for d in app.Documents:
-        try:
-            if d.IsFamilyDocument or d.IsLinked:
-                continue
-        except Exception:
-            continue
-        out.append(d)
-    return out
-
-
+from Snippets.revit_handlers import overwrite_load_options, silence_warnings
+from Snippets._compat import clr_namespace   # per-load .NET type name (CLAUDE.md rule 5)
 def _handler_classes():
     """Tạo (một lần) các class implement interface .NET.
 
-    `__namespace__` theo từng lần nạp (clr_namespace): T3Lab và T3Lab Lite chung một
-    engine, claim_lib nạp lại module. Tạo lười để import module này không kéo
+    Class nằm trong lib/ nên `__namespace__` tĩnh là an toàn: module chỉ được
+    import một lần mỗi phiên engine. Tạo lười để import module này không kéo
     theo Revit API (test chạy ngoài Revit).
     """
     global _HANDLERS
     if _HANDLERS is not None:
         return _HANDLERS
-    from Autodesk.Revit.DB import (IDuplicateTypeNamesHandler, DuplicateTypeAction,
-                                   IFamilyLoadOptions, FamilySource,
-                                   IFailuresPreprocessor, FailureProcessingResult,
-                                   FailureSeverity)
-    from Snippets._compat import clr_namespace
+    from Autodesk.Revit.DB import IDuplicateTypeNamesHandler, DuplicateTypeAction
 
     class UseDestinationTypes(IDuplicateTypeNamesHandler):
         __namespace__ = clr_namespace('FamilyTransfer')
@@ -267,64 +183,11 @@ def _handler_classes():
         def OnDuplicateTypeNamesFound(self, args):
             return DuplicateTypeAction.UseDestinationTypes
 
-    class OverwriteLoadOptions(IFamilyLoadOptions):
-        # pythonnet 3: tham số out được trả về trong tuple, theo đúng thứ tự
-        # khai báo, sau giá trị trả về của method.
-        __namespace__ = clr_namespace('FamilyTransfer')
-
-        def __init__(self, overwrite_values=False):
-            self._values = bool(overwrite_values)
-
-        def OnFamilyFound(self, familyInUse, overwriteParameterValues):
-            try:                            # IronPython (MCP server): out params are StrongBox
-                overwriteParameterValues.Value = self._values
-                return True
-            except (AttributeError, TypeError):    # pythonnet 3: out values in the tuple
-                return (True, self._values)
-
-        def OnSharedFamilyFound(self, sharedFamily, familyInUse, source,
-                                overwriteParameterValues):
-            try:
-                source.Value = FamilySource.Family
-                overwriteParameterValues.Value = self._values
-                return True
-            except (AttributeError, TypeError):    # pythonnet 3: out values in the tuple
-                return (True, FamilySource.Family, self._values)
-
-    class SwallowWarnings(IFailuresPreprocessor):
-        __namespace__ = clr_namespace('FamilyTransfer')
-
-        def PreprocessFailures(self, accessor):
-            for msg in accessor.GetFailureMessages():
-                if msg.GetSeverity() == FailureSeverity.Warning:
-                    accessor.DeleteWarning(msg)
-            return FailureProcessingResult.Continue
-
-    _HANDLERS = (UseDestinationTypes, OverwriteLoadOptions, SwallowWarnings)
+    _HANDLERS = UseDestinationTypes
     return _HANDLERS
 
 
 _HANDLERS = None
-
-
-def _silence_warnings(transaction):
-    _, _, swallow = _handler_classes()
-    opts = transaction.GetFailureHandlingOptions()
-    opts.SetFailuresPreprocessor(swallow())
-    transaction.SetFailureHandlingOptions(opts)
-
-
-def _rollback(txn):
-    try:
-        if txn.HasStarted() and not txn.HasEnded():
-            txn.RollBack()
-    except Exception:
-        pass
-
-
-def _error_text(exc):
-    msg = getattr(exc, "Message", None) or str(exc) or exc.__class__.__name__
-    return msg.strip().splitlines()[0]
 
 
 def _overwrite_family(src_doc, dst_doc, action, overwrite_values):
@@ -332,11 +195,10 @@ def _overwrite_family(src_doc, dst_doc, action, overwrite_values):
     from Autodesk.Revit.DB import Transaction, ElementId
     from Snippets._compat import net_list
 
-    _, load_options, _ = _handler_classes()
     family = src_doc.GetElement(action.family.family_id)
     fam_doc = src_doc.EditFamily(family)
     try:
-        loaded = fam_doc.LoadFamily(dst_doc, load_options(overwrite_values))
+        loaded = fam_doc.LoadFamily(dst_doc, overwrite_load_options(overwrite_values))
     finally:
         fam_doc.Close(False)
     if loaded is None:
@@ -350,7 +212,7 @@ def _overwrite_family(src_doc, dst_doc, action, overwrite_values):
         t = Transaction(dst_doc, u"Remove unselected types")
         t.Start()
         try:
-            _silence_warnings(t)
+            silence_warnings(t)
             dst_doc.Delete(net_list(ElementId, extra))
             t.Commit()
         except Exception:
@@ -386,7 +248,7 @@ def execute_plan(src_doc, dst_doc, actions, overwrite_values=False, step=None):
             return True
         return step(done[0], total, label) is not False
 
-    use_destination, _, _ = _handler_classes()
+    use_destination = _handler_classes()
     group = TransactionGroup(dst_doc, u"T3Lab: Transfer Families")
     group.Start()
     try:
@@ -395,7 +257,7 @@ def execute_plan(src_doc, dst_doc, actions, overwrite_values=False, step=None):
             t = Transaction(dst_doc, u"Copy families")
             t.Start()
             try:
-                _silence_warnings(t)
+                silence_warnings(t)
                 options = CopyPasteOptions()
                 options.SetDuplicateTypeNamesHandler(use_destination())
                 for i, action in enumerate(copies):
@@ -441,3 +303,21 @@ def execute_plan(src_doc, dst_doc, actions, overwrite_values=False, step=None):
         _rollback(group)
         raise
     return results
+
+
+def execute_plans(src_doc, plans, overwrite_values=False, step=None):
+    """Chạy kế hoạch cho NHIỀU project đích — mỗi project MỘT bước undo riêng.
+
+    plans : [(dst_doc, [Action])] — plan_transfer() theo index của từng project.
+    Trả về [(dst_doc, [Result], error)]; xem doc_transfer.run_targets.
+    """
+    def run_one(dst_doc, actions, one):
+        return execute_plan(src_doc, dst_doc, actions,
+                            overwrite_values=overwrite_values, step=one)
+
+    def stopped(action):
+        if action.kind == SKIP_KIND:
+            return Result(action.family.name, "skipped", 0, action.reason)
+        return Result(action.family.name, "skipped", 0, u"stopped")
+
+    return run_targets(plans, run_one, stopped, step)

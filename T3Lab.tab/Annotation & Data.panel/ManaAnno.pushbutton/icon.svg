@@ -1,21 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" data-icon-style="t3clay">
-  <!-- the ghi chu + dong chu; leader + dau mui ten coral -->
-<!-- T3 CLAY DEFS - sinh boi dev/build_icons.py tu dev/icons/tokens.json, khong sua tay -->
-<defs>
-<linearGradient id="g-coral" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#DE7D78"/><stop offset="1" stop-color="#D1645F"/></linearGradient>
-<linearGradient id="g-ink" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#34484C"/><stop offset="1" stop-color="#1F3135"/></linearGradient>
-<linearGradient id="g-mist" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#D5DADB"/><stop offset="1" stop-color="#B3BCBE"/></linearGradient>
-<linearGradient id="g-paper" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#ECEFEF"/></linearGradient>
-<linearGradient id="g-slate" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7B878A"/><stop offset="1" stop-color="#5C686B"/></linearGradient>
-<filter id="sh" x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="1.5" stdDeviation="1.2" flood-color="#0B1214" flood-opacity="0.28"/></filter>
-</defs>
-<!-- /T3 CLAY DEFS -->
-  <g filter="url(#sh)">
-    <rect x="18" y="6" width="40" height="30" rx="4" fill="url(#g-paper)" stroke="#B9C1C2" stroke-width="1.2"/>
-    <rect x="24" y="13" width="26" height="3.2" rx="1.6" fill="url(#g-slate)"/>
-    <rect x="24" y="19.5" width="18" height="3.2" rx="1.6" fill="url(#g-slate)"/>
-    <rect x="24" y="26" width="22" height="3.2" rx="1.6" fill="url(#g-slate)"/>
-    <path d="M18 30L9 48" fill="none" stroke="#D1645F" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
-    <circle cx="9" cy="50" r="5" fill="url(#g-coral)"/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" data-icon-style="t3gon">
+  <path d="M4,4 V12 M28,4 V12" fill="none" stroke="#B4C6CC" stroke-width="1.60" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M4,8 H28" fill="none" stroke="#EE5A51" stroke-width="2.00" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M2.5,10 l3,-4 M26.5,10 l3,-4" fill="none" stroke="#EE5A51" stroke-width="1.80" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="4" y="16.0" width="22" height="2.4" rx="1.2" fill="#14363E"/>
+  <rect x="4" y="20.2" width="16" height="2.4" rx="1.2" fill="#14363E"/>
+  <rect x="4" y="24.4" width="11" height="2.4" rx="1.2" fill="#14363E"/>
 </svg>

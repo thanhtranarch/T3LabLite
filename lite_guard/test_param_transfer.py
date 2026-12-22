@@ -9,6 +9,7 @@ import io
 import os
 import re
 import sys
+import types
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO, 'lib'))
@@ -105,6 +106,43 @@ res = pt.execute(None, [pt.Action(project('P', [WALLS]), pt.BLOCKED, 'why'),
 check('nothing to write -> no transaction, results listed',
       res == [('P', 'failed', 'why'), ('S', 'skipped', 'Already in target')], res)
 
+print('stop between two parameters')
+import contextlib
+class _Tx(object):
+    log = []
+    def __init__(self, doc, name): pass
+    def Start(self): self.log.append('start')
+    def Commit(self): self.log.append('commit')
+    def RollBack(self): self.log.append('rollback')
+    def HasStarted(self): return True
+    def HasEnded(self): return False
+class _Doc(object):
+    Application = None
+_db = types.ModuleType('Autodesk.Revit.DB')
+_db.Transaction = _Tx
+_mods = {'Autodesk': types.ModuleType('Autodesk'), 'Autodesk.Revit': types.ModuleType('Autodesk.Revit'),
+         'Autodesk.Revit.DB': _db}
+_saved = ({k: sys.modules.get(k) for k in _mods}, pt._add, pt._TempSharedFile)
+sys.modules.update(_mods)
+pt._add = lambda doc, temp, action: ('added', '')
+pt._TempSharedFile = lambda app: contextlib.nullcontext()
+try:
+    todo = [pt.Action(shared(n, G1, [WALLS]), pt.ADD) for n in 'ABC']
+    res = pt.execute(_Doc(), todo, step=lambda i, total, name: i < 1)
+    check('what is done is kept, the rest is listed as stopped',
+          res == [('A', 'added', ''), ('B', 'skipped', 'stopped'), ('C', 'skipped', 'stopped')], res)
+    check('the finished part is committed', _Tx.log == ['start', 'commit'], _Tx.log)
+    _Tx.log[:] = []
+    pt.execute(_Doc(), todo, step=lambda i, total, name: None)
+    check('a step without an answer runs to the end', _Tx.log == ['start', 'commit'])
+finally:
+    for _k, _v in _saved[0].items():
+        if _v is None:
+            sys.modules.pop(_k, None)
+        else:
+            sys.modules[_k] = _v
+    pt._add, pt._TempSharedFile = _saved[1:]
+
 print('window wiring')
 xaml = io.open(os.path.join(REPO, 'lib', 'GUI', 'Tools', 'ManaPara.xaml'), encoding='utf-8').read()
 code = io.open(os.path.join(REPO, 'lib', 'GUI', 'ManaParaDialog.py'), encoding='utf-8').read()
@@ -120,7 +158,7 @@ for handler in set(re.findall(r'Click="(\w*xfer\w*)"', xaml)):
 tabs = xaml.count('<TabItem>')
 check('four tabs (browse, transfer, copy values, loader)', tabs == 4, tabs)
 check('loader rail selects tab 3', 'self.tab_main.SelectedIndex = 3' in code)
-check('targets are a tick list like View Template Transfer', 'ProjectChecklist(self, self.pnl_xfer_targets' in code)
+check('targets are a tick list like View Template Transfer', 'TransferSources(' in code and 'self.pnl_xfer_targets' in code)
 check('side panel labels match View Template Transfer',
       'Text="FROM PROJECT OR LINK"' in xaml and 'Text="TO PROJECTS"' in xaml
       and 'Content="Include Revit links"' in xaml)
@@ -149,7 +187,7 @@ check('copy values: deselect resets the text colour',
       'self._paint_param_item(b, t, False)' in code
       and code.count('self._paint_param_item(b, t, False)') == 2)
 check('copy values: text into a number goes through display units',
-      'tgt_param.SetValueString(src_str)' in code and 'tgt_param.Set(float(src_str))' not in code)
+      'param_values.copy_value(' in code and '.Set(float(' not in code)
 check('copy values: search keeps the selection', code.count('self._reselect(') == 2)
 check('copy values is not called Transfer', 'Content="Copy Values"' in xaml
       and 'Transfer Values' not in xaml and '"Confirm Transfer"' not in code)

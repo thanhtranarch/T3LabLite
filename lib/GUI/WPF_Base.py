@@ -931,7 +931,7 @@ class T3WPFWindow(Window):
 
         # Copy essential window properties
         for prop in ('Title', 'Width', 'Height', 'MinWidth', 'MinHeight',
-                     'MaxWidth', 'MaxHeight', 'WindowStartupLocation',
+                     'MaxWidth', 'MaxHeight', 'SizeToContent', 'WindowStartupLocation',
                      'WindowStyle', 'AllowsTransparency', 'Background',
                      'ResizeMode', 'ShowInTaskbar', 'FontFamily', 'FontSize'):
             try:
@@ -1397,6 +1397,35 @@ class T3WPFWindow(Window):
     def hide(self):
         """Hide window."""
         self.Hide()
+
+    # ── Pick in the model from a modal window ──────────────────────────────
+    # Hide() ends ShowDialog(), so the command returns; a later Show() brings the
+    # window back MODELESS and its clicks run outside the Revit API context
+    # (2026-10-12 crash). So the click only asks, and the launcher picks while the
+    # command is still running. Gate: dev/audit_api_context.py.
+
+    def request_pick(self, pick):
+        """Hide the window and have show_dialog_with_picks() call `pick()`."""
+        self._pending_pick = pick
+        try:
+            self.Hide()
+        except Exception:
+            self._pending_pick = None
+            raise
+
+    def show_dialog_with_picks(self):
+        """ShowDialog(), once more after every pick asked for with request_pick()."""
+        result = self.ShowDialog()
+        while getattr(self, '_pending_pick', None) is not None:
+            pick, self._pending_pick = self._pending_pick, None
+            try:
+                pick()
+            except Exception as exc:
+                from GUI.T3Dialog import show_error
+                show_error("The pick could not be used: {}".format(exc),
+                           title="Pick in model")
+            result = self.ShowDialog()
+        return result
 
     def close(self):
         """Close window."""

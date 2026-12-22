@@ -3,15 +3,25 @@ from pyrevit import DB
 from Snippets._compat import fold
 
 
+class PendingCommit(RuntimeError):
+    """Revit still waits for an answer to a failure dialog: write nothing more."""
+
+
 def _write(doc, label, action):
     transaction = DB.Transaction(doc, "T3Lab: " + label)
+    pending = False
     try:
-        transaction.Start()
+        if transaction.Start() != DB.TransactionStatus.Started:
+            raise RuntimeError("Revit did not start " + label)
         options = transaction.GetFailureHandlingOptions()
         options.SetForcedModalHandling(True)
         transaction.SetFailureHandlingOptions(options)
         result = action()
-        if transaction.Commit() != DB.TransactionStatus.Committed:
+        status = transaction.Commit()
+        if status == DB.TransactionStatus.Pending:
+            pending = True      # disposing it now would discard Revit's pending answer
+            raise PendingCommit("Revit is waiting for an answer to a warning")
+        if status != DB.TransactionStatus.Committed:
             raise RuntimeError("Revit did not commit " + label)
         return result
     except Exception:
@@ -19,7 +29,8 @@ def _write(doc, label, action):
             transaction.RollBack()
         raise
     finally:
-        transaction.Dispose()
+        if not pending:
+            transaction.Dispose()
 
 
 def write_field(doc, item, field, value):
@@ -61,6 +72,47 @@ def write_field(doc, item, field, value):
     _write(doc, "Update view " + field, apply)
     setattr(item, field, value)
     return True
+
+
+# Excel round trip: (header, field). None = information only, never read back.
+EXCEL_COLUMNS = (("Element ID", None), ("View Name", "name"), ("Type", None),
+                 ("View Template", "view_template"), ("Scale", "scale"),
+                 ("Detail Level", "detail_level"), ("Title on Sheet", "title_on_sheet"))
+
+
+def excel_table(items, id_of):
+    """(headers, rows) for write_xlsx, one row per view."""
+    rows = [[id_of(item.id), item.name, item.view_type, item.view_template, item.scale,
+             item.detail_level, item.title_on_sheet] for item in items]
+    return [header for header, _ in EXCEL_COLUMNS], rows
+
+
+def excel_updates(headers, rows):
+    """{element id: {field: text}} from read_xlsx. Rows without a numeric
+    Element ID are ignored; a blank cell only means something where the model
+    accepts it (no template, no title)."""
+    names = [str(h or "").strip().lower() for h in headers]
+    if "element id" not in names:
+        raise ValueError("The first sheet has no 'Element ID' column. "
+                         "Export the views first and edit that file.")
+    id_column = names.index("element id")
+    columns = [(names.index(h.lower()), field) for h, field in EXCEL_COLUMNS
+               if field and h.lower() in names]
+    blank = {"view_template": "None", "title_on_sheet": ""}
+    updates = {}
+    for row in rows:
+        cells = [str(c if c is not None else "").strip() for c in row]
+        cells += [""] * (len(names) - len(cells))
+        try:
+            view_id = int(float(cells[id_column]))
+        except ValueError:
+            continue
+        data = {}
+        for column, field in columns:
+            if cells[column] or field in blank:
+                data[field] = cells[column] or blank[field]
+        updates[view_id] = data
+    return updates
 
 
 def rename_template(doc, template, new_name):

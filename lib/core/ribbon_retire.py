@@ -53,6 +53,16 @@ RETIRED = (
     # Datum Sync and Point Cloud swapped places (2026-12-18).
     'T3Lab.tab/Model & Datum.panel/PointCloud.pushbutton',
     'T3Lab.tab/Model & Datum.panel/Tools.stack/Modify.pulldown/DatumSync.pushbutton',
+    # 2026-12-22: Datum Sync + Crop Sync = View Sync; Room to Floor + Door Threshold =
+    # Finish Floors; Mana Tabs + Ribbon Names = Ribbon Tabs; Split Elements was only a
+    # launcher for tools that have their own button.
+    'T3Lab.tab/Model & Datum.panel/DatumSync.pushbutton',
+    'T3Lab.tab/Views & Sheets.panel/ViewTools.stack/CropSync.pushbutton',
+    'T3Lab.tab/Model & Datum.panel/Tools.stack/Finishes.pulldown/RoomToFloor.pushbutton',
+    'T3Lab.tab/Model & Datum.panel/Tools.stack/Finishes.pulldown/DoorThreshold.pushbutton',
+    'T3Lab.tab/Model & Datum.panel/Tools.stack/Modify.pulldown/SplitElements.pushbutton',
+    'T3Lab.tab/Support.panel/Settings.pulldown/ManaTabs.pushbutton',
+    'T3Lab.tab/Support.panel/Settings.pulldown/Ribbon Names.pushbutton',
 )
 
 # All present = the new layout is on disk. A half-applied update leaves the
@@ -64,7 +74,9 @@ NEW_LAYOUT = (
     'T3Lab.tab/Annotation & Data.panel/bundle.yaml',
     'T3Lab.tab/Views & Sheets.panel/ViewTools.stack/bundle.yaml',
     'T3Lab.tab/Support.panel/CloudLinks.stack/PDFMarkup.splitbutton/Bluebeam Status.urlbutton/bundle.yaml',
-    'T3Lab.tab/Model & Datum.panel/DatumSync.pushbutton/bundle.yaml',
+    'T3Lab.tab/Model & Datum.panel/ViewSync.pushbutton/bundle.yaml',
+    'T3Lab.tab/Model & Datum.panel/Tools.stack/Finishes.pulldown/FinishFloors.pushbutton/bundle.yaml',
+    'T3Lab.tab/Support.panel/Settings.pulldown/RibbonTabs.pushbutton/bundle.yaml',
     'T3Lab.tab/Model & Datum.panel/Tools.stack/Modify.pulldown/PointCloud.pushbutton/bundle.yaml',
 )
 

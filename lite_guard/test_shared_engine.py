@@ -101,7 +101,7 @@ class ClaimLib(unittest.TestCase):
 class EveryScript(unittest.TestCase):
     def test_prelude_runs_before_the_bootstrap(self):
         found = scripts()
-        self.assertGreaterEqual(len(found), 51)
+        self.assertGreaterEqual(len(found), 45)         # 47 after the 2026-12-22 merges
         for path in found:
             with open(path, encoding='utf-8') as f:
                 text = f.read()
@@ -122,8 +122,8 @@ class EveryScript(unittest.TestCase):
 class SharedClrTypes(unittest.TestCase):
     """lib/ modules T3Lab also ships: a fixed __namespace__ would raise
     "Duplicate type name within an assembly" after the other extension's click."""
-    SHARED = ('Snippets/finish_floors.py', 'Snippets/wall_tools.py', 'Snippets/_links.py',
-              'Snippets/_auto_dimension.py', 'Services/point_cloud_build.py')
+    SHARED = ('Snippets/revit_handlers.py', 'Snippets/family_transfer.py',
+              'Services/join_service.py')
 
     def test_namespace_is_unique_per_load(self):
         from Snippets._compat import clr_namespace

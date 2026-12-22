@@ -1,9 +1,9 @@
 title: "Image to\nDrafting"
-tooltip: "Creates a new Drafting View and imports an image into it."
+tooltip: "Trace an image or PDF page into real Revit detail lines on a new drafting view."
 description: |
-  Select an image file from disk (PNG, JPG, BMP, TIFF)
-  Or paste directly from clipboard (Ctrl+V) for instant capture
-  Creates a dedicated Drafting View and places the image at model scale
-  Useful for reference sketches, photos, and scanned drawings
+  Choose an image (JPG, PNG, BMP) or one page of a PDF, or paste a picture with Ctrl+V
+  The dark lines are traced and drawn as detail lines on a new drafting view
+  PDF pages need Ghostscript installed
+  To place a PDF as a picture instead, use PDF Import
 author: "Tran Tien Thanh"
 version: "4.0.0"

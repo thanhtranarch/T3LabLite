@@ -72,8 +72,7 @@ The first time it opens it asks what to call you (once), or keeps the name you s
 - **Agent Cursors** — see what AI apps do in Revit while they work (off by default). See [Agent Cursors](#agent-cursors).
 - **LLMs Setting** — the settings hub shared by every AI-powered T3Lab tool: provider (Claude, OpenAI, Gemini, DeepSeek, any OpenAI-compatible server — OpenRouter, Azure OpenAI, vLLM/LiteLLM, Groq, Mistral, xAI —, Ollama, LM Studio), API key or server URL, live connection status per provider and a test message; plus your display name, "ask before model edits", auto model, deep reasoning / maximum quality, chat detail, and the Projects, Knowledge and Skills tabs. There is no model list to pick from: with **Auto model** (General) Claude picks Haiku, Sonnet or Opus for each request; other providers use their default model, and **Custom** uses the model name you type.
 - **Feedback** — send feedback or suggestions to the T3Lab team directly from Revit.
-- **ManaTabs** — hide or show Revit ribbon tabs to reduce clutter.
-- **Ribbon Names** — shorten or restore ribbon tab names with inline editing and saved mappings.
+- **Ribbon Tabs** — hide or show Revit ribbon tabs and shorten their names in one window (was ManaTabs and Ribbon Names).
 - **BG Theme** — set the model-view background colour. Presets, RGB sliders, HEX input, and live preview. SHIFT+Click cycles Black → Gray → White.
 - **Check Update** — compare the installed version (`version.txt`) with the latest release on GitHub and update via git or direct download — see [Staying up to date](#staying-up-to-date).
   - **Version Detection** — queries GitHub repository releases and mirrors (jsDelivr) to prevent rate limits.
@@ -123,6 +122,9 @@ Transfer families and selected types between open project documents or loaded li
 
 ### Model & Datum
 
+#### View Sync
+Copy what one view shows to other views: grid lines, levels and reference planes (2D/3D extents, bubbles, visibility) or crop regions and annotation crops (was Datum Sync and Crop Sync).
+
 #### CAD to Elements
 Convert CAD linework into Walls, Floors, or Beams by layer and colour mapping.
 
@@ -131,8 +133,7 @@ Scan-to-BIM wizard that auto-detects Walls, Floors, Ceilings, Doors, Windows, Co
 
 #### Tools (Finishes · Reference · Modify)
 **Finishes**
-- **Room To Floor** — create architectural or structural floors from selected room boundaries.
-- **Door Threshold** — create threshold floors at the base of selected doors, sized to the opening and host wall.
+- **Finish Floors** — create architectural or structural floors from selected room boundaries, or threshold floors under selected doors, sized to the opening and host wall (was Room To Floor and Door Threshold).
 - **Tile Layout** — 3-step wizard to extract floor boundaries, choose a tile pattern per floor, and place the generated tile layout on the active sheet.
 
 **Reference**
@@ -142,9 +143,7 @@ Scan-to-BIM wizard that auto-detects Walls, Floors, Ceilings, Doors, Windows, Co
 
 **Modify**
 - **Auto Join** — automatically join intersecting elements by category rules (Shift+Click for quick join).
-- **Split Elements** — split Walls, Columns, or Floors at selected levels, preserving parameters.
 - **Wall Cut Profile** — create wall openings where ducts, pipes, cable trays, beams or columns cross walls, from the open model plus any linked models you tick.
-- **DatumSync** — synchronize grid lines, levels, and reference planes across views. Align 2D/3D extents, datum bubbles, and visibility between a source view and target views to maintain clean documentation.
 - **Auto Adjust Base Offset** — recalculate Base Offset when changing Base Constraint so elements keep their absolute elevation.
 
 ---
@@ -193,9 +192,8 @@ Unified IFC-SG manager. **Subtype Assigner** loads mapping rules from Excel and 
 
 ### Views & Sheets
 
-#### View Tools (SheetGen · CropSync · PDF Import)
+#### View Tools (SheetGen · PDF Import)
 - **SheetGen** — create floor-plan views from a room list. Select rooms, choose a View Family Type and naming template, and generate all views in one transaction.
-- **CropSync** — synchronize crop regions, annotation crops, and crop view settings across selected views to ensure consistent sheet alignment and view boundaries.
 - **PDF Import** — import PDF pages into selected Revit views sequentially. Supports 150 / 300 / 600 DPI.
 
 #### ManaViews

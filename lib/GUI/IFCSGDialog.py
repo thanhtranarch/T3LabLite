@@ -24,8 +24,6 @@ import System
 from System.IO import MemoryStream, StringReader
 from System.Text import Encoding
 from System.Windows import Window, Thickness, Visibility, WindowState
-from System.Windows import MessageBox as WPFMessageBox
-from System.Windows import MessageBoxButton, MessageBoxResult, MessageBoxImage
 from System.Windows.Markup import XamlReader
 from System.Windows.Controls import (
     DataGridTextColumn, ComboBox, TreeViewItem, StackPanel, TextBlock,
@@ -43,13 +41,17 @@ from Autodesk.Revit.DB import (
     Transaction, ElementId, StorageType
 )
 from pyrevit import script, forms
+from Services.ifcsg_report import report_sheets
+from Snippets.schedule_data import write_xlsx
 from GUI.WPF_Base import T3WPFWindow
 from GUI.ProgressPauseMixin import ProgressPauseMixin
+from GUI.T3Dialog import confirm, show_error, show_info, show_warning
+from GUI.ExcelColumnMapDialog import read_records
+from Snippets import requirement_table as rt
 from Snippets._compat import make_eid, eid_value
 
 # Dynamically find the XAML layout
 _XAML = os.path.join(os.path.dirname(__file__), 'Tools', 'IFCSG.xaml')
-col_map_xaml_path = os.path.join(os.path.dirname(__file__), 'Tools', 'SubtypeDefinerColMap.xaml')
 
 # Global variables for Revit session (initialized when showing the dialog)
 doc = None
@@ -146,256 +148,6 @@ def _eid_int(eid):
         return eid.Value  # Revit 2026+
     except:
         return eid.IntegerValue  # Revit 2024/2025
-
-
-def _get_group_type_id(pg_key):
-    """Get ForgeTypeId for parameter group - compatible with Revit 2024-2026+"""
-    group_map = {
-        "PG_IFC": "Ifc",
-        "PG_GEOMETRY": "Geometry",
-        "PG_FIRE_PROTECTION": "FireProtection",
-        "PG_MATERIALS": "Materials",
-        "PG_IDENTITY_DATA": "IdentityData",
-        "PG_STRUCTURAL": "Structural",
-        "PG_MECHANICAL": "Mechanical",
-        "PG_CONSTRUCTION": "Construction",
-        "PG_PLUMBING": "Plumbing",
-        "PG_ELECTRICAL": "Electrical",
-        "PG_PHASING": "Phasing",
-        "PG_GENERAL": "General",
-        "PG_DATA": "Data",
-    }
-    
-    # Try GroupTypeId first (Revit 2022+, required in 2026)
-    try:
-        from Autodesk.Revit.DB import GroupTypeId
-        attr_name = group_map.get(pg_key, "Ifc")
-        return getattr(GroupTypeId, attr_name)
-    except:
-        pass
-    
-    # Fallback to BuiltInParameterGroup (Revit 2024/2025)
-    try:
-        return getattr(DB.BuiltInParameterGroup, pg_key, DB.BuiltInParameterGroup.PG_IFC)
-    except:
-        pass
-    
-    return None
-
-
-# ==============================================================================
-# Excel Reader (COM Interop) & Column Mapper for Assigner
-# ==============================================================================
-
-def read_excel_headers(filepath):
-    """Read sheet names and column headers from Excel without full parse."""
-    from Services.office_interop import require_excel
-    Excel = require_excel()   # clear message when Excel is not installed
-
-    app = Excel.ApplicationClass()
-    app.Visible = False
-    app.DisplayAlerts = False
-    result = {"sheets": [], "headers": {}}
-
-    try:
-        wb = app.Workbooks.Open(filepath)
-        for i in range(1, wb.Sheets.Count + 1):
-            sname = wb.Sheets[i].Name
-            result["sheets"].append(sname)
-            headers = []
-            ws = wb.Sheets[i]
-            for c in range(1, min(ws.UsedRange.Columns.Count + 1, 30)):
-                val = ws.Cells[1, c].Value2
-                h = str(val).strip().replace("\n", " ") if val else "(empty)"
-                headers.append(h)
-            result["headers"][sname] = headers
-        wb.Close(False)
-    except Exception as ex:
-        if output:
-            output.print_md("**Excel Error:** {}".format(str(ex)))
-        return None
-    finally:
-        try:
-            app.Quit()
-        except:
-            pass
-    return result
-
-
-def show_column_mapping_dialog(excel_info, filepath):
-    """Show a WPF dialog for user to map Excel columns to mapping fields."""
-    # T3WPFWindow, not a bare XamlReader.Load: the loader is what clips the
-    # square title / footer bars to the window's rounded corners (rule 26)
-    # and gives the dialog its Revit owner. It also wires btnCancelTop.
-    win = T3WPFWindow(col_map_xaml_path)
-
-    cmbSheet = win.FindName("cmbSheet")
-    field_combos = {
-        "component": win.FindName("cmbComponent"),
-        "entity": win.FindName("cmbEntity"),
-        "subtype": win.FindName("cmbSubtype"),
-        "revit": win.FindName("cmbRevit"),
-        "agency": win.FindName("cmbAgency"),
-    }
-
-    result = {"ok": False}
-
-    AUTO_KEYWORDS = {
-        "component": ["identified component", "component", "element name"],
-        "entity": ["ifc4", "ifc entity", "entities"],
-        "subtype": ["ifc sub", "sub type", "predefined"],
-        "revit": ["suggested revit", "revit representation", "revit"],
-        "agency": ["agency"],
-    }
-
-    def populate_combos(sheet_name):
-        headers = excel_info["headers"].get(sheet_name, [])
-        for field, cmb in field_combos.items():
-            cmb.Items.Clear()
-            cmb.Items.Add("(not mapped)")
-            best_idx = 0
-            for i, h in enumerate(headers):
-                cmb.Items.Add("Col {}: {}".format(i + 1, h))
-                h_lower = h.lower()
-                for kw in AUTO_KEYWORDS.get(field, []):
-                    if kw in h_lower and best_idx == 0:
-                        best_idx = i + 1
-            cmb.SelectedIndex = best_idx
-
-    # Populate sheets
-    for sname in excel_info["sheets"]:
-        cmbSheet.Items.Add(sname)
-    best_sheet = 0
-    for i, sname in enumerate(excel_info["sheets"]):
-        if "pilot" in sname.lower() or "mapping" in sname.lower():
-            best_sheet = i
-            break
-    cmbSheet.SelectedIndex = best_sheet
-
-    def on_sheet_changed(s, e):
-        sel = cmbSheet.SelectedItem
-        if sel:
-            populate_combos(str(sel))
-
-    cmbSheet.SelectionChanged += on_sheet_changed
-    populate_combos(excel_info["sheets"][best_sheet])
-
-    def on_ok(s, e):
-        comp_idx = field_combos["component"].SelectedIndex
-        ent_idx = field_combos["entity"].SelectedIndex
-        if comp_idx == 0 or ent_idx == 0:
-            WPFMessageBox.Show("Component Name and IFC4 Entity are required.",
-                               "Missing Fields", MessageBoxButton.OK,
-                               MessageBoxImage.Warning)
-            return
-        result["ok"] = True
-        result["sheet"] = str(cmbSheet.SelectedItem)
-        for field, cmb in field_combos.items():
-            idx = cmb.SelectedIndex
-            result[field] = idx if idx > 0 else 0
-        win.Close()
-
-    def on_cancel(s, e):
-        win.Close()
-
-    win.FindName("btnOK").Click += on_ok
-    win.FindName("btnCancel").Click += on_cancel
-    win.ShowDialog()
-    return result
-
-
-def load_mapping_with_dialog(filepath):
-    """Load Excel mapping rules using the column mapper dialog."""
-    excel_info = read_excel_headers(filepath)
-    if not excel_info:
-        return None
-
-    col_result = show_column_mapping_dialog(excel_info, filepath)
-    if not col_result.get("ok"):
-        return None
-
-    from Services.office_interop import require_excel
-    Excel = require_excel()   # clear message when Excel is not installed
-
-    app = Excel.ApplicationClass()
-    app.Visible = False
-    app.DisplayAlerts = False
-    mapping = {}
-
-    try:
-        wb = app.Workbooks.Open(filepath)
-        ws = wb.Sheets[col_result["sheet"]]
-        rows = ws.UsedRange.Rows.Count
-
-        c_comp = col_result["component"]
-        c_ent = col_result["entity"]
-        c_sub = col_result.get("subtype", 0)
-        c_rev = col_result.get("revit", 0)
-        c_agency = col_result.get("agency", 0)
-
-        for r in range(2, rows + 1):
-            raw_comp = ws.Cells[r, c_comp].Value2
-            if raw_comp is None:
-                continue
-            comp = str(raw_comp).strip()
-            if not comp:
-                continue
-
-            raw_entity = ws.Cells[r, c_ent].Value2
-            entity = str(raw_entity).strip() if raw_entity else ""
-
-            subtypes_in_cell = []
-            if c_sub:
-                raw_sub = ws.Cells[r, c_sub].Value2
-                if raw_sub and str(raw_sub).strip() not in ("N.A", "N.A.", "nan", ""):
-                    for s in str(raw_sub).split(","):
-                        s = s.strip()
-                        if s and s not in ("N.A", "N.A."):
-                            subtypes_in_cell.append(s)
-
-            revit_cat = ""
-            if c_rev:
-                raw_revit = ws.Cells[r, c_rev].Value2
-                revit_cat = str(raw_revit).strip() if raw_revit else ""
-
-            agency = ""
-            if c_agency:
-                raw_ag = ws.Cells[r, c_agency].Value2
-                agency = str(raw_ag).strip() if raw_ag else ""
-
-            if comp not in mapping:
-                mapping[comp] = {
-                    "ifc_entities": set(), "subtypes": set(),
-                    "revit_categories": set(), "agencies": set(),
-                }
-            m = mapping[comp]
-            if entity:
-                m["ifc_entities"].add(entity)
-            for st in subtypes_in_cell:
-                m["subtypes"].add(st)
-            if revit_cat and revit_cat not in ("N.A", "N.A."):
-                m["revit_categories"].add(revit_cat)
-            if agency:
-                m["agencies"].add(agency)
-
-        wb.Close(False)
-    except Exception as ex:
-        if output:
-            output.print_md("**Excel Error:** {}".format(str(ex)))
-        return None
-    finally:
-        try:
-            app.Quit()
-        except:
-            pass
-
-    for comp, m in mapping.items():
-        m["ifc_entities"] = sorted(m["ifc_entities"])
-        m["subtypes"] = sorted(m["subtypes"])
-        m["revit_categories"] = sorted(m["revit_categories"])
-        m["agencies"] = sorted(m["agencies"])
-
-    return mapping
 
 
 # ==============================================================================
@@ -603,92 +355,27 @@ class ParamCheckConfig:
     @staticmethod
     def from_xml(filepath):
         """Parse Autodesk Model Checker XML configuration."""
-        import xml.etree.ElementTree as ET
-        
         config = ParamCheckConfig()
         config.source = "XML"
-        
-        tree = ET.parse(filepath)
-        root = tree.getroot()
-        config.name = root.get("Name", "Imported XML Config")
-        config.description = root.get("Description", "")
-        
-        for heading in root.findall("Heading"):
-            disc_name = heading.get("HeadingText", "")
-            disc_enabled = heading.get("IsChecked", "True") == "True"
-            
-            categories = {}
-            for section in heading.findall("Section"):
-                cat_name = section.get("SectionName", "")
-                cat_enabled = section.get("IsChecked", "True") == "True"
-                
-                params = []
-                for check in section.findall("Check"):
-                    param_name = check.get("CheckName", "")
-                    if param_name:
-                        params.append(param_name)
-                
-                if params:
-                    categories[cat_name] = {
-                        "enabled": cat_enabled,
-                        "params": sorted(set(params))
-                    }
-            
-            if categories:
-                config.disciplines[disc_name] = {
-                    "enabled": disc_enabled,
-                    "categories": categories
-                }
-        
+        name, config.description, checks = rt.checks_from_xml(filepath)
+        config.name = name or "Imported XML Config"
+        config.disciplines = rt.by_discipline(checks)
         return config
 
     @staticmethod
-    def from_excel(filepath):
-        """Parse Excel parameter mapping file."""
+    def from_excel(filepath, owner=None):
+        """Config of the worksheet the user maps, or None on Cancel."""
+        rows = read_records(filepath, rt.requirement_fields(places_required=True),
+                            "Which columns hold the parameters to check", owner=owner)
+        if rows is None:
+            return None
         config = ParamCheckConfig()
         config.source = "Excel"
         config.name = os.path.splitext(os.path.basename(filepath))[0]
-        
-        try:
-            from Services.office_interop import require_excel
-            ExcelInterop = require_excel()
-            
-            excel_app = ExcelInterop.ApplicationClass()
-            excel_app.Visible = False
-            excel_app.DisplayAlerts = False
-            
-            wb = excel_app.Workbooks.Open(filepath)
-            ws = wb.Sheets[1]
-            
-            used = ws.UsedRange
-            rows = used.Rows.Count
-            
-            for r in range(2, rows + 1):
-                disc = str(ws.Cells[r, 1].Value2 or "").strip()
-                cat = str(ws.Cells[r, 2].Value2 or "").strip()
-                param = str(ws.Cells[r, 3].Value2 or "").strip()
-                required = str(ws.Cells[r, 4].Value2 or "Yes").strip().lower()
-                
-                if not disc or not cat or not param:
-                    continue
-                if required in ("no", "false", "0"):
-                    continue
-                
-                if disc not in config.disciplines:
-                    config.disciplines[disc] = {"enabled": True, "categories": {}}
-                if cat not in config.disciplines[disc]["categories"]:
-                    config.disciplines[disc]["categories"][cat] = {"enabled": True, "params": []}
-                
-                if param not in config.disciplines[disc]["categories"][cat]["params"]:
-                    config.disciplines[disc]["categories"][cat]["params"].append(param)
-            
-            wb.Close(False)
-            excel_app.Quit()
-            System.Runtime.InteropServices.Marshal.ReleaseComObject(excel_app)
-            
-        except Exception as e:
-            raise Exception("Excel parse error: {}".format(str(e)))
-        
+        config.disciplines = rt.by_discipline(rt.checks_from_records(rows))
+        if not config.disciplines:
+            raise ValueError("No row has a parameter, a category and a discipline. "
+                             "Check the worksheet, the header row and the columns.")
         return config
 
     @staticmethod
@@ -852,146 +539,6 @@ class ParamChecker:
                         progress_callback(current, total_checks)
         
         return results
-
-
-# ==============================================================================
-# Excel Report Generator for compliance checks
-# ==============================================================================
-
-class ExcelReporter:
-    def __init__(self, doc):
-        self.doc = doc
-
-    def _rgb(self, r, g, b):
-        return r + (g * 256) + (b * 256 * 256)
-
-    def generate(self, config, results, filepath):
-        from Services.office_interop import require_excel
-        ExcelInterop = require_excel()
-
-        excel_app = ExcelInterop.ApplicationClass()
-        excel_app.Visible = False
-        excel_app.DisplayAlerts = False
-        
-        try:
-            wb = excel_app.Workbooks.Add()
-            
-            # --- Sheet 1: Summary ---
-            ws = wb.Sheets[1]
-            ws.Name = "Summary"
-            
-            ws.Cells[1, 1].Value2 = "IFC-SG PARAMETER CHECK REPORT"
-            ws.Cells[1, 1].Font.Size = 16
-            ws.Cells[1, 1].Font.Bold = True
-            ws.Range["A1:E1"].Merge()
-            ws.Range["A1:E1"].Interior.Color = self._rgb(240, 204, 136)
-            
-            row = 3
-            info = [
-                ("Project", self.doc.ProjectInformation.Name or "N/A"),
-                ("Config", config.name),
-                ("Source", config.source),
-                ("Date", datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
-            ]
-            for label, val in info:
-                ws.Cells[row, 1].Value2 = label
-                ws.Cells[row, 1].Font.Bold = True
-                ws.Cells[row, 2].Value2 = val
-                row += 1
-            
-            row += 1
-            total = len(results)
-            passed = len([r for r in results if r.status == "pass"])
-            failed = len([r for r in results if r.status == "fail"])
-            warning = len([r for r in results if r.status == "warning"])
-            no_elem = len([r for r in results if r.status == "no_elements"])
-            
-            stats = [("Total Checks", total), ("Passed", passed),
-                     ("Failed (all missing)", failed), ("Warning (partial)", warning),
-                     ("No Elements", no_elem)]
-            for label, val in stats:
-                ws.Cells[row, 1].Value2 = label
-                ws.Cells[row, 1].Font.Bold = True
-                ws.Cells[row, 2].Value2 = val
-                row += 1
-            
-            ws.Columns["A:E"].AutoFit()
-            
-            # --- Sheet 2: Detailed Results ---
-            ws2 = wb.Sheets.Add(After=wb.Sheets[wb.Sheets.Count])
-            ws2.Name = "Detailed Results"
-            
-            headers = ["Discipline", "Category", "Parameter", "Status",
-                       "Total Elements", "Missing Count", "Element IDs (sample)"]
-            for i, h in enumerate(headers, 1):
-                ws2.Cells[1, i].Value2 = h
-                ws2.Cells[1, i].Font.Bold = True
-                ws2.Cells[1, i].Interior.Color = self._rgb(240, 204, 136)
-            
-            row = 2
-            status_colors = {
-                "pass": self._rgb(200, 230, 201),
-                "fail": self._rgb(255, 205, 210),
-                "warning": self._rgb(255, 236, 179),
-                "no_elements": self._rgb(224, 224, 224),
-            }
-            
-            for r in results:
-                ws2.Cells[row, 1].Value2 = r.discipline
-                ws2.Cells[row, 2].Value2 = r.category
-                ws2.Cells[row, 3].Value2 = r.param_name
-                ws2.Cells[row, 4].Value2 = r.status.upper()
-                ws2.Cells[row, 5].Value2 = r.total_elements
-                ws2.Cells[row, 6].Value2 = r.missing_count
-                ws2.Cells[row, 7].Value2 = ", ".join(str(eid) for eid in r.element_ids[:20])
-                
-                color = status_colors.get(r.status)
-                if color:
-                    ws2.Cells[row, 4].Interior.Color = color
-                row += 1
-            
-            ws2.Columns["A:G"].AutoFit()
-            
-            # --- Sheet 3: Failed Only ---
-            ws3 = wb.Sheets.Add(After=wb.Sheets[wb.Sheets.Count])
-            ws3.Name = "Failed Parameters"
-            
-            fail_headers = ["Discipline", "Category", "Parameter", "Missing Count", "Total Elements"]
-            for i, h in enumerate(fail_headers, 1):
-                ws3.Cells[1, i].Value2 = h
-                ws3.Cells[1, i].Font.Bold = True
-                ws3.Cells[1, i].Interior.Color = self._rgb(255, 205, 210)
-            
-            row = 2
-            for r in results:
-                if r.status in ("fail", "warning"):
-                    ws3.Cells[row, 1].Value2 = r.discipline
-                    ws3.Cells[row, 2].Value2 = r.category
-                    ws3.Cells[row, 3].Value2 = r.param_name
-                    ws3.Cells[row, 4].Value2 = r.missing_count
-                    ws3.Cells[row, 5].Value2 = r.total_elements
-                    row += 1
-            
-            if row == 2:
-                ws3.Cells[2, 1].Value2 = "All parameters passed!"
-                ws3.Range["A2:E2"].Merge()
-            
-            ws3.Columns["A:E"].AutoFit()
-            
-            wb.SaveAs(filepath)
-            wb.Close()
-            excel_app.Quit()
-            System.Runtime.InteropServices.Marshal.ReleaseComObject(excel_app)
-            return True
-            
-        except Exception as e:
-            try:
-                wb.Close(False)
-                excel_app.Quit()
-                System.Runtime.InteropServices.Marshal.ReleaseComObject(excel_app)
-            except:
-                pass
-            raise e
 
 
 # ==============================================================================
@@ -1268,7 +815,6 @@ class IFCSGSuiteWindow(T3WPFWindow):
         self._current_filter = "all"
         
         self.checker = ParamChecker(self.doc)
-        self.reporter = ExcelReporter(self.doc)
 
         # Load saved compliance configurations. The configs shipped with the
         # tool (IFC-SG.pushbutton/configs) are read-only; everything the user
@@ -1452,7 +998,7 @@ class IFCSGSuiteWindow(T3WPFWindow):
     def _on_load_excel(self, sender, args):
         dlg = OpenFileDialog()
         dlg.Title = "Select IFC-SG Industry Mapping Excel"
-        dlg.Filter = "Excel Files|*.xlsx;*.xls"
+        dlg.Filter = "Excel Files (*.xlsx;*.xlsm;*.xls)|*.xlsx;*.xlsm;*.xls"
         if dlg.ShowDialog() != WFDialogResult.OK:
             return
 
@@ -1462,7 +1008,18 @@ class IFCSGSuiteWindow(T3WPFWindow):
         self.txtHeader.Text = "Reading Excel headers..."
         self.UpdateLayout()
 
-        mapping = load_mapping_with_dialog(dlg.FileName)
+        try:
+            rows = read_records(dlg.FileName, rt.SUBTYPE_FIELDS,
+                                "Which columns hold the IFC-SG components and sub types",
+                                owner=self, sheet_words=("pilot", "mapping"))
+            mapping = rt.subtype_mapping(rows or [])
+            if rows is not None and not mapping:
+                show_warning("No component found under the chosen header row.",
+                             title="Load Mapping", owner=self)
+        except Exception as ex:
+            mapping = None
+            show_error("Error loading the mapping:\n{}".format(ex), title="Load Mapping",
+                       owner=self)
         if not mapping:
             self.txtHeader.Text = prev_header
             return
@@ -1610,7 +1167,8 @@ class IFCSGSuiteWindow(T3WPFWindow):
             return
 
         if not self.cmbSubtype or not self.cmbSubtype.Items or self.cmbSubtype.Items.Count == 0:
-            forms.alert("No subtypes available for the selected component.", title="No Subtypes")
+            show_warning("No subtypes available for the selected component.",
+                         title="No Subtypes", owner=self)
             return
 
         candidates = [str(item) for item in self.cmbSubtype.Items if str(item).strip()]
@@ -1624,7 +1182,8 @@ class IFCSGSuiteWindow(T3WPFWindow):
             sel_items = self.current_rows[:1]
 
         if not sel_items:
-            forms.alert("Please select at least one type in the grid to predict subtype.", title="Selection Required")
+            show_warning("Please select at least one type in the grid to predict subtype.",
+                         title="Selection Required", owner=self)
             return
 
         target_row = sel_items[0]
@@ -1678,20 +1237,20 @@ class IFCSGSuiteWindow(T3WPFWindow):
 
                     if matched_idx >= 0:
                         self.cmbSubtype.SelectedIndex = matched_idx
-                        forms.alert(
-                            "Predicted Subtype: {}\nConfidence: {:.0%}\n\nRationale:\n{}".format(pred, float(conf), ratio),
-                            title="AI Subtype Prediction"
-                        )
+                        show_info("Predicted Subtype: {}\nConfidence: {:.0%}\n\nRationale:\n{}".format(pred, float(conf), ratio),
+                                  title="AI Subtype Prediction", owner=self)
                     else:
-                        forms.alert("AI predicted: {}, but not in current subtype list.".format(pred), title="Prediction Note")
+                        show_warning("AI predicted: {}, but not in current subtype list.".format(pred),
+                                     title="Prediction Note", owner=self)
                 else:
-                    forms.alert("Could not determine a matching subtype. Please select manually.", title="Prediction Inconclusive")
+                    show_warning("Could not determine a matching subtype. Please select manually.",
+                                 title="Prediction Inconclusive", owner=self)
             finally:
                 _restore_btn()
 
         def _on_err(err):
             _restore_btn()
-            forms.alert("AI Error:\n" + str(err), title="AI Error")
+            show_error("AI Error:\n" + str(err), title="AI Error", owner=self)
 
         self.run_ai_async(_bg, _on_done, _on_err)
 
@@ -1709,8 +1268,8 @@ class IFCSGSuiteWindow(T3WPFWindow):
             except:
                 pass
         if not sel_indices:
-            WPFMessageBox.Show("Select types in the grid (Ctrl+Click for multi).",
-                               "No Selection", MessageBoxButton.OK, MessageBoxImage.Warning)
+            show_warning("Select types in the grid (Ctrl+Click for multi).",
+                         title="No Selection", owner=self)
             return
         selected_rows = [self.current_rows[i] for i in sel_indices
                          if i < len(self.current_rows)]
@@ -1722,18 +1281,16 @@ class IFCSGSuiteWindow(T3WPFWindow):
         if not self.current_rows:
             return
         subtype_str, _ = self._get_subtype_info()
-        result = WPFMessageBox.Show(
-            "Apply '{}' to ALL {} types in '{}'?".format(
+        result = confirm("Apply '{}' to ALL {} types in '{}'?".format(
                 subtype_str, len(self.current_rows), self.current_comp),
-            "Confirm", MessageBoxButton.YesNo, MessageBoxImage.Question)
-        if result == MessageBoxResult.Yes:
+                         title="Confirm", ok_text="Apply", owner=self)
+        if result:
             self._apply_to_rows(self.current_rows)
 
     def _apply_to_rows(self, rows):
         subtype_str, is_ud = self._get_subtype_info()
         if not subtype_str:
-            WPFMessageBox.Show("Select a subtype first.", "No Subtype",
-                               MessageBoxButton.OK, MessageBoxImage.Warning)
+            show_warning("Select a subtype first.", title="No Subtype", owner=self)
             return
 
         use_type = self.chkApplyType.IsChecked == True
@@ -1799,8 +1356,7 @@ class IFCSGSuiteWindow(T3WPFWindow):
             t.Commit()
         except Exception as ex:
             t.RollBack()
-            WPFMessageBox.Show("Error: " + str(ex), "Failed",
-                               MessageBoxButton.OK, MessageBoxImage.Error)
+            show_error("Error: " + str(ex), title="Failed", owner=self)
             return
 
         self._refresh()
@@ -1818,13 +1374,12 @@ class IFCSGSuiteWindow(T3WPFWindow):
         if fail > 0:
             msg += "\nCheck pyRevit output for detailed log."
 
-        WPFMessageBox.Show(msg, "Done", MessageBoxButton.OK, MessageBoxImage.Information)
+        show_info(msg, title="Done", owner=self)
 
     def _on_auto_assign(self, sender, args):
         """Auto-assign IFC entity + first subtype to all elements missing subtypes."""
         if not self.mapping:
-            WPFMessageBox.Show("Load a mapping Excel first.",
-                               "No Mapping", MessageBoxButton.OK, MessageBoxImage.Warning)
+            show_warning("Load a mapping Excel first.", title="No Mapping", owner=self)
             return
 
         preview_lines = []
@@ -1867,10 +1422,8 @@ class IFCSGSuiteWindow(T3WPFWindow):
             auto_plan.append((comp_name, unset, entity, subtype_str, is_ud))
 
         if not auto_plan:
-            WPFMessageBox.Show(
-                "All elements already have IFC Entity + Subtype assigned!",
-                "Nothing to Auto-Assign", MessageBoxButton.OK,
-                MessageBoxImage.Information)
+            show_info("All elements already have IFC Entity + Subtype assigned!",
+                      title="Nothing to Auto-Assign", owner=self)
             return
 
         preview_text = "Auto-Assign will update {} components:\n\n".format(len(auto_plan))
@@ -1879,9 +1432,8 @@ class IFCSGSuiteWindow(T3WPFWindow):
         preview_text += "\nExisting assignments will NOT be overwritten."
         preview_text += "\n\nProceed?"
 
-        result = WPFMessageBox.Show(preview_text, "Auto-Assign Preview",
-                                    MessageBoxButton.YesNo, MessageBoxImage.Question)
-        if result != MessageBoxResult.Yes:
+        result = confirm(preview_text, title="Auto-Assign Preview", ok_text="Assign", owner=self)
+        if not result:
             return
 
         use_type = self.chkApplyType.IsChecked == True
@@ -1924,8 +1476,7 @@ class IFCSGSuiteWindow(T3WPFWindow):
             t.Commit()
         except Exception as ex:
             t.RollBack()
-            WPFMessageBox.Show("Error: " + str(ex), "Failed",
-                               MessageBoxButton.OK, MessageBoxImage.Error)
+            show_error("Error: " + str(ex), title="Failed", owner=self)
             return
 
         self._populate_component_list()
@@ -1933,8 +1484,7 @@ class IFCSGSuiteWindow(T3WPFWindow):
         msg = "Auto-Assign complete!\n{} types updated successfully.".format(total_ok)
         if total_fail:
             msg += "\n{} failed (read-only or missing parameter).".format(total_fail)
-        WPFMessageBox.Show(msg, "Auto-Assign Done",
-                           MessageBoxButton.OK, MessageBoxImage.Information)
+        show_info(msg, title="Auto-Assign Done", owner=self)
 
     def _refresh(self):
         if not self.current_comp:
@@ -2006,17 +1556,20 @@ class IFCSGSuiteWindow(T3WPFWindow):
                 d, c, p = self.config.get_total_stats()
                 self.txtStatus.Text = "Imported XML: {} disciplines, {} categories, {} params".format(d, c, p)
             except Exception as e:
-                WPFMessageBox.Show("Error importing XML:\n{}".format(str(e)),
-                                   "Import Error", MessageBoxButton.OK, MessageBoxImage.Error)
+                show_error("Error importing XML:\n{}".format(str(e)),
+                           title="Import Error", owner=self)
 
     def _on_import_excel(self, sender, args):
         dlg = OpenFileDialog()
-        dlg.Filter = "Excel Files (*.xlsx;*.xls)|*.xlsx;*.xls|All Files (*.*)|*.*"
+        dlg.Filter = "Excel Files (*.xlsx;*.xlsm;*.xls)|*.xlsx;*.xlsm;*.xls"
         dlg.Title = "Import Excel Parameter Mapping"
         
         if dlg.ShowDialog() == WFDialogResult.OK:
             try:
-                self.config = ParamCheckConfig.from_excel(dlg.FileName)
+                config = ParamCheckConfig.from_excel(dlg.FileName, owner=self)
+                if config is None:
+                    return
+                self.config = config
                 name = os.path.splitext(os.path.basename(dlg.FileName))[0]
                 save_path = os.path.join(self.configs_dir, name + ".json")
                 self.config.to_json(save_path)
@@ -2031,8 +1584,8 @@ class IFCSGSuiteWindow(T3WPFWindow):
                 d, c, p = self.config.get_total_stats()
                 self.txtStatus.Text = "Imported Excel: {} disciplines, {} categories, {} params".format(d, c, p)
             except Exception as e:
-                WPFMessageBox.Show("Error importing Excel:\n{}".format(str(e)),
-                                   "Import Error", MessageBoxButton.OK, MessageBoxImage.Error)
+                show_error("Error importing Excel:\n{}".format(str(e)),
+                           title="Import Error", owner=self)
 
     def _on_save_config(self, sender, args):
         if not self.config:
@@ -2050,12 +1603,10 @@ class IFCSGSuiteWindow(T3WPFWindow):
         if not sel:
             return
         # Destructive: the safe answer (No) is the default, so Enter cancels.
-        result = WPFMessageBox.Show(
-            "Delete config '{}'?\n\nThis removes {}.json from your saved configs "
+        result = confirm("Delete config '{}'?\n\nThis removes {}.json from your saved configs "
             "and cannot be undone.".format(sel, sel),
-            "Delete Config", MessageBoxButton.YesNo, MessageBoxImage.Warning,
-            MessageBoxResult.No)
-        if result == MessageBoxResult.Yes:
+                         title="Delete Config", ok_text="Delete", danger=True, owner=self)
+        if result:
             delete_config(self.builtin_configs_dir, self.configs_dir, str(sel))
             self._load_saved_configs()
 
@@ -2240,8 +1791,7 @@ class IFCSGSuiteWindow(T3WPFWindow):
         except Exception as e:
             self.txtStatus.Text = "Error: {}".format(str(e))
             self._set_status_dot("error")
-            WPFMessageBox.Show("Error:\n{}".format(traceback.format_exc()),
-                               "Error", MessageBoxButton.OK, MessageBoxImage.Error)
+            show_error("Error:\n{}".format(traceback.format_exc()), owner=self)
         finally:
             self.end_progress()
             self.Cursor = System.Windows.Input.Cursors.Arrow
@@ -2637,16 +2187,15 @@ class IFCSGSuiteWindow(T3WPFWindow):
             self.Cursor = System.Windows.Input.Cursors.Wait
             self.UpdateLayout()
             try:
-                self.reporter.generate(self.config, self.all_results, dlg.FileName)
+                write_xlsx(dlg.FileName, report_sheets(
+                    self.config, self.all_results, doc.ProjectInformation.Name))
                 self.txtStatus.Text = "Exported: {}".format(System.IO.Path.GetFileName(dlg.FileName))
-                result = WPFMessageBox.Show(
-                    "Report exported successfully!\nOpen file now?", "Success",
-                    MessageBoxButton.YesNo, MessageBoxImage.Information)
-                if result == MessageBoxResult.Yes:
+                result = confirm("Report exported successfully!\nOpen file now?",
+                                 title="Success", ok_text="Open File", cancel_text="Not Now", owner=self)
+                if result:
                     os.startfile(dlg.FileName)
             except Exception as e:
-                WPFMessageBox.Show("Export error:\n{}".format(str(e)),
-                                   "Error", MessageBoxButton.OK, MessageBoxImage.Error)
+                show_error("Export error:\n{}".format(str(e)), owner=self)
             finally:
                 self.Cursor = System.Windows.Input.Cursors.Arrow
 
@@ -2675,5 +2224,4 @@ def show_ifcsg_suite(script_dir, revit):
             output.print_md("## Error Launching IFC-SG Suite")
             output.print_md("```\n{}\n```".format(traceback.format_exc()))
         else:
-            WPFMessageBox.Show("Error launching IFC-SG Suite:\n" + str(ex), "Error",
-                               MessageBoxButton.OK, MessageBoxImage.Error)
+            show_error("Error launching IFC-SG Suite:\n" + str(ex))

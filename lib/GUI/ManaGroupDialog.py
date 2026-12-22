@@ -44,6 +44,7 @@ from GUI.WPF_Base import T3WPFWindow, to_items_source
 from GUI.T3Dialog import confirm as t3_confirm, show_warning as t3_warning
 
 from Snippets import _group_ops
+from Snippets._workset import workset_name
 
 GUI_DIR = os.path.dirname(__file__)
 XAML_FILE = os.path.join(GUI_DIR, 'Tools', 'ManaGroup.xaml')
@@ -217,6 +218,9 @@ class PlotLegendRow(object):
 
 class ManaGroupDialog(T3WPFWindow):
     """Main window class for Group Manager."""
+
+    PP_PANEL = "pnl_progress"
+    PP_BAR = "progress_bar"
 
     def __init__(self, doc=None):
         T3WPFWindow.__init__(self, XAML_FILE)
@@ -487,23 +491,19 @@ class ManaGroupDialog(T3WPFWindow):
         self._is_busy = True
         self.lbl_phase.Text = phase
         self.lbl_current_item.Text = ""
-        self.progress_bar.Value = 0
-        self.pnl_progress.Visibility = Visibility.Visible
         self.btn_primary.IsEnabled = False
-        self._do_events()
+        self.begin_progress(100)
 
     def _step_busy(self, phase, index, total, label):
         self.lbl_phase.Text = "%s — %d / %d" % (phase, index, total)
         self.lbl_current_item.Text = label or ""
-        self.progress_bar.Value = int((float(index - 1) / max(1, total)) * 100)
-        self._do_events()
+        self.step_progress(int((float(index - 1) / max(1, total)) * 100))
 
     def _end_busy(self, summary):
         self._is_busy = False
-        self.progress_bar.Value = 100
+        self.end_progress()
         self.btn_primary.IsEnabled = True
         self._set_status(summary)
-        self._do_events()
 
     @staticmethod
     def _sync_header_checkbox(checkbox, rows):
@@ -727,7 +727,7 @@ class ManaGroupDialog(T3WPFWindow):
         for record in self._records:
             seen = []
             for instance in record.instances:
-                name = _group_ops.instance_workset_name(self.doc, instance)
+                name = workset_name(self.doc, instance)
                 if name and name not in seen:
                     seen.append(name)
             record.workset_names = seen

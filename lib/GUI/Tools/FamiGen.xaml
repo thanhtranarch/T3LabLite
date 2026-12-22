@@ -2625,13 +2625,6 @@
                                     BorderBrush="{StaticResource T3.Border}" BorderThickness="0,1,0,0"
                                     Padding="16,8">
                                 <Grid>
-                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Center">
-                                        <Button Content="Select All" Style="{StaticResource T3.Button.Secondary}"
-                                                Click="select_all_clicked" Margin="0,0,8,0"/>
-                                        <Button Content="Deselect All" Style="{StaticResource T3.Button.Secondary}"
-                                                Click="deselect_all_clicked"/>
-                                    </StackPanel>
-
                                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                                         <CheckBox x:Name="batch_skip_existing" Content="Skip existing"
                                                   Style="{StaticResource T3.CheckBox}" Margin="0,0,16,0"

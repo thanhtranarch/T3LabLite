@@ -1,0 +1,10 @@
+title: "Finish\nFloors"
+tooltip: "Create floors under rooms, or threshold floors under doors."
+description: |
+  Rooms: one floor inside each room boundary, architectural or structural.
+  Doors: one threshold as wide as the door and as deep as its wall. Lists the doors
+  of the active view, or of the whole model when the view shows none.
+  Rooms and doors selected before opening the tool are already ticked.
+  Replaces Room To Floor and Door Threshold.
+author: "Tran Tien Thanh"
+version: "1.0.0"

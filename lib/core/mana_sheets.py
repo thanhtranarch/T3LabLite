@@ -10,6 +10,42 @@ PARAMETERS = {
 }
 
 
+EXCEL_COLUMNS = (("Sheet Number", "sheet_number"), ("Sheet Name", "sheet_name"),
+                 ("Designed By", "designed_by"), ("Checked By", "checked_by"),
+                 ("Drawn By", "drawn_by"), ("Approved By", "approved_by"), ("ID", "id"))
+
+
+def excel_sheet(items, id_of):
+    """The sheet list for Snippets.schedule_data.write_xlsx; the ID column is shaded."""
+    return {"name": "Sheet List", "headers": [label for label, _field in EXCEL_COLUMNS],
+            "rows": [[id_of(item.id) if field == "id" else getattr(item, field)
+                      for _label, field in EXCEL_COLUMNS] for item in items],
+            "locked": {len(EXCEL_COLUMNS) - 1}}
+
+
+def excel_updates(rows):
+    """[{field: text}] from an edited list, header in rows[0]; "id" is an int when the
+    row has one. Columns may move or be missing; a blank cell means "leave it"."""
+    names = [name.strip().lower() for name in rows[0]] if rows else []
+    columns = [(names.index(label.lower()), field) for label, field in EXCEL_COLUMNS
+               if label.lower() in names]
+    if not {"id", "sheet_number"} & {field for _index, field in columns}:
+        raise ValueError("The first sheet has no ID or Sheet Number column. "
+                         "Export the sheets first and edit that file.")
+    out = []
+    for row in rows[1:]:
+        data = {field: row[index].strip() for index, field in columns
+                if index < len(row) and row[index].strip()}
+        if "id" in data:
+            try:
+                data["id"] = int(float(data["id"]))
+            except ValueError:
+                del data["id"]
+        if "id" in data or "sheet_number" in data:
+            out.append(data)
+    return out
+
+
 def sheet_values(element):
     """Read language-independent values without display placeholders."""
     values = {"sheet_number": element.SheetNumber, "sheet_name": element.Name}

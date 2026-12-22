@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""View sync as a spec: sync_views (Crop Sync + Datum Sync windows, headless;
+"""View sync as a spec: sync_views (View Sync window, headless;
 Snippets/crop_sync.py, Snippets/datum_sync.py). Test: dev/test_tools_views_domain.py."""
 from __future__ import unicode_literals
 
@@ -29,24 +29,6 @@ def flags(args, op):
 
 def _label(view, eid_value):
     return '{} [{}]'.format(view.Name, eid_value(view.Id))
-
-
-def _has_crop(view):
-    """Crop Sync's own filter: views with a crop region shape manager."""
-    if not hasattr(view, 'GetCropRegionShapeManager') or not hasattr(view, 'CropBoxActive'):
-        return False
-    try:
-        return view.GetCropRegionShapeManager() is not None
-    except Exception:
-        return False
-
-
-def datum_kind(view, ds):
-    if ds.is_plan_view(view):
-        return 'plan'
-    if ds.is_elevation_or_section(view):
-        return 'vertical'
-    return None
 
 
 def _crop_readback(view, data, f):
@@ -107,7 +89,7 @@ def sync_views(doc, args):
 
     if op == 'crop':
         from Snippets import crop_sync as cs
-        data = cs.get_view_crop_data(src) if _has_crop(src) else None
+        data = cs.get_view_crop_data(src) if cs.has_crop_region(src) else None
         if data is None:
             return {'error': 'Source view "{}" has no crop region (sheets, schedules and '
                              'legends have none). Pick a plan, section, elevation or 3D view.'
@@ -116,10 +98,10 @@ def sync_views(doc, args):
                    'size_mm': [int(round(data.width)), int(round(data.height))]}
 
         def fits(v):
-            return None if _has_crop(v) else 'has no crop region'
+            return None if cs.has_crop_region(v) else 'has no crop region'
     else:
         from Snippets import datum_sync as ds
-        kind = datum_kind(src, ds)
+        kind = ds.datum_kind(src)
         if kind is None:
             return {'error': 'Source view "{}" is not a plan, elevation or section; grids and '
                              'levels are synced between those only.'.format(src.Name)}
@@ -131,7 +113,7 @@ def sync_views(doc, args):
                 src.Name, ' or level' if kind == 'vertical' else '')}
 
         def fits(v):
-            return None if datum_kind(v, ds) == kind else 'not a {} view like the source'.format(
+            return None if ds.datum_kind(v) == kind else 'not a {} view like the source'.format(
                 'plan' if kind == 'plan' else 'section / elevation')
 
     targets, skipped = [], []
@@ -225,7 +207,7 @@ def sync_views(doc, args):
 SPECS = [
     ToolSpec(
         'sync_views',
-        ('Copy one view\'s setup to other views (Crop Sync / Datum Sync windows, headless). '
+        ('Copy one view\'s setup to other views (View Sync window, headless). '
          'operation=crop: crop region shape, crop on/visible, annotation crop. '
          'operation=datums: grid and level 2D extents, bubbles and leaders (plan to plans, '
          'section/elevation to sections/elevations). Incompatible targets are skipped with a '
@@ -249,7 +231,7 @@ SPECS = [
         required=['operation', 'view_ids'], effect='write', placement='modify',
         verify=('ids', 'self'),
         title_vi='Đồng bộ crop, grid, level giữa các view',
-        keywords=['crop sync', 'datum sync', 'đồng bộ crop', 'đồng bộ grid', 'đồng bộ level',
+        keywords=['view sync', 'crop sync', 'datum sync', 'đồng bộ crop', 'đồng bộ grid', 'đồng bộ level',
                   'bubble'],
-        ribbon=('CropSync.pushbutton', 'DatumSync.pushbutton')),
+        ribbon='ViewSync.pushbutton'),
 ]

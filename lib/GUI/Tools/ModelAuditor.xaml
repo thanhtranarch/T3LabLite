@@ -3084,18 +3084,11 @@
                             <Border Grid.Row="1" Background="{StaticResource T3.SurfaceSunken}"
                                     BorderBrush="{StaticResource T3.Border}" BorderThickness="0,1,0,0"
                                     Padding="16,8">
-                                <!-- Hai nút chọn/bỏ chọn là thao tác trên bảng, không phải
-                                     hành động của tab — đẩy sang trái, để một mình nút phá
-                                     huỷ đứng bên phải. -->
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
-                                    <StackPanel Grid.Column="0" Orientation="Horizontal" HorizontalAlignment="Left">
-                                        <Button x:Name="btn_smart_purge_check_all" Style="{StaticResource T3.Button.Ghost}" Content="Select All" Margin="0,0,4,0"/>
-                                        <Button x:Name="btn_smart_purge_uncheck_all" Style="{StaticResource T3.Button.Ghost}" Content="Deselect All"/>
-                                    </StackPanel>
                                     <Button x:Name="btn_smart_purge_run" Grid.Column="1" Style="{StaticResource T3.Button.Danger}"
                                             Content="Purge Selected"
                                             ToolTip="Delete the ticked types from the model"/>

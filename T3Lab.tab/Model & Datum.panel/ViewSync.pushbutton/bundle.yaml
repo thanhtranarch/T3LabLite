@@ -1,0 +1,8 @@
+title: "View\nSync"
+tooltip: "Copy grid and level extents, or the crop region, from one view to others."
+description: |
+  Datums: 2D extents, bubble visibility and leaders of grids and levels.
+  Crop Region: shape (rectangular or sketched), on/off, visibility and annotation crop.
+  Replaces Datum Sync and Crop Sync.
+author: "T3Lab"
+version: "1.0.0"

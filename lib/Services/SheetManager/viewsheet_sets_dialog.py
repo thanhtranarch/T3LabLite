@@ -5,10 +5,11 @@ Sheet Manager - ViewSheet Sets Dialog
 Copyright (c) T3Lab
 """
 
-from System.Windows import Window, MessageBox, MessageBoxButton, MessageBoxImage, Thickness, GridLength
+from System.Windows import Window, Thickness, GridLength
 from System.Windows.Controls import (Grid, Label, Button, TextBox, ListBox, CheckBox,
                                       StackPanel, RowDefinition, ColumnDefinition)
 import System
+from GUI.T3Dialog import confirm, show_error, show_info, show_warning
 
 
 class ViewSheetSetsDialog(Window):
@@ -232,7 +233,6 @@ class ViewSheetSetsDialog(Window):
     
     def on_new_set_click(self, sender, args):
         """Create new set"""
-        from System.Windows import MessageBox
         
         # Simple auto-generated name (InputBox not available in IronPython)
         set_name = "New Set {}".format(self.sets_listbox.Items.Count + 1)
@@ -254,12 +254,10 @@ class ViewSheetSetsDialog(Window):
                     self.sets_listbox.SelectedIndex = i
                     break
             
-            MessageBox.Show("Sheet set created: {}".format(set_name), "Success",
-                          MessageBoxButton.OK, MessageBoxImage.Information)
+            show_info("Sheet set created: {}".format(set_name), title="Success", owner=self)
         except Exception as e:
             t.RollBack()
-            MessageBox.Show("Error creating sheet set:\n\n{}".format(str(e)), "Error",
-                          MessageBoxButton.OK, MessageBoxImage.Error)
+            show_error("Error creating sheet set:\n\n{}".format(str(e)), owner=self)
             import traceback
             try:                     # ScriptIO has no write() under CPython
                 traceback.print_exc()
@@ -268,11 +266,9 @@ class ViewSheetSetsDialog(Window):
     
     def on_rename_set_click(self, sender, args):
         """Rename selected set"""
-        from System.Windows import MessageBox
         
         if not self.current_set:
-            MessageBox.Show("Please select a set to rename", "Info",
-                          MessageBoxButton.OK, MessageBoxImage.Information)
+            show_warning("Please select a set to rename", title="Nothing Selected", owner=self)
             return
         
         # Get current name
@@ -371,16 +367,13 @@ class ViewSheetSetsDialog(Window):
                         self.sets_listbox.SelectedIndex = i
                         break
                 
-                MessageBox.Show("Sheet set renamed to: {}".format(new_name), "Success",
-                              MessageBoxButton.OK, MessageBoxImage.Information)
+                show_info("Sheet set renamed to: {}".format(new_name), title="Success", owner=self)
             else:
                 t.RollBack()
-                MessageBox.Show("Failed to rename sheet set", "Error",
-                              MessageBoxButton.OK, MessageBoxImage.Error)
+                show_error("Failed to rename sheet set", owner=self)
         except Exception as e:
             t.RollBack()
-            MessageBox.Show("Error renaming sheet set:\n\n{}".format(str(e)), "Error",
-                          MessageBoxButton.OK, MessageBoxImage.Error)
+            show_error("Error renaming sheet set:\n\n{}".format(str(e)), owner=self)
             import traceback
             try:                     # ScriptIO has no write() under CPython
                 traceback.print_exc()
@@ -394,10 +387,10 @@ class ViewSheetSetsDialog(Window):
         
         set_name = self.current_set.Name
         
-        result = MessageBox.Show("Delete this sheet set?\n\n{}".format(set_name), "Confirm",
-                               MessageBoxButton.YesNo, MessageBoxImage.Question)
+        result = confirm("Delete this sheet set?\n\n{}".format(set_name),
+                         title="Confirm", ok_text="Delete", danger=True, owner=self)
         
-        if result != System.Windows.MessageBoxResult.Yes:
+        if not result:
             return
         
         from Autodesk.Revit.DB import Transaction
@@ -412,13 +405,11 @@ class ViewSheetSetsDialog(Window):
             self.refresh_sets()
             self.sheets_panel.Children.Clear()
             
-            MessageBox.Show("Sheet set deleted: {}".format(set_name), "Success",
-                          MessageBoxButton.OK, MessageBoxImage.Information)
+            show_info("Sheet set deleted: {}".format(set_name), title="Success", owner=self)
             
         except Exception as e:
             t.RollBack()
-            MessageBox.Show("Error: {}".format(str(e)), "Error",
-                          MessageBoxButton.OK, MessageBoxImage.Error)
+            show_error("Error: {}".format(str(e)), owner=self)
             import traceback
             try:                     # ScriptIO has no write() under CPython
                 traceback.print_exc()
@@ -467,13 +458,12 @@ class ViewSheetSetsDialog(Window):
             # REFRESH the sheets list to show updated state
             self.load_sheets_in_set()
             
-            MessageBox.Show("Sheet set updated: {} sheets".format(len(selected_ids)),
-                          "Success", MessageBoxButton.OK, MessageBoxImage.Information)
+            show_info("Sheet set updated: {} sheets".format(len(selected_ids)),
+                      title="Success", owner=self)
             
         except Exception as e:
             t.RollBack()
-            MessageBox.Show("Error: {}".format(str(e)), "Error",
-                          MessageBoxButton.OK, MessageBoxImage.Error)
+            show_error("Error: {}".format(str(e)), owner=self)
             import traceback
             try:                     # ScriptIO has no write() under CPython
                 traceback.print_exc()

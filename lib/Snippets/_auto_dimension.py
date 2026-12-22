@@ -11,7 +11,7 @@ Test: dev/test_tools_create_domain.py.
 
 import math
 
-from Snippets._compat import clr_namespace
+from Snippets.revit_handlers import silence_warnings
 from Autodesk.Revit.DB import (
     FilteredElementCollector,
     BuiltInCategory,
@@ -30,9 +30,6 @@ from Autodesk.Revit.DB import (
     LocationPoint,
     ViewType,
     FamilyInstanceReferenceType,
-    IFailuresPreprocessor,
-    FailureProcessingResult,
-    FailureSeverity,
     JoinGeometryUtils,
 )
 
@@ -55,28 +52,6 @@ PARALLEL_TOL = math.sin(math.radians(0.1))
 GROUPING_TOL = 500.0 * MM_TO_FEET
 # Rejected string → rebuild it greedily from at most this many start refs.
 SALVAGE_SEEDS = 3
-
-
-class WarningSwallower(IFailuresPreprocessor):
-    __namespace__ = clr_namespace('AutoDimension')
-
-    def PreprocessFailures(self, failuresAccessor):
-        fail_list = failuresAccessor.GetFailureMessages()
-        if fail_list.Count == 0:
-            return FailureProcessingResult.Continue
-        
-        has_error = False
-        for failure in fail_list:
-            severity = failure.GetSeverity()
-            if severity == FailureSeverity.Warning:
-                failuresAccessor.DeleteWarning(failure)
-            elif severity == FailureSeverity.Error:
-                has_error = True
-                failuresAccessor.ResolveFailure(failure)
-                
-        if has_error:
-            return FailureProcessingResult.ProceedWithCommit
-        return FailureProcessingResult.Continue
 
 
 # HELPER FUNCTIONS
@@ -816,9 +791,7 @@ def dim_one_view(doc, view, do_walls, do_struct_cols, do_arch_cols, do_grids,
     t = Transaction(doc, "T3Lab: Auto Dimension [{}]".format(view.Name))
     try:
         t.Start()
-        options = t.GetFailureHandlingOptions()
-        options.SetFailuresPreprocessor(WarningSwallower())
-        t.SetFailureHandlingOptions(options)
+        silence_warnings(t, resolve_errors=True)
 
         # ══ PHASE 1 (L3): Grid-to-Grid Overall Chains ══════════════════
         # Dim lines extend across the full grid span; placed above + below
@@ -1598,9 +1571,7 @@ def dim_section_view(doc, view, do_grids, dim_type, l3_feet, on_error=None):
     t = Transaction(doc, "T3Lab: Auto Dimension [{}]".format(view.Name))
     try:
         t.Start()
-        options = t.GetFailureHandlingOptions()
-        options.SetFailuresPreprocessor(WarningSwallower())
-        t.SetFailureHandlingOptions(options)
+        silence_warnings(t, resolve_errors=True)
 
         d = _view_plane_chain(grid_rp, cb.Max.Y - l3_feet, True)
         if d:

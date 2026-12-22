@@ -2700,10 +2700,6 @@
                                         BorderBrush="{StaticResource T3.Border}" BorderThickness="0,1,0,0"
                                         Padding="16,8">
                                     <Grid>
-                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
-                                            <Button x:Name="btn_select_all_mgmt" Content="Select All" Style="{StaticResource T3.Button.Secondary}" Margin="0,0,8,0"/>
-                                            <Button x:Name="btn_deselect_all_mgmt" Content="Deselect All" Style="{StaticResource T3.Button.Secondary}"/>
-                                        </StackPanel>
                                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                                             <Button x:Name="btn_undo" Content="Undo" Style="{StaticResource T3.Button.Secondary}" Margin="0,0,8,0"/>
                                             <Button x:Name="btn_apply" Content="Apply" Style="{StaticResource T3.Button.Secondary}"/>

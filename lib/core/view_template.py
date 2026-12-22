@@ -6,61 +6,17 @@ Handles Revit API operations for View Templates.
 
 from pyrevit import DB
 
-def _eid_int(element_id):
-    """Get integer value from ElementId - compatible across Revit 2024/2025/2026.
-    Revit 2025+ uses .Value (Int64), older versions use .IntegerValue."""
-    try:
-        return element_id.Value  # Revit 2025+
-    except AttributeError:
-        return element_id.IntegerValue  # Revit 2024
-
-def _eid_invalid_value():
-    """Get the invalid ElementId integer value across versions."""
-    return _eid_int(DB.ElementId.InvalidElementId)
+from Snippets.usage import template_views
 
 def calculate_viewtemplate_usage(doc, template_items):
-    """Calculate usage for view templates"""
-    # Reset all counts
+    """Write usage_count / usage_percentage on the rows; returns the number of views
+    that have a template."""
+    counts = dict((key, len(views)) for key, views in template_views(doc).items())
+    total = sum(counts.values())
     for item in template_items:
-        item.usage_count = 0
-        item.usage_percentage = 0.0
-    
-    # Build lookup by template ID
-    template_lookup = {}
-    for item in template_items:
-        template_lookup[item.id] = item
-    
-    total_views_with_template = 0
-    invalid_id = _eid_invalid_value()
-    
-    try:
-        # Get all views
-        collector = DB.FilteredElementCollector(doc).OfClass(DB.View)
-        
-        for view in collector:
-            try:
-                if view.IsTemplate:
-                    continue
-                
-                template_id = view.ViewTemplateId
-                if template_id:
-                    tid_int = _eid_int(template_id)
-                    if tid_int > 0 and tid_int != invalid_id:
-                        if tid_int in template_lookup:
-                            template_lookup[tid_int].usage_count += 1
-                            total_views_with_template += 1
-            except:
-                pass
-        
-        # Calculate percentages
-        if total_views_with_template > 0:
-            for item in template_items:
-                item.usage_percentage = (item.usage_count / float(total_views_with_template)) * 100.0
-                
-    except Exception as ex:
-        print("Error calculating view template usage: {}".format(str(ex)))
-    
-    return total_views_with_template
+        item.usage_count = counts.get(item.id, 0)
+        item.usage_percentage = 100.0 * item.usage_count / total if total else 0.0
+    return total
 
 def rename_template(doc, template, new_name):
     """Rename a single view template within a transaction"""

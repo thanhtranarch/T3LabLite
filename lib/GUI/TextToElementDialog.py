@@ -13,15 +13,17 @@ clr.AddReference('PresentationCore')
 clr.AddReference('RevitAPI')
 clr.AddReference('RevitAPIUI')
 
-from pyrevit import forms
+from GUI.T3Dialog import show_info, show_warning
 from GUI.WPF_Base import T3WPFWindow, to_items_source
+from Snippets import param_values
+from Snippets._picking import pick_element_ids
 from Snippets._units import project_length_unit
 
 from Autodesk.Revit.DB import (
     FilteredElementCollector, BuiltInCategory, BuiltInParameter,
-    TextNote, Transaction, StorageType, ElementId
+    TextNote, Transaction, ElementId
 )
-from Autodesk.Revit.UI.Selection import ObjectType, ISelectionFilter
+from Autodesk.Revit.UI.Selection import ISelectionFilter
 
 import System
 import System.Windows
@@ -200,7 +202,8 @@ class TextToElementDialog(T3WPFWindow):
             samples = []
 
         if not samples:
-            forms.alert("No text notes found in the active view to analyze.", title="No Text Notes")
+            show_info("No text notes in the active view to analyze. Open a view that shows them.",
+                      title="Text to Element", owner=self)
             return
 
         self.txt_status.Text = "AI analyzing {} sample text notes in view...".format(len(samples))
@@ -295,7 +298,7 @@ class TextToElementDialog(T3WPFWindow):
                 self.txt_status.Text = "No elements found for selected category"
                 return
 
-            params = self._get_text_parameters(elements)
+            params = param_values.names(elements, writable=True, text_only=True)
             self.cmb_parameter.Items.Clear()
             for p in params:
                 self.cmb_parameter.Items.Add(p)
@@ -336,17 +339,31 @@ class TextToElementDialog(T3WPFWindow):
 
         # Collect text notes
         if self.rb_pick_items.IsChecked:
-            text_notes = self._pick_text_notes()
-            if text_notes is None:
-                # User cancelled pick
-                return
-        else:
-            text_notes = self._get_text_notes_from_view()
-
+            self.request_pick(
+                lambda: self._pick_and_find(cat_item, param_name, tolerance_feet))
+            return
+        text_notes = self._get_text_notes_from_view()
         if not text_notes:
             self._set_status("No text notes found")
             self.txt_content_status.Text = "No text notes found in the active view"
             return
+        self._find_intersections(text_notes, cat_item, param_name, tolerance_feet)
+
+    def _pick_and_find(self, cat_item, param_name, tolerance_feet):
+        ids, error = pick_element_ids(
+            self._uidoc, "Select text notes, then press Finish (Esc to cancel)",
+            TextNoteSelectionFilter())
+        if error:
+            self._set_status("Pick in model failed: {}".format(error))
+        elif not ids:
+            self._set_status("No text notes picked, the preview is unchanged")
+        else:
+            notes = [self._doc.GetElement(i) for i in ids]
+            self._find_intersections([n for n in notes if n is not None], cat_item,
+                                     param_name, tolerance_feet)
+
+    def _find_intersections(self, text_notes, cat_item, param_name, tolerance_feet):
+        """Pair the notes with the category's elements and fill the preview grid."""
 
         # Get target elements
         try:
@@ -398,18 +415,14 @@ class TextToElementDialog(T3WPFWindow):
             self._set_status("Nothing to transfer — run Find Intersections first")
             return
 
-        success = 0
-        fail = 0
+        tally = param_values.Tally()
 
         try:
             t = Transaction(self._doc, "T3Lab: Transfer Text to Elements")
             t.Start()
             try:
                 for text_content, elem, param_name in self._transfer_list:
-                    if self._set_parameter_value(elem, param_name, text_content):
-                        success += 1
-                    else:
-                        fail += 1
+                    tally.add(param_values.set_named(elem, param_name, text_content))
                 t.Commit()
             except Exception as ex:
                 t.RollBack()
@@ -420,9 +433,10 @@ class TextToElementDialog(T3WPFWindow):
             self._set_status("Error: {}".format(str(ex)))
             return
 
-        msg = "Done — {} succeeded, {} failed".format(success, fail)
-        self._set_status(msg)
-        self.txt_content_status.Text = msg
+        self._set_status(tally.message)
+        self.txt_content_status.Text = tally.message
+        if tally.failed:
+            show_warning(tally.message, title="Text to Element", details=tally.details, owner=self)
 
     # -------------------------------------------------------------------------
     # Revit API helpers
@@ -439,24 +453,6 @@ class TextToElementDialog(T3WPFWindow):
         except Exception:
             return []
 
-    def _pick_text_notes(self):
-        """Let user pick text notes interactively. Returns list or None on cancel."""
-        try:
-            refs = self._uidoc.Selection.PickObjects(
-                ObjectType.Element,
-                TextNoteSelectionFilter(),
-                "Select text notes — press Finish (green check) or Escape to cancel"
-            )
-            result = []
-            for ref in refs:
-                elem = self._doc.GetElement(ref.ElementId)
-                if elem is not None:
-                    result.append(elem)
-            return result
-        except Exception:
-            # User pressed Escape
-            return None
-
     def _get_elements_for_category(self, bic, view):
         """Collect non-type elements of a BuiltInCategory in the given view."""
         try:
@@ -467,23 +463,6 @@ class TextToElementDialog(T3WPFWindow):
             return list(collector)
         except Exception:
             return []
-
-    def _get_text_parameters(self, elements):
-        """Sample first 20 elements and return sorted list of writable string param names."""
-        param_names = set()
-        for elem in elements[:20]:
-            try:
-                for param in elem.Parameters:
-                    try:
-                        if param.StorageType == StorageType.String and not param.IsReadOnly:
-                            name = param.Definition.Name
-                            if name:
-                                param_names.add(name)
-                    except Exception:
-                        continue
-            except Exception:
-                continue
-        return sorted(list(param_names))
 
     def _boxes_intersect(self, bb1, bb2, tolerance_feet):
         """Return True if the two bounding boxes overlap (2D, XY plane) within tolerance."""
@@ -571,18 +550,6 @@ class TextToElementDialog(T3WPFWindow):
             except Exception:
                 return str(element.Id)
 
-    def _set_parameter_value(self, element, param_name, value):
-        """Set a writable string parameter by name on the element."""
-        try:
-            param = element.LookupParameter(param_name)
-            if param is not None and not param.IsReadOnly:
-                if param.StorageType == StorageType.String:
-                    param.Set(value)
-                    return True
-        except Exception:
-            pass
-        return False
-
     def _get_tolerance_feet(self):
         """Tolerance typed in txt_tolerance → internal feet. A bare number is
         in the project unit; "150 mm" or "6\"" work in any project. Raises
@@ -601,7 +568,7 @@ class TextToElementDialog(T3WPFWindow):
 def show_text_to_element(revit_obj):
     """Create and show the TextToElement dialog."""
     dlg = TextToElementDialog(revit_obj)
-    dlg.ShowDialog()
+    dlg.show_dialog_with_picks()
 
 
 # Allow direct execution for quick testing (will fail without Revit context)

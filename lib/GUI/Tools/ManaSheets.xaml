@@ -2525,19 +2525,6 @@
                                                 <ComboBoxItem Content="Non-Placeholder Only"/>
                                             </ComboBox>
 
-                                            <TextBlock Text="QUICK SELECT" Style="{StaticResource T3.Label}" Margin="0,0,0,8"/>
-                                            <Grid Margin="0,0,0,16">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*"/>
-                                                    <ColumnDefinition Width="8"/>
-                                                    <ColumnDefinition Width="*"/>
-                                                </Grid.ColumnDefinitions>
-                                                <Button x:Name="sheets_select_all_btn" Grid.Column="0" Content="All"
-                                                        Style="{StaticResource T3.Button.Ghost}"/>
-                                                <Button x:Name="sheets_clear_btn" Grid.Column="2" Content="Clear"
-                                                        Style="{StaticResource T3.Button.Ghost}"/>
-                                            </Grid>
-
                                             <TextBlock Text="MANAGEMENT TOOLS" Style="{StaticResource T3.Label}" Margin="0,0,0,8"/>
                                             <Button x:Name="sheets_sets_btn" Content="ViewSheet Sets..."
                                                     Style="{StaticResource T3.Button.Secondary}" Margin="0,0,0,8"/>

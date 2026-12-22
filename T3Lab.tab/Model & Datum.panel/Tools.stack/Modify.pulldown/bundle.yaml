@@ -1,8 +1,7 @@
 title: "Modify"
-tooltip: "Join, split, cut-profile and level/datum tools"
+tooltip: "Join, cut openings, re-level and point cloud tools"
 layout:
   - AutoJoin
-  - SplitElements
   - Wall Cut Profile
   - PointCloud
   - Wall_Adjust Base

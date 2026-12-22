@@ -1,9 +1,9 @@
 title: "Mana\nPara"
 tooltip: "Parameter Manager - browse parameters, transfer them from one file to another, copy values and load parameters."
 description: |
+  Browse: filter the project parameters, change their group, categories or binding, delete unused ones
   Transfer Parameters: pick parameters, a source file (open project, link or .rvt) and a target file, then copy them
   Copy Values: copy one parameter's values into another, in this model
-  Text to Element: assign Text Note content to element parameters via spatial overlap
-  Values to Region: write schedule values into filled region parameters
+  Load Parameters: create parameters in bulk from a Model Checker XML or an Excel list
 author: "T3Lab"
 version: "1.0.0"

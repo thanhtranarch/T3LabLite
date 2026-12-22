@@ -6,7 +6,7 @@ pyRevit loads `icon.png` and lets WPF rescale it, so icons are soft on a
 6.5.5 decodes 2x size * scale and WPF halves it. SVG is never read
 (pyRevit 7.1 IconManager.LoadBitmapSource skips `.svg`).
 
-dev/build_icons.py renders every T3 Clay icon from its SVG at each pixel size
+dev/build_icons.py renders every T3Lab icon from its SVG at each pixel size
 into strips (`lib/GUI/Resources/ribbon_icons/{light,dark}_<px>.png` +
 `index.json`). Here, once pyRevit has built the ribbon, each T3Lab button gets
 the strip cell matching the screen scale with DPI = 96 * px / logical, so one

@@ -20,8 +20,10 @@ import math
 from System.Collections.Generic import List
 import Autodesk.Revit.DB as DB
 
+from Snippets._builders import create_ceiling, create_floor
 from Snippets import _cad_geometry as geo
 from Snippets._compat import disposing, eid_value, elem_name
+from Snippets.revit_handlers import silence_warnings
 
 TOL = geo.TOL
 
@@ -50,34 +52,13 @@ class RunResult(object):
                 self.errors.append(msg)
 
 
-_WARNINGS = {"count": 0}
-
-
-from Snippets._compat import clr_namespace   # per-load .NET type name (CLAUDE.md rule 5)
-class CADToElementsWarnings(DB.IFailuresPreprocessor):
-    """Dismiss Revit WARNINGS raised while creating; errors are left alone."""
-    __namespace__ = clr_namespace('CADToElementsWarnings')
-
-    def PreprocessFailures(self, failuresAccessor):
-        try:
-            for failure in failuresAccessor.GetFailureMessages():
-                if failure.GetSeverity() == DB.FailureSeverity.Warning:
-                    failuresAccessor.DeleteWarning(failure)
-                    _WARNINGS["count"] += 1
-        except Exception:
-            pass
-        return DB.FailureProcessingResult.Continue
-
-
 def run_transaction(doc, name, body, result):
     """Run `body()` inside one transaction; commit only if something was made."""
-    _WARNINGS["count"] = 0
+    handler = None
     with disposing(DB.Transaction(doc, name)) as t:
         t.Start()
         try:
-            opts = t.GetFailureHandlingOptions()
-            opts.SetFailuresPreprocessor(CADToElementsWarnings())
-            t.SetFailureHandlingOptions(opts)
+            handler = silence_warnings(t)
         except Exception:
             pass
         body()
@@ -90,7 +71,7 @@ def run_transaction(doc, name, body, result):
                                 .format(status))
             result.failed += result.created
             result.created = 0
-    result.warnings = _WARNINGS["count"]
+    result.warnings = handler.dismissed if handler is not None else 0
     return result
 
 
@@ -675,7 +656,7 @@ def create_floors(doc, groups, floor_type_id, level, offset_ft, structural, prog
     holes_dropped = [0]
 
     def make(loops):
-        return DB.Floor.Create(doc, loops, floor_type_id, level.Id, bool(structural), None, 0.0)
+        return create_floor(doc, loops, floor_type_id, level.Id, offset_ft or 0.0, structural)
 
     def body():
         z = level.Elevation
@@ -692,8 +673,6 @@ def create_floors(doc, groups, floor_type_id, level, offset_ft, structural, prog
                 if floor is None:
                     result.fail()
                     continue
-                if offset_ft:
-                    _set_param(floor, DB.BuiltInParameter.FLOOR_HEIGHTABOVELEVEL_PARAM, offset_ft)
                 result.created += 1
             except Exception as ex:
                 result.fail(ex)
@@ -709,22 +688,24 @@ def create_ceilings(doc, groups, ceiling_type_id, level, offset_ft, progress=Non
     result = RunResult("ceilings")
     holes_dropped = [0]
 
+    def make(loops):
+        return create_ceiling(doc, loops, ceiling_type_id, level.Id, offset_ft)
+
     def body():
         z = level.Elevation
         for i, (outer, holes) in enumerate(groups):
             _tick(progress, i, len(groups))
             try:
                 try:
-                    ceiling = DB.Ceiling.Create(doc, profile(outer, holes, z), ceiling_type_id, level.Id)
+                    ceiling = make(profile(outer, holes, z))
                 except Exception:
                     if not holes:
                         raise
-                    ceiling = DB.Ceiling.Create(doc, profile(outer, [], z), ceiling_type_id, level.Id)
+                    ceiling = make(profile(outer, [], z))
                     holes_dropped[0] += len(holes)
                 if ceiling is None:
                     result.fail()
                     continue
-                _set_param(ceiling, DB.BuiltInParameter.CEILING_HEIGHTABOVELEVEL_PARAM, offset_ft)
                 result.created += 1
             except Exception as ex:
                 result.fail(ex)

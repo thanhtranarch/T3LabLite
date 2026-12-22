@@ -24,13 +24,15 @@ def _path(doc):
 
 class ProjectChecklist(object):
 
-    def __init__(self, window, panel, empty, on_change):
+    def __init__(self, window, panel, empty, on_change, label_of=None):
         """panel: StackPanel that receives the boxes · empty: TextBlock shown
-        when no project can be a target · on_change(): after every tick."""
+        when no project can be a target · on_change(): after every tick ·
+        label_of(doc): text instead of the project title, or None."""
         self._window = window
         self._panel = panel
         self._empty = empty
         self._on_change = on_change
+        self._label_of = label_of or (lambda doc: None)
         self._boxes = []
         self.candidates = []
         self.checked = []
@@ -53,7 +55,7 @@ class ProjectChecklist(object):
             # A TextBlock, not a plain string: CheckBox content treats the first
             # "_" as an access key and hides it — project names are full of "_".
             label = TextBlock()
-            label.Text = doc.Title
+            label.Text = self._label_of(doc) or doc.Title
             label.TextTrimming = TextTrimming.CharacterEllipsis
             box.Content = label
             box.ToolTip = _path(doc)

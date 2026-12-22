@@ -16,9 +16,8 @@ clr.AddReference('System.Windows.Forms')
 
 import System
 from System import Array
-from System.Windows import (Window, MessageBox, MessageBoxButton, MessageBoxImage,
-                             Thickness, GridLength, HorizontalAlignment, VerticalAlignment,
-                             FontWeights, Visibility)
+from System.Windows import (Window, Thickness, GridLength, HorizontalAlignment,
+                            VerticalAlignment, FontWeights, Visibility)
 from System.Windows.Controls import (Grid, Label, Button, TextBox, ListBox, RadioButton,
                                       ComboBox, StackPanel, GroupBox, ScrollViewer,
                                       CheckBox, Separator, DataGrid, DataGridTextColumn,
@@ -29,6 +28,7 @@ import System.Windows.Controls as WPFControls
 
 from Autodesk.Revit.DB import (FilteredElementCollector, View, ViewType, Viewport,
                                  XYZ, BoundingBoxUV, Transaction, TransactionStatus, ViewSheet)
+from GUI.T3Dialog import confirm, show_error, show_info, show_warning
 
 # ─── T3Lab Brand Colors ───────────────────────────────────────────────────────
 def _brush(hex_color):
@@ -529,8 +529,7 @@ class PlaceViewsDialog(Window):
             self._populate_sheet_grid()
 
         except Exception as ex:
-            MessageBox.Show("Error loading views:\n{}".format(str(ex)),
-                            "Error", MessageBoxButton.OK, MessageBoxImage.Error)
+            show_error("Error loading views:\n{}".format(str(ex)), owner=self)
 
     def _apply_filter(self):
         """Filter views list by combo + search text."""
@@ -607,15 +606,15 @@ class PlaceViewsDialog(Window):
     def _on_place_views(self, sender, args):
         try:
             if self._rb_excel.IsChecked:
-                MessageBox.Show("Excel mode not implemented yet.\nUse Manual Selection.",
-                                "Info", MessageBoxButton.OK, MessageBoxImage.Information)
+                show_warning("Excel mode not implemented yet.\nUse Manual Selection.",
+                             title="Not Available", owner=self)
                 return
 
             # Get selected view indices
             selected_indices = list(self._view_listbox.SelectedItems)
             if not selected_indices:
-                MessageBox.Show("Please select at least one view.",
-                                "No Views Selected", MessageBoxButton.OK, MessageBoxImage.Warning)
+                show_warning("Please select at least one view.",
+                             title="No Views Selected", owner=self)
                 return
 
             # Map back to view elements
@@ -628,8 +627,7 @@ class PlaceViewsDialog(Window):
             selected_views = [item['view'] for item in idx_list]
 
             if not self._sheets:
-                MessageBox.Show("No sheets selected.", "Error",
-                                MessageBoxButton.OK, MessageBoxImage.Warning)
+                show_warning("No sheets selected.", owner=self)
                 return
 
             # Determine mode
@@ -643,12 +641,11 @@ class PlaceViewsDialog(Window):
             rows = int(self._rows_combo.SelectedItem or "2")
             cols = int(self._cols_combo.SelectedItem or "2")
 
-            confirm = MessageBox.Show(
-                "Place {} view(s) on {} sheet(s)?\nMode: {}".format(
+            proceed = confirm("Place {} view(s) on {} sheet(s)?\nMode: {}".format(
                     len(selected_views), len(self._sheets), mode),
-                "Confirm", MessageBoxButton.YesNo, MessageBoxImage.Question)
+                              title="Confirm", ok_text="Place Views", owner=self)
 
-            if confirm != System.Windows.MessageBoxResult.Yes:
+            if not proceed:
                 return
 
             t = Transaction(self._doc, "T3Lab: Place Views on Sheets")
@@ -658,9 +655,8 @@ class PlaceViewsDialog(Window):
                 if t.Commit() != TransactionStatus.Committed:
                     raise RuntimeError("Revit did not commit the viewport placement")
                 expected = len(selected_views) * (len(self._sheets) if mode == 'all_on_each' else 1)
-                MessageBox.Show(
-                    "Placed {} of {} requested viewport(s).".format(success, expected),
-                    "Done", MessageBoxButton.OK, MessageBoxImage.Information)
+                show_info("Placed {} of {} requested viewport(s).".format(success, expected),
+                          title="Done", owner=self)
                 self._populate_sheet_grid()
 
             except Exception as ex:
@@ -669,8 +665,7 @@ class PlaceViewsDialog(Window):
                 raise
 
         except Exception as ex:
-            MessageBox.Show("Error: {}".format(str(ex)), "Error",
-                            MessageBoxButton.OK, MessageBoxImage.Error)
+            show_error("Error: {}".format(str(ex)), owner=self)
             import traceback
             try:                     # ScriptIO has no write() under CPython
                 traceback.print_exc()

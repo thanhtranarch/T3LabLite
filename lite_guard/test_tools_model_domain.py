@@ -725,14 +725,13 @@ for tool in NEW:
     check('{}: registry entry ~{} tokens (< 350)'.format(tool, size), size < 350)
 
 print('[dialogs use the shared code]')
-for dialog, module, gone in (('RoomToFloorDialog.py', 'Snippets.finish_floors', 'FloorGenerator'),
-                             ('DoorThresholdDialog.py', 'Snippets.finish_floors',
-                              'ThresholdGenerator'),
+for dialog, module, gone in (('FinishFloorsDialog.py', 'Snippets.finish_floors', 'FloorGenerator'),
                              ('WallAdjustBaseDialog.py', 'Snippets.wall_tools', None),
                              ('WallCutProfileDialog.py', 'Snippets.wall_tools', None)):
     src = io.open(os.path.join(LIB, 'GUI', dialog), encoding='utf-8').read()
     tree = ast.parse(src)
-    imports = [n.module for n in tree.body if isinstance(n, ast.ImportFrom)]
+    imports = [n.module for n in tree.body if isinstance(n, ast.ImportFrom)] + [
+        a.name for n in tree.body if isinstance(n, ast.Import) for a in n.names]
     classes = [n.name for n in tree.body if isinstance(n, ast.ClassDef)]
     check('{} imports {}'.format(dialog, module), module in imports
           and (gone is None or gone not in classes))

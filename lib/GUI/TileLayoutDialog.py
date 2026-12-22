@@ -62,7 +62,7 @@ from Autodesk.Revit.DB import (
     View3D, ViewFamilyType, ViewFamily,
     OverrideGraphicSettings, Color,
     TextNote, TextNoteOptions,
-    TextNoteType,
+    TextNoteType, GeometryObject,
     Options, PlanarFace,
     FillPatternElement,
     HorizontalTextAlignment,
@@ -81,7 +81,7 @@ for _p in (lib_dir, gui_dir):
     if _p not in sys.path:
         sys.path.append(_p)
 
-from Snippets._compat import eid_value, elem_name
+from Snippets._compat import eid_value, elem_name, net_list
 
 # pyRevit caches lib modules between runs while pushbutton scripts are always
 # re-read — after an extension update this script can end up calling engine
@@ -172,15 +172,16 @@ COL_WASTE = Color(231,  76,  60)
 class FloorInfo(object):
     """Data carried between wizard steps for one floor."""
 
-    def __init__(self, floor_elem, pts, z):
+    def __init__(self, floor_elem, pts, z, holes=()):
         self.floor = floor_elem
         self.pts   = pts            # [V2] — CCW floor boundary
         self.z     = z              # top-face elevation (ft)
+        self.holes = list(holes)    # [[V2]] — openings inside the boundary
 
         bx0, by0, bx1, by1 = poly_bbox(pts)
         self.width_ft  = bx1 - bx0
         self.height_ft = by1 - by0
-        self.area_ft2  = poly_area(pts)
+        self.area_ft2  = poly_area(pts) - sum(poly_area(h) for h in self.holes)
 
         # wizard state
         self.options           = []       # [LayoutOption]
@@ -215,7 +216,8 @@ def _curveloop_to_v2(curveloop):
 
 
 def extract_floor_boundary(floor):
-    """Return (outer_polygon_V2, z) for the floor's largest top-facing area.
+    """Return (outer_polygon_V2, z, [hole_polygon_V2], faces left out) for the
+    floor's largest top-facing area.
 
     - Picks the top face with the largest area (handles floors split into
       multiple top faces: we want the main one, not whichever happens to be
@@ -224,7 +226,7 @@ def extract_floor_boundary(floor):
     """
     opts = Options(); opts.ComputeReferences = False
     geom = floor.get_Geometry(opts)
-    best_area, best_loop, best_z = 0.0, None, None
+    best_area, best_loop, best_z, best_holes, faces = 0.0, None, None, [], 0
 
     for g in (geom or []):
         if not hasattr(g, 'Faces'): continue
@@ -233,12 +235,17 @@ def extract_floor_boundary(floor):
             if abs(face.FaceNormal.Z - 1.0) > 0.05: continue
             loops = face.GetEdgesAsCurveLoops()
             if not loops: continue
-            pts = _curveloop_to_v2(loops[0])
-            if len(pts) < 3: continue
+            # Loop order is not documented: the outer one is the largest.
+            rings = sorted((r for r in (_curveloop_to_v2(l) for l in loops) if len(r) >= 3),
+                           key=poly_area, reverse=True)
+            if not rings: continue
+            pts = rings[0]
+            faces += 1
             a = poly_area(pts)
             if a > best_area:
                 best_area = a
                 best_loop = pts
+                best_holes = rings[1:]
                 best_z = face.Origin.Z
 
     if best_loop is None:
@@ -248,7 +255,7 @@ def extract_floor_boundary(floor):
             best_z = mx.Z
             best_loop = [V2(mn.X, mn.Y), V2(mx.X, mn.Y),
                          V2(mx.X, mx.Y), V2(mn.X, mx.Y)]
-    return best_loop, best_z
+    return best_loop, best_z, best_holes, max(0, faces - 1)
 
 
 def get_floor_level_name(floor):
@@ -265,11 +272,13 @@ def get_floor_level_name(floor):
 
 class RevitVisualizer(object):
 
-    _solid_fill_id = None
-
     def __init__(self, view):
         self.view = view
-        self._resolve_solid_fill()
+        self.drawn = self.failed = 0       # tile parts, for the closing message
+        # Per run, never on the class: an id belongs to one document.
+        self._solid_fill_id = self._resolve_solid_fill()
+        self._note_type_id = next(
+            (t.Id for t in FilteredElementCollector(doc).OfClass(TextNoteType)), None)
 
     def draw_piece(self, piece, z_base):
         if not piece.fragments: return
@@ -281,14 +290,15 @@ class RevitVisualizer(object):
             if loop is None: continue
             try:
                 solid = GeometryCreationUtilities.CreateExtrusionGeometry(
-                    [loop], XYZ(0,0,1), EXTRUDE_H)
+                    net_list(CurveLoop, [loop]), XYZ(0,0,1), EXTRUDE_H)
             except Exception as ex:
                 logger.debug("Extrude failed for {}: {}".format(piece.label, ex))
+                self.failed += 1
                 continue
 
             ds = DirectShape.CreateElement(
                 doc, ElementId(BuiltInCategory.OST_GenericModel))
-            ds.SetShape([solid])
+            ds.SetShape(net_list(GeometryObject, [solid]))
             try:
                 ds.SetName(PREVIEW_DS_NAME)
             except Exception:
@@ -297,10 +307,11 @@ class RevitVisualizer(object):
             ogs = OverrideGraphicSettings()
             ogs.SetSurfaceForegroundPatternColor(col)
             ogs.SetSurfaceForegroundPatternVisible(True)
-            if RevitVisualizer._solid_fill_id:
-                ogs.SetSurfaceForegroundPatternId(RevitVisualizer._solid_fill_id)
+            if self._solid_fill_id:
+                ogs.SetSurfaceForegroundPatternId(self._solid_fill_id)
             ogs.SetProjectionLineColor(Color(120, 120, 120))
             self.view.SetElementOverrides(ds.Id, ogs)
+            self.drawn += 1
             drew_any = True
 
         if drew_any:
@@ -352,10 +363,8 @@ class RevitVisualizer(object):
 
     def _make_textnote(self, text, position):
         try:
-            tn_types = (FilteredElementCollector(doc)
-                        .OfClass(TextNoteType).ToElements())
-            if not tn_types: return
-            opts = TextNoteOptions(tn_types[0].Id)
+            if self._note_type_id is None: return
+            opts = TextNoteOptions(self._note_type_id)
             opts.HorizontalAlignment = HorizontalTextAlignment.Center
             TextNote.Create(doc, self.view.Id, position, text, opts)
         except Exception as ex:
@@ -369,16 +378,18 @@ class RevitVisualizer(object):
         if t == 'reuse': return COL_REUSE
         return COL_WASTE
 
-    @classmethod
-    def _resolve_solid_fill(cls):
-        if cls._solid_fill_id is not None: return
+    @staticmethod
+    def _resolve_solid_fill():
         for fp in FilteredElementCollector(doc).OfClass(FillPatternElement):
             if fp.GetFillPattern().IsSolidFill:
-                cls._solid_fill_id = fp.Id
-                return
+                return fp.Id
+        return None
 
 
-def get_or_create_3d_view(view_name="Tile Layout Preview"):
+PREVIEW_VIEW = "Tile Layout Preview"
+
+
+def get_or_create_3d_view(view_name=PREVIEW_VIEW):
     for v in FilteredElementCollector(doc).OfClass(View3D):
         if not v.IsTemplate and v.Name == view_name:
             return v
@@ -410,6 +421,7 @@ def clear_previous_preview(view):
         logger.debug("TextNote sweep failed: {}".format(ex))
     if dead.Count > 0:
         doc.Delete(dead)
+    return dead.Count
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -1037,15 +1049,17 @@ class TileLayoutWindow(T3WPFWindow):
         self._floors = []
         self._rows   = []
         total_area = 0.0
+        partial = 0
         for f in floor_elems:
-            pts, z = extract_floor_boundary(f)
+            pts, z, holes, left_out = extract_floor_boundary(f)
             if not pts:
                 logger.warning("No boundary for floor {}".format(f.Id))
                 continue
-            fi = FloorInfo(f, ensure_ccw(pts), z)
+            fi = FloorInfo(f, ensure_ccw(pts), z, holes)
             self._floors.append(fi)
             self._rows.append(FloorRowVM(fi, len(self._rows) + 1, self._unit))
             total_area += fi.area_ft2
+            partial += 1 if left_out else 0
 
         from System.Collections.ObjectModel import ObservableCollection
         from System import Object
@@ -1055,8 +1069,10 @@ class TileLayoutWindow(T3WPFWindow):
 
         self._build_pattern_ui()
 
-        self.floors_count_text.Text = "{} floor(s) — boundaries extracted".format(
-            len(self._floors))
+        self.floors_count_text.Text = "{} floor(s) — boundaries extracted{}".format(
+            len(self._floors),
+            ". {} with several top faces: only the largest face is laid out".format(partial)
+            if partial else "")
         self.floors_total_text.Text = "Total area: {:.1f} m²".format(
             total_area * FT2_TO_M2)
         self.status_text.Text = "Step 1 done — click Next to configure patterns."
@@ -1845,6 +1861,7 @@ class TileLayoutWindow(T3WPFWindow):
             show_warning("No selections to apply.", title="Tile Layout", owner=self)
             return
 
+        drawn = failed = 0
         self.begin_progress(len(chosen))
         try:
             with revit.Transaction("Tile Layout — apply selected concepts"):
@@ -1869,6 +1886,11 @@ class TileLayoutWindow(T3WPFWindow):
                         if piece.piece_type == 'waste':
                             continue
                         vis.draw_piece(piece, fi.z)
+                    drawn += vis.drawn
+                    failed += vis.failed
+                if not drawn:
+                    # Raising also brings back the preview this run cleared.
+                    raise RuntimeError("Revit could not draw any tile. Nothing was changed.")
             uidoc.ActiveView = view
         except Exception as exc:
             self.end_progress()
@@ -1883,7 +1905,11 @@ class TileLayoutWindow(T3WPFWindow):
         self._applied = True
         self.btn_export.IsEnabled = True
         self.btn_export_report.IsEnabled = True
-        if cancelled:
+        if failed:
+            self.status_text.Text = (
+                "Drew {} tile part(s); {} could not be drawn. See 'Tile Layout Preview'."
+                .format(drawn, failed))
+        elif cancelled:
             self.status_text.Text = (
                 "Cancelled. DirectShapes created in 'Tile Layout Preview' for the applied floors.")
         else:
@@ -1894,6 +1920,22 @@ class TileLayoutWindow(T3WPFWindow):
     # ═════════════════════════════════════════════════════════════════════════
     # Action-bar buttons
     # ═════════════════════════════════════════════════════════════════════════
+
+    def clear_preview_clicked(self, sender, args):
+        """Remove the preview tiles (real Generic Models) from the model."""
+        view = next((v for v in FilteredElementCollector(doc).OfClass(View3D)
+                     if not v.IsTemplate and v.Name == PREVIEW_VIEW), None)
+        if view is None:
+            self.status_text.Text = "There is no preview to clear."
+            return
+        try:
+            with revit.Transaction("Tile Layout — clear preview"):
+                count = clear_previous_preview(view)
+        except Exception as exc:
+            show_error("The preview was not cleared.", title="Tile Layout",
+                       details=str(exc), owner=self)
+            return
+        self.status_text.Text = "Removed {} preview element(s) from the model.".format(count)
 
     def next_clicked(self, sender, args):
         if self._step == STEP_BOUNDARIES:
@@ -2002,8 +2044,14 @@ class TileLayoutWindow(T3WPFWindow):
 # ═════════════════════════════════════════════════════════════════════════════
 
 def _get_all_floors():
-    """Every Floor instance in the model (used as the default Step 1 list)."""
-    return list(FilteredElementCollector(doc)
+    """Floors of the active view; every floor in the model when the view shows none."""
+    try:
+        floors = list(FilteredElementCollector(doc, doc.ActiveView.Id)
+                      .OfCategory(BuiltInCategory.OST_Floors)
+                      .WhereElementIsNotElementType())
+    except Exception:
+        floors = []             # a sheet or schedule cannot be collected from
+    return floors or list(FilteredElementCollector(doc)
                 .OfCategory(BuiltInCategory.OST_Floors)
                 .WhereElementIsNotElementType()
                 .ToElements())
@@ -2024,8 +2072,8 @@ def _pick_floors_from_revit():
 
 def _initial_floors():
     """Default floor set when the wizard first opens: honour a live
-    pre-selection if it already contains floors, otherwise list every
-    floor in the model so the user doesn't have to pick anything first."""
+    pre-selection if it already contains floors, otherwise the active view's
+    floors so the user doesn't have to pick anything first."""
     try:
         sel_ids = list(uidoc.Selection.GetElementIds())
     except Exception:

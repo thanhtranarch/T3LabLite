@@ -42,11 +42,12 @@ from GUI.T3Dialog import show_info, show_warning, show_error, confirm
 from Snippets import _cad_geometry as geo
 from Snippets import _cad_revit as cr
 from Snippets import _cad_plan as cp
-from Snippets._compat import eid_value
+from Snippets._compat import eid_value, level_z
 from Snippets._units import project_length_unit, paper_unit
 
 _XAML_HUB = os.path.join(os.path.dirname(__file__), "Tools", "CADToElements.xaml")
 TITLE = "CAD to Elements"
+AI_MAX_LAYERS = 200         # layer names sent to AI Select in one question
 
 ROUND_SKIP = {"element": None, "name": "(Skip circles)"}
 UNCONNECTED = {"element": None, "name": "Unconnected (use height)"}
@@ -667,9 +668,12 @@ class CADToElementsWindow(T3WPFWindow):
             "\"reasoning\": \"<one short English sentence>\"}.")
         prompt = ("Element category: {}\nCAD layer names in the drawing:\n{}\n\n"
                   "List every layer name that holds {}. Return only names from the list."
-                  ).format(label, "\n".join("- " + n for n in names[:200]), label)
+                  ).format(label, "\n".join("- " + n for n in names[:AI_MAX_LAYERS]), label)
         self.ai_busy(self.btn_ai_select, True)
-        self._set_status(u"AI is reading {} layer names for {}…".format(len(names), label))
+        cut = u" (only the first {} of {} layer names were read)".format(
+            AI_MAX_LAYERS, len(names)) if len(names) > AI_MAX_LAYERS else u""
+        self._set_status(u"AI is reading {} layer names for {}…".format(
+            min(len(names), AI_MAX_LAYERS), label))
 
         def worker():
             return self.ai_bridge.ask_json(prompt, system_prompt=system_prompt)
@@ -690,7 +694,8 @@ class CADToElementsWindow(T3WPFWindow):
                     self._selected[mode_key].update(hits)
                 reason = result.get("reasoning", "") if isinstance(result, dict) else ""
                 if hits:
-                    self._set_status(u"AI ticked {} layer(s) for {}. {}".format(len(hits), label, reason))
+                    self._set_status(u"AI ticked {} layer(s) for {}{}. {}".format(
+                        len(hits), label, cut, reason))
                 else:
                     self._set_status(u"AI found no layer that looks like {}. Tick the layers by hand."
                                      .format(label), "warning")
@@ -945,7 +950,7 @@ class CADToElementsWindow(T3WPFWindow):
     def _plan_lines(self, ctx):
         doc, level = self._doc, ctx["level"]
         detail = self._checked(self.rb_lines_detail)
-        view, z = None, level.Elevation
+        view, z = None, level_z(level)
         if detail:
             view = doc.ActiveView
             allowed = (DB.ViewType.FloorPlan, DB.ViewType.CeilingPlan,
@@ -959,11 +964,11 @@ class CADToElementsWindow(T3WPFWindow):
             z = 0.0
             try:
                 if view.GenLevel is not None:
-                    z = view.GenLevel.Elevation
+                    z = level_z(view.GenLevel)
             except Exception:
                 pass
         else:
-            z = level.Elevation + self._length(self.txt_lines_offset, "Offset from level")
+            z = level_z(level) + self._length(self.txt_lines_offset, "Offset from level")
         return cp.plan_lines(doc, ctx["layers"], ctx["level_name"], view, z,
                              self._checked(self.chk_lines_merge), self._pick("cmb_line_style"))
 

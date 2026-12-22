@@ -29,6 +29,7 @@ Part of T3Lab Extension.
 import ntpath
 import os
 
+from Snippets._compat import committed
 from Snippets.revit_handlers import silence_warnings
 from Autodesk.Revit.DB import (
     AttachmentType,
@@ -281,13 +282,19 @@ def collect_links(doc, loaded_only=False, include_nested=False):
 
 
 def existing_link_keys(doc):
-    """(normalised paths, file names) of models already linked into doc."""
+    """(normalised paths, file names) of models already linked into doc.
+
+    Links that came in with another link are not counted: the host can still link
+    the same model itself.
+    """
     paths = set()
     names = set()
     if doc is None:
         return paths, names
     try:
         for lt in FilteredElementCollector(doc).OfClass(RevitLinkType):
+            if getattr(lt, 'IsNestedLink', False):
+                continue
             name = element_name(lt)
             if name:
                 names.add(name.split(" : ")[0].strip().lower())
@@ -519,7 +526,9 @@ def link_one(doc, model_path, label, relative=False, placement="origin", overlay
                 if not ok:
                     out['workset_note'] = message
                     break
-        t.Commit()
+        if not committed(t):
+            out['status'] = "Revit rolled the link back"
+            return out
         out.update(ok=True, status="Linked", type_id=eid_int(link_type_id),
                    instance_id=eid_int(instance.Id) if instance else -1)
     except Exception as ex:
@@ -848,6 +857,12 @@ def set_link_display(view, link_record, mode_index, linked_view_id=-1, aspects=N
                 view.RemoveLinkOverrides(target)
             except Exception as ex:
                 return False, str(ex).split("\n")[0]
+        # An override on the link type would now show through on its instances.
+        try:
+            if view.GetLinkOverrides(link_record.type_id) is not None:
+                view.RemoveLinkOverrides(link_record.type_id)
+        except Exception:
+            pass
         return True, "By Host View"
 
     mode_index = int(mode_index)
@@ -867,8 +882,9 @@ def set_link_display(view, link_record, mode_index, linked_view_id=-1, aspects=N
         if has_view:
             settings.LinkedViewId = new_element_id(linked_view_id)
 
+        refused = []
         if mode_index == 2 and aspects:
-            for key, _label, kind, allows_custom in CUSTOM_ASPECTS:
+            for key, label, kind, allows_custom in CUSTOM_ASPECTS:
                 if key not in aspects:
                     continue
                 value = int(aspects[key])
@@ -883,10 +899,14 @@ def set_link_display(view, link_record, mode_index, linked_view_id=-1, aspects=N
                     elif kind == "detail":
                         settings.SetViewDetailLevel(vis, DB.ViewDetailLevel.Undefined)
                 except Exception:
-                    pass
+                    if value:              # By Host View is what new settings hold
+                        refused.append(label)
 
         for target in targets:
             view.SetLinkOverrides(target, settings)
+        if refused:
+            return False, "Revit refused: {}. The other settings were applied.".format(
+                ", ".join(refused))
         return True, DISPLAY_MODES[mode_index]
     except Exception as ex:
         return False, str(ex).split("\n")[0]
@@ -1053,12 +1073,16 @@ def set_link_visibility(view, link_record, visible):
     if view is None or not inst_ids:
         return False, "Link has no placed instance"
     try:
+        # Only what must change: one instance already in the wanted state can fail
+        # the whole call.
         ids = NetList[ElementId]()
         for inst_id in inst_ids:
-            ids.Add(inst_id)
-        if visible:
+            element = view.Document.GetElement(inst_id)
+            if element is not None and bool(element.IsHidden(view)) == bool(visible):
+                ids.Add(inst_id)
+        if ids.Count and visible:
             view.UnhideElements(ids)
-        else:
+        elif ids.Count:
             view.HideElements(ids)
         return True, "Visible" if visible else "Hidden"
     except Exception as ex:

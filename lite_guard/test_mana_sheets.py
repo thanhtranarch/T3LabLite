@@ -117,8 +117,29 @@ class Transaction:
         self.disposed = True
 
 
+class Group(Transaction):
+    """TransactionGroup: Assimilate keeps the inner transactions as one undo step."""
+
+    def __init__(self, doc, label):
+        super().__init__(doc, label)
+        doc.transactions.remove(self)
+        doc.groups.append(self)
+
+    def Assimilate(self):
+        self.status = STATUS.Committed
+        return self.status
+
+
+class Rows(list):
+    """DataGrid.Items: the rows in display order."""
+
+    def __init__(self, rows=()):
+        super().__init__(rows)
+        self.Refresh = Mock()
+
+
 def load_core():
-    db = NS(Transaction=Transaction, TransactionStatus=STATUS,
+    db = NS(Transaction=Transaction, TransactionGroup=Group, TransactionStatus=STATUS,
             BuiltInParameter=NS(**{key: key for key in PARAMS.values()}), ViewSheet=Sheet,
             FilteredElementCollector=lambda doc: NS(OfClass=lambda cls: doc.sheets))
     spec = importlib.util.spec_from_file_location('mana_sheets_test_core', LIB / 'core/mana_sheets.py')
@@ -144,7 +165,7 @@ def load_controller(core):
 class ManaSheetsTests(unittest.TestCase):
     def setUp(self):
         self.core = load_core()
-        self.doc = NS(sheets=[], transactions=[], outcome=STATUS.Committed,
+        self.doc = NS(sheets=[], transactions=[], groups=[], outcome=STATUS.Committed,
                       before_commit=None, start_failure=False)
         self.a, self.b = Sheet(self.doc, 'A'), Sheet(self.doc, 'B')
 
@@ -176,7 +197,7 @@ class ManaSheetsTests(unittest.TestCase):
                              for r in ui.all_sheets]
         ui.renum_start_box, ui.renum_step_box = NS(Text='1'), NS(Text='1')
         ui.renum_prefix_box, ui.renum_suffix_box = NS(Text=''), NS(Text='')
-        ui.renum_grid = NS(Items=NS(Refresh=Mock()))
+        ui.renum_grid = NS(Items=Rows(ui.renumber_items))
         # Metrics strip of the Renumber tab (ManaSheets.xaml)
         ui.renum_total_text, ui.renum_selected_text = NS(Text=''), NS(Text='')
         ui.renum_first_text, ui.renum_changes_text = NS(Text=''), NS(Text='')
@@ -310,6 +331,33 @@ class ManaSheetsTests(unittest.TestCase):
         self.assertIn(ui.all_sheets[1], ui.change_tracker.modified_items)
         ui.end_progress.assert_called_once()
 
+    def test_apply_swaps_and_shifts_numbers_in_one_undo_step(self):
+        c = Sheet(self.doc, 'C')
+        ui = self.controller()
+        for row, number in zip(ui.all_sheets, ('B', 'C', 'D')):
+            self.stage(row, sheet_number=number, sheet_name=number + ' plan')
+        ui._on_sheets_apply(None, None)
+        self.assertEqual(self.numbers(), ['B', 'C', 'D'])
+        self.assertEqual([s.Name for s in (self.a, self.b, c)], ['B plan', 'C plan', 'D plan'])
+        self.assertFalse(any(pend.has_pending(row) for row in ui.all_sheets))
+        self.assertEqual([g.status for g in self.doc.groups], [STATUS.Committed])
+
+    def test_apply_keeps_the_number_when_only_another_field_is_refused(self):
+        ui = self.controller()
+        self.stage(ui.all_sheets[0], sheet_number='B')
+        self.stage(ui.all_sheets[1], sheet_number='A', checked_by='x')
+        self.b.parameters[PARAMS['checked_by']].reject = True
+        ui._on_sheets_apply(None, None)
+        self.assertEqual(self.numbers(), ['B', 'A'])
+        by_id = {row.id: row for row in ui.all_sheets}
+        self.assertEqual(pend.pending_of(by_id[self.b.Id]), {'checked_by': 'x'})
+
+    def test_apply_with_nothing_written_leaves_no_undo_step(self):
+        ui = self.controller()
+        self.stage(ui.all_sheets[0], sheet_name=' ')
+        ui._on_sheets_apply(None, None)
+        self.assertEqual(self.doc.groups[0].status, STATUS.RolledBack)
+
     def test_apply_commit_rejection_retains_pending_and_original_baseline(self):
         ui = self.controller()
         self.stage(ui.all_sheets[0], sheet_name='Changed')
@@ -347,6 +395,21 @@ class ManaSheetsTests(unittest.TestCase):
         ui.renum_start_box.Text = 'bad'
         ui._on_renum_run(None, None)
         self.assertEqual(self.doc.transactions, [])
+
+    def test_sheets_are_listed_and_renumbered_in_natural_order(self):
+        self.a._number, self.b._number = 'A-10', 'A-2'
+        ui = self.controller()
+        self.assertEqual([row.sheet_number for row in ui.all_sheets], ['A-2', 'A-10'])
+        ui.renum_grid.Items.reverse()                    # the user sorted the grid
+        ui.renum_start_box.Text = '009'
+        ui._load_renumber_preview_data = Mock()
+        ui._on_renum_run(None, None)
+        self.assertEqual(self.numbers(), ['009', '010'])
+
+    def test_start_at_keeps_its_zero_padding(self):
+        self.assertEqual([self.core.number_text(s, o) for s, o in
+                          (('001', 0), ('01', 99), ('10', -1), ('7', 5))],
+                         ['001', '100', '9', '12'])
 
     def test_renumber_metrics_strip_follows_selection_config_and_preview(self):
         ui = self.controller()

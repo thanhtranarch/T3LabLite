@@ -348,7 +348,7 @@ DC.read_source = lambda doc, el, idx=None: [DC.ViewSpec(kind='3d', src_view_id=5
                                                         sheet_number='S-1')]
 DC.load_presets = lambda path: ({'Danger': DC.CloneSettings(existing=DC.EXISTING_REPLACE)},
                                 'Tekla default', [])
-DC.replaceable_ids = lambda doc, el, idx=None: [(501, [1, 2, 3])]
+DC.replaceable_ids = lambda doc, el, specs, mark, settings, idx=None: [(501, [1, 2, 3])]
 cl = {'operation': 'clone_drawing', 'source': 'C-01'}
 r = run('rebar_tools', Doc(), dict(cl, dry_run=True))
 check('clone dry run: similar clonable targets only (same type, other category, has drawing out)',

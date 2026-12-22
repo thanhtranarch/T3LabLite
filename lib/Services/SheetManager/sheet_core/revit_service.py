@@ -16,7 +16,7 @@ class RevitService(object):
         self.doc = doc
     
     def get_all_sheets(self):
-        """Get all sheets in the document"""
+        """Get all sheets in the document, placeholder sheets included"""
         try:
             from Services.SheetManager.sheet_core.data_models import SheetModel
         except Exception:
@@ -26,8 +26,7 @@ class RevitService(object):
         sheets = []
         
         for sheet in collector:
-            if not sheet.IsPlaceholder:
-                sheets.append(SheetModel(sheet))
+            sheets.append(SheetModel(sheet))
         
         return sheets
     

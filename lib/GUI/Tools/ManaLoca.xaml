@@ -2582,7 +2582,7 @@
                                 <Button x:Name="btn_clear_override" Content="Clear Overrides"
                                         Style="{StaticResource T3.Button.Secondary}"
                                         Click="clear_overrides_clicked"
-                                        ToolTip="Remove graphic overrides from every loaded element in the active view"/>
+                                        ToolTip="Remove the red that Override Odd painted on the loaded elements in the active view. Other overrides are kept."/>
                             </StackPanel>
                         </Grid>
                     </Border>

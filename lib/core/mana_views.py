@@ -1,6 +1,8 @@
 """Revit operations owned by ManaViews (no WPF dependencies)."""
+import uuid
 from pyrevit import DB
-from Snippets._compat import fold
+from Snippets._compat import eid_value, fold, short_error
+from Snippets.usage import template_views
 
 
 class PendingCommit(RuntimeError):
@@ -33,8 +35,76 @@ def _write(doc, label, action):
             transaction.Dispose()
 
 
-def write_field(doc, item, field, value):
-    """Write a single cell; update the row only after a confirmed commit."""
+class OneUndo(object):
+    """`with OneUndo(doc, label) as undo:` the transactions inside become one undo step.
+
+    Set undo.written after a commit; nothing written leaves no step. Set undo.pending
+    when Revit still waits for an answer: the group is then left alone.
+    """
+
+    def __init__(self, doc, label):
+        self.group = DB.TransactionGroup(doc, "T3Lab: " + label)
+        self.written = self.pending = False
+
+    def __enter__(self):
+        if self.group.Start() != DB.TransactionStatus.Started:
+            self.group.Dispose()
+            raise RuntimeError("Revit did not start the changes")
+        return self
+
+    def __exit__(self, *_error):
+        if self.pending:
+            return
+        try:
+            if self.written:
+                self.group.Assimilate()
+            else:
+                self.group.RollBack()
+        finally:
+            self.group.Dispose()
+
+
+def name_swaps(edits):
+    """Indexes of the [(element, new name)] edits that need each other to move first:
+    the new name is still held by another edited element (swap, shift)."""
+    holders = {}
+    for index, (element, _name) in enumerate(edits):
+        holders.setdefault(fold(element.Name), []).append(index)
+    out = set()
+    for index, (_element, name) in enumerate(edits):
+        others = [i for i in holders.get(fold(str(name or "")), ()) if i != index]
+        if others:
+            out.update([index] + others)
+    return sorted(out)
+
+
+def rename_together(doc, edits):
+    """Rename [(element, new name)] in two passes, so names can be swapped."""
+    if any(not str(name or "").strip() for _element, name in edits):
+        raise ValueError("A name cannot be empty")
+
+    def apply():
+        for element, _name in edits:
+            element.Name = "T3Lab-" + uuid.uuid4().hex
+        for element, name in edits:
+            element.Name = name
+    _write(doc, "Rename", apply)
+
+
+def templates_by_name(doc):
+    """{template name: [ids]}. Templates of two view types can share a name."""
+    out = {}
+    for view in DB.FilteredElementCollector(doc).OfClass(DB.View):
+        if view.IsTemplate:
+            out.setdefault(view.Name, []).append(view.Id)
+    return out
+
+
+def write_field(doc, item, field, value, templates=None):
+    """Write a single cell; update the row only after a confirmed commit.
+
+    templates: templates_by_name(doc), read once by a caller that writes many cells.
+    """
     view = item.element
     def apply():
         if field == "name":
@@ -44,13 +114,13 @@ def write_field(doc, item, field, value):
         elif field == "view_template":
             template_id = DB.ElementId.InvalidElementId
             if value != "None":
-                matches = [v for v in DB.FilteredElementCollector(doc).OfClass(DB.View)
-                           if v.IsTemplate and v.Name == value]
-                if len(matches) != 1:
+                named = (templates_by_name(doc) if templates is None else templates).get(value)
+                if not named:
                     raise ValueError("Template not found: " + str(value))
-                template_id = matches[0].Id
-                if not view.IsValidViewTemplate(template_id):
+                valid = [key for key in named if view.IsValidViewTemplate(key)]
+                if not valid:
                     raise ValueError("Template is incompatible with this view")
+                template_id = valid[0]
             view.ViewTemplateId = template_id
         elif field == "scale":
             scale = int(str(value).strip())
@@ -147,16 +217,56 @@ def duplicate_views(doc, elements):
     return succeeded, failed
 
 
-def delete_views(doc, elements):
-    succeeded = failed = 0
+def delete_impact(doc, elements):
+    """What deleting these views takes with it, for the confirm text:
+    (names of dependent views not among them, ["view (sheet number)"] placements)."""
+    names = {eid_value(element.Id): element.Name for element in elements}
+    dependents = []
     for element in elements:
         try:
-            if element.IsTemplate:
-                if any(not v.IsTemplate and v.ViewTemplateId == element.Id
-                       for v in DB.FilteredElementCollector(doc).OfClass(DB.View)):
-                    raise ValueError("Template is in use")
-            _write(doc, "Delete view", lambda: doc.Delete(element.Id))
-            succeeded += 1
+            children = element.GetDependentViewIds()
         except Exception:
-            failed += 1
+            continue                        # this kind of view has none
+        for child_id in children:
+            key = eid_value(child_id)
+            if key not in names:
+                names[key] = doc.GetElement(child_id).Name
+                dependents.append(names[key])
+    placements = []
+    for cls, view_of, sheet_of in ((DB.Viewport, "ViewId", "SheetId"),
+                                   (DB.ScheduleSheetInstance, "ScheduleId", "OwnerViewId")):
+        for placed in DB.FilteredElementCollector(doc).OfClass(cls):
+            key = eid_value(getattr(placed, view_of))
+            if key in names:
+                sheet = doc.GetElement(getattr(placed, sheet_of))
+                placements.append("{} ({})".format(
+                    names[key], getattr(sheet, "SheetNumber", None) or "?"))
+    return sorted(dependents), sorted(placements)
+
+
+def delete_views(doc, elements):
+    """Delete views or templates one by one: (number deleted, ["name: reason"]).
+    A dependent view that went with its parent counts as deleted."""
+    succeeded, failed = 0, []
+    # Read before the first delete: a deleted element cannot be read any more.
+    targets = [(element.Id, element.Name, element.IsTemplate) for element in elements]
+    gone, used = set(), None
+    for element_id, name, is_template in targets:
+        if eid_value(element_id) in gone:
+            succeeded += 1
+            continue
+        try:
+            if is_template:
+                if used is None:
+                    used = template_views(doc)
+                users = used.get(eid_value(element_id))
+                if users:
+                    raise ValueError("in use by {} view(s) or view type(s)".format(len(users)))
+            deleted = _write(doc, "Delete view", lambda: list(doc.Delete(element_id) or ()))
+            gone.update(eid_value(key) for key in deleted)
+            if not is_template:
+                used = None                 # that view may have been a template's last user
+            succeeded += 1
+        except Exception as ex:
+            failed.append("{}: {}".format(name, short_error(ex)))
     return succeeded, failed

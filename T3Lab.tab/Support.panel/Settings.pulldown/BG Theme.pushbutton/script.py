@@ -78,7 +78,12 @@ except Exception:
 
 def main():
     if SHIFT_CLICK:
-        quick_cycle()
+        try:
+            quick_cycle()
+        except Exception as ex:
+            from GUI.T3Dialog import show_error
+            show_error("Could not change the canvas background.",
+                       title="Background Theme", details=str(ex))
     else:
         config = load_config()
         callbacks = get_theme_callbacks()

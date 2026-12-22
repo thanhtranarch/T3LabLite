@@ -144,7 +144,8 @@ def save_settings(data):
 
     Written through a temp file, so a crash or a concurrent reader never sees
     a truncated file. A file that existed but could not be parsed is kept as
-    mcp_paths.json.unreadable first, so hand-edited values are not lost."""
+    mcp_paths.json.unreadable first, so hand-edited values are not lost.
+    Returns False when nothing was written."""
     with _LOCK:
         try:
             path = settings_file()
@@ -161,8 +162,9 @@ def save_settings(data):
             if not isinstance(text, bytes):
                 text = text.encode('utf-8')
             atomic_write(path, text)
+            return True
         except Exception:
-            pass
+            return False
 
 
 def get_setting(key, default_fn):
@@ -185,8 +187,8 @@ def get_setting(key, default_fn):
 
 
 def set_setting(key, value):
-    """Explicitly set/override `key` in mcp_paths.json."""
+    """Explicitly set/override `key` in mcp_paths.json. False = not saved."""
     with _LOCK:
         data = load_settings()
         data[key] = value
-        save_settings(data)
+        return save_settings(data)

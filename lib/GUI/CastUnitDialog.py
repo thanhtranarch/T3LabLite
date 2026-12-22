@@ -180,6 +180,16 @@ def _outcome_text(verb_done, noun, noun_plural, results):
     return text, severity
 
 
+def _hidden_note(rows, visible):
+    """Sentence for a confirmation when ticked rows are not on screen, else ''."""
+    shown = set(row.id for row in visible)
+    hidden = sum(1 for row in rows if row.id not in shown)
+    if not hidden:
+        return u""
+    return (u"%s of the ticked rows %s hidden by the search box or the filter chips and will "
+            u"be changed too. " % (_n(hidden), u"is" if hidden == 1 else u"are"))
+
+
 def _first_failure(results):
     for row in results:
         if row.status == _assembly.STATUS_FAILED:
@@ -876,8 +886,10 @@ class CastUnitDialog(T3WPFWindow):
         plans = self._create_plans()
         noun = _plural(count, u"assembly", u"assemblies")
         message = u"Create %s from %s (%s rebar)?" % (noun, _plural(hosts, u"host"), _n(rebar_n))
-        details = (u"Hosts in a group, from a link or already in an assembly are skipped. "
-                   u"Ctrl+Z undoes the whole batch in one step.")
+        details = _hidden_note([r for r in self._ticked_hosts() if r.creatable],
+                               self._visible_host_rows())
+        details += (u"Hosts in a group, from a link or already in an assembly are skipped. "
+                    u"Ctrl+Z undoes the whole batch in one step.")
         if not t3_confirm(message, title=TOOL_TITLE, ok_text=u"Create %s" % noun,
                           details=details, owner=self):
             return
@@ -912,9 +924,11 @@ class CastUnitDialog(T3WPFWindow):
             self._set_status(u"Create assemblies failed — nothing was changed.", SEV_BAD)
             return
         self._end_run()
-        self._after_create(plans, results, created, before)
+        names = (_assembly.series_names(len(created), prefix, start, step, digits)
+                 if prefix else [])
+        self._after_create(plans, results, created, before, names)
 
-    def _after_create(self, plans, results, created, before):
+    def _after_create(self, plans, results, created, before, names=()):
         try:
             after = _assembly.assembly_type_map(self.doc)
         except Exception:
@@ -925,11 +939,24 @@ class CastUnitDialog(T3WPFWindow):
 
         self._reload_assemblies()
         self._create_results = {}
+        self._host_ctx = {}             # the hosts have an assembly mark now
+        problems = [u"%s: %s" % (row.name, _assembly.result_warning(row))
+                    for row in results if _assembly.result_warning(row)]
+        marks = dict((r.id, r.mark) for r in self._assemblies)
+        named = set(created[i] for i, row in enumerate(
+            [r for r in results if r.status == _assembly.STATUS_OK])
+            if i < len(created) and _assembly.NOTE_NOT_NAMED not in row.detail)
+        wrong = [w for w in _assembly.unexpected_marks(created, names, marks) if w[0] in named]
+        problems.extend(u"assembly %d: wanted %s, Revit shows %s (it shares its type with an "
+                        u"identical assembly)" % (i, name, mark or u"no name")
+                        for i, name, mark in wrong)
+        wrong_ids = set(w[0] for w in wrong)
         for plan, row in zip(plans, results):
             if row.status == _assembly.STATUS_OK:
                 owner = self._member_owner.get(plan.naming_host_id)
+                check = bool(_assembly.result_warning(row)) or owner in wrong_ids
                 state = (u"Created · %s" % self._mark_of(owner) if owner is not None
-                         else u"Created", SEV_OK)
+                         else u"Created", SEV_WARN if check else SEV_OK)
             elif row.status == _assembly.STATUS_SKIPPED:
                 state = (_skip_label(row.detail), SEV_WARN)
             else:
@@ -941,6 +968,7 @@ class CastUnitDialog(T3WPFWindow):
                 row.is_selected = False
         self._build_host_rows()
         self._apply_filter_create()
+        self._preview_partition()
         if created and self.uidoc is not None:
             _assembly.select_in_revit(self.uidoc, created)
 
@@ -950,12 +978,23 @@ class CastUnitDialog(T3WPFWindow):
                                 u"%s (%s)" % (_plural(len(created), u"assembly", u"assemblies"),
                                               _plural(new_types, u"type")), 1)
             text += u" · new assemblies are selected in Revit"
+        if problems:
+            text += u" · %s to check" % _n(len(problems))
+            severity = severity if severity == SEV_BAD else SEV_WARN
         self._set_status(text, severity)
         failure = _first_failure(results)
         if failure is not None:
             show_warning(u"%s could not be made into an assembly: %s. Check it in the model "
                          u"(Edit Assembly / ungroup), then run Batch create again."
                          % (failure.name, failure.detail), title=TOOL_TITLE, owner=self)
+        if problems:
+            show_warning(u"%s created, but not exactly as asked. See the details, then use Sync "
+                         u"rebar or Rename as series on the Manage page."
+                         % _plural(len(problems), u"assembly was", u"assemblies were"),
+                         title=TOOL_TITLE, owner=self,
+                         details=u"\n".join(problems[:20]) + (
+                             u"\n… and %d more" % (len(problems) - 20)
+                             if len(problems) > 20 else u""))
         self._report_type_split(split, merged, changed)
 
     # ── PAGE 2 · MANAGE ──────────────────────────────────────────────────────
@@ -1110,7 +1149,8 @@ class CastUnitDialog(T3WPFWindow):
         noun = _plural(len(rows), u"assembly", u"assemblies")
         if not t3_confirm(u"Add %s hosted rebar to %s?" % (_n(bars), noun),
                           title=TOOL_TITLE, ok_text=u"Sync rebar into %s" % noun,
-                          details=u"Only rebar that is in no assembly, group or link is added. "
+                          details=_hidden_note(rows, self._visible_asm_rows()) +
+                                  u"Only rebar that is in no assembly, group or link is added. "
                                   u"Ctrl+Z undoes the whole sync in one step.",
                           owner=self):
             return
@@ -1139,6 +1179,7 @@ class CastUnitDialog(T3WPFWindow):
         self._end_run()
         self._asm_ticks = set(ids)
         self._asm_touched = True
+        before = self._assemblies
         self._reload_assemblies()
         self._refresh_all()
         added = sum(row.count for row in results if row.status == _assembly.STATUS_OK)
@@ -1149,6 +1190,9 @@ class CastUnitDialog(T3WPFWindow):
             show_warning(u"Rebar could not be added to %s: %s. Open it with Edit Assembly to "
                          u"check its members, then sync again." % (failure.name, failure.detail),
                          title=TOOL_TITLE, owner=self)
+        changes = _assembly.mark_changes(before, self._assemblies)
+        if changes:
+            show_info(_assembly.mark_changes_text(changes), title=TOOL_TITLE, owner=self)
 
     def _run_rename(self):
         type_ids = self._rename_type_ids()
@@ -1167,7 +1211,9 @@ class CastUnitDialog(T3WPFWindow):
                                                               u"type" if len(type_ids) == 1 else u"types",
                                                               span),
                           title=TOOL_TITLE, ok_text=u"Rename %s" % noun,
-                          details=u"Identical assemblies share one type and keep one name. If "
+                          details=_hidden_note(self._ticked_asm_rows(),
+                                               self._visible_asm_rows()) +
+                                  u"Identical assemblies share one type and keep one name. If "
                                   u"Revit splits or merges types, the result says so.",
                           owner=self):
             return
@@ -1186,6 +1232,11 @@ class CastUnitDialog(T3WPFWindow):
         self._refresh_all()
         text, severity = _outcome_text(u"Renamed", u"type", None, results)
         self._set_status(text, severity)
+        failure = _first_failure(results)
+        if failure is not None:
+            show_warning(u"%s could not be used as a type name: %s. Choose another prefix or "
+                         u"start number, then rename again." % (failure.name, failure.detail),
+                         title=TOOL_TITLE, owner=self)
         self._report_type_split(split, merged, changed)
 
     def _report_type_split(self, split, merged, changed):
@@ -1194,7 +1245,7 @@ class CastUnitDialog(T3WPFWindow):
             return
         marks = [self._mark_of(i) for i in changed[:5]]
         more = u" and %s more" % _n(len(changed) - 5) if len(changed) > 5 else u""
-        show_info(u"Revit split %s and merged %s while renaming — marks changed on: %s%s. "
+        show_info(u"Revit split %s and merged %s in this run — marks changed on: %s%s. "
                   u"Check the Assembly schedule."
                   % (_plural(split, u"assembly type"), _n(merged),
                      u", ".join(marks) or u"none listed", more),
@@ -1465,7 +1516,8 @@ class CastUnitDialog(T3WPFWindow):
         if not t3_confirm(u"Set Partition on %s? Revit will renumber them inside their "
                           u"partitions." % noun,
                           title=TOOL_TITLE, ok_text=u"Assign partition to %s" % noun,
-                          details=u"Rule: %s. Rebar Number is never written — Revit numbers "
+                          details=_hidden_note(rows, self._visible_part_rows()) +
+                                  u"Rule: %s. Rebar Number is never written — Revit numbers "
                                   u"the bars. Ctrl+Z undoes it in one step." % rule,
                           owner=self):
             return

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Pure name checks for Style Manager (ManaStyles) — no Revit, no WPF.
 
-Kept import-free on purpose so `dev/test_style_naming.py` runs them without
+Kept import-free on purpose so `lite_guard/test_style_naming.py` runs them without
 Revit. `ManaStylesDialog` uses them for BOTH rename paths of the Line Styles,
 Line Patterns and Fill Patterns tabs:
   * inline rename (double-click / F2 / Enter on the NAME cell),
@@ -64,6 +64,34 @@ def kind_label(kind):
 def _where(kind, old_name):
     label = kind_label(kind)
     return "{} '{}'".format(label[:1].upper() + label[1:], old_name)
+
+
+def clean_name(text, limit=200):
+    """`text` with every character Revit refuses in a name replaced by "-"."""
+    out = "".join("-" if c in INVALID_NAME_CHARS or ord(c) < 32 else c for c in text or "")
+    return out.strip()[:limit].strip()
+
+
+def free_name(name, taken):
+    """`name`, or "name (2)", "name (3)"... when it is in `taken` (any letter case)."""
+    used = set(_fold(t) for t in taken)
+    out, n = name, 1
+    while _fold(out) in used:
+        n += 1
+        out = "{} ({})".format(name, n)
+    return out
+
+
+def parked_rows(kind, pairs):
+    """Indexes of `pairs` [(old, new)] to rename to a temporary name first: their
+    name is wanted by another row (a swap or a chain), or only the letter case
+    changes on a kind where Revit calls that the same name."""
+    wanted = {}
+    for i, (_old, new) in enumerate(pairs):
+        wanted.setdefault(_fold(new), set()).add(i)
+    return [i for i, (old, _new) in enumerate(pairs)
+            if wanted.get(_fold(old), set()) - {i}
+            or (i in wanted.get(_fold(old), ()) and not _CASE_ONLY_ALLOWED.get(kind, True))]
 
 
 def check_renamable(kind, old_name, is_system):

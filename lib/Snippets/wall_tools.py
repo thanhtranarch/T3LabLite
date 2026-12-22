@@ -5,9 +5,9 @@
 Revit side of GUI/WallAdjustBaseDialog.py, GUI/WallCutProfileDialog.py and the
 rehost_to_level / cut_wall_openings tools (core/tools/model.py). Revit is
 imported inside functions (IronPython 2.7 server, tests without Revit).
-Test: dev/test_tools_model_domain.py.
+Test: lite_guard/test_tools_model_domain.py.
 """
-from Snippets._compat import eid_value
+from Snippets._compat import committed, eid_value
 from Snippets.revit_handlers import silence_warnings      # also used as wall_tools.silence_warnings
 
 
@@ -35,6 +35,8 @@ def level_params(elem, adjust_base=True):
         return ((BuiltInParameter.WALL_BASE_CONSTRAINT if adjust_base else BuiltInParameter.WALL_HEIGHT_TYPE),
                 (BuiltInParameter.WALL_BASE_OFFSET if adjust_base else BuiltInParameter.WALL_TOP_OFFSET))
     if isinstance(elem, Floor):
+        if not adjust_base:                 # one level only: no top to move
+            return None
         return BuiltInParameter.LEVEL_PARAM, BuiltInParameter.FLOOR_HEIGHTABOVELEVEL_PARAM
     if isinstance(elem, FamilyInstance) and elem.Category:
         cat_id = eid_value(elem.Category.Id)
@@ -42,7 +44,7 @@ def level_params(elem, adjust_base=True):
             return ((BuiltInParameter.FAMILY_BASE_LEVEL_PARAM if adjust_base else BuiltInParameter.FAMILY_TOP_LEVEL_PARAM),
                     (BuiltInParameter.FAMILY_BASE_LEVEL_OFFSET_PARAM if adjust_base
                      else BuiltInParameter.FAMILY_TOP_LEVEL_OFFSET_PARAM))
-        if cat_id == BuiltInCategory.OST_StructuralFraming.value__:
+        if cat_id == BuiltInCategory.OST_StructuralFraming.value__ and adjust_base:
             return BuiltInParameter.INSTANCE_REFERENCE_LEVEL_PARAM, BuiltInParameter.STRUCTURAL_BEAM_END0_ELEVATION
     return None
 
@@ -54,7 +56,8 @@ def plan_rehost(doc, elem, new_level, adjust_base=True):
     from Autodesk.Revit.DB import Level
     params = level_params(elem, adjust_base)
     if params is None:
-        return {'reason': 'not a wall, floor, column or beam'}
+        return {'reason': 'not a wall, floor, column or beam' if adjust_base else
+                'has no top level (only walls and columns do)'}
     p_lvl = elem.get_Parameter(params[0])
     p_off = elem.get_Parameter(params[1])
     if not p_lvl or not p_off or p_lvl.IsReadOnly or p_off.IsReadOnly:
@@ -94,14 +97,28 @@ def adjust_element(doc, elem, new_level, adjust_base=True):
         if 'reason' in plan:
             return False
         end1 = _beam_end1(elem, plan)
-        plan['p_lvl'].Set(new_level.Id)
-        plan['p_off'].Set(plan['new_offset'])
+        steps = [(plan['p_lvl'], plan['old_level'].Id, new_level.Id),
+                 (plan['p_off'], plan['old_offset'], plan['new_offset'])]
         if end1 is not None:
             # A beam has two end offsets from its reference level: keep the end too.
-            end1[0].Set(end1[1] - new_level.Elevation)
-        return True
+            steps.append((end1[0], end1[1] - plan['old_level'].Elevation,
+                          end1[1] - new_level.Elevation))
     except Exception:
         return False
+    for i, (param, _old, new) in enumerate(steps):
+        try:
+            done = param.Set(new) is not False
+        except Exception:
+            done = False
+        if not done:
+            # Level without offset = a moved element: put back what was set.
+            for back, old, _new in steps[:i]:
+                try:
+                    back.Set(old)
+                except Exception:
+                    pass
+            return False
+    return True
 
 
 # ── Wall Cut Profile ────────────────────────────────────────────────────────
@@ -122,8 +139,11 @@ def categories(keys):
     """[(label, BuiltInCategory)] for tool keys, in CUT_CATEGORIES order."""
     from Autodesk.Revit.DB import BuiltInCategory
     keys = set(keys)
-    return [(label, getattr(BuiltInCategory, bic)) for key, label, bic in CUT_CATEGORIES
-            if key in keys]
+    out = [(label, getattr(BuiltInCategory, bic)) for key, label, bic in CUT_CATEGORIES
+           if key in keys]
+    if 'columns' in keys:                   # one tick covers both kinds of column
+        out.append(('Columns', BuiltInCategory.OST_StructuralColumns))
+    return out
 
 
 def is_cut_wall(elem):
@@ -185,70 +205,201 @@ def symbol_label(symbol):
     return "{} : {}".format(fam_name, type_name)
 
 
+def _xyz(p):
+    return (p.X, p.Y, p.Z)
+
+
+def _dot(a, b):
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+
+def _along(a, b, t):
+    return tuple(a[i] + (b[i] - a[i]) * t for i in range(3))
+
+
+def _length(elem, *names):
+    """First of the BuiltInParameters `names` holding a length > 0, else None."""
+    from Autodesk.Revit.DB import BuiltInParameter
+    for name in names:
+        try:
+            value = elem.get_Parameter(getattr(BuiltInParameter, name)).AsDouble()
+        except Exception:
+            continue
+        if value > 0:
+            return value
+    return None
+
+
+def _axis(elem, bb):
+    """[points] along the element, centred in its box; vertical through the box without a
+    location curve (columns). A beam's location line may run along its top or side."""
+    lo, hi = _xyz(bb.Min), _xyz(bb.Max)
+    mid = _along(lo, hi, 0.5)
+    curve = getattr(getattr(elem, 'Location', None), 'Curve', None)
+    if curve is None:
+        return [(mid[0], mid[1], lo[2]), (mid[0], mid[1], hi[2])]
+    pts = [_xyz(p) for p in curve.Tessellate()]
+    if len(pts) == 2:
+        off = tuple(mid[i] - (pts[0][i] + pts[1][i]) * 0.5 for i in range(3))
+        pts = [tuple(p[i] + off[i] for i in range(3)) for p in pts]
+    return pts
+
+
+def _section(elem, bb, pts):
+    """((width direction, width), (height direction, height)) across the axis."""
+    size = tuple(abs(h - l) for l, h in zip(_xyz(bb.Min), _xyz(bb.Max)))
+    run = tuple(b - a for a, b in zip(pts[0], pts[-1]))
+    total = _dot(run, run) ** 0.5 or 1.0
+    t = tuple(c / total for c in run)
+    flat = (t[0] ** 2 + t[1] ** 2) ** 0.5
+    if flat < 0.05:                                        # vertical: the box is the section
+        return ((1.0, 0.0, 0.0), size[0]), ((0.0, 1.0, 0.0), size[1])
+    side = (-t[1] / flat, t[0] / flat, 0.0)
+    up = (-t[2] * side[1], t[2] * side[0], flat)
+    round_ = _length(elem, 'RBS_PIPE_OUTER_DIAMETER', 'RBS_CURVE_DIAMETER_PARAM')
+    width = round_ or _length(elem, 'RBS_CURVE_WIDTH_PARAM', 'RBS_CABLETRAY_WIDTH_PARAM')
+    height = round_ or _length(elem, 'RBS_CURVE_HEIGHT_PARAM', 'RBS_CABLETRAY_HEIGHT_PARAM')
+    if width and height:
+        lag = 2.0 * (_length(elem, 'RBS_REFERENCE_INSULATION_THICKNESS') or 0.0)
+        return (side, width + lag), (up, height + lag)
+    # No size parameters (beams): what the box has left after the run along the axis.
+    height = max(0.0, (size[2] - abs(run[2])) / flat)
+    i = 0 if abs(side[0]) >= abs(side[1]) else 1
+    width = max(0.0, (size[i] - abs(run[i]) - abs(up[i]) * height) / abs(side[i]))
+    return (side, width), (up, height)
+
+
 def collect_cutters(sources, categories):
-    """Bounding boxes of the cutting elements, in this model's coordinates.
+    """The cutting elements as axis + cross-section, in this model's coordinates.
     sources: [(document, transform or None)]; categories: [(label, BuiltInCategory)]."""
-    from Autodesk.Revit.DB import FilteredElementCollector
+    from Autodesk.Revit.DB import FilteredElementCollector, XYZ
+
+    def moved(transform, method, v):
+        return v if transform is None else _xyz(getattr(transform, method)(XYZ(*v)))
+
     cutters = []
     for src_doc, transform in sources:
         for cat_name, bic in categories:
-            try:
-                coll = FilteredElementCollector(src_doc).OfCategory(bic).WhereElementIsNotElementType()
-                for el in coll:
+            for el in FilteredElementCollector(src_doc).OfCategory(
+                    bic).WhereElementIsNotElementType():
+                try:
                     bb = el.get_BoundingBox(None)
                     if not bb:
                         continue
-                    pt_min, pt_max = bb.Min, bb.Max
-                    center = (pt_min + pt_max) * 0.5
-                    if transform is not None:
-                        pt_min = transform.OfPoint(pt_min)
-                        pt_max = transform.OfPoint(pt_max)
-                        center = transform.OfPoint(center)
+                    pts = _axis(el, bb)
                     cutters.append({
                         'elem': el,
                         'cat': cat_name,
-                        'center': center,
-                        'min': pt_min,
-                        'max': pt_max,
-                        'dx': abs(pt_max.X - pt_min.X),
-                        'dy': abs(pt_max.Y - pt_min.Y),
-                        'dz': abs(pt_max.Z - pt_min.Z),
+                        'axis': [moved(transform, 'OfPoint', p) for p in pts],
+                        'section': [(moved(transform, 'OfVector', d), size)
+                                    for d, size in _section(el, bb, pts)],
                     })
-            except Exception:
-                pass
+                except Exception:
+                    continue
     return cutters
 
 
+def _clip(a, b, ranges):
+    """(t0, t1) of the part of a-b inside every (direction, low, high) slab, else None."""
+    t0, t1 = 0.0, 1.0
+    for direction, low, high in ranges:
+        pa, pb = _dot(a, direction), _dot(b, direction)
+        if abs(pb - pa) < 1e-9:
+            if not low <= pa <= high:
+                return None
+            continue
+        ta, tb = sorted(((low - pa) / (pb - pa), (high - pa) / (pb - pa)))
+        t0, t1 = max(t0, ta), min(t1, tb)
+        if t0 > t1:
+            return None
+    return t0, t1
+
+
+def _wall_segments(wall):
+    """[(start, u, n, length)] of the wall's centre line; an arc wall gives chords."""
+    pts = [_xyz(p) for p in wall.Location.Curve.Tessellate()]
+    out = []
+    for a, b in zip(pts, pts[1:]):
+        length = ((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2) ** 0.5
+        if length > 1e-6:
+            u = ((b[0] - a[0]) / length, (b[1] - a[1]) / length, 0.0)
+            out.append((a, u, (-u[1], u[0], 0.0), length))
+    return out
+
+
+def _crossing(segment, half, z_range, cutter, offset_ft):
+    """{'point', 'u', 'width', 'height'} where the cutter goes through this wall segment,
+    or lies in it; None when it misses or only ends in the wall (a beam bearing on it)."""
+    start, u, n, length = segment
+    s0, d0 = _dot(start, u), _dot(start, n)
+    limits = [(u, s0, s0 + length), ((0.0, 0.0, 1.0), z_range[0], z_range[1])]
+    axis = cutter['axis']
+    middle = _along(axis[0], axis[-1], 0.5) if len(axis) == 2 else axis[len(axis) // 2]
+    inside = (abs(_dot(middle, n) - d0) <= half + offset_ft and
+              all(low <= _dot(middle, d) <= high for d, low, high in limits))
+    for a, b in zip(axis, axis[1:]):
+        da, db = _dot(a, n) - d0, _dot(b, n) - d0
+        through = min(da, db) <= -half * 0.98 and max(da, db) >= half * 0.98
+        if not (through or inside):
+            continue
+        slab = half if through else half + offset_ft
+        cut = _clip(a, b, [(n, d0 - slab, d0 + slab)] + limits)
+        if cut is None:
+            continue
+        p, q = _along(a, b, cut[0]), _along(a, b, cut[1])
+        run = tuple(y - x for x, y in zip(a, b))
+        total = _dot(run, run) ** 0.5
+        slope = _dot(run, n) / total if total else 0.0
+        size = [abs(_dot(q, u) - _dot(p, u)), abs(q[2] - p[2])]
+        for direction, extent in cutter['section']:
+            face = direction
+            if through and abs(slope) > 0.1:      # the section as it shows on the wall face
+                k = _dot(direction, n) / slope
+                face = tuple(direction[i] - run[i] / total * k for i in range(3))
+            size[0] += abs(_dot(face, u)) * extent
+            size[1] += abs(face[2]) * extent
+        return {'point': _along(p, q, 0.5), 'u': u, 'width': size[0], 'height': size[1]}
+    return None
+
+
 def find_hits(walls, cutters, offset_ft):
-    """[(wall, cutter)] where the cutter's centre lies in the wall's box grown by offset_ft."""
+    """[(wall, cutter)] for every place a cutter crosses a wall. The cutter dict is a copy
+    with 'point' (x, y, z), 'u' (wall direction), 'width' and 'height' of the crossing,
+    in feet and without the clearance."""
     hits = []
     for w in walls:
         w_bb = w.get_BoundingBox(None)
         if not w_bb:
             continue
-        w_min = w_bb.Min
-        w_max = w_bb.Max
+        half = w.Width * 0.5
+        z_range = (w_bb.Min.Z, w_bb.Max.Z)
+        segments = _wall_segments(w)
         for item in cutters:
-            i_c = item['center']
-            if (w_min.X - offset_ft <= i_c.X <= w_max.X + offset_ft and
-                    w_min.Y - offset_ft <= i_c.Y <= w_max.Y + offset_ft and
-                    w_min.Z - offset_ft <= i_c.Z <= w_max.Z + offset_ft):
-                hits.append((w, item))
+            found = []
+            for segment in segments:
+                hit = _crossing(segment, half, z_range, item, offset_ft)
+                # Chords of an arc wall meet: one crossing near a joint shows up in both.
+                if hit and not any(
+                        sum((hit['point'][i] - f['point'][i]) ** 2 for i in range(3)) ** 0.5
+                        < max(hit['width'], w.Width) for f in found):
+                    found.append(hit)
+            hits.extend((w, dict(item, **hit)) for hit in found)
     return hits
 
 
 def execute_openings(doc, walls, sources, categories, method, offset_ft, symbol,
-                     created_ids=None, hits=None):
+                     created_ids=None, hits=None, unsized_ids=None):
     """Cut walls where cutting elements cross them; one Transaction.
     Returns (created, errors); created_ids (list) receives the new element ids;
-    hits = find_hits() result already computed for a preview."""
+    hits = find_hits() result already computed for a preview; unsized_ids (list) receives the
+    openings whose family has no writable Width / Height, left at the family's own size."""
     from Autodesk.Revit.DB import Transaction, XYZ
     from Autodesk.Revit.DB.Structure import StructuralType
     created = 0
     errors = 0
     if hits is None:
         hits = find_hits(walls, collect_cutters(sources, categories), offset_ft)
-    new_ids = []
+    new_ids, unsized = [], []
 
     t = Transaction(doc, "T3Lab: Wall Cut Profile")
     t.Start()
@@ -259,20 +410,24 @@ def execute_openings(doc, walls, sources, categories, method, offset_ft, symbol,
             doc.Regenerate()
 
         for w, item in hits:
-            i_c = item['center']
+            x, y, z = item['point']
+            width = item['width'] + offset_ft * 2
+            height = item['height'] + offset_ft * 2
             try:
                 if symbol and METHOD_FAMILY in method:
-                    inst = doc.Create.NewFamilyInstance(i_c, symbol, w, StructuralType.NonStructural)
-                    for p_name, val in [("Width", max(item['dx'], item['dy']) + offset_ft * 2),
-                                        ("Height", item['dz'] + offset_ft * 2)]:
+                    inst = doc.Create.NewFamilyInstance(XYZ(x, y, z), symbol, w, StructuralType.NonStructural)
+                    for p_name, val in [("Width", width), ("Height", height)]:
                         p = inst.LookupParameter(p_name)
                         if p and not p.IsReadOnly:
                             p.Set(val)
+                        elif eid_value(inst.Id) not in unsized:
+                            unsized.append(eid_value(inst.Id))
                     new_ids.append(eid_value(inst.Id))
                     created += 1
                 elif METHOD_OPENING in method:
-                    p0 = XYZ(i_c.X - 0.5, i_c.Y - 0.5, i_c.Z - item['dz'] * 0.5 - offset_ft)
-                    p1 = XYZ(i_c.X + 0.5, i_c.Y + 0.5, i_c.Z + item['dz'] * 0.5 + offset_ft)
+                    dx, dy = item['u'][0] * width * 0.5, item['u'][1] * width * 0.5
+                    p0 = XYZ(x - dx, y - dy, z - height * 0.5)
+                    p1 = XYZ(x + dx, y + dy, z + height * 0.5)
                     opening = doc.Create.NewOpening(w, p0, p1)
                     if opening is not None:
                         new_ids.append(eid_value(opening.Id))
@@ -282,7 +437,8 @@ def execute_openings(doc, walls, sources, categories, method, offset_ft, symbol,
             except Exception:
                 errors += 1
 
-        t.Commit()
+        if not committed(t):
+            return 0, errors + len(new_ids)
     except Exception:
         try:
             t.RollBack()
@@ -293,4 +449,6 @@ def execute_openings(doc, walls, sources, categories, method, offset_ft, symbol,
 
     if created_ids is not None:
         created_ids.extend(new_ids)
+    if unsized_ids is not None:
+        unsized_ids.extend(unsized)
     return created, errors

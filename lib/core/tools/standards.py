@@ -2,7 +2,7 @@
 """Model standards tools as specs: manage_groups (ManaGroup), manage_worksets (ManaWorkset),
 smart_purge (Model Auditor Smart Purge), all headless. Every write reads the model back
 and lists what did not land in `not_in_model_after`.
-Test: dev/test_tools_standards_domain.py."""
+Test: lite_guard/test_tools_standards_domain.py."""
 from __future__ import unicode_literals
 
 import sys
@@ -102,7 +102,7 @@ def manage_groups(doc, args):
         return {'error': 'No group type named: {}.'.format(', '.join(missing)),
                 'hint': 'manage_groups(operation="list") lists them.'}
     if op == 'list':
-        return {'count': len(picked), 'unused': sum(1 for r in picked if not r.instance_count),
+        return {'count': len(picked), 'unused': sum(1 for r in picked if r.is_unused),
                 'groups': [_group_row(r) for r in picked[:MAX_ROWS]]}
     dry = bool(args.get('dry_run'))
     out = {'operation': op}
@@ -196,7 +196,7 @@ def _groups_to_workset(doc, gops, args, picked, scoped, dry, out):
 
 
 def _purge_groups(doc, gops, picked, dry, out):
-    unused = [r for r in picked if not r.instance_count]
+    unused = [r for r in picked if r.is_unused]
     out['unused'] = [r.name for r in unused][:MAX_ROWS]
     if dry or not unused:
         out.update(dry_run=dry, applied=False, count=len(unused))
@@ -378,11 +378,14 @@ def _workset_views(doc, ws, current, dry, out):
         out.update(dry_run=True, applied=False, create=todo[:MAX_ROWS],
                    skipped=len(current) - len(todo))
         return out
-    created, skipped, error = ws.create_workset_views(doc)
+    refused = []
+    created, skipped, error = ws.create_workset_views(doc, refused)
     if error:
         return {'error': '{} No view was created.'.format(error)}
-    out.update(success=True, applied=bool(created), created=created[:MAX_ROWS],
+    out.update(success=not refused, applied=bool(created), created=created[:MAX_ROWS],
                skipped=len(skipped or []))
+    if refused:
+        out['failed'] = [{'workset': n, 'reason': r} for n, r in refused][:MAX_ROWS]
     after = ws.existing_3d_view_names(doc)
     lost = [n for n in created if n not in after]
     if lost:

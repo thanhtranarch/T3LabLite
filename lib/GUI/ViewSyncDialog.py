@@ -5,7 +5,7 @@ to other views.
 One window, two modes. A mode says which views fit, what the source view holds
 and how one target is written; the window owns the view list, the confirm, the
 progress and the undo step. The sync_views AI tool (core/tools/view_sync.py)
-shares the same Snippets. Test: dev/test_view_sync.py.
+shares the same Snippets. Test: lite_guard/test_view_sync.py.
 """
 import os
 
@@ -59,6 +59,7 @@ class DatumMode(object):
     replaces = "The extents now set in those views are replaced."
     not_a_source = "is not a plan, elevation or section"
     same_type_first = False
+    notes = ()                      # [text]: what the last run left as it was
 
     def accepts(self, view):
         return datum_sync.datum_kind(view) is not None
@@ -96,12 +97,15 @@ class DatumMode(object):
 
     def apply(self, doc, target, data, opts):
         """{'grid updates': n, 'level updates': n} of one target view."""
-        flags = dict(sync_extents=True, sync_bubbles=opts["bubbles"], sync_leaders=opts["leaders"])
+        problems = []
+        flags = dict(sync_extents=True, sync_bubbles=opts["bubbles"], sync_leaders=opts["leaders"],
+                     problems=problems)
         grids = levels = 0
         if opts["grids"] and data["grids"]:
             grids = datum_sync.sync_grids_to_view(doc, target, data["grids"], **flags)
         if opts["levels"] and data["levels"]:
             levels = datum_sync.sync_levels_to_view(doc, target, data["levels"], **flags)
+        self.notes += ["{}: {}".format(target.Name, p) for p in problems]
         return {"grid update": grids, "level update": levels}
 
 
@@ -113,6 +117,7 @@ class CropMode(object):
     replaces = "The crop regions now set in those views are replaced."
     not_a_source = "has no crop region"
     same_type_first = True          # any view type fits: start on the source's own
+    notes = ()
 
     def accepts(self, view):
         return crop_sync.has_crop_region(view)
@@ -364,6 +369,7 @@ class ViewSyncDialog(T3WPFWindow):
                 index + 1, len(targets), view.Name))
 
         try:
+            mode.notes = []
             done, counts, failures = run_sync(self._doc, mode, targets, data, opts, step)
             stopped = self.is_cancelled
         except Exception as ex:
@@ -381,9 +387,13 @@ class ViewSyncDialog(T3WPFWindow):
             details += ["Not synced:"] + ["- " + f for f in failures[:20]]
             if len(failures) > 20:
                 details.append("... and {} more".format(len(failures) - 20))
-        show = show_warning if failures or stopped else show_info
+        if mode.notes:
+            details += ["Left as they were:"] + ["- " + n for n in mode.notes[:20]]
+            if len(mode.notes) > 20:
+                details.append("... and {} more".format(len(mode.notes) - 20))
+        show = show_warning if failures or stopped or mode.notes else show_info
         show(message, title=TITLE, details="\n".join(d for d in details if d), owner=self)
-        if done and not failures and not stopped:
+        if done and not failures and not stopped and not mode.notes:
             self.Close()
         else:
             self._update_status()

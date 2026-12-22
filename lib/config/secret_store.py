@@ -78,14 +78,14 @@ def is_protected(value):
 
 
 def last_protect_error():
-    """Reason the last protect() stored plaintext because DPAPI threw, or None."""
+    """Reason the last protect() stored plaintext because DPAPI threw or was missing, or None."""
     return _last_protect_error
 
 
 def protect(value):
     """Plaintext -> stored form. Empty values and already-protected ones pass.
 
-    When DPAPI throws the value is stored as plaintext (the key must not be
+    When DPAPI throws or is missing the value is stored as plaintext (the key must not be
     lost) and the reason is kept for last_protect_error() — callers warn."""
     global _last_protect_error
     _last_protect_error = None
@@ -93,6 +93,8 @@ def protect(value):
         return value
     pair = _get()
     if not pair:
+        if _in_dotnet():
+            _last_protect_error = u'Windows data protection (DPAPI) is not available'
         return value
     try:
         blob = pair[0](value.encode('utf-8'))
@@ -102,6 +104,15 @@ def protect(value):
         _log_warning(u'DPAPI protect failed, secret stored as plain text: {}'
                      .format(_last_protect_error))
         return value
+
+
+def _in_dotnet():
+    """False in tests / on dev boxes, where plain text is expected."""
+    try:
+        import System  # noqa: F401
+        return True
+    except Exception:
+        return False
 
 
 def _log_warning(msg):

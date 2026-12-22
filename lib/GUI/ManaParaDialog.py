@@ -52,7 +52,7 @@ def _hex_brush(hex_color):
 # ============================================================================
 # VERSION HELPERS
 # ============================================================================
-from Snippets._compat import make_eid, eid_value
+from Snippets._compat import committed, make_eid, eid_value
 from Snippets._project_params import definition_key, delete_project_parameters
 from Snippets import param_transfer as pt
 from Snippets import param_values
@@ -171,7 +171,8 @@ def _get_all_parameter_groups():
     groups = []
     rev_version = _get_revit_version()
 
-    if rev_version >= 2026:
+    # Revit 2025 dropped BuiltInParameterGroup.
+    if rev_version >= 2025:
         try:
             group_type_id_type = clr.GetClrType(DB.GroupTypeId) if hasattr(DB, 'GroupTypeId') else None
             if group_type_id_type:
@@ -224,6 +225,23 @@ def _same_param(definition, param_name, def_key=None):
     return definition.Name == param_name
 
 
+def _finish(t, message):
+    """(success, message) of a transaction whose edits went through."""
+    if committed(t):
+        return True, message
+    return False, "Revit rolled the change back"
+
+
+def _split_categories(current, selected, offered):
+    """(removed, kept): categories of `current` the user unticked, and those the
+    dialog does not list (annotation, analytical), which must stay bound."""
+    picked = set(_eid_int(c.Id) for c in selected)
+    listed = set(_eid_int(c.Id) for c in offered)
+    left = [c for c in current if _eid_int(c.Id) not in picked]
+    return ([c for c in left if _eid_int(c.Id) in listed],
+            [c for c in left if _eid_int(c.Id) not in listed])
+
+
 def _update_parameter_group(param_name, new_group_id, def_key=None):
     doc = revit.doc
     try:
@@ -246,14 +264,12 @@ def _update_parameter_group(param_name, new_group_id, def_key=None):
                 try:
                     if hasattr(new_group_id, 'TypeId'):
                         definition.SetGroupTypeId(new_group_id)
-                        t.Commit()
-                        return True, "Updated"
+                        return _finish(t, "Updated")
                     else:
                         if hasattr(DB, 'ParameterUtils') and hasattr(DB.ParameterUtils, 'GetParameterGroupTypeId'):
                             forge_id = DB.ParameterUtils.GetParameterGroupTypeId(new_group_id)
                             definition.SetGroupTypeId(forge_id)
-                            t.Commit()
-                            return True, "Updated"
+                            return _finish(t, "Updated")
                 except:
                     pass
 
@@ -270,8 +286,7 @@ def _update_parameter_group(param_name, new_group_id, def_key=None):
                     )
                     if field:
                         field.SetValue(definition, new_group_id)
-                        t.Commit()
-                        return True, "Updated"
+                        return _finish(t, "Updated")
                 except:
                     continue
 
@@ -282,8 +297,7 @@ def _update_parameter_group(param_name, new_group_id, def_key=None):
                 )
                 if prop and prop.CanWrite:
                     prop.SetValue(definition, new_group_id, None)
-                    t.Commit()
-                    return True, "Updated"
+                    return _finish(t, "Updated")
             except:
                 pass
 
@@ -327,10 +341,9 @@ def _update_parameter_categories(param_name, new_categories, def_key=None):
                 new_binding = app.Create.NewInstanceBinding(new_cat_set)
             else:
                 new_binding = app.Create.NewTypeBinding(new_cat_set)
-            success = param_bindings.ReInsert(old_definition, new_binding)
+            success = pt._reinsert(doc, old_definition, new_binding)      # keeps the group
             if success:
-                t.Commit()
-                return True, "Categories updated"
+                return _finish(t, "Categories updated")
             else:
                 t.RollBack()
                 return False, "Failed to update categories"
@@ -374,10 +387,9 @@ def _update_parameter_binding(param_name, new_binding_type, def_key=None):
                 new_binding = app.Create.NewInstanceBinding(categories)
             else:
                 new_binding = app.Create.NewTypeBinding(categories)
-            success = param_bindings.ReInsert(old_definition, new_binding)
+            success = pt._reinsert(doc, old_definition, new_binding)      # keeps the group
             if success:
-                t.Commit()
-                return True, "Updated"
+                return _finish(t, "Updated")
             else:
                 t.RollBack()
                 return False, "ReInsert failed"
@@ -722,7 +734,17 @@ class EditCategoriesDialog(Window):
             show_warning("Please select at least one category.", owner=self)
             return
         cats = [lb.Tag for lb in selected]
-        names = [lb.Content for lb in selected]
+        removed, kept = _split_categories(self.item.category_objects, cats,
+                                          [c for c, _ in self.all_categories])
+        if removed and not t3_confirm(
+                "Remove '{}' from {} categor{}: {}?\n\nThe values its elements hold in "
+                "this parameter are lost.".format(
+                    self.item.name, len(removed), "y" if len(removed) == 1 else "ies",
+                    ", ".join(sorted(c.Name for c in removed))),
+                title="Remove Categories", ok_text="Remove", danger=True, owner=self):
+            return
+        cats += kept
+        names = sorted(c.Name for c in cats)
         success, msg = _update_parameter_categories(self.item.name, cats, self.item.def_key)
         if success:
             self.item.categories = ', '.join(names)
@@ -824,6 +846,13 @@ class EditBindingDialog(Window):
         new_binding = self.binding_combo.SelectedItem.Content
         if new_binding == self.item.binding:
             show_info("No change — same binding selected.", title="Change Binding", owner=self)
+            return
+        if not t3_confirm(
+                "Switch '{}' from {} to {}?\n\nRevit does not carry values across: what the "
+                "{} hold in this parameter now is lost.".format(
+                    self.item.name, self.item.binding, new_binding,
+                    "elements" if new_binding == "Type" else "types"),
+                title="Change Binding", ok_text="Switch", danger=True, owner=self):
             return
         success, msg = _update_parameter_binding(self.item.name, new_binding, self.item.def_key)
         if success:
@@ -999,25 +1028,6 @@ def _get_group_type_id(pg_key):
     return None
 
 
-def _create_ext_def_options(param_name):
-    """Create ExternalDefinitionCreationOptions — compatible with Revit 2024-2026+."""
-    try:
-        from Autodesk.Revit.DB import SpecTypeId, ExternalDefinitionCreationOptions
-        opt = ExternalDefinitionCreationOptions(param_name, SpecTypeId.String.Text)
-        opt.Visible = True
-        return opt
-    except:
-        pass
-    try:
-        from Autodesk.Revit.DB import ExternalDefinitionCreationOptions, ParameterType
-        opt = ExternalDefinitionCreationOptions(param_name, ParameterType.Text)
-        opt.Visible = True
-        return opt
-    except:
-        pass
-    return None
-
-
 def _bind_param_insert(document, defn, binding, pg_key="PG_IFC"):
     """Insert parameter binding — compatible with Revit 2024-2026+."""
     group_id = _get_group_type_id(pg_key)
@@ -1052,85 +1062,49 @@ def _loader_summary(results):
 
 
 class ParameterAdder(object):
-    """Add shared parameters to Revit model."""
+    """Add shared parameters to Revit model.
+
+    A new parameter takes its GUID from the user's own shared parameter file when
+    that lists the name, else one derived from the name, so the same parameter
+    has the same GUID in every project.
+    """
 
     def __init__(self, doc, application):
         self.doc = doc
         self.app = application
-        self.log = []
-        self._original_sp_path = None
-        self._temp_sp_path = None
+        self._user_defs = {}
 
-
-    def _setup_temp_shared_param_file(self):
-        """Create temp shared param file using TEMP env var (not script dir)."""
-        self._original_sp_path = self.app.SharedParametersFilename
-        temp_dir = os.environ.get('TEMP', os.path.dirname(__file__))
-        self._temp_sp_path = os.path.join(temp_dir, 'T3Lab_IFC_SG_SharedParams.txt')
-
-        if not os.path.exists(self._temp_sp_path):
-            with open(self._temp_sp_path, 'w') as f:
-                f.write("# IFC+SG Shared Parameters - Auto-generated by T3Lab\n")
-                f.write("*META\tVERSION\tMINVERSION\n")
-                f.write("META\t2\t1\n")
-
-        self.app.SharedParametersFilename = self._temp_sp_path
-        sp_file = self.app.OpenSharedParameterFile()
-        return sp_file
-
-    def _restore_shared_param_file(self):
-        # Also when it was empty: otherwise Revit keeps pointing at the
-        # T3Lab temp file after the tool closes.
-        if self._original_sp_path is None:
-            return
+    def _read_user_definitions(self):
+        """{name: ParamInfo} of the user's shared parameter file. Call before the
+        temporary file is opened: Revit has one current file at a time."""
+        out = {}
         try:
-            self.app.SharedParametersFilename = self._original_sp_path or ""
-        except:
-            pass
+            if not self.app.SharedParametersFilename:
+                return out
+            for group in self.app.OpenSharedParameterFile().Groups:
+                for d in group.Definitions:
+                    out.setdefault(d.Name, pt.ParamInfo(
+                        d.Name, True, d.GUID, True, [], spec_id=d.GetDataType(),
+                        visible=d.Visible))
+        except Exception:
+            pass            # missing or damaged file: name-derived GUIDs
+        return out
 
-    def _find_definition_in_file(self, sp_file, param_name):
-        for group in sp_file.Groups:
-            for defn in group.Definitions:
-                if defn.Name == param_name:
-                    return defn
-        return None
-
-    def _create_definition(self, sp_file, group_name, param_name):
-        group = None
-        for g in sp_file.Groups:
-            if g.Name == group_name:
-                group = g
-                break
-        if not group:
-            group = sp_file.Groups.Create(group_name)
-        for d in group.Definitions:
-            if d.Name == param_name:
-                return d
-        try:
-            opt = _create_ext_def_options(param_name)
-            if opt:
-                return group.Definitions.Create(opt)
-        except:
-            pass
-        return None
+    def _new_definition(self, temp, name):
+        info = self._user_defs.get(name)
+        if info is not None:
+            return temp.definition(info, info.guid)
+        spec = DB.SpecTypeId.String.Text
+        return temp.definition(pt.ParamInfo(name, False, None, True, [], spec_id=spec),
+                               pt.project_param_guid(name, spec.TypeId))
 
     def add_parameters(self, requirements, progress_callback=None):
         """Add selected parameters to model. Returns list of result dicts."""
-        self.log = []
-        results = []
+        self._user_defs = self._read_user_definitions()
+        with pt._TempSharedFile(self.app) as temp:      # puts the user's file back
+            return self._add_selected(temp, requirements, [], progress_callback)
 
-        sp_file = self._setup_temp_shared_param_file()
-        if not sp_file:
-            self._restore_shared_param_file()
-            return [{'name': 'setup', 'status': 'ERROR',
-                     'message': 'Could not create shared parameter file'}]
-
-        try:
-            return self._add_selected(sp_file, requirements, results, progress_callback)
-        finally:
-            self._restore_shared_param_file()
-
-    def _add_selected(self, sp_file, requirements, results, progress_callback):
+    def _add_selected(self, temp, requirements, results, progress_callback):
         selected = [r for r in requirements if r.selected]
         total = len(selected)
 
@@ -1139,23 +1113,6 @@ class ParameterAdder(object):
                 break
             result = {'name': req.name, 'status': 'OK', 'message': ''}
             try:
-                group_name = "IFC+SG Parameters"
-                if req.disciplines:
-                    disc_list = sorted(req.disciplines)
-                    if len(disc_list) == 1:
-                        group_name = "IFC+SG_{}".format(disc_list[0])
-
-                defn = self._find_definition_in_file(sp_file, req.name)
-                if not defn:
-                    defn = self._create_definition(sp_file, group_name, req.name)
-
-                if not defn:
-                    req.status = "failed"
-                    result['status'] = 'ERROR'
-                    result['message'] = 'Could not create shared param definition'
-                    results.append(result)
-                    continue
-
                 from Autodesk.Revit.DB import CategorySet, Category, InstanceBinding
                 cat_set = CategorySet()
                 for cat_name in req.categories:
@@ -1199,13 +1156,15 @@ class ParameterAdder(object):
                         except:
                             pass
                     if changed:
-                        self.doc.ParameterBindings.ReInsert(defn, existing_binding)
+                        if not pt._reinsert(self.doc, defn, existing_binding):
+                            raise RuntimeError("Revit refused the new categories")
                         req.status = "updated"
                         result['status'] = 'UPDATED'
                     else:
                         req.status = "exists"
                         result['status'] = 'SKIP'
                 else:
+                    defn = self._new_definition(temp, req.name)
                     binding = InstanceBinding(cat_set)
                     pg_key = req.group_pg if req.group_pg else "PG_IFC"
                     success = False
@@ -2192,7 +2151,7 @@ class ManaParaWindow(T3WPFWindow):
 
         # Update element count label if present
         try:
-            self.txt_transfer_count.Text = "{} elements".format(len(self._transfer_elements))
+            self.txt_transfer_count.Text = "{} elements in the active view".format(len(self._transfer_elements))
         except:
             pass
 
@@ -2524,7 +2483,7 @@ class ManaParaWindow(T3WPFWindow):
             return
 
         if not t3_confirm(
-                u"Copy values on {} element(s):\n  From: {}\n  To: {}".format(
+                u"Copy values on {} element(s) of the active view:\n  From: {}\n  To: {}".format(
                     len(self._transfer_elements), self._selected_source,
                     self._selected_target),
                 title="Copy Values", ok_text="Copy Values", owner=self):
@@ -2538,7 +2497,8 @@ class ManaParaWindow(T3WPFWindow):
                 tally.add(param_values.copy_value(
                     param_values.lookup(elem, self._selected_source),
                     param_values.lookup(elem, self._selected_target)))
-            t.Commit()
+            if not committed(t):
+                raise RuntimeError("Revit rolled the change back; nothing was copied")
         except Exception as ex:
             try:
                 t.RollBack()
@@ -2682,7 +2642,8 @@ class ManaParaWindow(T3WPFWindow):
             t.Start()
             try:
                 results[0] = adder.add_parameters(self._loader_requirements, on_progress)
-                t.Commit()
+                if not committed(t):
+                    raise RuntimeError("Revit rolled the change back; nothing was added")
             except Exception as tx_ex:
                 try:
                     t.RollBack()

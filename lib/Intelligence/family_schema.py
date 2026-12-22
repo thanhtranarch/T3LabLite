@@ -484,6 +484,9 @@ def _validate(schema, category, strict_category):
             for field in ('start_angle', 'end_angle'):
                 if field in seg:
                     number(seg[field], here + '.' + field)
+            if kind in ('Arc', 'Ellipse') and \
+                    seg.get('start_angle', 0.0) == seg.get('end_angle', 6.283185307):
+                error(here, 'start_angle and end_angle must differ (zero-length arc)')
 
     def revit_name(value, path):
         problem = name_problem(value)
@@ -1414,7 +1417,8 @@ def schema_contract():
                        'parameter name takes a materials[].name.'),
             'default': 'the first type is the default; without types one type is created',
             'max_types': MAX_TYPES,
-            'note': 'geometry is not driven by parameters: a length value is data only',
+            'note': ('a length value resizes the geometry only through constraint_rules (a labelled '
+                     'dimension + locks); otherwise it is data only'),
         },
         'constraint_rules': {
             'reference_planes': '{"name", "axis": "x"|"y"|"z", "offset": mm}; axis x = plane x=offset',
@@ -1439,7 +1443,7 @@ def schema_contract():
         'detail_levels': {'field': 'geometry[].detail_levels', 'values': list(DETAIL_LEVELS),
                           'default': 'shown at every detail level'},
         'repeat_rules': {'linear': '{"count": n, "step": [dx,dy,dz]}', 'list': '{"at": [[dx,dy,dz], ...]}',
-                         'max_copies': MAX_REPEAT, 'not_for': 'Sweep'},
+                         'max_copies': MAX_REPEAT, 'not_for': 'Sweep, SweptBlend'},
         'forbidden_name_characters': NAME_FORBIDDEN,
         'max_name_length': MAX_NAME_LENGTH,
         'example': EXAMPLE_SCHEMA,

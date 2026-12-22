@@ -210,7 +210,7 @@ class DialogWiringTests(unittest.TestCase):
         self.assertIn('was not written', write(broken, missing))
 
     def test_confirmed_exports_record_their_file(self):
-        self.assertIn("item.OutputFile = getattr(self, '_last_output_file', '')", self.source)
+        self.assertIn("row.OutputFile = getattr(self, '_last_output_file', '')", self.source)
         self.assertGreaterEqual(self.source.count('self._last_output_file = '), 5)
 
 

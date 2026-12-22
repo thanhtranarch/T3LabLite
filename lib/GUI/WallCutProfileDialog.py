@@ -320,7 +320,9 @@ class WallCutProfileWindow(T3WPFWindow):
         if self.chk_pipes.IsChecked: sel_cats.append(("Pipes", BuiltInCategory.OST_PipeCurves))
         if self.chk_trays.IsChecked: sel_cats.append(("Cable Trays", BuiltInCategory.OST_CableTray))
         if self.chk_framing.IsChecked: sel_cats.append(("Structural Framing", BuiltInCategory.OST_StructuralFraming))
-        if self.chk_columns.IsChecked: sel_cats.append(("Columns", BuiltInCategory.OST_Columns))
+        if self.chk_columns.IsChecked:
+            sel_cats += [("Columns", BuiltInCategory.OST_Columns),
+                         ("Columns", BuiltInCategory.OST_StructuralColumns)]
 
         if not sel_cats:
             show_warning("Tick at least one intersecting category.", title=_TITLE, owner=self)
@@ -347,6 +349,7 @@ class WallCutProfileWindow(T3WPFWindow):
                 return
 
         self.txt_status.Text = "Scanning intersections..."
+        self._unsized = []
         hits = self._find_hits(walls, sources, sel_cats, offset_ft)
         self._update_status()
         links = len(sources) - 1
@@ -369,8 +372,14 @@ class WallCutProfileWindow(T3WPFWindow):
             _plural(created, "opening"), _plural(n_walls, "wall"), scanned)
         if errors > 0:
             msg += " Failed: {}.".format(_plural(errors, "opening"))
+        details = None
+        if self._unsized:
+            details = ("{} kept the family's own size: the family has no writable instance "
+                       "parameters named Width and Height.".format(
+                           _plural(len(self._unsized), "opening")))
         self.Close()
-        (show_info if created else show_error)(msg, title=_TITLE)
+        (show_info if created and not errors and not details else
+         show_warning if created else show_error)(msg, title=_TITLE, details=details)
 
     def _find_hits(self, walls, sources, categories, offset_ft):
         """[(wall, cutter)]; sources: [(document, transform or None)], see _sources()."""
@@ -378,7 +387,7 @@ class WallCutProfileWindow(T3WPFWindow):
 
     def _execute_openings(self, walls, sources, categories, method, offset_ft, symbol, hits):
         return execute_openings(self._doc, walls, sources, categories, method, offset_ft,
-                                symbol, hits=hits)
+                                symbol, hits=hits, unsized_ids=self._unsized)
 
 
 def show_wall_cut_profile(doc, uidoc):

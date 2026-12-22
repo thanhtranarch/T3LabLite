@@ -69,9 +69,11 @@ from System.Collections.Generic import List as _NetList
 
 from Autodesk.Revit.UI import ExternalEvent, IExternalEventHandler
 
-from Utils.DWGFamilyHelpers import get_xy_bounds, _project_curve_to_z as _dwg_project_curve
+from Utils.DWGFamilyHelpers import (
+    block_key, block_placement, get_xy_bounds, _project_curve_to_z as _dwg_project_curve)
 from GUI.ProgressPauseMixin import ProgressPauseMixin
-from GUI.T3Dialog import show_error, show_info, show_warning
+from GUI.T3Dialog import confirm, show_error, show_info, show_warning
+from Snippets._compat import committed, level_z
 # Sizes on screen follow the active document's length unit (a family
 # document's own units when FamiGen runs inside one). The JSON contract and
 # the presets stay in mm. Read per window, never at import.
@@ -413,12 +415,19 @@ _CAT_HINTS = [
 # ==============================================================================
 
 from Snippets._compat import clr_namespace   # per-load .NET type name (CLAUDE.md rule 5)
-from Snippets.revit_handlers import silence_warnings
+from Snippets.revit_handlers import load_family, silence_warnings
 
 
 def start_transaction(t):
-    silence_warnings(t)
-    return t.Start()
+    status = t.Start()
+    silence_warnings(t)         # after Start: the options belong to one run of it
+    return status
+
+
+def commit_family(t):
+    """Commit, or raise: a rolled-back family document would be saved empty."""
+    if not committed(t):
+        raise RuntimeError("Revit rolled the family geometry back.")
 
 
 def _suggest_category(name, arc_count, width_mm, depth_mm, layer=""):
@@ -911,13 +920,9 @@ class FamilyCreatorDialog(T3WPFWindow):
         self._update_status("Found {} unique item(s)".format(len(blocks)))
         self.block_count_text.Text = "{} items found".format(len(blocks))
 
-    def _scan_entire_cad(self, import_inst):
-        opt = Options()
-        opt.ComputeReferences = True
-        opt.IncludeNonVisibleObjects = True
-        geom = import_inst.get_Geometry(opt)
-        if not geom:
-            return None
+    def _collect_curves(self, geom):
+        """Every curve below a geometry element: lines, arcs, whole circles, polyline
+        sides, solid edges, nested blocks."""
         min_len = getattr(self._app, 'ShortCurveTolerance', 0.00256)
 
         def is_curve(item):
@@ -964,7 +969,16 @@ class FamilyCreatorDialog(T3WPFWindow):
                         pass
             return curves
 
-        curves = collect_curves(geom)
+        return collect_curves(geom)
+
+    def _scan_entire_cad(self, import_inst):
+        opt = Options()
+        opt.ComputeReferences = True
+        opt.IncludeNonVisibleObjects = True
+        geom = import_inst.get_Geometry(opt)
+        if not geom:
+            return None
+        curves = self._collect_curves(geom)
         if curves:
             name = self._get_cad_name(import_inst)
             layer_name = _graphicstyle_layer(geom, self._doc)
@@ -986,44 +1000,8 @@ class FamilyCreatorDialog(T3WPFWindow):
         geom = import_inst.get_Geometry(opt)
         if not geom:
             return []
-        min_len = getattr(self._app, 'ShortCurveTolerance', 0.00256)
         found   = {}
         counter = [0]
-
-        def is_curve(item):
-            try:
-                from Autodesk.Revit.DB import Curve as _Curve
-                return isinstance(item, _Curve) and item.IsBound and item.Length >= min_len
-            except Exception:
-                return False
-
-        def collect_curves(geo_elem):
-            curves = []
-            for item in geo_elem:
-                if is_curve(item):
-                    curves.append(item)
-                elif isinstance(item, GeometryInstance):
-                    try:
-                        nested = item.GetInstanceGeometry()
-                        if nested:
-                            curves.extend(collect_curves(nested))
-                    except Exception:
-                        pass
-                elif isinstance(item, Solid):
-                    try:
-                        for edge in item.Edges:
-                            try:
-                                ec = edge.AsCurve()
-                                if is_curve(ec):
-                                    curves.append(ec)
-                            except Exception:
-                                pass
-                    except Exception:
-                        pass
-            return curves
-
-        def fingerprint(curves):
-            return (len(curves), round(sum(c.Length for c in curves), 1))
 
         def style_name(geo_inst):
             try:
@@ -1046,34 +1024,26 @@ class FamilyCreatorDialog(T3WPFWindow):
                 pass
             return None
 
-        def _instance_placement(curves, geo_inst):
-            try:
-                min_x, max_x, min_y, max_y = get_xy_bounds(curves)
-                centroid = XYZ((min_x + max_x) / 2.0, (min_y + max_y) / 2.0, 0.0)
-            except Exception:
-                centroid = XYZ.Zero
-            try:
-                bx    = geo_inst.Transform.BasisX
-                angle = math.atan2(bx.Y, bx.X)
-            except Exception:
-                angle = 0.0
-            return (centroid, angle)
-
         def register(curves, geo_inst):
-            fp        = fingerprint(curves)
-            placement = _instance_placement(curves, geo_inst)
-            if fp in found:
-                found[fp]['count'] += 1
-                found[fp]['placements'].append(placement)
-                return
-            layer = style_name(geo_inst)
-            counter[0] += 1
-            block_name = ""
+            symbol_name = ""
             try:
                 if hasattr(geo_inst, 'Symbol') and geo_inst.Symbol:
-                    block_name = (geo_inst.Symbol.Name or "").strip()
+                    symbol_name = (geo_inst.Symbol.Name or "").strip()
             except Exception:
                 pass
+            transform = geo_inst.Transform
+            fp = block_key(symbol_name, curves, transform)
+            if fp in found:
+                first = found[fp]
+                first['count'] += 1
+                first['placements'].append(block_placement(
+                    first['transform'], first['placements'][0][0], transform))
+                return
+            min_x, max_x, min_y, max_y = get_xy_bounds(curves)
+            centroid = XYZ((min_x + max_x) / 2.0, (min_y + max_y) / 2.0, 0.0)
+            layer = style_name(geo_inst)
+            counter[0] += 1
+            block_name = symbol_name
             if not block_name:
                 block_name = (FamilyCreatorDialog._read_symbol_name(import_inst) or "").strip()
             if block_name:
@@ -1084,7 +1054,9 @@ class FamilyCreatorDialog(T3WPFWindow):
                 name = "Block_{:03d}".format(counter[0])
             found[fp] = {
                 'name': name, 'curves': curves, 'count': 1,
-                'layer': layer or "", 'placements': [placement],
+                'layer': layer or "", 'transform': transform,
+                # The family is drawn from this instance as it stands: no extra turn.
+                'placements': [(centroid, 0.0)],
             }
 
         def walk(geo_elem, depth):
@@ -1097,7 +1069,7 @@ class FamilyCreatorDialog(T3WPFWindow):
                 if depth == 0:
                     walk(inst_geom, depth + 1)
                 else:
-                    curves = collect_curves(inst_geom)
+                    curves = self._collect_curves(inst_geom)
                     if curves:
                         register(curves, item)
 
@@ -1229,7 +1201,7 @@ class FamilyCreatorDialog(T3WPFWindow):
             mode_2d = bool(getattr(self, 'rb_2d_lines', None) and self.rb_2d_lines.IsChecked)
         except Exception:
             pass
-        exported, placed_total, failed = 0, 0, 0
+        exported, placed_total, failed, not_placed = 0, 0, 0, 0
         self._cancel_requested = False
         self._pause_requested  = False
         self._update_progress(0, len(selected))
@@ -1262,12 +1234,14 @@ class FamilyCreatorDialog(T3WPFWindow):
                     exported += 1
                     n = self._place_family_instances(save_path, item, place_level)
                     placed_total += n
+                    not_placed += len(item._placements) - n
                 except Exception:
                     logger.error("Export+Place '{}' failed:\n{}".format(
                         item.BlockName, traceback.format_exc()))
                     failed += 1
                 self._update_progress(i + 1, len(selected))
-            t_place.Commit()
+            if not committed(t_place):
+                raise RuntimeError("Revit rolled the placement back.")
         except Exception:
             try:
                 t_place.RollBack()
@@ -1279,12 +1253,15 @@ class FamilyCreatorDialog(T3WPFWindow):
             return
         was_cancelled = self._cancel_requested
         status = "Stopped" if was_cancelled else "Done"
-        self._update_status("{}: {} exported, {} placed, {} failed".format(
-            status, exported, placed_total, failed))
+        self._update_status("{}: {} exported, {} placed, {} not placed, {} failed".format(
+            status, exported, placed_total, not_placed, failed))
         self._hide_progress()
         show_info("Export & Place complete!\n\n"
-            "Families exported: {}\nInstances placed: {}\nFailed: {}\n\n"
-            "Output folder:\n{}".format(exported, placed_total, failed, output_folder),
+            "Families exported: {}\nInstances placed: {}\n"
+            "Instances not placed: {}{}\nExports failed: {}\n\n"
+            "Output folder:\n{}".format(
+                exported, placed_total, not_placed,
+                " (see the pyRevit log)" if not_placed else "", failed, output_folder),
                   owner=self)
 
     # ── Template lookup ───────────────────────────────────────────────────────
@@ -1788,7 +1765,7 @@ class FamilyCreatorDialog(T3WPFWindow):
                                 fam_doc, target_solid,
                                 plan_view, elev_view, rp_left, rp_right, rp_top)
 
-                t.Commit()
+                commit_family(t)
             except Exception:
                 try:
                     t.RollBack()
@@ -1951,7 +1928,7 @@ class FamilyCreatorDialog(T3WPFWindow):
             plan_view, elev_view = self._find_family_views(fam_doc)
             self._create_parametric_refs(fam_doc, half_w, height, plan_view, elev_view,
                                          param_width_fp, param_height_fp)
-            t.Commit()
+            commit_family(t)
         except Exception:
             try: t.RollBack()
             except Exception: pass
@@ -2028,7 +2005,7 @@ class FamilyCreatorDialog(T3WPFWindow):
             prof = CurveArrArray()
             prof.Append(arr)
             fam_doc.FamilyCreate.NewExtrusion(True, prof, sketch_plane, h)
-            t.Commit()
+            commit_family(t)
         except Exception:
             try: t.RollBack()
             except Exception: pass
@@ -2178,7 +2155,7 @@ class FamilyCreatorDialog(T3WPFWindow):
             plan_view, elev_view = self._find_family_views(fam_doc)
             self._create_parametric_refs(fam_doc, half_w, h, plan_view, elev_view,
                                          param_width_fp, param_height_fp)
-            t.Commit()
+            commit_family(t)
         except Exception:
             try: t.RollBack()
             except Exception: pass
@@ -2218,17 +2195,14 @@ class FamilyCreatorDialog(T3WPFWindow):
             return 0
         family = None
         try:
-            loaded_ref = clr.Reference[Family]()
-            if self._doc.LoadFamily(rfa_path, loaded_ref):
-                family = loaded_ref.Value
+            load_family(self._doc, rfa_path)
         except Exception:
-            pass
-        if not family:
-            stem = os.path.splitext(os.path.basename(rfa_path))[0]
-            for f in FilteredElementCollector(self._doc).OfClass(Family):
-                if f.Name == stem:
-                    family = f
-                    break
+            logger.warning("Load '{}' failed:\n{}".format(rfa_path, traceback.format_exc()))
+        stem = os.path.splitext(os.path.basename(rfa_path))[0]
+        for f in FilteredElementCollector(self._doc).OfClass(Family):
+            if f.Name == stem:
+                family = f
+                break
         if not family:
             logger.warning("Could not load family: {}".format(rfa_path))
             return 0
@@ -2244,7 +2218,7 @@ class FamilyCreatorDialog(T3WPFWindow):
         placed = 0
         for (centroid, angle) in block_item._placements:
             try:
-                z  = level.Elevation if level else centroid.Z
+                z  = level_z(level) if level else centroid.Z
                 pt = XYZ(centroid.X, centroid.Y, z)
                 inst = self._doc.Create.NewFamilyInstance(
                     pt, symbol, level, StructuralType.NonStructural)
@@ -2268,9 +2242,9 @@ class FamilyCreatorDialog(T3WPFWindow):
                     os.path.splitext(os.path.basename(path))[0]))
                 start_transaction(t)
                 try:
-                    self._doc.LoadFamily(path)
-                    t.Commit()
-                    loaded += 1
+                    load_family(self._doc, path)
+                    if committed(t):
+                        loaded += 1
                 except Exception:
                     try: t.RollBack()
                     except Exception: pass
@@ -2495,6 +2469,15 @@ class FamilyCreatorDialog(T3WPFWindow):
                 self.output_path.Text = output_folder
             except Exception:
                 pass
+            from FamilyGen.builder_report import family_file_path
+            target = family_file_path(output_folder, schema.get("family_name"))
+            if os.path.isfile(target) and not confirm(
+                    "'{}' already exists in this folder. Creating the family replaces that "
+                    "file.".format(os.path.basename(target)),
+                    title="Replace Family File", ok_text="Replace", danger=True,
+                    details=target, owner=self):
+                self.lbl_status.Text = "Nothing was created. Rename the family to keep both files."
+                return
         load = bool(getattr(self.chk_json_load, 'IsChecked', False))
         self.lbl_status.Text = "Creating '{}'...".format(schema.get("family_name"))
         self._run_in_revit(lambda uiapp: self._create_family_impl(

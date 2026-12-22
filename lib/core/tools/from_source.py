@@ -2,7 +2,7 @@
 """Model elements from a source as specs: build_from_point_cloud (Point Cloud to
 Model, Services/point_cloud_build) and cad_to_elements (CAD to Elements,
 Snippets/_cad_plan + _cad_revit).
-Doc: docs/agents/tool-specs.md. Test: dev/test_tools_create_domain.py."""
+Doc: docs/agents/tool-specs.md. Test: lite_guard/test_tools_create_domain.py."""
 from __future__ import unicode_literals
 
 from core.tool_specs import ToolSpec
@@ -80,6 +80,13 @@ def build_from_point_cloud(doc, args):
         out['hint'] = ('{} element(s) failed: usually no type loaded for that kind (wall, floor, '
                        'column, door, window or roof family). Load one and build those kinds '
                        'again with elements=[...].'.format(summary['errors']))
+    no_host = summary['skipped'].get('NoHost')
+    if no_host:
+        out['openings_skipped'] = ('{} door(s)/window(s): the wall they were detected in is not '
+                                   'part of this build. Build walls and openings in one call.'
+                                   .format(no_host))
+    if summary.get('notes'):
+        out['notes'] = summary['notes']
     if not created:
         out['error'] = 'No element was created; see failed and hint.'
     return out

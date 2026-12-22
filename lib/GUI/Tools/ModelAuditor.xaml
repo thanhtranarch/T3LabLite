@@ -3074,8 +3074,8 @@
                                     <DataGridTextColumn Header="TYPE / NAME" Binding="{Binding name}" Width="*" IsReadOnly="True"/>
                                     <DataGridTextColumn Header="CATEGORY" Binding="{Binding category}" Width="150" IsReadOnly="True"
                                                         ElementStyle="{StaticResource T3.Body.Secondary}"/>
-                                    <DataGridTextColumn Header="UNUSED INSTANCES" Binding="{Binding count}" Width="120" IsReadOnly="True"
-                                                        ElementStyle="{StaticResource T3.Cell.Center}"/>
+                                    <DataGridTextColumn Header="NOTE" Binding="{Binding note}" Width="280" IsReadOnly="True"
+                                                        ElementStyle="{StaticResource T3.Body.Secondary}"/>
                                 </DataGrid.Columns>
                             </DataGrid>
                             <TextBlock x:Name="empty_smart_purge" Grid.Row="0"

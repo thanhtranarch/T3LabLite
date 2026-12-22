@@ -1513,7 +1513,13 @@ class MCPService(object):
         """Enable/disable teaching capture. Returns (new_state: bool, err|None)."""
         try:
             server = _get_server()
-            return bool(server.set_teaching_mode(bool(on))), None
+            state = bool(server.set_teaching_mode(bool(on)))
+            # The running server (IronPython) reads it from the file, so an
+            # unsaved change is no change.
+            saved = _get_paths_module().load_settings().get('teaching_enabled')
+            if bool(saved) != state:
+                return bool(saved), 'mcp_paths.json could not be written.'
+            return state, None
         except Exception as ex:
             return False, str(ex)
 
@@ -1541,6 +1547,8 @@ class MCPService(object):
             info = {'title': active.get('title') or '',
                     'path':  active.get('path') or ''}
             server.set_sandbox_document(info)
+            if _get_paths_module().load_settings().get('sandbox_doc') != info:
+                return None, 'mcp_paths.json could not be written.'
             return info, None
         except Exception as ex:
             return None, str(ex)
@@ -1574,6 +1582,9 @@ class MCPService(object):
         Returns:
             (success: bool, error_message: str)
         """
+        # A CPython thread freezes while Revit is idle: IronPython hosts it.
+        if _cpython_in_revit():
+            return _run_ipy_host('start_watcher')
         try:
             watcher = _get_watcher()
             ok = watcher.start()
@@ -1589,6 +1600,8 @@ class MCPService(object):
         Returns:
             (success: bool, error_message: str)
         """
+        if _cpython_in_revit():
+            return _run_ipy_host('stop_watcher')
         try:
             watcher = _get_watcher()
             watcher.stop()
@@ -1606,6 +1619,11 @@ class MCPService(object):
             (started: bool, error_message: str|None)
         """
         try:
+            if _cpython_in_revit():
+                from core.file_watcher import auto_start_enabled
+                if not auto_start_enabled():
+                    return False, None
+                return MCPService.start_watcher()
             return bool(_get_watcher().start_if_enabled()), None
         except Exception as ex:
             return False, str(ex)

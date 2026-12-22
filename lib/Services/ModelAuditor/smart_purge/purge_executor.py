@@ -29,6 +29,7 @@ class PurgeExecutor(object):
         self.deleted_items = []
         self.failed_items = []
         self.progress_callback = None
+        self.stopped = False
         self.dry_run = False  # Default to false (actually delete)
     
     def execute_purge(self, categories_to_purge):
@@ -43,6 +44,7 @@ class PurgeExecutor(object):
         """
         self.deleted_items = []
         self.failed_items = []
+        self.stopped = False
         
         # Create transaction group for undo
         tg = TransactionGroup(self.doc, "T3Lab: Smart Purge")
@@ -57,11 +59,13 @@ class PurgeExecutor(object):
                 if not category.unused_items:
                     continue
                 
-                self.report_progress(
+                if self.report_progress(
                     current_item, 
                     total_items,
                     "Purging {}...".format(category.name)
-                )
+                ) is False:
+                    self.stopped = True     # finished categories stay, as one undo step
+                    break
                 
                 # Delete items in this category
                 deleted, failed = self.delete_category_items(
@@ -135,8 +139,12 @@ class PurgeExecutor(object):
                         })
                         continue
                     
-                    # Get element
+                    # Gone with something deleted earlier in this run (a family takes
+                    # its types with it): that is what was asked for, not a failure.
                     element = item['element']
+                    if not getattr(element, 'IsValidObject', True):
+                        deleted.append(item)
+                        continue
                     element_id = element.Id
                     
                     # DRY RUN: Just count, don't actually delete
@@ -203,12 +211,15 @@ class PurgeExecutor(object):
             current: Current item number
             total: Total items
             message: Progress message
+
+        Returns the callback's answer; False asks the purge to stop.
         """
         if self.progress_callback:
             try:
-                self.progress_callback(current, total, message)
+                return self.progress_callback(current, total, message)
             except Exception:
                 pass
+        return None
 
 
 class PurgeResult(object):

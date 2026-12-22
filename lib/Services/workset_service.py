@@ -1,11 +1,12 @@
 # -*- coding: utf-8 -*-
 """WorksetService — Headless service for inspecting, creating, and managing Revit worksets."""
 
+import io
 import os
 import sys
 
 from pyrevit import revit, script
-from Snippets._compat import eid_value, disposing, fold
+from Snippets._compat import eid_value, disposing, fold, short_error
 from Snippets._host import get_revit_version
 
 try:
@@ -107,30 +108,33 @@ DEFAULT_WORKSET_LIST = [
 
 
 def load_workset_list(list_file=None):
+    """Names in a list file; the built-in list when no file was chosen.
+
+    A chosen file that cannot be read, or holds no name, raises: "Remove Unlisted"
+    would otherwise compare the model with a list the user never picked.
+    """
     filepath = list_file or DEFAULT_LIST_FILE
-    if os.path.isfile(filepath):
-        try:
-            with open(filepath, "r") as f:
-                names = [
-                    line.strip()
-                    for line in f
-                    if line.strip() and not line.strip().startswith("#")
-                ]
-            if names:
-                return names
-        except Exception:
-            pass
-    return list(DEFAULT_WORKSET_LIST)
+    if filepath == DEFAULT_LIST_FILE and not os.path.isfile(filepath):
+        return list(DEFAULT_WORKSET_LIST)
+    try:
+        with io.open(filepath, "r", encoding="utf-8-sig") as f:
+            names = [line.strip() for line in f
+                     if line.strip() and not line.strip().startswith("#")]
+    except UnicodeDecodeError:
+        raise ValueError("The file is not UTF-8 text. Save it again as UTF-8.")
+    if not names:
+        raise ValueError("The file holds no workset name.")
+    return names
 
 
 def save_workset_list(names, list_file=None):
     filepath = list_file or DEFAULT_LIST_FILE
     try:
-        with open(filepath, "w") as f:
-            f.write("# Workset List for T3Lab\n")
-            f.write("# One workset name per line. Lines starting with '#' are comments.\n\n")
+        with io.open(filepath, "w", encoding="utf-8") as f:
+            f.write(u"# Workset List for T3Lab\n")
+            f.write(u"# One workset name per line. Lines starting with '#' are comments.\n\n")
             for name in names:
-                f.write(name + "\n")
+                f.write(u"{}\n".format(name))
     except Exception as ex:
         logger.warning("Could not save workset list: {}".format(ex))
 
@@ -161,8 +165,9 @@ def get_active_workset_id(doc):
 WORKSHARING_WORKSETS = ("_SHARED LEVELS & GRIDS", "_ARCHITECT")
 
 
-def enable_worksharing(doc):
-    """Enable worksharing with default workset names."""
+def enable_worksharing(doc, errors=None):
+    """Enable worksharing with default workset names. `errors`: a list that gets
+    Revit's reason when it refuses."""
     if not doc:
         return False
     try:
@@ -170,6 +175,8 @@ def enable_worksharing(doc):
         return True
     except Exception as e:
         logger.error("Failed to enable worksharing: {}".format(e))
+        if errors is not None:
+            errors.append(short_error(e))
         return False
 
 
@@ -189,8 +196,9 @@ def _rollback_started(transaction):
         transaction.RollBack()
 
 
-def create_worksets(doc, workset_names, existing_names=None):
-    """Create worksets not already present; returns list of created names."""
+def create_worksets(doc, workset_names, existing_names=None, errors=None):
+    """Create worksets not already present; returns list of created names.
+    `errors`: a list that gets (name, reason) of the ones Revit refused."""
     if not doc:
         return []
     if existing_names is None:
@@ -214,6 +222,8 @@ def create_worksets(doc, workset_names, existing_names=None):
                     # Revit must finish failure processing before another transaction.
                     raise
                 logger.warning("Failed to create workset '{}': {}".format(name, e))
+                if errors is not None:
+                    errors.append((name, short_error(e)))
     return created
 
 
@@ -230,8 +240,12 @@ def existing_3d_view_names(doc):
     return set(v.Name for v in FilteredElementCollector(doc).OfClass(View3D).ToElements())
 
 
-def create_workset_views(doc):
-    """Create one 3D isometric view per user workset, isolating visibility to that workset."""
+def create_workset_views(doc, errors=None):
+    """Create one 3D isometric view per user workset, isolating visibility to that workset.
+
+    One name Revit refuses (view names allow fewer characters) costs that view only;
+    `errors`: a list that gets its (name, reason).
+    """
     if not doc or not doc.IsWorkshared:
         return None, None, "Document is not workshared."
 
@@ -254,7 +268,14 @@ def create_workset_views(doc):
                 skipped.append(ws.Name)
                 continue
             view3d = View3D.CreateIsometric(doc, type_id)
-            view3d.Name = ws.Name
+            try:
+                view3d.Name = ws.Name
+            except Exception as e:
+                doc.Delete(view3d.Id)
+                logger.warning("No view for workset '{}': {}".format(ws.Name, e))
+                if errors is not None:
+                    errors.append((ws.Name, short_error(e)))
+                continue
             for other in worksets:
                 vis = (WorksetVisibility.Visible
                        if eid_value(other.Id) == eid_value(ws.Id)

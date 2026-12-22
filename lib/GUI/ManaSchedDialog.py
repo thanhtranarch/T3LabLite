@@ -152,6 +152,8 @@ class ManaSchedWindow(T3WPFWindow):
         self._doc = self._uidoc.Document
 
         self._table_rows = []
+        self._statuses = {}             # view id -> (text, severity, detail)
+        self._tables_checked = False
         self._sched_rows = []
         self._schedules = []            # [(name, ViewSchedule)]
         self._change_rows = []
@@ -201,7 +203,7 @@ class ManaSchedWindow(T3WPFWindow):
         self.enable_bulk_tick(self.dg_changes, "is_checked", on_change=self._count_changes)
 
         _combo_fill(self.cmb_kind, [etr.KIND_LABEL[k] for k in KIND_ORDER], 1)
-        self._load_tables()
+        self._load_tables(recheck=False)
         self._load_schedules()
         self._show_changes([], ["No file imported."])
         self.tab_main.SelectedItem = self.tab_new
@@ -225,6 +227,8 @@ class ManaSchedWindow(T3WPFWindow):
         self.tab_main.SelectedItem = {'new': self.tab_new, 'tables': self.tab_tables,
                                       'data': self.tab_data}[self._page()]
         self._sync_primary()
+        if self._page() == 'tables' and not self._tables_checked:
+            self._load_tables()
 
     def _sync_primary(self):
         text, glyph = {'new': ("Create Table", u"\uE710"),
@@ -281,14 +285,32 @@ class ManaSchedWindow(T3WPFWindow):
     # EXCEL TABLES — linked list
     # ------------------------------------------------------------------
 
-    def _load_tables(self):
+    def _load_tables(self, recheck=True):
+        """`recheck` re-reads every linked workbook (and downloads every Google
+        Sheet), so it only runs when the page is first shown; after a create,
+        update or unlink the statuses already known are kept."""
+        linked = etr.find_linked_views(self._doc)
+        if recheck:
+            self._tables_checked = True
+            self._statuses = {}
         self._table_rows = []
-        for view, info in etr.find_linked_views(self._doc):
+        for i, (view, info) in enumerate(linked):
             row = TableRow(view, info)
-            row.StatusText, row.Severity, row.detail = etr.check_status(self._doc, info)
+            if recheck:
+                self._status("Checking linked table {} of {}...".format(i + 1, len(linked)))
+                self._do_events()
+                self._statuses[row.view_id] = etr.check_status(self._doc, info)
+            row.StatusText, row.Severity, row.detail = self._statuses.get(
+                row.view_id, ("Not checked", "", ""))
             self._table_rows.append(row)
+        if recheck and linked:
+            self._status("Checked {} linked table(s).".format(len(linked)))
         self.tbl_note.Text = etr.storage_note() or TABLES_HINT
         self._fill_tables()
+
+    def _mark_current(self, view):
+        """The table was just drawn from its source: no need to read it again."""
+        self._statuses[eid_value(view.Id)] = ("Up to date", "Success", "")
 
     def _fill_tables(self):
         q = (self.tbl_search_box.Text or '').strip().lower()
@@ -305,7 +327,7 @@ class ManaSchedWindow(T3WPFWindow):
 
     def _count_tables(self):
         total = len(self._table_rows)
-        changed = sum(1 for r in self._table_rows if r.Severity != "Success")
+        changed = sum(1 for r in self._table_rows if r.Severity in ("Warning", "Danger"))
         ticked = sum(1 for r in self._table_rows if r.is_checked)
         parts = ["{} table(s)".format(total)]
         if changed:
@@ -350,12 +372,13 @@ class ManaSchedWindow(T3WPFWindow):
                 problems.append("'{}': the view no longer exists.".format(row.name))
                 continue
             try:
-                _, warnings = etr.update_table(self._doc, view, row.info, path_override)
+                new_view, warnings = etr.update_table(self._doc, view, row.info, path_override)
+                self._mark_current(new_view)
                 problems.extend(warnings)
                 done += 1
             except etr.TableError as ex:
                 problems.append("'{}': {}".format(row.name, ex))
-        self._load_tables()
+        self._load_tables(recheck=False)
         self._status("Updated {} of {} table(s).".format(done, len(rows)))
         if problems:
             T3Dialog.show_warning("Updated {} of {} table(s).".format(done, len(rows)),
@@ -397,7 +420,7 @@ class ManaSchedWindow(T3WPFWindow):
             T3Dialog.show_error("Unlink failed — nothing was changed.", "Unlink",
                                 details=short_error(ex), owner=self)
             return
-        self._load_tables()
+        self._load_tables(recheck=False)
         self._status("Unlinked {} table(s).".format(n))
 
     # ------------------------------------------------------------------
@@ -820,7 +843,8 @@ class ManaSchedWindow(T3WPFWindow):
             T3Dialog.show_error("Could not create the table.", "Create Table",
                                 details=str(ex), owner=self)
             return
-        self._load_tables()
+        self._mark_current(view)
+        self._load_tables(recheck=False)
         try:
             self._uidoc.RequestViewChange(view)     # opens it when the dialog closes
         except Exception:

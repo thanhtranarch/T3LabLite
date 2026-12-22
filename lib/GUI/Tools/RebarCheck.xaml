@@ -2483,7 +2483,7 @@
                             <RadioButton x:Name="chip_dup" Content="Duplicate number" GroupName="rc_check"
                                          Style="{StaticResource T3.Chip}" Tag="dup"
                                          Checked="check_chip_checked"
-                                         ToolTip="One number used by bars of different shape, type, count or length. Reads bar geometry on first use."/>
+                                         ToolTip="One number used by bars of different shape, type or length. Reads bar geometry on first use."/>
                             <RadioButton x:Name="chip_bbox" Content="Outside host" GroupName="rc_check"
                                          Style="{StaticResource T3.Chip}" Tag="bbox"
                                          Checked="check_chip_checked"

@@ -5,12 +5,14 @@ elevations, sheets and viewport layout.
 Used by GUI/SheetGenDialog.py (options read from its controls) and the MCP tool
 generate_room_views (core/tools/room_views.py). Revit is reached through api()
 so tests run it on fakes; the MCP server imports it, so IronPython 2.7-safe.
-Tests: dev/test_sheetgen_logic.py, dev/test_tools_views_domain.py.
+Tests: lite_guard/test_sheetgen_logic.py, lite_guard/test_tools_views_domain.py.
 """
 from __future__ import unicode_literals
 
 from contextlib import contextmanager
 import math
+
+from Snippets.rename_rules import ILLEGAL_CHARS
 
 # Printable margin inside the title block (~20 mm), shared by the dialog's
 # layout preview and the real placement so they can never drift apart.
@@ -137,6 +139,24 @@ def slot_centers(usable, plan_count, combined):
         for fx, fy in ((0.25, 0.75), (0.75, 0.75), (0.25, 0.25), (0.75, 0.25)):
             elevs.append((ux0 + uw * fx, uy0 + uh * fy))
     return plans, elevs
+
+
+def revit_name(text):
+    """`text` without the characters Revit refuses in names: room "Bath: Kids [2]" would
+    otherwise fail on every view and sheet."""
+    for char in ILLEGAL_CHARS:
+        text = text.replace(char, "-")
+    return text.strip()
+
+
+def plan_counts(names):
+    """{room number: floor plans carrying it}, read from the "(#101)" of build_view_name."""
+    counts = {}
+    for name in names:
+        for part in name.split("(#")[1:]:
+            number = part.split(")")[0]
+            counts[number] = counts.get(number, 0) + 1
+    return counts
 
 
 def build_view_name(room, copy_index=0):
@@ -301,6 +321,7 @@ class RoomSheetGen(object):
     def _unique_view_name(self, base_name, view_type):
         """base_name, else "base_name (n)"; unique per ViewType (a Floor Plan and
         a Ceiling Plan may share a name), including names handed out this run."""
+        base_name = revit_name(base_name)
         used = self._used_view_names.setdefault(view_type, set())
         name = base_name
         i = 2
@@ -311,7 +332,7 @@ class RoomSheetGen(object):
         return name
 
     def _unique_sheet_number(self, base_number):
-        number = base_number
+        number = base_number = revit_name(base_number)
         i = 2
         while number in self._used_sheet_numbers:
             number = "{}-{}".format(base_number, i)

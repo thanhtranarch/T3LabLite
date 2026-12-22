@@ -19,62 +19,82 @@ Releasing a new version:
 
 ## [Unreleased]
 
+### Changed
+- **More tools ask before they change the model:** Contains Manager, Parameter Manager, Workset Manager, Text to Element, BG Theme on all 3D views, and overwriting a family or pattern file.
+- **T3Lab Assistant keeps one conversation per model** and follows the active one.
+- **Mana Sheets** shows placeholder sheets. "New set" needs ticked sheets.
+- **Nothing is ticked for you** in PDF Import and in "CAD Imports" of Model Auditor.
+- **Rebar Wizard** measures the full beam section, so ties are taller where a slab cuts the beam. Cross ties sit next to the long bars.
+- **Clone Drawing:** Replace only deletes annotations it can create again.
+- **Image to Drafting** traces images without compiling anything on your PC.
+- **Feedback** copies the message to the clipboard and never includes the model name.
+
+### Fixed
+- **Model Auditor offered items that were in use for deletion:** tag and profile families, placed schedules, sheets with only schedules or notes, room separators and CAD links. Stop works now.
+- **FamiGen: Export & Place placed nothing.** Rotated and mirrored blocks and full circles are now right.
+- **T3Lab Assistant:** a stopped request no longer comes back during the next one, and a request or approved plan no longer runs on a model you switched to. A damaged chat file is kept aside, not overwritten.
+- **Mana Loca** refuses to move elements when another project is active.
+- **Workset Manager** never moves elements to a workset it is about to delete. The whole action is one undo.
+- **Auto Join, Wall Cut Profile and Wall Adjust Base** use the real geometry and say what was skipped and why.
+- **CAD to Elements and Point Cloud to Model:** right elevation in projects with a survey point, and no wrong-size types.
+- **IFC-SG** writes every instance, keeps existing values on auto-assign and checks type parameters too.
+- **Contains Manager** handles floors, holes, arcs, masses and rotated scope boxes, and doors that belong to two rooms.
+- **Clone Drawing:** a mark such as `C-1` no longer changes `C-10`. Dimension text and leaders are copied.
+- **Cast Unit, Rebar Check and BVBS Export:** one bad bar no longer loses the others; 135° hooks and locked files are handled.
+- **Swapping names or numbers** in Mana Sheets, Mana Views and Mana Styles works in one undo.
+- **BatchOut:** file names follow the pattern again and typed names are kept. Combined PDF keeps the sheet order, and a missing DWG setup is reported.
+- **Parameter Manager** keeps the GUID, the group and every category of a parameter.
+- **Image to Drafting:** Outline was ten times too large and flipped.
+- **Tile Layout** subtracts holes and cleans up its preview.
+- **Mana Select, Mana Anno, Mana DWG, Mana Sched, Auto Dimension, Finish Floors, View Sync, Family Transfer, Batch Link, Mana Group, Make Pattern:** many smaller fixes, and a clear reason when something cannot be done.
+- **Settings** say so when they could not be saved.
+
 ## [2.12.0] - 2026-12-22
 
+Includes 2.11.0 (2026-12-18): one list for the whole week.
+
+### Added
+- **Parameter Manager: Transfer Parameters between files.** Pick a source (an open project, a loaded link or an .rvt you browse to) and a target, tick the parameters, and copy them with GUID, type, group, binding and categories in one undo. Project parameters are copied as shared parameters. An .rvt you browse to as target must not be workshared.
+- **MCP Control: Connect installs every T3Lab MCP.** AutoCAD, Civil 3D, **SketchUp** (2021-2026), **Archicad** (25+), **Tekla Structures** (2023-2026) and the **T3Lab Revit MCP add-in** (2022-2027).
+- **MCP Control: Windows Copilot and GitHub Copilot.** Register adds T3Lab to the Windows agent registry (Windows 11 build 26220 or later); register again after a T3Lab update.
+- **MCP Control: Agents tab, turbo per document.** AI apps work on that model for 24 hours without stopping at Revit warnings and dialogs. A Revit error rolls the change back. Calls that need your consent are still asked.
+- **Stop button** in PDF Import, Batch Link and Parameter Manager; what is already done is kept.
+
 ### Changed
-- **New ribbon icons:** one flat object per tool in a slate and coral palette, easier to tell apart at small size.
-- **View Sync** replaces Datum Sync and Crop Sync, as one large button on the Model & Datum panel. Several target views in one undo step; a view that fails is undone alone.
+- **New look for every tool window (T3Lab Design System v2)**, FamiGen Studio included: one title bar, one icon set, the same buttons, tables, messages and progress. The T3Lab Assistant stays docked and follows Revit's Light / Dark theme.
+- **New ribbon icons:** one flat object per tool in slate and coral. They are drawn at the exact size for your screen, so they stay sharp at 125 % and 150 % display scale. To go back to pyRevit's scaling, create the file `%APPDATA%\T3LabAI\ribbon_icons.disabled`. The Autodesk Forma, Autodesk Health, Bluebeam and T3Lab Assistant icons are unchanged.
+- **View Sync** replaces Datum Sync and Crop Sync: several target views in one undo; a view that fails is undone alone.
 - **Finish Floors** replaces Room To Floor and Door Threshold (Tools > Finishes).
 - **Ribbon Tabs** replaces ManaTabs and Ribbon Names (Settings). Tab names and hidden tabs go back to Revit's own when Revit restarts.
-- **Batch rename is one window** in Mana Views, Mana Styles and Mana Family: every new name and every clash is shown before you apply.
+- **Point Cloud to Model** moved into Tools > Modify.
+- **Batch rename is one window** in Mana Views, Mana Styles and Mana Family: every new name and clash is shown before you apply.
 - **Mana Sheets: Import Excel fills the grid first.** Check the yellow cells, then press Apply Changes.
 - **Family Transfer copies into several open projects at once** (tick them under TO PROJECTS).
 - **Excel is no longer needed for .xlsx files** in Mana Sheets, IFC-SG and Parameter Manager. Only old .xls files still need it.
-- **Stop button** in PDF Import, Batch Link and Parameter Manager; what is already done is kept.
-- **Sharp ribbon icons on laptops:** at 125 % or 150 % Windows display scale the T3Lab icons were soft, because pyRevit stretches a 32 px image. Each button now gets an icon drawn at the exact size for your screen, in the light or dark Revit theme. To go back to pyRevit's icons, create the file `%APPDATA%\T3LabAI\ribbon_icons.disabled`.
-- Tools that change many elements ask first and say how many. Mana Styles says which styles are in use before it deletes them.
-- Messages, progress and select-all look and work the same in every tool.
-- Rebar Wizard and Clone Drawing share one preset row; Save asks before it replaces a preset.
-- **Point Cloud to Model** moved into Tools > Modify.
-- FamiGen Studio follows the T3 Design System v2, like the other tools: T3Lab wordmark in the title bar, pill buttons, grey input fields, new checkboxes and view switch, panels as cards.
-- Tool window titles sit on the same line as the T3Lab logo (they were about 1.5 px higher).
+- **Tools that change many elements ask first** and say how many. Mana Styles says which styles are in use before it deletes them.
+- **Rebar Wizard and Clone Drawing** share one preset row; Save asks before it replaces a preset.
+- **MCP Control shows what is on this PC, live:** only installed AI apps get a row, and every status refreshes every 3 s. The Settings tab groups "What AI apps may do"; changes apply from the next tool call.
+- **The AutoCAD / Civil 3D server is now named `t3lab-cad-mcp`.** Connect replaces the old `t3lab-autocad` entry when it runs the T3LabCAD bridge. The add-in downloads from `thanhtranarch/t3lab_mcp-cad`.
 
 ### Fixed
-- **Smart Purge listed line patterns, fill patterns and materials that were in use** and ticked them for deletion. Overrides set on a single element and phase filters are still not checked; the row says so.
-- **BatchOut did not open** ("Failed to parse XAML ... 'Style' property has already been set"). The same error is fixed in the Family Manager thumbnail view.
-- **Mana Views: Excel export and import never worked.** Both work now; an import fills the grid and Apply writes it.
-- **Mana Sheets** wrote a .csv file when it said Excel, and an import counted rejected rows as updated.
-- **Parameter Manager (Copy Values) and Contains Manager** gave lengths and areas in feet in some cases. They now use the project's units and list the reason for each value that could not be written.
-- **Wall Cut Profile, Wall Adjust Base, Rebar Wizard and Text to Element:** picking in the model could leave the window in a state where the next click failed.
-- **Family Manager:** a family that Revit did not load was counted as loaded. Reloading a family keeps the type values edited in the project.
-- **BatchOut:** the question about sheets that crashed Revit before offers **Skip Them** again.
+- **Smart Purge listed line patterns, fill patterns and materials that were in use** and ticked them for deletion. Overrides on a single element and phase filters are still not checked; the row says so.
+- **BatchOut did not open** ("Failed to parse XAML"). The question about sheets that crashed Revit before offers **Skip Them** again.
+- **Mana Views: Excel export and import never worked.** An import now fills the grid and Apply writes it.
+- **Mana Sheets** wrote a .csv file when it said Excel, and counted rejected rows as updated.
+- **CAD to Elements: walls no longer break at doors and windows** (openings up to 3000 mm), and door jambs no longer turn into small walls.
+- **Parameter Manager:**
+  - Copy Values and Contains Manager use the project's units ("1200" is 1200 mm, not 1200 ft) and give the reason for each value not written.
+  - Copy Values: your picked parameter no longer turns invisible, and searching keeps it.
+  - Browse no longer shows a project parameter as **Shared** because of a name in your shared parameter file.
+  - Parameter Loader knows which parameters the project already has, and sets your shared parameter file back.
+- **Wall Cut Profile, Wall Adjust Base, Rebar Wizard and Text to Element:** after picking in the model, the next click could fail.
+- **Family Manager:** a family that Revit did not load was counted as loaded. Reloading keeps the type values edited in the project. The thumbnail view opens again.
 - **Property Line:** drawing a parcel and setting the location is one undo, not two.
-- AI apps: `set_element_workset` says who holds the elements it could not move, and creating a wall, floor, ceiling or roof no longer reports success after Revit rolled it back.
+- **AI apps:** `set_element_workset` says who holds the elements it could not move, and creating a wall, floor, ceiling or roof no longer reports success after Revit rolled it back.
 
 ### Removed
-- **Split Elements**: the button opened a window whose three tools were no longer part of T3Lab, so it never worked.
+- **Split Elements**: its window opened three tools that were no longer part of T3Lab.
 - **Wall Cut Profile:** the method "Edit Wall Profile", which did nothing.
-
-## [2.11.0] - 2026-12-18
-
-### Added
-- **Parameter Manager — Transfer Parameters between files:** like Family Transfer, pick a source file (an open project, a loaded link, or an .rvt you browse to, opened in the background and closed without saving) and a target (an open project, or a non-workshared .rvt you browse to, saved after the transfer), tick the parameters, and copy them with their GUID, data type, group, instance/type binding and categories. A parameter already in the target is skipped or gets its missing categories. Project parameters are copied as shared parameters (Revit's API cannot add project parameters). One Undo. The old value copy is now its own **Copy Values** tab.
-- **MCP Control — Connect installs and connects every T3Lab MCP:** besides AutoCAD and Civil 3D, the app list now has **SketchUp** (2021-2026), **Archicad** (25+), **Tekla Structures** (2023-2026) and the **T3Lab Revit MCP add-in** (Revit 2022-2027, beside T3Lab). Connect downloads the package from its GitHub release, installs it and writes the AI-app entry; Step 1 lists the versions found on this PC. Installed AI apps also get the entry of every T3Lab MCP already installed when Revit starts.
-- **MCP Control — Windows Copilot:** the Connect tab has a Microsoft Copilot group. **Register** adds T3Lab to the Windows agent registry (Windows 11 build 26220 or later), so Copilot on Windows can work on the open model with the same rules as your other AI apps. Register again after a T3Lab update.
-- **MCP Control — Agents tab, turbo per document:** **Turbo on for active document** lets AI apps work on that model without stopping at Revit warnings and dialogs, for 24 hours. Warnings are dismissed, dialogs are answered (Cancel unless you set an answer), and a Revit error rolls the change back and is reported to the AI app. Calls that need your consent are still asked in Revit. Remove the document from the list when you are done.
-- **MCP Control — GitHub Copilot:** Connect writes the T3Lab entry to GitHub Copilot's MCP config (`~/.copilot/mcp-config.json`), like the other AI apps.
-
-### Changed
-- **New look for every tool window (T3Lab Design System v2):** white-first surfaces, one T3Lab title bar with the tool name, a single solid icon set, the same type scale, buttons, cards and tables everywhere, and aligned grids and footers. The T3Lab Assistant stays docked in Revit and keeps following its Light / Dark theme.
-- **New ribbon icons (T3 Clay):** every T3Lab button has a new icon: a soft, slightly flat object in dark slate, grey and coral, with a matching light and dark theme version. The panel title bar is now a light slate grey instead of orange. The Autodesk Forma, Autodesk Health, Bluebeam and T3Lab Assistant icons are unchanged.
-- **MCP Control — shows what is on this PC, live:** the AI apps list has a row only for the apps installed on this PC (the others are named in one line), with their real logos. Every status (server, active model, AI apps, add-ins) refreshes every 3 s while the window is open. **Connect all** is on the Connect tab and connects only the apps found. The Settings tab groups "What AI apps may do" (read only, ask before deleting, run Python code, ask before each run, toolset) as switches; changes apply from the next tool call. Assistant Settings has the same look.
-- **MCP Control — AutoCAD / Civil 3D server name is now `t3lab-cad-mcp`** (same as the add-in's own Connect AI). Connect replaces an old `t3lab-autocad` entry that runs the T3LabCAD bridge; an entry with that name that runs something else is left alone. The add-in now downloads from `thanhtranarch/t3lab_mcp-cad`.
-
-### Fixed
-- **CAD to Elements — walls no longer break at doors and windows:** one wall now runs through each opening (up to 3000 mm), and door jambs and wall end lines no longer turn into small stray walls.
-- **Parameter Manager — Browse:** a project parameter is no longer shown as **Shared** because a shared parameter with the same name is in your shared parameter file.
-- **Parameter Manager — Copy Values:** the parameter you picked before no longer turns invisible (white on white) when you pick another one in the source list. Searching keeps your pick while it is still in the list. Text copied into a number parameter is read in the project's units ("1200" is 1200 mm, not 1200 ft). The button and dialogs now say **Copy Values**, so the tab is not confused with Transfer Parameters.
-- **Parameter Manager — Parameter Loader:** the Status column and **New Only** now know which parameters the project already has. The result line counts a parameter that was already there as skipped, not failed. Your own shared parameter file is set back after the tool runs, also when none was set before.
 
 ## [2.10.0] - 2026-12-03
 

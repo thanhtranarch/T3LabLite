@@ -35,7 +35,7 @@ Two halves, kept apart on purpose:
 * PURE PYTHON  - settings + presets, view classification, mark substitution,
   similarity, planning per existing-drawing policy, face matching, dedupe keys,
   report text. No Revit import at module level: ``dev/test_rebar_fingerprint.py``
-  and ``dev/test_clone_drawing_v2.py`` exercise the shipped source.
+  and ``lite_guard/test_clone_drawing_v2.py`` exercise the shipped source.
 * REVIT        - readers and the four layers. ``Autodesk.Revit.DB`` is imported
   inside each function.
 
@@ -53,9 +53,11 @@ import io
 import json
 import math
 import os
+import re
 import time
 
 from Snippets._assembly import (
+    ROLLED_BACK,
     STATUS_FAILED,
     STATUS_OK,
     STATUS_SKIPPED,
@@ -66,6 +68,7 @@ from Snippets._assembly import (
     transform_between,
 )
 from Snippets._compat import (
+    committed,
     disposing,
     eid_value,
     elem_name,
@@ -80,10 +83,9 @@ from Snippets._rebar import local_center, match_by_fingerprint
 
 # ── CONSTANTS ────────────────────────────────────────────────────────────────
 
-# [NV] G2: how ElementTransformUtils.CopyElements(view -> view) expects its
-# transform for assembly views. 'delta' = transform_between(src, dst)
-# (model -> model, the text lands at the same spot relative to the target);
-# 'identity' = Transform.Identity. ONE constant, flipped after the spike.
+# G2: the transform CopyElements(view -> view) wants is ADDITIONAL to Revit's own
+# view-to-view transform and must stay in the plane of the destination view (API doc).
+# 'delta' = what is missing to land at the same local spot, 'identity' = nothing. [NV]
 T2_TRANSFORM_MODE = "delta"
 
 # [NV] G1: instances of ONE assembly type share their views (one instance owns
@@ -225,14 +227,6 @@ T2_IGNORED_CATEGORY_NAMES = ("OST_Viewers", "OST_CropBoundary", "OST_SectionBox"
                              "OST_GuideGrid", "OST_IOSSketchGrid", "OST_Cameras",
                              "OST_ElevationMarks", "OST_CalloutHeads", "OST_SectionHeads",
                              "OST_ViewportLabel", "OST_SketchOptions")
-# Categories the Replace-annotations policy may delete (design section 5 / G25):
-# only annotation kinds this tool itself creates or copies.
-DELETE_CATEGORY_NAMES = T2_ALL_CATEGORY_NAMES + (
-    "OST_Dimensions", "OST_SpotElevations", "OST_SpotCoordinates", "OST_SpotSlopes",
-    "OST_MultiReferenceAnnotations", "OST_RevisionCloudTags")
-DELETE_CLASS_NAMES = ("IndependentTag", "Dimension", "SpotDimension",
-                      "MultiReferenceAnnotation", "TextNote", "DetailCurve", "FilledRegion",
-                      "RevisionCloud")
 # Spot dimension categories: only elevations are re-created (design 2 / K7).
 SPOT_ELEVATION_CATEGORY = "OST_SpotElevations"
 
@@ -603,6 +597,15 @@ def kind_of_orientation(orientation):
     return "elevation" if (orientation or u"").startswith("Elevation") else "section"
 
 
+def _swap_mark(text, mark, new):
+    """`text` with the whole-word `mark` replaced, or None: 'C-1' is not in 'C-10'."""
+    if not mark or mark not in text:
+        return None
+    pattern = re.compile(u"(?<![^\\W_])" + re.escape(mark) + u"(?![^\\W_])", re.UNICODE)
+    out, count = pattern.subn(lambda _: new, text)
+    return out if count else None
+
+
 def substitute_mark(text, src_mark, dst_mark, fallback_suffix=True):
     """'C-01 Elevation Front' -> 'C-02 Elevation Front'.
 
@@ -612,8 +615,9 @@ def substitute_mark(text, src_mark, dst_mark, fallback_suffix=True):
     """
     text = text or u""
     dst = dst_mark or u"copy"
-    if src_mark and src_mark in text:
-        return text.replace(src_mark, dst)
+    swapped = _swap_mark(text, src_mark, dst)
+    if swapped is not None:
+        return swapped
     if not fallback_suffix:
         return text
     return u"%s (%s)" % (text, dst) if text else dst
@@ -708,10 +712,10 @@ def view_key(spec, src_mark=u"", dst_mark=u""):
         return ("view", spec.orientation)
     if spec.kind in MANUAL_KINDS:
         name = spec.name or u""
-        if src_mark and src_mark in name:
-            name = name.replace(src_mark, u"{Mark}")
-        elif dst_mark and dst_mark in name:
-            name = name.replace(dst_mark, u"{Mark}")
+        for mark in (src_mark, dst_mark):
+            swapped = _swap_mark(name, mark, u"{Mark}")
+            if swapped is not None:
+                return ("manual", swapped)
         return ("manual", name)
     return (spec.kind,)
 
@@ -904,9 +908,61 @@ def mean_offset(offsets):
     return tuple(sum(float(o[k]) for o in offsets) / n for k in range(3))
 
 
-def deletable_categories():
-    """Category names Replace-annotations may delete; never a view-machinery one."""
-    return tuple(name for name in DELETE_CATEGORY_NAMES if name not in T2_IGNORED_CATEGORY_NAMES)
+def deletable_categories(settings):
+    """Category names Replace-annotations may delete: only what this run puts back
+    (tags go by class). A kind set to Skip keeps the target's annotations."""
+    names = list(t2_categories(settings)[0])
+    if settings.wants("dimensions"):
+        names.append("OST_Dimensions")
+    if settings.wants("spot"):
+        names.append(SPOT_ELEVATION_CATEGORY)
+    return tuple(name for name in names if name not in T2_IGNORED_CATEGORY_NAMES)
+
+
+def replace_views(plan, src_specs):
+    """[(target view id, dimensions too)] Replace may touch: paired model views only.
+
+    Every other view of the target gets nothing back, so nothing is deleted there.
+    """
+    specs = dict((s.src_view_id, s) for s in src_specs)
+    return [(dst_id, bool(specs[src_id].clone_dims))
+            for src_id, dst_id in sorted(plan.paired.items())
+            if src_id in specs and specs[src_id].kind in MODEL_VIEW_KINDS]
+
+
+def replaced_kinds(settings):
+    """Row labels of what Replace deletes and clones again, for the confirmation."""
+    return [row[1] for row in SETTINGS_ROWS
+            if row[0] in ("dimensions", "spot", "tags", "texts", "symbols", "shapes",
+                          "imports", "images", "revisions") and settings.wants(row[0])]
+
+
+def additional_shift(delta, normal):
+    """`delta` without its part along the unit `normal`: CopyElements refuses a
+    transform that leaves the plane of the destination view."""
+    along = _dot3(delta, normal)
+    return tuple(delta[k] - along * normal[k] for k in range(3))
+
+
+def take_one(counts, key):
+    """True when `key` is still in `counts` ({key: n}); uses one up.
+
+    Two equal source tags need two on the target: one there hides one, not both.
+    """
+    if key is None or counts.get(key, 0) < 1:
+        return False
+    counts[key] -= 1
+    return True
+
+
+def take_spot(existing, key, origin_mm, tol_mm):
+    """Same for spot elevations: (type, reference) equal and the origin within `tol_mm`."""
+    for index, (other_key, other_origin) in enumerate(existing):
+        if other_key == key and all(abs(a - b) <= tol_mm
+                                    for a, b in zip(origin_mm, other_origin)):
+            del existing[index]
+            return True
+    return False
 
 
 def t2_categories(settings):
@@ -938,9 +994,11 @@ def confirm_text(src_mark, specs, targets, settings, delete_count=0):
     details = u"Cloned: %s.\nExisting drawings: %s." % (
         u", ".join(rows) if rows else u"nothing", EXISTING_LABELS.get(settings.existing, u""))
     if settings.existing == EXISTING_REPLACE:
-        details += (u"\n%s on the target views will be DELETED before cloning. "
-                    u"Views, sheets and model elements are never deleted."
-                    % _plural(delete_count, u"annotation element"))
+        details += (u"\n%s will be DELETED before cloning (%s), only on target views that match "
+                    u"a source view. Kinds set to Skip, annotations Clone Drawing cannot "
+                    u"re-create, views, sheets and model elements are kept."
+                    % (_plural(delete_count, u"annotation element"),
+                       u", ".join(replaced_kinds(settings)) or u"none"))
     else:
         details += u"\nNothing is deleted."
     details += u" The whole run is one undo step (Ctrl+Z)."
@@ -1069,6 +1127,12 @@ def _member_elements(doc, assembly):
     except Exception:
         pass
     return out
+
+
+def _commit(t):
+    """Commit or raise: what Revit rolled back must not be counted as cloned."""
+    if not committed(t):
+        raise RuntimeError(ROLLED_BACK)
 
 
 def _view_owned(doc, view):
@@ -1492,33 +1556,27 @@ def pick_assembly_ids(doc, uidoc):
 
 # ── T0 · REPLACE ANNOTATIONS [REVIT] ─────────────────────────────────────────
 
-def replaceable_ids(doc, assembly, views_index=None):
-    """Annotation element ids on the assembly's views that Replace would delete.
-
-    Only the categories / classes this tool creates or copies, owned by a
-    non-sheet assembly view. Never a view, sheet, viewport, title block or
-    model element (design 5 / [NV] G25). Returns [(view_id, [ids])].
-    """
-    if views_index is None:
-        views_index = collect_assembly_views(doc)
-    view_ids, _ = views_index.get(eid_value(assembly.Id), ([], []))
-    allowed = _category_ints(deletable_categories())
-    ignored = _category_ints(T2_IGNORED_CATEGORY_NAMES)
-    tag_cats = _tag_category_ints()
+def replaceable_ids(doc, assembly, src_specs, src_mark, settings, views_index=None):
+    """[(view_id, [ids])] Replace would delete: only kinds this run re-creates, on the
+    target views it annotates (``replace_views``). [NV] G25."""
+    dst_specs = read_source(doc, assembly, views_index)
+    plan = plan_for_target(src_specs, dst_specs, settings, src_mark, _assembly_mark(assembly))
+    allowed = _category_ints(deletable_categories(settings))
+    # CopyElements refuses 3D views: text and detail items there would not come back.
+    copied = _category_ints(t2_categories(settings)[0])
     out = []
-    for view_id in view_ids:
+    for view_id, with_dims in replace_views(plan, src_specs):
         view = doc.GetElement(make_eid(view_id))
         if view is None:
             continue
-        ids = []
         try:
-            for element in _view_owned(doc, view):
-                category = _category_int(element)
-                if category is None or category in ignored:
-                    continue
-                class_name = type(element).__name__
-                if category in allowed or category in tag_cats or class_name in DELETE_CLASS_NAMES:
-                    ids.append(eid_value(element.Id))
+            elements = _view_owned(doc, view)
+            owned_by_mra = _mra_parts(elements)
+            is_3d = _enum_name(view.ViewType) == "ThreeD"
+            ids = [eid_value(e.Id) for e in elements
+                   if eid_value(e.Id) not in owned_by_mra
+                   and _is_replaceable(doc, e, settings, allowed - copied if is_3d else allowed,
+                                       with_dims, not is_3d)]
         except Exception:
             continue
         if ids:
@@ -1526,16 +1584,50 @@ def replaceable_ids(doc, assembly, views_index=None):
     return out
 
 
-def _tag_category_ints():
-    """Ids of every *Tags category (tags are deletable annotation)."""
-    from Autodesk.Revit.DB import BuiltInCategory
+def _is_replaceable(doc, element, settings, allowed, with_dims, with_imports=True):
+    """True for an annotation the clone can put back; when in doubt it is kept."""
+    from Autodesk.Revit.DB import Dimension, IndependentTag, SpotDimension
+    try:
+        if _in_group(element):
+            return False
+        if isinstance(element, IndependentTag):
+            references = _tagged_references(element)
+            return (settings.wants("tags") and len(references) == 1
+                    and not _is_linked(references[0])
+                    and _reference_is_whole_element(references[0]))
+        if type(element).__name__ == "ImportInstance":
+            return with_imports and settings.wants("imports")
+        if _category_int(element) not in allowed:
+            return False
+        if isinstance(element, SpotDimension) or not isinstance(element, Dimension):
+            return True
+        shape = _enum_name(getattr(element, "DimensionShape", None))
+        return with_dims and shape in (u"", u"Linear") and not any(
+            _is_linked(r) or _is_rebar_like(doc.GetElement(r.ElementId))
+            or _enum_name(getattr(r, "ElementReferenceType", None)) != "REFERENCE_TYPE_SURFACE"
+            for r in element.References)
+    except Exception:
+        return False
+
+
+def _in_group(element):
+    try:
+        return eid_value(element.GroupId) > 0
+    except Exception:
+        return False
+
+
+def _mra_parts(elements):
+    """Ids of the dimension and tag every MultiReferenceAnnotation owns."""
     out = set()
-    for name in dir(BuiltInCategory):
-        if name.startswith("OST_") and name.endswith("Tags"):
+    for element in elements:
+        if type(element).__name__ != "MultiReferenceAnnotation":
+            continue
+        for attr in ("DimensionId", "TagId"):
             try:
-                out.add(int(getattr(BuiltInCategory, name)))
+                out.add(eid_value(getattr(element, attr)))
             except Exception:
-                continue
+                pass
     return out
 
 
@@ -1559,7 +1651,7 @@ def delete_annotations(doc, dst_asm, plan_ids):
                 except Exception as exc:
                     notes.append(u"view %s: %d annotations not deleted - %s"
                                  % (view_id, len(ids), short_error(exc)))
-            t.Commit()
+            _commit(t)
         except Exception:
             _rollback(t)
             raise
@@ -1675,6 +1767,21 @@ def _create_view(doc, dst_asm, spec, notes):
         return _with_template(AssemblyViewUtils.CreateSingleCategorySchedule,
                               (doc, asm_id, make_eid(spec.category_id)), template, notes)
     raise ValueError(u"%s views cannot be created" % spec.kind)
+
+
+def _copy_3d_direction(doc, view, spec, src_transform, dst_transform, notes):
+    """Look at the target from where the source 3D view looks at its assembly."""
+    from Autodesk.Revit.DB import ViewOrientation3D
+    if src_transform is None or dst_transform is None:
+        return
+    try:
+        source = doc.GetElement(make_eid(spec.src_view_id)).GetOrientation()
+        delta = dst_transform.Multiply(src_transform.Inverse)
+        view.SetOrientation(ViewOrientation3D(delta.OfPoint(source.EyePosition),
+                                              delta.OfVector(source.UpDirection),
+                                              delta.OfVector(source.ForwardDirection)))
+    except Exception as exc:
+        notes.append(u"3D viewing direction not copied: %s" % short_error(exc))
 
 
 def _create_manual_view(doc, dst_asm, spec, view_map, src_transform, dst_transform, notes):
@@ -1882,6 +1989,12 @@ def create_views(doc, dst_asm, specs, progress=None, src_mark=u"", settings=None
                                                            src_transform, dst_transform, notes)
                             else:
                                 view = _create_view(doc, dst_asm, spec, notes)
+                            if spec.kind == "3d":
+                                _copy_3d_direction(doc, view, spec, src_transform,
+                                                   dst_transform, notes)
+                            if spec.kind in SCHEDULE_KINDS and spec.template_id <= 0:
+                                notes.append(u"the source schedule has no view template, so "
+                                             u"fields, filters and sorting are Revit's defaults")
                             if spec.kind not in SCHEDULE_KINDS:
                                 _apply_view_props(view, spec, dst_transform, notes,
                                                   copy_crop=settings.crop == CROP_SOURCE)
@@ -1908,7 +2021,7 @@ def create_views(doc, dst_asm, specs, progress=None, src_mark=u"", settings=None
                     except Exception as exc:
                         _rollback(st)
                         results.append(Result(label, STATUS_FAILED, 0, short_error(exc)))
-            t.Commit()
+            _commit(t)
         except Exception:
             _rollback(t)
             raise
@@ -1939,6 +2052,16 @@ def annotation_split(doc, src_view, settings=None):
             if isinstance(element, (IndependentTag, Dimension)):
                 continue
             if type(element).__name__ == "MultiReferenceAnnotation":
+                continue
+            if _in_group(element):
+                continue                    # its detail group is copied as one element
+            if type(element).__name__ == "ImportInstance":
+                # An import carries its own category, named after the CAD file.
+                if settings.wants("imports"):
+                    copy_ids.append(eid_value(element.Id))
+                else:
+                    left_out.append((eid_value(element.Id), u"%s: %s" % (
+                        _category_label(element), R_SKIPPED_BY_SETTING)))
                 continue
             category = _category_int(element)
             if category is None or category in ignore_cats:
@@ -2063,12 +2186,27 @@ def copy_annotations(doc, src_view, dst_view, transform, settings=None, progress
     return count, Result(label, STATUS_OK, count, detail), left_out + exists, len(exists)
 
 
-def t2_transform(src_asm, dst_asm, is_sheet):
-    """Transform handed to CopyElements for one view pair (T2_TRANSFORM_MODE)."""
-    from Autodesk.Revit.DB import Transform
+def t2_transform(src_asm, dst_asm, is_sheet, src_view=None, dst_view=None):
+    """Additional transform handed to CopyElements for one view pair (G2).
+
+    Revit already moves the copies from view to view; what is added is
+    delta x (view to view)^-1, without the depth difference between the views.
+    """
+    from Autodesk.Revit.DB import ElementTransformUtils, Transform
     if is_sheet or T2_TRANSFORM_MODE != "delta":
         return Transform.Identity          # sheets are paper space
-    return transform_between(src_asm, dst_asm)
+    try:
+        own = ElementTransformUtils.GetTransformFromViewToView(src_view, dst_view)
+    except Exception:
+        return Transform.Identity          # 3D views: Revit cannot copy between them
+    extra = transform_between(src_asm, dst_asm).Multiply(own.Inverse)
+    shift = _xyz(additional_shift(_tup(extra.Origin), _tup(dst_view.ViewDirection)))
+    if all(_dot3(_tup(axis), unit) > 0.999999 for axis, unit in (
+            (extra.BasisX, (1.0, 0.0, 0.0)), (extra.BasisY, (0.0, 1.0, 0.0)),
+            (extra.BasisZ, (0.0, 0.0, 1.0)))):
+        return Transform.CreateTranslation(shift)      # no rounding noise in the axes
+    extra.Origin = shift
+    return extra
 
 
 def copy_member_overrides(src_view, dst_view, pairs, notes):
@@ -2223,35 +2361,68 @@ def _tag_target(doc, tag, pairs, reasons):
 
 
 def _existing_tags(doc, dst_view):
-    """{(tag type id, tagged element id)} already on the target view."""
+    """{(tag type id, tagged element id): count} already on the target view."""
     from Autodesk.Revit.DB import IndependentTag
-    out = set()
+    out = {}
     for element in _view_owned(doc, dst_view):
         if not isinstance(element, IndependentTag):
             continue
         try:
             type_id = eid_value(element.GetTypeId())
             for reference in _tagged_references(element):
-                out.add((type_id, eid_value(reference.ElementId)))
+                key = (type_id, eid_value(reference.ElementId))
+                out[key] = out.get(key, 0) + 1
         except Exception:
             continue
     return out
 
 
 def _existing_dimension_keys(doc, dst_view):
-    """{frozenset(stable reference strings)} of dimensions already on the target view."""
+    """{frozenset(stable reference strings): count} already on the target view."""
     from Autodesk.Revit.DB import Dimension
-    out = set()
+    out = {}
     for element in _view_owned(doc, dst_view):
         if not isinstance(element, Dimension):
             continue
         try:
             reps = [_stable(doc, r) for r in element.References]
             if reps and all(reps):
-                out.add(frozenset(reps))
+                key = frozenset(reps)
+                out[key] = out.get(key, 0) + 1
         except Exception:
             continue
     return out
+
+
+def _spot_key(doc, spot_type_id, reference):
+    return (spot_type_id, _stable(doc, reference))
+
+
+def _existing_spots(doc, dst_view):
+    """[((type id, stable reference), origin in mm)] of the spots on the target view."""
+    from Autodesk.Revit.DB import SpotDimension
+    out = []
+    for element in _view_owned(doc, dst_view):
+        if not isinstance(element, SpotDimension):
+            continue
+        try:
+            references = list(element.References)
+            if len(references) == 1:
+                out.append((_spot_key(doc, eid_value(element.GetTypeId()), references[0]),
+                            tuple(to_mm(v) for v in _tup(element.Origin))))
+        except Exception:
+            continue
+    return out
+
+
+def _visible_ids(doc, view):
+    """Ids of everything shown in `view`, or None when it cannot be read."""
+    from Autodesk.Revit.DB import FilteredElementCollector
+    try:
+        with disposing(FilteredElementCollector(doc, view.Id)) as collector:
+            return set(eid_value(i) for i in collector.ToElementIds())
+    except Exception:
+        return None
 
 
 def _recreate_tag(doc, tag, dst_view, dst_id, transform):
@@ -2270,7 +2441,26 @@ def _recreate_tag(doc, tag, dst_view, dst_id, transform):
             new_tag.TagHeadPosition = head
         except Exception:
             pass
+        _copy_tag_leader(tag, new_tag, transform)
     return new_tag
+
+
+def _copy_tag_leader(tag, new_tag, transform):
+    """Free leader end and elbow; Revit's own leader stays where it refuses."""
+    try:
+        source, target = _tagged_references(tag)[0], _tagged_references(new_tag)[0]
+    except Exception:
+        return
+    try:
+        if _enum_name(tag.LeaderEndCondition) == "Free":
+            new_tag.SetLeaderEnd(target, transform.OfPoint(tag.GetLeaderEnd(source)))
+    except Exception:
+        pass
+    try:
+        if tag.HasLeaderElbow(source):
+            new_tag.SetLeaderElbow(target, transform.OfPoint(tag.GetLeaderElbow(source)))
+    except Exception:
+        pass
 
 
 def _create_tag(doc, type_id, dst_view, dst_el, head, has_leader, orientation):
@@ -2389,13 +2579,47 @@ def _dimension_refs(doc, dim, matcher):
     return out, None
 
 
-def _recreate_dimension(doc, dim, dst_view, refs, transform):
+DIM_TEXTS = ("Prefix", "Suffix", "Above", "Below")
+
+
+def _copy_dimension_text(dim, new_dim, notes):
+    """Prefix / suffix / above / below, per segment. A typed value only when both
+    dimensions measure the same: it would hide the target's own length."""
+    pairs = [(dim, new_dim)]
+    if dim.NumberOfSegments:
+        if new_dim.NumberOfSegments != dim.NumberOfSegments:
+            notes.append(u"text of the dimension not copied: other number of segments")
+            return
+        pairs = list(zip(dim.Segments, new_dim.Segments))
+    for source, target in pairs:
+        for name in DIM_TEXTS:
+            text = getattr(source, name, None)
+            if not text:
+                continue
+            try:
+                setattr(target, name, text)
+            except Exception as exc:
+                notes.append(u"%s text not copied: %s" % (name.lower(), short_error(exc)))
+        typed = getattr(source, "ValueOverride", None)
+        if not typed:
+            continue
+        try:
+            if abs(to_mm(source.Value) - to_mm(target.Value)) > 0.5:
+                raise ValueError(u"the target measures another length")
+            target.ValueOverride = typed
+        except Exception as exc:
+            notes.append(u"typed value \"%s\" not copied: %s" % (typed, short_error(exc)))
+
+
+def _recreate_dimension(doc, dim, dst_view, refs, transform, notes):
     from Autodesk.Revit.DB import Line
     curve = dim.Curve
     origin = transform.OfPoint(curve.Origin)
     direction = transform.OfVector(curve.Direction)
     line = Line.CreateBound(origin, origin.Add(direction))
-    return doc.Create.NewDimension(dst_view, line, refs, dim.DimensionType)
+    new_dim = doc.Create.NewDimension(dst_view, line, refs, dim.DimensionType)
+    _copy_dimension_text(dim, new_dim, notes)
+    return new_dim
 
 
 def _spot_kind(spot):
@@ -2501,16 +2725,10 @@ def recreate_references(doc, src_view, dst_view, match, src_asm, dst_asm, settin
     transform = transform_between(src_asm, dst_asm)
     elements = _view_owned(doc, src_view)
 
-    owned_by_mra = set()
+    owned_by_mra = _mra_parts(elements)
     for element in elements:
-        if type(element).__name__ != "MultiReferenceAnnotation":
-            continue
-        tally.other(eid_value(element.Id), u"annotation: " + R_MRA)
-        for attr in ("DimensionId", "TagId"):
-            try:
-                owned_by_mra.add(eid_value(getattr(element, attr)))
-            except Exception:
-                pass
+        if type(element).__name__ == "MultiReferenceAnnotation":
+            tally.other(eid_value(element.Id), u"annotation: " + R_MRA)
 
     tags = [e for e in elements if isinstance(e, IndependentTag)
             and eid_value(e.Id) not in owned_by_mra]
@@ -2537,8 +2755,9 @@ def recreate_references(doc, src_view, dst_view, match, src_asm, dst_asm, settin
                 return short_error(exc)
 
     # ── tags ────────────────────────────────────────────────────────────────
-    existing_tags = _existing_tags(doc, dst_view) if tags or match.extra else set()
-    tagged_dst = set()
+    # Counts of what was there before this run: never fed with the run's own copies.
+    existing_tags = _existing_tags(doc, dst_view) if tags or match.extra else {}
+    known_tags = set(existing_tags)
     if settings.wants("tags"):
         for tag in tags:
             tag_id = eid_value(tag.Id)
@@ -2550,16 +2769,12 @@ def recreate_references(doc, src_view, dst_view, match, src_asm, dst_asm, settin
                 tally.tag(False, tag_id, reason)
                 continue
             key = (eid_value(tag.GetTypeId()), dst_id)
-            if key in existing_tags:
+            if take_one(existing_tags, key):
                 tally.exists += 1
                 tally.tags_ok += 1
-                tagged_dst.add(dst_id)
                 continue
             error = isolated(lambda: _recreate_tag(doc, tag, dst_view, dst_id, transform))
             tally.tag(error is None, tag_id, u"Revit refused the tag: %s" % error if error else u"")
-            if error is None:
-                tagged_dst.add(dst_id)
-                existing_tags.add(key)
     else:
         for tag in tags:
             tally.tag(False, eid_value(tag.Id), R_SKIPPED_BY_SETTING)
@@ -2571,7 +2786,10 @@ def recreate_references(doc, src_view, dst_view, match, src_asm, dst_asm, settin
         except Exception as exc:
             profile, dst_transform = {}, None
             tally.other(-1, u"create for unmatched: tag profile not read - %s" % short_error(exc))
+        visible = _visible_ids(doc, dst_view)
         for dst_id in match.extra:
+            if visible is not None and dst_id not in visible:
+                continue                    # a tag here would point at nothing
             dst_el = doc.GetElement(make_eid(dst_id))
             if dst_el is None:
                 continue
@@ -2579,7 +2797,7 @@ def recreate_references(doc, src_view, dst_view, match, src_asm, dst_asm, settin
             if spec is None or dst_transform is None:
                 continue
             type_id, has_leader, orientation, offset = spec
-            if (type_id, dst_id) in existing_tags:
+            if (type_id, dst_id) in known_tags:
                 tally.exists += 1
                 continue
             try:
@@ -2591,7 +2809,6 @@ def recreate_references(doc, src_view, dst_view, match, src_asm, dst_asm, settin
                                                  has_leader, orientation))
             if error is None:
                 tally.tags_created += 1
-                existing_tags.add((type_id, dst_id))
             else:
                 tally.other(dst_id, u"created tag refused by Revit on target element %d: %s"
                             % (dst_id, error))
@@ -2604,7 +2821,8 @@ def recreate_references(doc, src_view, dst_view, match, src_asm, dst_asm, settin
                                    settings.allow_mirror)
         except Exception as exc:
             tally.other(-1, u"face matching unavailable: %s" % short_error(exc))
-    existing_dims = _existing_dimension_keys(doc, dst_view) if dims and matcher else set()
+    existing_dims = _existing_dimension_keys(doc, dst_view) if dims and matcher else {}
+    existing_spots = _existing_spots(doc, dst_view) if spots and matcher else []
 
     for dim in dims:
         dim_id = eid_value(dim.Id)
@@ -2635,15 +2853,17 @@ def recreate_references(doc, src_view, dst_view, match, src_asm, dst_asm, settin
             key = frozenset(_stable(doc, refs.get_Item(i)) for i in range(refs.Size))
         except Exception:
             key = None
-        if key is not None and key in existing_dims:
+        if take_one(existing_dims, key):
             tally.exists += 1
             tally.dims_ok += 1
             continue
-        error = isolated(lambda: _recreate_dimension(doc, dim, dst_view, refs, transform))
+        notes = []
+        error = isolated(lambda: _recreate_dimension(doc, dim, dst_view, refs, transform, notes))
         tally.dim(error is None, dim_id,
                   u"Revit refused the dimension: %s" % error if error else u"")
-        if error is None and key is not None:
-            existing_dims.add(key)
+        if error is None:
+            for note in notes:
+                tally.other(dim_id, u"dimension: " + note)
 
     for spot in spots:
         spot_id = eid_value(spot.Id)
@@ -2671,11 +2891,20 @@ def recreate_references(doc, src_view, dst_view, match, src_asm, dst_asm, settin
         if target is None:
             tally.spot(False, spot_id, reason)
             continue
+        try:
+            spot_key = _spot_key(doc, eid_value(spot.GetTypeId()), target)
+            origin_mm = tuple(to_mm(v) for v in _tup(transform.OfPoint(spot.Origin)))
+            exists = take_spot(existing_spots, spot_key, origin_mm, settings.tol_mm)
+        except Exception:
+            exists = False
+        if exists:
+            tally.exists += 1
+            tally.spots_ok += 1
+            continue
         error = isolated(lambda: _recreate_spot(doc, spot, dst_view, target, transform))
         tally.spot(error is None, spot_id,
                    u"Revit refused the spot elevation: %s" % error if error else u"")
 
-    _ = tagged_dst
     return tally
 
 
@@ -2712,13 +2941,9 @@ def _results_to_log(outcome, label, results):
 
 def clone_to_target(doc, src_asm, dst_asm, src_specs, settings, views_index, taken,
                     replace_ids=None):
-    """T0 -> T1 -> T2 -> T3 for one target (caller holds the group).
-
-    T2 / T3 go to the views T1 created and to the views paired with existing
-    ones (add missing / replace / views off). Never deletes anything except
-    under the explicit replace policy. Returns a TargetOutcome.
-    """
-    from Autodesk.Revit.DB import Transaction
+    """T0 -> T1 -> T2 -> T3 for one target (caller holds the group); T2 / T3 hit
+    created and paired views. Deletes only under the replace policy."""
+    from Autodesk.Revit.DB import Transaction, Transform
     src_mark = _assembly_mark(src_asm)
     dst_mark = _assembly_mark(dst_asm)
     outcome = TargetOutcome(eid_value(dst_asm.Id), dst_mark or u"assembly %d" % eid_value(dst_asm.Id))
@@ -2757,7 +2982,8 @@ def clone_to_target(doc, src_asm, dst_asm, src_specs, settings, views_index, tak
     # T0 - replace annotations (explicit, confirmed policy only)
     dedupe = settings.existing in (EXISTING_ADD, EXISTING_REPLACE) or not settings.wants("views")
     if settings.existing == EXISTING_REPLACE and dst_specs:
-        plan_ids = replace_ids if replace_ids is not None else replaceable_ids(doc, dst_asm, views_index)
+        plan_ids = replace_ids if replace_ids is not None else replaceable_ids(
+            doc, dst_asm, src_specs, src_mark, settings, views_index)
         if plan_ids:
             try:
                 outcome.deleted, notes = delete_annotations(doc, dst_asm, plan_ids)
@@ -2833,6 +3059,7 @@ def clone_to_target(doc, src_asm, dst_asm, src_specs, settings, views_index, tak
             dst_inverse = dst_asm.GetTransform().Inverse
         except Exception:
             src_inverse = dst_inverse = None
+        copied_total = exists_total = 0
         txn = Transaction(doc, TRANSACTION_PREFIX + u"Copy annotations to %s" % (dst_mark or label))
         with disposing(txn) as t:
             t.Start()
@@ -2843,15 +3070,18 @@ def clone_to_target(doc, src_asm, dst_asm, src_specs, settings, views_index, tak
                         continue
                     is_sheet = spec_by_id[src_id].kind == "sheet"
                     try:
+                        # A sheet is compared in its own paper coordinates.
                         count, row, left_out, exists = copy_annotations(
-                            doc, src_view, dst_view, t2_transform(src_asm, dst_asm, is_sheet),
-                            settings, src_inverse=src_inverse, dst_inverse=dst_inverse,
+                            doc, src_view, dst_view,
+                            t2_transform(src_asm, dst_asm, is_sheet, src_view, dst_view), settings,
+                            src_inverse=Transform.Identity if is_sheet else src_inverse,
+                            dst_inverse=Transform.Identity if is_sheet else dst_inverse,
                             dedupe=dedupe)
                     except Exception as exc:
                         count, row, left_out, exists = 0, Result(src_view.Name, STATUS_FAILED, 0,
                                                                  short_error(exc)), [], 0
-                    outcome.copied += count
-                    outcome.tally.exists += exists
+                    copied_total += count
+                    exists_total += exists
                     outcome.unmatched.extend([(i, r) for i, r in left_out if R_EXISTS not in r])
                     if row.status != STATUS_SKIPPED or row.detail != u"no free annotations":
                         level = {STATUS_OK: LEVEL_OK}.get(row.status, LEVEL_SKIPPED)
@@ -2868,7 +3098,9 @@ def clone_to_target(doc, src_asm, dst_asm, src_specs, settings, views_index, tak
                         for note in notes:
                             outcome.note(LEVEL_SKIPPED, u"skipped %s: %s - %s"
                                          % (label, src_view.Name, note))
-                t.Commit()
+                _commit(t)
+                outcome.copied += copied_total
+                outcome.tally.exists += exists_total
             except Exception as exc:
                 _rollback(t)
                 outcome.note(LEVEL_FAILED, u"failed %s: annotations - %s" % (label, short_error(exc)))
@@ -2876,6 +3108,7 @@ def clone_to_target(doc, src_asm, dst_asm, src_specs, settings, views_index, tak
     # T3 - tags, dimensions, spot elevations
     t3_on = settings.wants("tags") or settings.wants("dimensions") or settings.wants("spot")
     if t3_on and model_pairs and match is not None:
+        done = Tally()
         txn = Transaction(doc, TRANSACTION_PREFIX + u"Re-create references on %s" % (dst_mark or label))
         with disposing(txn) as t:
             t.Start()
@@ -2891,7 +3124,7 @@ def clone_to_target(doc, src_asm, dst_asm, src_specs, settings, views_index, tak
                         outcome.note(LEVEL_FAILED, u"failed %s: tags and dimensions of %s - %s"
                                      % (label, src_view.Name, short_error(exc)))
                         continue
-                    outcome.tally.merge(tally)
+                    done.merge(tally)
                     for element_id, reason in tally.unmatched:
                         outcome.unmatched.append((element_id, reason))
                         outcome.note(LEVEL_SKIPPED, u"unmatched %s: element %s in %s - %s"
@@ -2899,7 +3132,8 @@ def clone_to_target(doc, src_asm, dst_asm, src_specs, settings, views_index, tak
                     if tally.tags_created:
                         outcome.note(LEVEL_OK, u"ok %s: %s created for unmatched members in %s"
                                      % (label, _plural(tally.tags_created, u"tag"), src_view.Name))
-                t.Commit()
+                _commit(t)
+                outcome.tally.merge(done)
             except Exception as exc:
                 _rollback(t)
                 outcome.note(LEVEL_FAILED, u"failed %s: tags and dimensions - %s"

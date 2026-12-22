@@ -336,7 +336,8 @@ class SheetManagerWindow(T3WPFWindow):
     # ── SHEETS Tab Logics ─────────────────────────────────────────
     def _load_sheets_data(self):
         state = self._row_state(self.all_sheets)
-        rows = self.revit_service.get_all_sheets()
+        rows = sorted(self.revit_service.get_all_sheets(),
+                      key=lambda row: _sheets.natural_key(row.element.SheetNumber))
         for item in rows:
             values = _sheets.sheet_values(item.element)
             for field, value in values.items():
@@ -650,22 +651,21 @@ class SheetManagerWindow(T3WPFWindow):
         try:
             success = 0
             errors = []
-            for index, item in enumerate(staged):
-                if not self.step_progress(index, "Applying sheet {}/{}...".format(
-                        index + 1, len(staged))):
-                    break
-                changes = _pend.pending_of(item)
-                try:
-                    _sheets.update_sheet(self.doc, item.element, changes)
-                except Exception as ex:
-                    errors.append("{}: {}".format(item.sheet_number, ex))
-                    continue
-                # The core returns only after Revit confirms the row committed.
-                item.commit_changes()
-                item._mana_original.update(changes)
-                _pend.clear_pending(item)
-                self._untrack(item)
-                success += 1
+            results = _sheets.apply_edits(
+                self.doc, [(item.element, _pend.pending_of(item)) for item in staged],
+                progress=lambda index, total: self.step_progress(
+                    index, "Applying sheet {}/{}...".format(index + 1, total)))
+            # The core returns only after Revit confirms what was committed.
+            for item, (written, reason) in zip(staged, results):
+                if reason:
+                    errors.append("{}: {}".format(item.sheet_number, reason))
+                item._mana_original.update(written)
+                for field in written:
+                    _pend.unstage(item, field)
+                if written and not _pend.has_pending(item):
+                    item.commit_changes()
+                    self._untrack(item)
+                    success += 1
             cancelled = self.is_cancelled
             self._load_sheets_data()
             self._apply_sheets_filters()
@@ -700,11 +700,15 @@ class SheetManagerWindow(T3WPFWindow):
     def _renum_first_number(self):
         """Number the first selected sheet will get, or '-' while START AT is invalid."""
         try:
-            start = int(self.renum_start_box.Text)
+            start = _sheets.number_text(self.renum_start_box.Text, 0)
         except (TypeError, ValueError):
             return "-"
         return u"{}{}{}".format(self.renum_prefix_box.Text or "", start,
                                 self.renum_suffix_box.Text or "")
+
+    def _renum_selected(self):
+        """Ticked rows in the order the grid shows them (the user can sort it)."""
+        return [item for item in self.renum_grid.Items if getattr(item, 'IsSelected', False)]
 
     def _on_renum_config_changed(self, sender, args):
         self._update_renum_summary()
@@ -719,18 +723,18 @@ class SheetManagerWindow(T3WPFWindow):
     def _on_renum_preview(self, sender, args):
         if not self._flush_edits():
             return False
-        selected = [item for item in self.renumber_items if item.IsSelected]
+        selected = self._renum_selected()
         if not selected:
             show_warning("Please select sheets in the preview grid first.",
                          title="Nothing Selected", owner=self)
             return False
         try:
-            start = int(self.renum_start_box.Text)
             step = int(self.renum_step_box.Text)
             prefix = self.renum_prefix_box.Text or ""
             suffix = self.renum_suffix_box.Text or ""
             pairs = _sheets.validate_renumber(self.doc, [
-                (item.sheet_model.element, "{}{}{}".format(prefix, start + index * step, suffix))
+                (item.sheet_model.element, "{}{}{}".format(
+                    prefix, _sheets.number_text(self.renum_start_box.Text, index * step), suffix))
                 for index, item in enumerate(selected)])
         except (ValueError, TypeError) as ex:
             show_error("Invalid renumber preview: {}".format(ex), owner=self)
@@ -745,9 +749,12 @@ class SheetManagerWindow(T3WPFWindow):
     def _on_renum_run(self, sender, args):
         if not self._on_renum_preview(None, None):
             return
-        selected = [item for item in self.renumber_items if item.IsSelected]
+        selected = self._renum_selected()
         pairs = [(item.sheet_model.element, item.preview_number) for item in selected]
-        result = confirm("Renumber {} selected sheet(s)?".format(len(selected)),
+        result = confirm("Renumber {} selected sheet(s), in the order shown?\n\n"
+                         "First: {} -> {}\nLast: {} -> {}".format(
+                             len(selected), selected[0].orig_number, selected[0].preview_number,
+                             selected[-1].orig_number, selected[-1].preview_number),
                          title="Confirm Renumber", ok_text="Renumber", owner=self)
         if not result:
             return

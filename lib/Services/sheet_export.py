@@ -7,7 +7,7 @@ Assistant (CPython 3); BatchOut itself imports apply_revit_display_fidelity
 from here. Reuses BatchOut's Services: batchout_profiles (settings),
 batchout_refs (DWG image references), batchout_report (report file).
 Native-crash markers and safe mode stay in the BatchOut window.
-Doc: docs/agents/sheet-export.md. Test: dev/test_sheet_export.py.
+Doc: docs/agents/sheet-export.md. Test: lite_guard/test_sheet_export.py.
 """
 from __future__ import unicode_literals
 
@@ -112,7 +112,7 @@ def settings_from(profile=None, **overrides):
         'report_format': p.get('ReportFormat') or 'XLSX',
         'report_columns': p.get('ReportColumns') or None,
     }
-    if s['export_setup'] == 'Use setup from file':          # BatchOut's "none" entry
+    if s['export_setup'].startswith('Use setup from file'):     # BatchOut's "none" entry
         s['export_setup'] = ''
     for k, v in overrides.items():
         if v is not None:
@@ -327,11 +327,10 @@ def pdf_options(stem, s):
                       ('HideScopeBoxes', 'hide_scope_boxes'),
                       ('HideCropBoundaries', 'hide_crop_boundaries'),
                       ('HideUnreferencedViewTags', 'hide_unreferenced_tags')):
-        if s.get(key):
-            try:
-                setattr(o, prop, True)
-            except Exception:
-                pass
+        try:
+            setattr(o, prop, bool(s.get(key)))     # both ways: Revit's default may be True
+        except Exception:
+            pass
     return o
 
 

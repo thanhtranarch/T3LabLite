@@ -7,11 +7,12 @@ controls, then calls plan_<mode>) and the cad_to_elements AI tool
 (core/tools/from_source.py). Lengths are in feet; `fmt(feet)` writes one for
 the details text (the window: project unit; the tool: mm). Each execute runs
 one Snippets/_cad_revit create_* call = one Transaction.
-Test: dev/test_tools_create_domain.py.
+Test: lite_guard/test_tools_create_domain.py.
 """
 import re
 
 from Snippets import _cad_geometry as geo
+from Snippets._compat import level_z
 
 
 class PlanError(Exception):
@@ -109,7 +110,7 @@ def plan_wall(doc, layers, level, level_name, height, offset, default_thk, inclu
             rect = geo.centerline_rect(x0, y0, x1, y1, t / 2.0)
             lp = geo.loop_from_polygon(rect) if rect else None
             if lp:
-                profiles.append((lp, [], level.Elevation + offset, height))
+                profiles.append((lp, [], level_z(level) + offset, height))
         details.append(u"Category: {}".format(cat["name"]))
         return Plan(len(profiles), "wall parts",
                     u"Create {} wall parts on {}?".format(len(profiles), level_name),
@@ -137,7 +138,7 @@ def plan_floor(doc, layers, level, level_name, offset, holes, part_category=None
              "ends meet, or tick the layer that holds the slab edges.")
     if part_category is not None:
         cat, thk = part_category, part_thickness
-        profiles = [(o, h, level.Elevation + offset, thk) for o, h in groups]
+        profiles = [(o, h, level_z(level) + offset, thk) for o, h in groups]
         details.append(u"Part thickness {} · category {}".format(fmt(thk), cat["name"]))
         return Plan(n, "floor parts", u"Create {} floor parts on {}?".format(n, level_name),
                     u"Create {} Parts".format(n), u"\n".join(details),
@@ -161,7 +162,7 @@ def plan_ceiling(doc, layers, level, level_name, offset, holes, part_category=No
              "outlines (closed polylines or lines whose ends meet).")
     if part_category is not None:
         cat, thk = part_category, part_thickness
-        profiles = [(o, h, level.Elevation + offset, thk) for o, h in groups]
+        profiles = [(o, h, level_z(level) + offset, thk) for o, h in groups]
         details.append(u"Part thickness {} · category {}".format(fmt(thk), cat["name"]))
         return Plan(n, "ceiling parts", u"Create {} ceiling parts on {}?".format(n, level_name),
                     u"Create {} Parts".format(n), u"\n".join(details),
@@ -265,7 +266,7 @@ def plan_beam(doc, layers, level, level_name, offset, w_min, w_max, merge, part_
     n = len(items)
     if part_category is not None:
         cat = part_category
-        top = level.Elevation + offset
+        top = level_z(level) + offset
         profiles = []
         for (x0, y0, x1, y1, w, h) in items:
             rect = geo.centerline_rect(x0, y0, x1, y1, geo.mm(w) / 2.0)
@@ -599,7 +600,7 @@ def plan_entry(doc, look, entry, layers, fmt=mm_text):
     if element == "lines":
         style = find_named(look.get("styles", lambda: cr.get_line_styles(doc)), wanted,
                            "line style") if wanted else None
-        view, z = None, level.Elevation + _mm(o, "offset_mm")
+        view, z = None, level_z(level) + _mm(o, "offset_mm")
         if o["view_id"] is not None:
             from Snippets._compat import make_eid
             view = doc.GetElement(make_eid(int(o["view_id"])))
@@ -612,7 +613,7 @@ def plan_entry(doc, look, entry, layers, fmt=mm_text):
             z = 0.0
             try:
                 if view.GenLevel is not None:
-                    z = view.GenLevel.Elevation
+                    z = level_z(view.GenLevel)
             except Exception:
                 pass
         return plan_lines(doc, layers, level_name, view, z, bool(o["merge"]), style)

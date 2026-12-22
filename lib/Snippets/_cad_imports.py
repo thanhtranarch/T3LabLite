@@ -3,7 +3,7 @@
 
 Shared by the ManaDWG window (GUI/ManaDWGDialog.py) and the `cad_imports` tool
 (core/tools/links.py), so no UI here. Tests: dev/test_dwg_delete.py,
-dev/test_dwg_view_navigation.py, dev/test_tools_data_domain.py.
+dev/test_dwg_view_navigation.py, lite_guard/test_tools_data_domain.py.
 """
 
 import logging
@@ -11,6 +11,7 @@ import logging
 from Autodesk.Revit.DB import (
     FilteredElementCollector,
     ImportInstance,
+    ModelPathUtils,
     SubTransaction,
     Transaction,
     TransactionStatus,
@@ -73,7 +74,9 @@ def collect_dwg_items(document):
                 try:
                     ext_ref = link_type.GetExternalFileReference()
                     if ext_ref is not None:
-                        file_path = str(ext_ref.GetAbsolutePath())
+                        # str(ModelPath) is only its .NET type name.
+                        file_path = ModelPathUtils.ConvertModelPathToUserVisiblePath(
+                            ext_ref.GetAbsolutePath()) or ""
                 except Exception:
                     pass
 

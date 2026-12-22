@@ -56,6 +56,12 @@ class FloorRow(object):
         self.IsSelected = is_selected
         level = doc.GetElement(element.LevelId)
         self.Level = (level.Name if level else "") or ""
+        # Rooms of an earlier phase overlap the new ones: show which is which.
+        phase = element.get_Parameter(BuiltInParameter.ROOM_PHASE)
+        if phase is None:
+            phase = element.get_Parameter(BuiltInParameter.PHASE_CREATED)
+        phase = doc.GetElement(phase.AsElementId()) if phase is not None else None
+        self.Phase = (phase.Name if phase else "") or ""
 
 
 class RoomSource(object):

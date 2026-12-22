@@ -7,3 +7,4 @@ description: |
   Shared with every AI-powered T3Lab tool - not just the Assistant chat.
 author: "Tran Tien Thanh"
 version: "1.0.0"
+context: zero-doc

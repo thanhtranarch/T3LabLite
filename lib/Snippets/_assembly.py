@@ -7,7 +7,7 @@ Assembly (cast unit) helpers for the Rebar & Assembly toolkit.
 Two halves, kept apart on purpose:
 
 * PURE PYTHON  - records, the skip rules (A1/A3/A4/A5), batch planning and
-  series naming. No Revit import at module level, so ``dev/test_assembly_rules.py``
+  series naming. No Revit import at module level, so ``lite_guard/test_assembly_rules.py``
   exercises the shipped source without Revit.
 * REVIT        - collectors and mutations. ``Autodesk.Revit.DB`` is imported
   inside each function. Mutations never raise per item: they return
@@ -28,6 +28,7 @@ __title__ = "Assembly"
 from collections import namedtuple
 
 from Snippets._compat import (
+    committed,
     disposing,
     eid_value,
     elem_name,
@@ -45,6 +46,12 @@ SKIP_IN_ASSEMBLY = u"already in assembly %s"
 SKIP_NOT_VALID = u"not valid for assembly"
 SKIP_NO_HOST = u"host missing"
 SKIP_STOPPED = u"stopped"
+
+# Words in the detail of an ``ok`` row that the user still has to act on.
+NOTE_LEFT_OUT = u"left out"
+NOTE_NOT_NAMED = u"could not name it"
+
+ROLLED_BACK = u"Revit rolled the change back while checking the model"
 
 STATUS_OK = "ok"
 STATUS_SKIPPED = "skipped"
@@ -102,7 +109,8 @@ class RebarRecord(_Record):
                ("assembly_id", NO_ASSEMBLY), ("partition", u""), ("number", u""),
                ("mark", u""), ("bar_type", u""), ("diameter_mm", 0.0),
                ("quantity", 1), ("shape", u""), ("is_shape_driven", False),
-               ("system_id", -1), ("in_group", False), ("is_link", False))
+               ("system_id", -1), ("in_group", False), ("is_link", False),
+               ("design_option", u""))      # name of a SECONDARY option, else empty
 
 
 class AssemblyRecord(_Record):
@@ -136,6 +144,13 @@ def summarize_results(results):
         if row.status == STATUS_OK:
             out["count"] += row.count
     return out
+
+
+def result_warning(row):
+    """The detail of an ``ok`` row that is not fully what was asked, else ''."""
+    if row.status == STATUS_OK and (NOTE_LEFT_OUT in row.detail or NOTE_NOT_NAMED in row.detail):
+        return row.detail
+    return u""
 
 
 class BatchPlan(object):
@@ -292,6 +307,39 @@ def diff_type_split(before, after):
     after_types = set(after.values())
     changed = sorted(i for i in before if i in after and before[i] != after[i])
     return len(after_types - before_types), len(before_types - after_types), changed
+
+
+def mark_changes(before, after):
+    """[(assembly id, old mark, new mark)] between two lists of AssemblyRecord.
+
+    Changing the members of one instance can move it to another type, and the
+    mark is the type name (A4).
+    """
+    now = dict((r.id, r.mark) for r in after)
+    return sorted((r.id, r.mark, now[r.id]) for r in before
+                  if r.id in now and now[r.id] != r.mark)
+
+
+def mark_changes_text(changes, shown=5):
+    """Sentence for the user about ``mark_changes``."""
+    lines = [u"%s is now %s" % (old or u"#%d" % ident, new or u"(no name)")
+             for ident, old, new in changes[:shown]]
+    if len(changes) > shown:
+        lines.append(u"and %d more" % (len(changes) - shown))
+    return (u"Revit moved %d %s to another type because the members changed: %s. Check the "
+            u"marks in the Assembly schedule."
+            % (len(changes), u"assembly" if len(changes) == 1 else u"assemblies",
+               u", ".join(lines)))
+
+
+def unexpected_marks(created, names, marks):
+    """[(id, wanted, actual)] of new assemblies that do not carry their series name.
+
+    Identical assemblies share one type, so naming a later one can rename the
+    earlier ones with it.
+    """
+    return [(ident, name, marks.get(ident, u"")) for ident, name in zip(created, names)
+            if ident in marks and marks[ident] != name]
 
 
 def expand_selection(records_by_id, selected_ids, assembly_members):
@@ -668,6 +716,24 @@ def host_records_from_ids(doc, element_ids):
 
 # ── MUTATIONS [REVIT] ────────────────────────────────────────────────────────
 
+def _commit(t):
+    """Commit or raise: a rolled-back commit must never be reported as done."""
+    if not committed(t):
+        raise RuntimeError(ROLLED_BACK)
+
+
+def _valid_rebar(doc, host_ids, rebar_ids):
+    """The rebar Revit accepts together with the hosts ([] when only the hosts work)."""
+    from Autodesk.Revit.DB import AssemblyInstance, ElementId
+
+    def accepted(ids):
+        return AssemblyInstance.AreElementsValidForAssembly(
+            doc, net_list(ElementId, [make_eid(i) for i in ids]), ElementId.InvalidElementId)
+
+    keep = [i for i in rebar_ids if accepted(host_ids + [i])]
+    return keep if keep and accepted(host_ids + keep) else []
+
+
 def _create_assembly(doc, plan, prefix, number, digits):
     """Create one assembly for `plan`; returns (Result, new_assembly_id_or_None)."""
     from Autodesk.Revit.DB import AssemblyInstance, ElementId, Transaction
@@ -683,9 +749,11 @@ def _create_assembly(doc, plan, prefix, number, digits):
         note = u""
         if not AssemblyInstance.AreElementsValidForAssembly(doc, ids, ElementId.InvalidElementId):
             if plan.rebar_ids:
-                # Retry with the hosts alone: one bad bar must not block the host.
-                ids = net_list(ElementId, [make_eid(i) for i in plan.host_ids])
-                note = u" (rebar left out: %d element(s) not valid for assembly)" % len(plan.rebar_ids)
+                # One bad bar must block neither the host nor the other bars.
+                keep = _valid_rebar(doc, plan.host_ids, plan.rebar_ids)
+                ids = net_list(ElementId, [make_eid(i) for i in plan.host_ids + keep])
+                note = u" (%d of %d rebar element(s) %s: not valid for assembly)" % (
+                    len(plan.rebar_ids) - len(keep), len(plan.rebar_ids), NOTE_LEFT_OUT)
             if not plan.rebar_ids or not AssemblyInstance.AreElementsValidForAssembly(
                     doc, ids, ElementId.InvalidElementId):
                 return Result(label, STATUS_SKIPPED, 0, SKIP_NOT_VALID), None
@@ -697,7 +765,7 @@ def _create_assembly(doc, plan, prefix, number, digits):
             try:
                 instance = AssemblyInstance.Create(doc, ids, naming_category)
                 new_id = eid_value(instance.Id)
-                t.Commit()
+                _commit(t)
             except Exception:
                 _rollback(t)
                 raise
@@ -713,14 +781,14 @@ def _create_assembly(doc, plan, prefix, number, digits):
                 t.Start()
                 try:
                     doc.GetElement(make_eid(new_id)).AssemblyTypeName = name
-                    t.Commit()
+                    _commit(t)
                 except Exception:
                     _rollback(t)
                     raise
             detail = u"assembly %d named %s%s" % (new_id, name, note)
         except Exception as exc:
-            detail = u"assembly %d created; could not name it %s: %s%s" % (
-                new_id, name, short_error(exc), note)
+            detail = u"assembly %d created; %s %s: %s%s" % (
+                new_id, NOTE_NOT_NAMED, name, short_error(exc), note)
     return Result(label, STATUS_OK, member_count, detail), new_id
 
 
@@ -831,7 +899,7 @@ def sync_rebar(doc, assembly_ids, rebar_index, progress=None):
                 t.Start()
                 try:
                     assembly.AddMemberIds(net_list(ElementId, [make_eid(r.id) for r in keep]))
-                    t.Commit()
+                    _commit(t)
                 except Exception:
                     _rollback(t)
                     raise
@@ -859,11 +927,27 @@ def _first_instance_per_type(doc):
     return first
 
 
+def _set_type_name(doc, instance, name):
+    """Name the assembly's type; (suffix for the detail, error or None)."""
+    try:
+        instance.AssemblyTypeName = name
+        return u"", None
+    except Exception as exc:
+        error = short_error(exc)
+    try:
+        doc.GetElement(instance.GetTypeId()).Name = name
+        return u" (type renamed)", None
+    except Exception:
+        return u"", error
+
+
 def rename_series(doc, type_ids_in_order, prefix, start, step, digits):
     """Rename assembly TYPES to a series in ONE Transaction "Rename assembly series".
 
     ``AssemblyTypeName`` is set once per type, on the first instance of that
-    type (when that is refused the type element itself is renamed). Run inside
+    type (when that is refused the type element itself is renamed). A type whose
+    current name another type of the batch wants gets a temporary name first, so
+    C-01..C-03 can become C-02..C-04. Run inside
     the caller's TransactionGroup. Returns ``(results, (split, merged,
     changed_ids))`` - the second item is ``diff_type_split`` over the whole
     model, never silent (A4).
@@ -879,32 +963,35 @@ def rename_series(doc, type_ids_in_order, prefix, start, step, digits):
     with disposing(txn) as t:
         t.Start()
         try:
+            old_names = dict((i, _assembly_mark(first[i])) for i in type_ids if i in first)
+            parked = set()
+            for type_id, name in zip(type_ids, names):
+                old = old_names.get(type_id)
+                if old and old != name and old in names:
+                    if _set_type_name(doc, first[type_id], u"T3 rename %d" % type_id)[1] is None:
+                        parked.add(type_id)
             for type_id, name in zip(type_ids, names):
                 instance = first.get(type_id)
                 if instance is None:
                     results.append(Result(name, STATUS_SKIPPED, 0,
                                           u"no assembly of this type left"))
                     continue
-                old = _assembly_mark(instance)
+                old = old_names[type_id]
                 if old == name:
                     results.append(Result(name, STATUS_SKIPPED, 0, u"already named so"))
                     continue
-                try:
-                    instance.AssemblyTypeName = name
-                    results.append(Result(name, STATUS_OK, 1, u"%s -> %s" % (old, name)))
+                suffix, error = _set_type_name(doc, instance, name)
+                if error is None:
+                    results.append(Result(name, STATUS_OK, 1, u"%s -> %s%s" % (old, name, suffix)))
                     continue
-                except Exception as exc:
-                    first_error = short_error(exc)
-                try:
-                    doc.GetElement(instance.GetTypeId()).Name = name
-                    results.append(Result(name, STATUS_OK, 1, u"%s -> %s (type renamed)" % (old, name)))
-                except Exception:
-                    results.append(Result(name, STATUS_FAILED, 0, first_error))
-            after = assembly_type_map(doc)
-            t.Commit()
+                if type_id in parked and _set_type_name(doc, instance, old)[1] is not None:
+                    error += u"; %s is now called %s" % (old, _assembly_mark(instance))
+                results.append(Result(name, STATUS_FAILED, 0, error))
+            _commit(t)
         except Exception:
             _rollback(t)
             raise
+    after = assembly_type_map(doc)
     return results, diff_type_split(before, after)
 
 

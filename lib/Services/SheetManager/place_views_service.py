@@ -13,14 +13,15 @@ class PlaceViewsService(object):
     
     def __init__(self, doc):
         self.doc = doc
-    
-    
+        self.refused = []       # ["view on sheet: reason"] of the last batch
+
     def place_view_on_sheet(self, sheet, view, location=None):
         """Place a view on a sheet"""
         try:
             # Revit allows legends on multiple sheets, but rejects ordinary
             # views already placed and views that cannot host a viewport.
             if not Viewport.CanAddViewToSheet(self.doc, sheet.Id, view.Id):
+                self._refuse(sheet, view, "it is already on a sheet, or cannot be placed on one")
                 return None
 
             # Default center location if not specified
@@ -33,18 +34,15 @@ class PlaceViewsService(object):
             
             # Create viewport
             viewport = Viewport.Create(self.doc, sheet.Id, view.Id, location)
-            print("SUCCESS: Placed view '{}' on sheet '{}'".format(view.Name, sheet.SheetNumber))
             return viewport
             
         except Exception as e:
-            print("Error placing view on sheet: {}".format(str(e)))
-            import traceback
-            try:                     # ScriptIO has no write() under CPython
-                traceback.print_exc()
-            except Exception:
-                pass
+            self._refuse(sheet, view, str(e).strip().split("\n")[0])
             return None
     
+    def _refuse(self, sheet, view, reason):
+        self.refused.append("{} on {}: {}".format(view.Name, sheet.SheetNumber, reason))
+
     def auto_arrange_views_on_sheet(self, sheet, views, rows=2, cols=2):
         """Auto-arrange multiple views on a sheet"""
         views = list(views)
@@ -74,6 +72,7 @@ class PlaceViewsService(object):
         The caller owns the Revit transaction. Returned entries are only
         confirmed placements; a non-placeable view is never counted as success.
         """
+        self.refused = []
         sheets, views = list(sheets), list(views)
         if not sheets or not views:
             return []

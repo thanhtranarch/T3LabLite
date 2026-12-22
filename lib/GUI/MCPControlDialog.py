@@ -1065,6 +1065,8 @@ class MCPControlWindow(T3WPFWindow):
         if err:
             logger.error('Teaching mode error: {}'.format(err))
         self._refresh_teaching()
+        if err and self._teaching_label is not None:
+            self._teaching_label.Text = 'Not changed: {}'.format(err)
 
     def _on_mark_sandbox(self, sender, e):
         if not HAS_SERVICE:
@@ -1076,6 +1078,8 @@ class MCPControlWindow(T3WPFWindow):
             logger.info('Sandbox document set: {}'.format(
                 info.get('title') if info else ''))
         self._refresh_teaching()
+        if err and self._sandbox_label is not None:
+            self._sandbox_label.Text = 'Not changed: {}'.format(err)
 
     # ── Manual config (Other AI apps) ────────────────────────────────────────
 

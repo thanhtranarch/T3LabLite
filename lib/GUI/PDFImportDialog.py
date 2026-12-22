@@ -9,14 +9,16 @@ clr.AddReference('System.Windows.Forms')
 
 from System.Collections.ObjectModel import ObservableCollection
 from System import Object
-from System.ComponentModel import INotifyPropertyChanged, PropertyChangedEventArgs
 from System.Windows import WindowState, Visibility
-from System.Windows.Controls import DataGridEditAction
+from System.Windows.Controls import DataGridEditAction, DataGridEditingUnit
+from System.Windows.Media import VisualTreeHelper
 from System.Windows.Forms import OpenFileDialog, DialogResult
 
-from pyrevit import forms, DB, revit
+from pyrevit import DB
 from GUI.WPF_Base import T3WPFWindow
 from GUI.T3Dialog import show_info, show_warning
+from Services.workset_naming import natural_sort_key
+from Snippets._compat import committed, disposing, eid_value
 from Snippets._host import resolve_doc, get_revit_version
 
 
@@ -98,22 +100,13 @@ def image_width_ft(img_type, resolution):
     return _FALLBACK_W_FT
 
 
-try:
-    _Reactive = getattr(forms, 'Reactive', object)
-except Exception:
-    _Reactive = object
-
-
-class ViewItem(_Reactive):
+class ViewItem(object):
     """One row in the view grid.
 
-    Implements INotifyPropertyChanged so the checkbox and PAGE pill update
-    reactively — no DataGrid.Items.Refresh() needed. Selection changes are
-    routed through the IsSelected *setter* (via on_toggle), which only fires
-    on a genuine user toggle (the binding's source-write direction), NOT when
-    a virtualized row is realized during scrolling. That is what lets the grid
-    stay virtualized (fast open, no crash on large models) while still keeping
-    live page-numbering and single-select behaviour.
+    A Python row cannot notify WPF, so the dialog refreshes the grid after a
+    toggle. Selection changes go through the IsSelected *setter* (on_toggle),
+    which only fires on a user toggle, never when a virtualized row is realized
+    while scrolling.
     """
 
     def __init__(self, name, type_label, view_id, on_toggle=None):
@@ -122,24 +115,9 @@ class ViewItem(_Reactive):
         self.view_id     = view_id
         self.PageNumber  = 0      # PDF page number assigned to this view (0 = none)
         self.is_manual   = False  # True when user has hand-set the page number
-        self._is_selected  = True
+        self._is_selected  = False
         self._page_display = u"–"  # string shown in the PAGE column (user-editable)
         self._on_toggle    = on_toggle
-        self._pc_handlers  = []
-
-    # ── INotifyPropertyChanged ──
-    def add_PropertyChanged(self, handler):
-        self._pc_handlers.append(handler)
-
-    def remove_PropertyChanged(self, handler):
-        if handler in self._pc_handlers:
-            self._pc_handlers.remove(handler)
-
-    def _raise(self, prop):
-        if self._pc_handlers:
-            args = PropertyChangedEventArgs(prop)
-            for h in list(self._pc_handlers):
-                h(self, args)
 
     @property
     def IsSelected(self):
@@ -151,7 +129,6 @@ class ViewItem(_Reactive):
         if value == self._is_selected:
             return
         self._is_selected = value
-        self._raise("IsSelected")
         if self._on_toggle is not None:
             self._on_toggle(self)
 
@@ -164,7 +141,6 @@ class ViewItem(_Reactive):
         if value == self._page_display:
             return
         self._page_display = value
-        self._raise("PageDisplay")
 
     def set_page(self, n):
         self.PageNumber  = n if n else 0
@@ -197,6 +173,7 @@ class PDFImportDialog(T3WPFWindow):
         # ManaSheets): load data in __init__, mutate one bound OC in place.
         self._oc = ObservableCollection[Object]()
         self.grid_views.ItemsSource = self._oc
+        self.grid_views.PreparingCellForEdit += self.page_edit_started
         try:
             self._load_views()
         except Exception as ex:
@@ -276,7 +253,13 @@ class PDFImportDialog(T3WPFWindow):
         finally:
             self.pnl_loading.Visibility = Visibility.Collapsed
 
-        items.sort(key=lambda x: x.Name)
+        items.sort(key=lambda x: natural_sort_key(x.Name))
+        try:                        # start with the open view, not the whole model
+            active = eid_value(doc.ActiveView.Id)
+            for item in items:
+                item._is_selected = (eid_value(item.view_id) == active)
+        except Exception:
+            pass
         self._all_items = items
         self._refresh_list()
         if load_error and not items:
@@ -310,9 +293,9 @@ class PDFImportDialog(T3WPFWindow):
             result.append(i)
 
         if self.cmb_sort.SelectedIndex == 1:
-            result.sort(key=lambda i: (i.Type, i.Name))
+            result.sort(key=lambda i: (i.Type, natural_sort_key(i.Name)))
         else:
-            result.sort(key=lambda i: i.Name)
+            result.sort(key=lambda i: natural_sort_key(i.Name))
 
         self._items = result
         self._assign_pages()
@@ -347,7 +330,7 @@ class PDFImportDialog(T3WPFWindow):
             if item.IsSelected:
                 self._loading = True
                 try:
-                    for other in self._items:
+                    for other in self._all_items:
                         if other is not item:
                             other.IsSelected = False
                 finally:
@@ -356,6 +339,15 @@ class PDFImportDialog(T3WPFWindow):
         else:
             self._assign_pages()
             self._update_status()
+        self._repaint()
+
+    def _repaint(self):
+        """Redraw ticks and page numbers. An open cell editor blocks Refresh()."""
+        try:
+            self.grid_views.CommitEdit(DataGridEditingUnit.Row, True)
+            self.grid_views.Items.Refresh()
+        except Exception:
+            pass
 
     def _assign_pages(self):
         """Assign sequential page numbers to selected views.
@@ -366,8 +358,7 @@ class PDFImportDialog(T3WPFWindow):
         auto_page = 1
         for item in self._items:
             if item.IsSelected:
-                if not item.is_manual:
-                    item.set_page(auto_page)
+                item.set_page(item.PageNumber if item.is_manual else auto_page)
                 auto_page += 1
             else:
                 # Deselected: always clear display; keep PageNumber for restore
@@ -436,15 +427,16 @@ class PDFImportDialog(T3WPFWindow):
 
         if self._mode == _MODE_ALL_IN_ONE:
             # Enforce single-select: keep only the first currently-selected view.
-            # Per-item PropertyChanged notifications update the checkboxes; no
-            # Items.Refresh() (which would fight the virtualized grid).
             first = next((i for i in self._items if i.IsSelected), None)
             self._loading = True
-            for item in self._items:
+            for item in self._all_items:
                 item.IsSelected = (item is first)
             self._loading = False
+        else:
+            self._assign_pages()
 
         self._update_status()
+        self._repaint()
 
     def browse_pdf_clicked(self, sender, args):
         dlg = OpenFileDialog()
@@ -480,6 +472,24 @@ class PDFImportDialog(T3WPFWindow):
     # Selection changes are handled by _on_item_toggle (routed from the
     # ViewItem.IsSelected setter), not a XAML CheckBox event — see ViewItem.
 
+    @staticmethod
+    def _page_box(element):
+        """The TextBox of the PAGE cell: a template column hands back its presenter."""
+        try:
+            element.ApplyTemplate()
+            return VisualTreeHelper.GetChild(element, 0)
+        except Exception:
+            return None
+
+    def page_edit_started(self, sender, args):
+        box = self._page_box(args.EditingElement)
+        if box is not None:
+            try:
+                box.Focus()
+                box.SelectAll()
+            except Exception:
+                pass
+
     def cell_edit_ending(self, sender, args):
         """Validate a manual page-number edit in the PAGE column (index 1)."""
         # Identify which column was edited
@@ -495,23 +505,25 @@ class PDFImportDialog(T3WPFWindow):
         item = args.Row.Item
         if not isinstance(item, ViewItem):
             return
-        tb = args.EditingElement
+        tb = self._page_box(args.EditingElement)
         if tb is None:
             return
 
-        raw = u""
+        raw = u"{}".format(tb.Text or u"").strip()
+        if raw == item.PageDisplay:
+            return
         try:
-            raw = str(tb.Text).strip()
             val = int(raw)
-            if val > 0:
-                item.PageDisplay = str(val)
-                item.PageNumber  = val
-                item.is_manual   = True
-            else:
-                args.Cancel = True  # reject zero or negative
-        except Exception:
-            args.Cancel = True  # reject non-integer input
-
+        except ValueError:
+            val = 0
+        if val < 1:
+            # nothing is written back (Explicit binding): the cell shows the old page
+            self.txt_status.Text = u"Page must be a whole number, 1 or more."
+            return
+        item.PageNumber = val
+        item.is_manual  = True
+        if item.IsSelected:
+            item.set_page(val)
         self._update_status()
 
     def import_clicked(self, sender, args):
@@ -538,18 +550,24 @@ class PDFImportDialog(T3WPFWindow):
             return
 
         resolution = RESOLUTION_MAP.get(self.cmb_resolution.SelectedIndex, 300)
+        self._page_count = None     # read from the PDF only when an import fails
 
         self._set_ui_busy(True)
         # The page count of an "all pages" import is unknown until it ends.
         self.begin_progress(len(selected) if self._mode == _MODE_SEQUENTIAL else 1)
 
-        if self._mode == _MODE_ALL_IN_ONE:
-            imported, errors = self._do_import_all_in_one(
-                selected[0], resolution, doc)
-            total = imported + len(errors)
-        else:
-            imported, errors, total = self._do_import_sequential(
-                selected, resolution, doc)
+        # One group: one Undo removes the whole import, whatever the page count.
+        with disposing(DB.TransactionGroup(doc, "T3Lab - PDF Import")) as group:
+            group.Start()
+            if self._mode == _MODE_ALL_IN_ONE:
+                imported, errors = self._do_import_all_in_one(
+                    selected[0], resolution, doc)
+                total = imported + len(errors)
+            else:
+                imported, errors, total = self._do_import_sequential(
+                    selected, resolution, doc)
+            if imported:
+                group.Assimilate()
 
         stopped = self.is_cancelled
         self.end_progress()
@@ -577,7 +595,8 @@ class PDFImportDialog(T3WPFWindow):
             if not self.step_progress(index, u"Page {} → {}".format(page_num, item.Name)):
                 break
             try:
-                with revit.Transaction("PDF Import", doc=doc):
+                with disposing(DB.Transaction(doc, "PDF Import")) as t:
+                    t.Start()
                     view      = doc.GetElement(item.view_id)
                     options   = make_image_type_options(
                         self._pdf_path, resolution, page_num, self._version)
@@ -585,12 +604,20 @@ class PDFImportDialog(T3WPFWindow):
                     placement = DB.ImagePlacementOptions()
                     placement.Location = DB.XYZ.Zero
                     DB.ImageInstance.Create(doc, view, img_type.Id, placement)
-                    imported += 1
+                    if not committed(t):
+                        raise RuntimeError(u"Revit rolled this page back.")
+                imported += 1
             except Exception as ex:
                 errors.append(
                     u"Page {} → '{}': {}".format(page_num, item.Name, str(ex)))
 
         return imported, errors, total
+
+    def _past_last_page(self, page_num):
+        if self._page_count is None:
+            from Intelligence.knowledge.pdf_text import page_count
+            self._page_count = page_count(self._pdf_path)
+        return 0 < self._page_count < page_num
 
     def _do_import_all_in_one(self, target_item, resolution, doc):
         """All-in-one mode: import every PDF page into one view, left-to-right strip.
@@ -610,8 +637,9 @@ class PDFImportDialog(T3WPFWindow):
             if not self.step_progress(0, u"Importing page {}".format(page_num)):
                 break
             try:
-                with revit.Transaction(
-                        u"PDF Import — page {}".format(page_num), doc=doc):
+                with disposing(DB.Transaction(
+                        doc, u"PDF Import — page {}".format(page_num))) as t:
+                    t.Start()
                     options  = make_image_type_options(
                         self._pdf_path, resolution, page_num, self._version)
                     img_type = DB.ImageType.Create(doc, options)
@@ -623,13 +651,14 @@ class PDFImportDialog(T3WPFWindow):
                     # otherwise that page would be re-imported forever.
                     actual = getattr(img_type, 'PageNumber', page_num)
                     if actual and int(actual) != page_num:
-                        past_end = True
-                        doc.Delete(img_type.Id)
+                        past_end = True     # leaving the block rolls the type back
                     else:
                         img_w     = image_width_ft(img_type, resolution)
                         placement = DB.ImagePlacementOptions()
                         placement.Location = DB.XYZ(x_offset, 0, 0)
                         DB.ImageInstance.Create(doc, view, img_type.Id, placement)
+                        if not committed(t):
+                            raise RuntimeError(u"Revit rolled this page back.")
 
                         x_offset += img_w + _GAP_FT
                         imported += 1
@@ -640,9 +669,10 @@ class PDFImportDialog(T3WPFWindow):
 
             except Exception as ex:
                 msg = str(ex)
-                # Revit raises this specific message when PageNumber exceeds
-                # the number of pages in the PDF — that's the normal end condition.
-                if "PageNumber" in msg or "does not contain" in msg:
+                # Asking for a page after the last one is the normal end. The
+                # message is only a fallback: it is translated on localized Revit.
+                if self._past_last_page(page_num) or \
+                        "PageNumber" in msg or "does not contain" in msg:
                     break
                 errors.append(u"Page {}: {}".format(page_num, msg[:120]))
                 break  # unexpected error — stop
@@ -678,6 +708,7 @@ class PDFImportDialog(T3WPFWindow):
             self._loading = False
         self._assign_pages()
         self._update_status()
+        self._repaint()
 
 
 def show_pdf_import():

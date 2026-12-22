@@ -603,7 +603,7 @@ class LLMSettingWindow(T3WPFWindow):
         return None
 
     def _warn_if_plaintext(self):
-        """DPAPI threw on save: the key is stored as plain text — say so."""
+        """DPAPI threw or is missing on save: the key is stored as plain text — say so."""
         try:
             from config import secret_store
             err = secret_store.last_protect_error()
@@ -614,7 +614,7 @@ class LLMSettingWindow(T3WPFWindow):
         self._confirm_info(
             u"The API key was saved WITHOUT Windows encryption, as plain text "
             u"in %APPDATA%\\T3LabAI\\settings.json.",
-            u"Windows DPAPI failed: {}\n\nAnyone who can read that file can "
+            u"Windows encryption failed: {}\n\nAnyone who can read that file can "
             u"use the key. Restart Revit and click Save Key again to encrypt "
             u"it.".format(err))
 
@@ -638,6 +638,11 @@ class LLMSettingWindow(T3WPFWindow):
 
     # ─── Local server host (Ollama / LM Studio) ────────────────────────────
 
+    def _host_not_saved(self):
+        """What was typed stays in the box, still marked as unsaved."""
+        self._set_status(u"Server URL not saved: settings.json is locked by another "
+                         u"Revit session or read-only. Close it, then try again.")
+
     def save_host_clicked(self, sender, e):
         try:
             from config.settings import T3LabAISettings
@@ -655,8 +660,11 @@ class LLMSettingWindow(T3WPFWindow):
             # localhost — even immediately after a "successful" Save.
             key = self._HOST_KEY_MAP.get(name)
             if key:
-                T3LabAISettings().set_api_key(key, host)
+                saved = T3LabAISettings().set_api_key(key, host)
                 provider = router.get_active_provider()
+                if not saved:
+                    self._host_not_saved()
+                    return
                 if provider and hasattr(provider, "reload_credentials"):
                     provider.reload_credentials()
 
@@ -1775,13 +1783,27 @@ class LLMSettingWindow(T3WPFWindow):
         except Exception as ex:
             self._fail_action(u"General · saving your name", ex)
 
+    def _toggle_saved(self, saved, toggle, guard):
+        """A switch whose setting was not written goes back, and says so."""
+        if saved:
+            return
+        setattr(self, guard, True)
+        try:
+            toggle.IsChecked = not bool(toggle.IsChecked)
+        finally:
+            setattr(self, guard, False)
+        self._set_status(u"Not saved: settings.json is locked by another Revit "
+                         u"session or read-only. The switch was put back.")
+
     def ai_mode_toggled(self, sender, e):
         """Persist the global AI Mode state for tools."""
         if getattr(self, '_ai_mode_guard', False):
             return
         try:
             from config.settings import get_settings
-            get_settings().set_ai_mode_enabled(bool(self.ai_mode_toggle.IsChecked))
+            self._toggle_saved(
+                get_settings().set_ai_mode_enabled(bool(self.ai_mode_toggle.IsChecked)),
+                self.ai_mode_toggle, '_ai_mode_guard')
         except Exception as ex:
             self._fail_action(u"General · AI mode", ex)
 
@@ -1792,7 +1814,8 @@ class LLMSettingWindow(T3WPFWindow):
         try:
             from config.settings import get_settings
             mode = 'confirm' if self.action_mode_toggle.IsChecked else 'auto'
-            get_settings().set_agent_option('action_mode', mode)
+            self._toggle_saved(get_settings().set_agent_option('action_mode', mode),
+                               self.action_mode_toggle, '_action_guard')
         except Exception as ex:
             self._fail_action(u"General · action mode", ex)
 
@@ -1802,9 +1825,10 @@ class LLMSettingWindow(T3WPFWindow):
             return
         try:
             from config.settings import get_settings
-            get_settings().set_agent_option(
+            self._toggle_saved(get_settings().set_agent_option(
                 'extended_thinking',
-                bool(self.extended_thinking_toggle.IsChecked))
+                bool(self.extended_thinking_toggle.IsChecked)),
+                self.extended_thinking_toggle, '_think_guard')
         except Exception as ex:
             self._fail_action(u"General · extended thinking", ex)
 
@@ -1814,8 +1838,9 @@ class LLMSettingWindow(T3WPFWindow):
             return
         try:
             from config.settings import get_settings
-            get_settings().set_agent_option(
-                'auto_model', bool(self.auto_model_toggle.IsChecked))
+            self._toggle_saved(get_settings().set_agent_option(
+                'auto_model', bool(self.auto_model_toggle.IsChecked)),
+                self.auto_model_toggle, '_auto_model_guard')
         except Exception as ex:
             self._fail_action(u"General · auto model switch", ex)
 
@@ -1829,9 +1854,10 @@ class LLMSettingWindow(T3WPFWindow):
             return
         try:
             from config.settings import get_settings
-            get_settings().set_agent_option(
+            self._toggle_saved(get_settings().set_agent_option(
                 'quality_mode',
-                bool(self.quality_mode_toggle.IsChecked))
+                bool(self.quality_mode_toggle.IsChecked)),
+                self.quality_mode_toggle, '_quality_guard')
         except Exception as ex:
             self._fail_action(u"General · quality mode", ex)
 
@@ -1841,8 +1867,9 @@ class LLMSettingWindow(T3WPFWindow):
             return
         try:
             from config.settings import get_settings
-            get_settings().set_show_tool_calls(
-                bool(self.show_tool_calls_toggle.IsChecked))
+            self._toggle_saved(get_settings().set_show_tool_calls(
+                bool(self.show_tool_calls_toggle.IsChecked)),
+                self.show_tool_calls_toggle, '_verbosity_guard')
         except Exception as ex:
             self._fail_action(u"General · show tool calls", ex)
 
@@ -1852,8 +1879,9 @@ class LLMSettingWindow(T3WPFWindow):
             return
         try:
             from config.settings import get_settings
-            get_settings().set_show_thinking(
-                bool(self.show_thinking_toggle.IsChecked))
+            self._toggle_saved(get_settings().set_show_thinking(
+                bool(self.show_thinking_toggle.IsChecked)),
+                self.show_thinking_toggle, '_verbosity_guard')
         except Exception as ex:
             self._fail_action(u"General · show thinking", ex)
 
@@ -2989,8 +3017,9 @@ class LLMSettingWindow(T3WPFWindow):
         try:
             on = bool(self.knowledge_embed_toggle.IsChecked)
             from config.settings import get_settings
-            get_settings().set_knowledge_option('embeddings_enabled', on)
-            if not on:
+            saved = get_settings().set_knowledge_option('embeddings_enabled', on)
+            self._toggle_saved(saved, self.knowledge_embed_toggle, '_embed_guard')
+            if not on or not saved:
                 return
 
             def _ensure():

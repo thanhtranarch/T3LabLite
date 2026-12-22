@@ -13,6 +13,7 @@ from Snippets._picking import pick_element_ids
 from Snippets._units import project_length_unit, MILLIMETERS
 # Revit side shared with the rehost_to_level tool (core/tools/model.py).
 from Snippets.revit_handlers import silence_warnings
+from Snippets._compat import committed
 from Snippets.wall_tools import adjust_element
 
 _XAML = os.path.join(os.path.dirname(__file__), 'Tools', 'WallAdjustBase.xaml')
@@ -182,7 +183,11 @@ class WallAdjustBaseWindow(T3WPFWindow):
                     adjusted += 1
                 else:
                     failed += 1
-            t.Commit()
+            if not committed(t):
+                show_error("Nothing was changed: Revit rolled the run back.", title=_TITLE,
+                           details="Elements inside groups, or pinned by constraints, can cause "
+                                   "this. Try fewer elements to find the one.", owner=self)
+                return
         except Exception as ex:
             t.RollBack()
             show_error("Nothing was changed: Revit refused the new offsets.", title=_TITLE,
@@ -193,8 +198,8 @@ class WallAdjustBaseWindow(T3WPFWindow):
             adjusted, count, target_level.Name)
         details = None
         if failed > 0:
-            details = ("{} could not be updated: the level or offset is read-only, or the top "
-                       "is unconnected.".format(failed))
+            details = ("{} could not be updated: the level or offset is read-only, the top "
+                       "is unconnected, or it is a floor or beam (they have no top level).".format(failed))
 
         self.Close()
         (show_warning if failed else show_info)(msg, title=_TITLE, details=details)

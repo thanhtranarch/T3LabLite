@@ -2,7 +2,7 @@
 """Rebar and assembly tools as specs: inspect_rebar (Rebar Check, assembly list),
 rebar_tools (Cast Unit Manager, Clone Drawing), export_bvbs (BVBS Export).
 The logic is the ribbon tools' Snippets; this only maps arguments and results.
-Test: dev/test_tools_rebar_domain.py."""
+Test: lite_guard/test_tools_rebar_domain.py."""
 from __future__ import unicode_literals
 
 import os
@@ -158,8 +158,8 @@ def check_rebar(doc, args):
     out = {'summary': rc.summarize(data.rows, issues, data.assemblies), 'by_check': by_check,
            'issues_shown': len(shown), 'issues': [_issue_row(i) for i in shown[:MAX_ROWS]]}
     if not deep:
-        out['note'] = ('Geometry not read: bbox is not checked and dup compares shape, type and '
-                       'quantity only. deep=true reads bar geometry (slow on big models).')
+        out['note'] = ('Geometry not read: bbox is not checked and dup compares shape and '
+                       'type only. deep=true reads bar geometry (slow on big models).')
     plan = rc.plan_fix([i for i in issues if i.fixable])
     if plan.sync_assembly_ids or plan.assign_ids:
         out['fix'] = {}
@@ -445,8 +445,8 @@ def clone_drawing(doc, args):
     if settings.existing == dc.EXISTING_REPLACE:
         for r in targets:
             if r.view_ids or r.sheet_ids:
-                replace_plan[r.id] = dc.replaceable_ids(doc, doc.GetElement(make_eid(r.id)),
-                                                        views_index)
+                replace_plan[r.id] = dc.replaceable_ids(doc, doc.GetElement(make_eid(r.id)), specs,
+                                                        src.mark, settings, views_index)
     deletes = sum(len(ids) for plan in replace_plan.values() for _v, ids in plan)
     message, details, _ok = dc.confirm_text(mark_of(src), specs, len(targets), settings, deletes)
     out = {'source': mark_of(src), 'preset': preset, 'existing': settings.existing,

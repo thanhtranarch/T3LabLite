@@ -29,6 +29,8 @@ from Snippets import xlsx_table as xt
 from Snippets.param_values import read_text, write_text
 
 EID_HEADER = 'Element ID'
+# Characters XML 1.0 cannot carry: one of them makes the whole workbook unreadable.
+_XML_ILLEGAL = re.compile(u'[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]')
 _EID_ALIASES = ('element id', 'elementid', 'element_id', 'id')
 
 
@@ -52,6 +54,13 @@ def sheet_names_for(schedule_names):
         used.add(cand.lower())
         out[name] = cand
     return out
+
+
+def _comparable(value):
+    """A cell as both sides of a round trip read it: Revit keeps CR LF in
+    multi-line text, a workbook gives back LF and no control characters."""
+    text = (value or '').replace('\r\n', '\n').replace('\r', '\n')
+    return _XML_ILLEGAL.sub('', text).strip()
 
 
 def _is_number(text):
@@ -82,7 +91,7 @@ def write_xlsx(path, sheets):
     shared, index = [], {}
 
     def si(text):
-        text = '' if text is None else str(text)
+        text = '' if text is None else _XML_ILLEGAL.sub('', str(text))
         if text not in index:
             index[text] = len(shared)
             shared.append(text)
@@ -246,8 +255,8 @@ def diff_rows(schedule_name, fields, current, imported):
             i = col.get(name)
             if i is None or not fields[i].get('can_edit'):
                 continue
-            new = (new or '').strip()
-            old = (live[i] or '').strip() if i < len(live) else ''
+            new = _comparable(new)
+            old = _comparable(live[i]) if i < len(live) else ''
             if new != old and not _same_number(new, old):
                 changes.append({'schedule': schedule_name, 'element_id': eid,
                                 'field': name, 'field_index': i,
@@ -345,6 +354,16 @@ def _find_param(doc, elem, field, cache):
         return elem.LookupParameter(field['name'])
     except Exception:
         return None
+
+
+def _is_on_type(param, elem):
+    """True when `param` was found on the type of `elem`, not on `elem`."""
+    from Snippets._compat import eid_value
+    try:
+        return (param.Element is not None
+                and eid_value(param.Element.Id) == eid_value(elem.GetTypeId()))
+    except Exception:
+        return False
 
 
 def schedule_values(doc, schedule):
@@ -450,6 +469,13 @@ def apply_changes(doc, changes):
                     errors.append("ID {}: '{}' not found".format(ch['element_id'], ch['field']))
                     failed.append(ch)
                     continue
+                if _is_on_type(param, elem):
+                    # A shared parameter bound to the type can still report an
+                    # Instance field; writing it would change every instance.
+                    errors.append("ID {}: '{}' is a type parameter shared by every instance "
+                                  "- edit the type in Revit".format(ch['element_id'], ch['field']))
+                    failed.append(ch)
+                    continue
                 err = write_text(param, ch['new'], blank_is_zero=True)
                 if err:
                     errors.append("ID {}: {} — {}".format(ch['element_id'], ch['field'], err))
@@ -473,8 +499,8 @@ def read_back(doc, changes):
     for ch in changes:
         elem = doc.GetElement(make_eid(ch['element_id']))
         param = _find_param(doc, elem, ch['field_def'], cache) if elem is not None else None
-        got = read_text(param).strip()
-        new = (ch['new'] or '').strip()
+        got = _comparable(read_text(param))
+        new = _comparable(ch['new'])
         if got != new and not _same_number(got, new) and _lead_number(got) != _lead_number(new):
             out.append(dict(ch, now=got))
     return out

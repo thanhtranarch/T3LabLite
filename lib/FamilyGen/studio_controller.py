@@ -1265,6 +1265,12 @@ class StudioController(object):
                 return
             self._remember('folder', folder)
             self.post({'type': 'folder', 'path': folder})
+        from FamilyGen.builder_report import family_file_path, report_lines
+        if not into_family:
+            target = family_file_path(folder, schema.get('family_name'))
+            if os.path.isfile(target) and not self.revit.confirm_replace(target):
+                self._status(u'Nothing was created. Rename the family to keep both files.', 'warning')
+                return
         load = bool(message.get('load', self.prefs.get('load', False)))
         self._creating = True
         self._set_busy(True, u'Revit is building "{}"…'.format(schema.get('family_name')),
@@ -1281,7 +1287,6 @@ class StudioController(object):
                 self.post({'type': 'chat', 'role': 'error', 'text': error})
                 self._status(u'"{}" was not created.'.format(schema.get('family_name')), 'danger')
                 return
-            from FamilyGen.builder_report import report_lines
             lines = report_lines(report)
             # Progress first: the page rewrites the "building" node in place, then the report card.
             saved = report.get('saved_path') or u''

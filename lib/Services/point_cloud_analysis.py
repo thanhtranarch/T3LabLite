@@ -7,7 +7,7 @@ Moved out of the dialog 2026-10-02 for the MCP point cloud tools, which were
 removed again 2026-10-20 (no MCP client had called them since tracking began
 on 2026-10-03; the wizard is what people use). No WPF and no pyRevit
 forms here. The Revit API names are imported when Revit is present; under
-plain CPython (dev/test_pointcloud_detect.py) they are None and the test
+plain CPython (lite_guard/test_pointcloud_detect.py) they are None and the test
 injects stubs.
 
 THREADING: every GetPoints call must run on Revit's main thread — an
@@ -18,6 +18,8 @@ never through the HTTP-thread read fallback.
 """
 
 import math
+
+from Snippets._compat import level_z
 
 try:
     from Autodesk.Revit.DB import FilteredElementCollector, Grid, Level, Plane, XYZ
@@ -481,12 +483,12 @@ class PointCloudAnalyzer(object):
         best      = None
         best_diff = float('inf')
         for lv in levels:
-            diff = z_ft - lv.Elevation
+            diff = z_ft - level_z(lv)
             if 0.0 <= diff < best_diff:
                 best_diff = diff
                 best = lv
         if best is None and levels:
-            best = sorted(levels, key=lambda l: abs(l.Elevation - z_ft))[0]
+            best = sorted(levels, key=lambda l: abs(level_z(l) - z_ft))[0]
         return best
 
     # ── Wall detection ─────────────────────────────────────────────────────────

@@ -53,6 +53,7 @@ if _LIB_DIR not in sys.path:
 from GUI.WPF_Base import T3WPFWindow
 from GUI import T3Dialog
 from Selection import explorer
+from Snippets.doc_transfer import same_doc
 
 _XAML = os.path.join(os.path.dirname(__file__), 'Tools', 'ManaSelect.xaml')
 
@@ -86,7 +87,7 @@ def _save_settings(data):
         pass
 
 
-from Snippets._compat import clr_namespace   # per-load .NET type name (CLAUDE.md rule 5)
+from Snippets._compat import clr_namespace, committed   # per-load .NET type name (CLAUDE.md rule 5)
 class _ActionHandler(IExternalEventHandler):
     """Chạy một callable trên thread API của Revit.
 
@@ -102,26 +103,30 @@ class _ActionHandler(IExternalEventHandler):
     __namespace__ = clr_namespace('ManaSelectActionHandler')
 
     def __init__(self, owner=None):
-        self._action = None
+        self._actions = []
         self._owner = owner
 
     def set_action(self, action):
-        self._action = action
+        """Queue `action`. Revit merges Raises made before it idles into one
+        Execute, so a refresh must not replace a Delete that is still waiting.
+        The same method queued twice (typing in the search box) runs once."""
+        if action not in self._actions:
+            self._actions.append(action)
 
     def Execute(self, uiapp):
-        action = self._action
-        self._action = None
-        if action is None:
-            return
+        actions, self._actions = self._actions, []
         # Bên trong Execute() ta ĐANG ở trong API context. Bật cờ để mọi
         # `_run_in_revit` lồng bên trong gọi THẲNG thay vì Raise() thêm một
-        # lần: Raise lồng nhau đẩy việc sang chu kỳ idle sau, và vì
-        # `set_action` ghi đè nên việc đang chờ có thể bị mất trắng.
+        # lần: Raise lồng nhau đẩy việc sang chu kỳ idle sau.
         owner = self._owner
         if owner is not None:
             owner._in_api_context = True
         try:
-            action()
+            # The queued ids belong to the project they were ticked in.
+            if actions and owner is not None and owner._follow_active_document(uiapp):
+                return
+            for action in actions:
+                action()
         except Exception as ex:
             # Ngoại lệ thoát ra khỏi Execute() làm Revit crash native, nên
             # chặn ở đây và báo bằng TaskDialog (T3Dialog có thể chưa dựng được
@@ -165,6 +170,7 @@ class ManaSelectWindow(T3WPFWindow):
         T3WPFWindow.__init__(self, _XAML)
         self.uidoc = revit.uidoc
         self.doc = revit.doc
+        self._doc_title = self._title_of(self.doc)
 
         self._loading = True            # chặn event trong lúc nạp combo box
 
@@ -216,15 +222,39 @@ class ManaSelectWindow(T3WPFWindow):
         thread chính của Revit, cũng là thread UI của WPF, nên `action` được
         phép cập nhật control luôn.
 
-        Hai lần Raise liên tiếp: `set_action` ghi đè, Revit gộp lại một lần
-        gọi — action sau thắng. Đó là hành vi đúng cho nạp lại cây, vì action
-        đọc giá trị combo box lúc THỰC THI chứ không phải lúc xếp hàng.
+        Hai lần Raise liên tiếp: Revit gộp lại một lần gọi, handler chạy lần
+        lượt mọi action đang xếp hàng.
         """
         if not self._modeless or self._in_api_context:
             action()
             return
         self._action_handler.set_action(action)
         self._action_event.Raise()
+
+    @staticmethod
+    def _title_of(doc):
+        try:
+            return doc.Title
+        except Exception:
+            return '?'
+
+    def _follow_active_document(self, uiapp):
+        """True when the user switched project since the tree was read: the
+        window then shows the new project and nothing that was queued runs."""
+        uidoc = uiapp.ActiveUIDocument
+        if uidoc is not None and same_doc(uidoc.Document, self.doc):
+            return False
+        old = self._doc_title
+        if uidoc is None:
+            self._set_status('No project is open — nothing was changed')
+            return True
+        self.uidoc, self.doc = uidoc, uidoc.Document
+        self._doc_title = self._title_of(self.doc)
+        self._reload_explore_impl()
+        self._set_status('Active project is now "%s" (was "%s"). The tree was '
+                         'reloaded and nothing was changed — tick again.'
+                         % (self._doc_title, old))
+        return True
 
     @staticmethod
     def _pick_saved(combo, options, saved):
@@ -758,7 +788,11 @@ class ManaSelectWindow(T3WPFWindow):
 
     # -- Pick in model (cửa sổ vẫn mở) ---------------------------------------
     def _on_explore_pick(self, sender, e):
-        self._run_in_revit(self._pick_impl)
+        if self._modeless:
+            self._run_in_revit(self._pick_impl)
+        else:
+            # A modal window blocks the model: hide, pick, show again.
+            self.request_pick(self._pick_impl)
 
     def _pick_impl(self):
         """Cho người dùng khoanh phần tử ngay trong model rồi xem đúng những
@@ -851,6 +885,11 @@ class ManaSelectWindow(T3WPFWindow):
                 'Display to Active View first.' % ex,
                 title='Zoom', owner=self)
 
+    @staticmethod
+    def _commit(transaction):
+        if not committed(transaction):
+            raise RuntimeError('Revit rolled the change back.')
+
     def _on_explore_isolate(self, sender, e):
         ids = self._require_checked('Isolate')
         if ids:
@@ -867,7 +906,7 @@ class ManaSelectWindow(T3WPFWindow):
         try:
             transaction.Start()
             view.IsolateElementsTemporary(explorer.to_id_list(ids))
-            transaction.Commit()
+            self._commit(transaction)
             self._set_status('Isolated %d element(s) in %s' % (len(ids), view.Name))
         except Exception as ex:
             try:
@@ -898,7 +937,7 @@ class ManaSelectWindow(T3WPFWindow):
         try:
             transaction.Start()
             view.HideElementsTemporary(explorer.to_id_list(ids))
-            transaction.Commit()
+            self._commit(transaction)
             self._set_status('Temporarily hid %d element(s) in %s — press Reset '
                              'to show them again' % (len(ids), view.Name))
         except Exception as ex:
@@ -927,7 +966,7 @@ class ManaSelectWindow(T3WPFWindow):
         try:
             transaction.Start()
             view.DisableTemporaryViewMode(TemporaryViewMode.TemporaryHideIsolate)
-            transaction.Commit()
+            self._commit(transaction)
             self._set_status('Reset temporary hide/isolate in %s' % view.Name)
         except Exception as ex:
             try:
@@ -947,16 +986,42 @@ class ManaSelectWindow(T3WPFWindow):
         # Hỏi TRƯỚC khi vào API context: dialog xác nhận là việc của WPF, và
         # dựng nó bên trong Execute() sẽ chặn vòng lặp idle của Revit.
         if not T3Dialog.confirm(
-                'Delete %d element(s) from the model?\n\n'
-                'This changes the model. Ctrl+Z undoes it as a single step.'
-                % len(ids),
+                'Delete %d element(s) from "%s"?\n\n'
+                'Pinned elements are skipped. Elements that depend on a deleted '
+                'one (tags, dimensions, hosted families) go with it.\n'
+                'Ctrl+Z undoes it as a single step.'
+                % (len(ids), self._doc_title),
                 title='Delete elements', ok_text='Delete', cancel_text='Keep',
                 danger=True, owner=self):
             self._set_status('Delete cancelled — nothing was changed')
             return
         self._run_in_revit(lambda: self._delete_impl(ids))
 
+    def _deletable(self, ids):
+        """(ids to delete, pinned count, count already gone): one pinned or
+        missing element would make Revit refuse the whole set."""
+        keep, pinned, gone = [], 0, 0
+        for eid in ids:
+            element = self.doc.GetElement(eid)
+            if element is None:
+                gone += 1
+            elif getattr(element, 'Pinned', False):
+                pinned += 1
+            else:
+                keep.append(eid)
+        return keep, pinned, gone
+
     def _delete_impl(self, ids):
+        ids, pinned, gone = self._deletable(ids)
+        skipped = ''
+        if pinned:
+            skipped += ' %d pinned element(s) were skipped.' % pinned
+        if gone:
+            skipped += ' %d element(s) were already gone.' % gone
+        if not ids:
+            T3Dialog.show_warning('Nothing was deleted.%s' % skipped,
+                                  title='Delete elements', owner=self)
+            return
         transaction = Transaction(self.doc, 'ManaSelect - Delete elements')
         deleted = 0
         try:
@@ -967,7 +1032,7 @@ class ManaSelectWindow(T3WPFWindow):
             deleted = getattr(removed, 'Count', None)
             if deleted is None:
                 deleted = len(list(removed)) if removed is not None else 0
-            transaction.Commit()
+            self._commit(transaction)
         except Exception as ex:
             try:
                 if transaction.HasStarted():
@@ -976,17 +1041,18 @@ class ManaSelectWindow(T3WPFWindow):
                 pass
             T3Dialog.show_error(
                 'Delete failed and nothing was removed.\n\n%s\n\n'
-                'Pinned or view-owned elements cannot be deleted this way; '
-                'unpin them in Revit first.' % ex,
+                'One of the elements cannot be deleted (view-owned, or borrowed '
+                'by another user). Untick it and try again.' % ex,
                 title='Delete elements', owner=self)
             return
 
-        self._set_status('Deleted %d element(s)' % deleted)
-        T3Dialog.show_info('Deleted %d element(s) from the model.\n\n'
+        T3Dialog.show_info('Deleted %d element(s) from the model, dependents '
+                           'included.%s\n\n'
                            'Ctrl+Z in Revit undoes this as a single step.'
-                           % deleted,
+                           % (deleted, skipped),
                            title='Delete elements', owner=self)
         self._reload_explore()
+        self._set_status('Deleted %d element(s).%s' % (deleted, skipped))
 
     def _export_records(self):
         """Record cần xuất: của các nhánh đang tick, hoặc cả cây nếu chưa tick
@@ -1161,7 +1227,10 @@ def show_dialog(modal=None):
     window._in_api_context = False
 
     _OPEN_WINDOW = window
-    window.show(modal=modal)
+    if modal:
+        window.show_dialog_with_picks()
+    else:
+        window.show(modal=False)
     return window
 
 

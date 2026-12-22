@@ -24,8 +24,11 @@ from System.Windows.Controls import (
     StackPanel, ComboBox, ComboBoxItem, TextBox, Button, TextBlock
 )
 from System.Windows.Controls import Orientation as WPFOrientation
-from Autodesk.Revit.DB import Dimension, FilteredElementCollector, Transaction
+from Autodesk.Revit.DB import (
+    BuiltInParameter, Dimension, FilteredElementCollector, SubTransaction, Transaction
+)
 from pyrevit import revit, script
+from Snippets._compat import committed, disposing, short_error
 from Snippets._units import project_length_unit
 
 # ── VARIABLES ─────────────────────────────────────────────────────────────────
@@ -75,7 +78,12 @@ def _length_of(item):
 
 def _set_dim_text(dim, prefix, suffix, above, below, override, filter_fn=None):
     """Apply text overrides, optionally only to the segments whose length
-    passes `filter_fn` (internal feet, as Revit reports Value)."""
+    passes `filter_fn` (internal feet, as Revit reports Value). Returns True
+    when something was written."""
+    # An angle is reported in radians: a length rule cannot judge it.
+    if filter_fn is not None and str(getattr(dim, 'DimensionShape', '')) == 'Angular':
+        return False
+    changed = False
     if dim.HasOneSegment():
         length = _length_of(dim)
         if filter_fn is None or (length is not None and filter_fn(length)):
@@ -84,6 +92,7 @@ def _set_dim_text(dim, prefix, suffix, above, below, override, filter_fn=None):
             dim.Above         = above
             dim.Below         = below
             dim.ValueOverride = override
+            changed = True
     else:
         for seg in dim.Segments:
             length = _length_of(seg)
@@ -93,13 +102,22 @@ def _set_dim_text(dim, prefix, suffix, above, below, override, filter_fn=None):
                 seg.Above         = above
                 seg.Below         = below
                 seg.ValueOverride = override
+                changed = True
+    return changed
 
 
 def _turn_off_leader(dim):
-    for para in dim.GetOrderedParameters():
-        if para.Definition.Name == "Leader":
-            para.Set(0)
-            break
+    """False when no leader switch was found. The built-in id covers a Revit in
+    another language, where the parameter is not called "Leader"."""
+    bip = getattr(BuiltInParameter, 'DIM_LEADER', None)
+    para = dim.get_Parameter(bip) if bip is not None else None
+    if para is None or para.IsReadOnly:
+        para = next((p for p in dim.GetOrderedParameters()
+                     if p.Definition.Name == "Leader"), None)
+    if para is None or para.IsReadOnly:
+        return False
+    para.Set(0)
+    return True
 
 
 def _get_dims_in_view():
@@ -265,16 +283,38 @@ def build_filter_fn(rules, use_and, length_unit=None):
 
 def apply_dim_text(dims, prefix, suffix, above, below, override,
                    leader_off=False, filter_fn=None):
-    """Ghi override cho `dims` trong MỘT transaction; lỗi → rollback rồi ném lại."""
+    """Write the overrides in ONE transaction. A dimension Revit refuses is undone
+    on its own (SubTransaction) and the others are kept.
+
+    Returns (changed, not matched by the filter, leaders left on, [reasons]).
+    """
+    changed = unmatched = leaders_left = 0
+    refused = []
     t = Transaction(doc, "Dim Text Override")
     t.Start()
     try:
         for dim in dims:
-            _set_dim_text(dim, prefix, suffix, above, below, override, filter_fn)
-            if leader_off:
-                _turn_off_leader(dim)
-        t.Commit()
+            with disposing(SubTransaction(doc)) as part:
+                part.Start()
+                try:
+                    if not _set_dim_text(dim, prefix, suffix, above, below, override, filter_fn):
+                        unmatched += 1
+                        part.RollBack()
+                        continue
+                    if leader_off and not _turn_off_leader(dim):
+                        leaders_left += 1
+                    part.Commit()
+                    changed += 1
+                except Exception as ex:
+                    if part.HasStarted() and not part.HasEnded():
+                        part.RollBack()
+                    refused.append(u"{}: {}".format(dim.Id, short_error(ex)))
+        if not changed:
+            t.RollBack()
+        elif not committed(t):
+            raise RuntimeError("Revit rolled the change back")
     except Exception:
         if t.HasStarted() and not t.HasEnded():
             t.RollBack()
         raise
+    return changed, unmatched, leaders_left, refused

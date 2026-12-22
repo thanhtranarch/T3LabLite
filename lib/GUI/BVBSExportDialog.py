@@ -279,7 +279,8 @@ class BVBSExportDialog(T3WPFWindow):
 
     # ── FIRST LOAD: INDEX, ASSEMBLIES, PARTITIONS ────────────────────────────
 
-    def _first_load(self):
+    def _first_load(self, keep_scope=False):
+        """Read the model. ``keep_scope``: a re-read must not move the user's scope."""
         if self._loaded_once or self._is_busy:
             return
         self._loaded_once = True
@@ -312,9 +313,32 @@ class BVBSExportDialog(T3WPFWindow):
             self._partial = True
             self._set_status(u"Reading was stopped — refresh the preview to read the whole "
                              u"model.", SEV_WARN)
+        kept = self._scope_choice() if keep_scope else None
         self._fill_scope_combos()
-        self._pick_initial_scope()
+        if keep_scope:
+            self._restore_scope_choice(kept)
+            self._update_scope_controls()
+        else:
+            self._pick_initial_scope()
         self._rebuild_preview()
+
+    def _scope_choice(self):
+        """(assembly id, partition) the combos point at, or None each."""
+        at, part = self.cb_assembly.SelectedIndex, self.cb_partition.SelectedIndex
+        return (self._asm_choices[at].id if 0 <= at < len(self._asm_choices) else None,
+                self._partition_choices[part]
+                if 0 <= part < len(self._partition_choices) else None)
+
+    def _restore_scope_choice(self, kept):
+        ids = [a.id for a in self._asm_choices]
+        self._loading = True
+        try:
+            if kept[0] in ids:
+                self.cb_assembly.SelectedIndex = ids.index(kept[0])
+            if kept[1] in self._partition_choices:
+                self.cb_partition.SelectedIndex = self._partition_choices.index(kept[1])
+        finally:
+            self._loading = False
 
     def _build_maps(self):
         self._asm_marks, self._by_assembly = _bvbs_read.assembly_maps(self._index,
@@ -402,7 +426,8 @@ class BVBSExportDialog(T3WPFWindow):
         if self._index is None or self._is_busy or not self._selftest_ok:
             return
         self._is_busy = True
-        self._partial = False
+        # A stopped model read leaves bars out of every scope built on it.
+        self._partial = bool(self._index.stopped)
         self._weight_counts = {}
         self._notes = []
         try:
@@ -563,6 +588,10 @@ class BVBSExportDialog(T3WPFWindow):
     def preview_clicked(self, sender, e):
         if self._is_busy:
             return
+        if self._index is None or self._index.stopped:
+            self._loaded_once = False
+            self._first_load(keep_scope=True)
+            return
         self._rebuild_preview()
 
     # ── EVENT HANDLERS: GRID ─────────────────────────────────────────────────
@@ -687,7 +716,7 @@ class BVBSExportDialog(T3WPFWindow):
                 try:
                     _, _, problems = _bvbs.write_verified(path, recs)
                 except Exception as exc:
-                    problems = [u"unexpected error: %s" % short_error(exc)]
+                    problems = [_bvbs.WRITE_ERROR + u": %s" % short_error(exc)]
                 if problems:
                     failed_files.append((os.path.basename(path), problems))
                 else:
@@ -704,17 +733,7 @@ class BVBSExportDialog(T3WPFWindow):
 
     def _report_export(self, written_files, failed_files, not_written, bars, folder):
         if failed_files:
-            lines = []
-            for name, problems in failed_files:
-                lines.append(u"%s:" % name)
-                lines.extend(u"  • %s" % problem for problem in problems[:4])
-            count = _plural(len(failed_files), u"file")
-            self._set_status(u"%s failed read-back verification — not written." % count, SEV_FAIL)
-            show_error(
-                u"%s failed the read-back check, so it was not written and any earlier file of "
-                u"the same name was left untouched. Do not send these files to a machine — "
-                u"report this to T3Lab with the details below." % count,
-                title=DIALOG_TITLE, details=u"\n".join(lines))
+            self._report_failures(written_files, failed_files, not_written, bars)
             return
         if not written_files:
             self._set_status(u"Nothing was written — export stopped.", SEV_WARN)
@@ -731,6 +750,42 @@ class BVBSExportDialog(T3WPFWindow):
         show_info(
             u"%s. Every file was read back from %s and its checksums verified." % (status, folder),
             title=DIALOG_TITLE, details=details)
+
+    def _report_failures(self, written_files, failed_files, not_written, bars):
+        """A locked file and a failed read-back need different actions from the user."""
+        locked = [f for f in failed_files if f[1][0].startswith(_bvbs.WRITE_ERRORS)]
+        corrupt = [f for f in failed_files if f not in locked]
+        status, message = [], []
+        if corrupt:
+            count = _plural(len(corrupt), u"file")
+            status.append(u"%s failed read-back verification" % count)
+            message.append(u"%s failed the read-back check and must not be used. Do not send "
+                           u"these files to a machine — report this to T3Lab with the details "
+                           u"below." % count)
+        if locked:
+            count = _plural(len(locked), u"file")
+            status.append(u"%s could not be written" % count)
+            message.append(u"%s could not be written to the folder. Close the program that has "
+                           u"the file open or check your rights on the folder, then export "
+                           u"again." % count)
+        if written_files:
+            done = u"%s with %s written and verified" % (
+                _plural(len(written_files), u"other file"), _plural(bars, u"bar"))
+            status.append(done)
+            message.append(done + u".")
+        if not_written:
+            status.append(u"stopped before %s" % _plural(len(not_written), u"file"))
+        lines = []
+        for name, problems in failed_files:
+            lines.append(u"%s:" % name)
+            lines.extend(u"  • %s" % problem for problem in problems[:4])
+        if written_files:
+            lines.append(u"\nWritten and verified:")
+            lines.extend(written_files)
+        if not_written:
+            lines.append(u"\nNot written (stopped): " + u", ".join(not_written))
+        self._set_status(u" · ".join(status), SEV_FAIL)
+        show_error(u" ".join(message), title=DIALOG_TITLE, details=u"\n".join(lines))
 
 
 def show_bvbs_export(doc):

@@ -15,6 +15,7 @@ Provides:
     load_family_to_project      - Load a saved .rfa file into an open project document
 """
 
+import math
 import os
 import re
 import tempfile
@@ -244,6 +245,11 @@ def get_xy_bounds(curves):
     xs, ys = [], []
     for curve in curves:
         try:
+            if not curve.IsBound:           # a whole circle has no end points
+                c, r = curve.Center, curve.Radius
+                xs.extend([c.X - r, c.X + r])
+                ys.extend([c.Y - r, c.Y + r])
+                continue
             p0 = curve.GetEndPoint(0)
             p1 = curve.GetEndPoint(1)
             xs.extend([p0.X, p1.X])
@@ -255,11 +261,41 @@ def get_xy_bounds(curves):
     return min(xs), max(xs), min(ys), max(ys)
 
 
+def block_key(name, curves, transform):
+    """Same key = same CAD block, wherever it is inserted and however it is turned.
+
+    Lengths alone merged mirrored copies and blocks that only look alike, and
+    every copy was then placed as the first one.
+    """
+    length = spread = 0.0
+    origin = transform.Origin
+    for curve in curves:
+        if curve.IsBound:
+            length += curve.Length
+            spread += origin.DistanceTo(curve.GetEndPoint(0))
+        else:
+            length += 2.0 * math.pi * curve.Radius
+            spread += origin.DistanceTo(curve.Center)
+    return (name, len(curves), round(length, 2), round(spread, 2), transform.Determinant < 0)
+
+
+def block_placement(first, first_centroid, transform):
+    """(centre, turn) that moves the family drawn from the `first` insertion of a
+    block onto another one. Both are relative to it: it was drawn already turned."""
+    centre = transform.OfPoint(first.Inverse.OfPoint(first_centroid))
+    a, b = first.BasisX, transform.BasisX
+    return centre, math.atan2(a.X * b.Y - a.Y * b.X, a.X * b.X + a.Y * b.Y)
+
+
 def _project_curve_to_z(curve, offset_x, offset_y, z):
     """Return a new curve whose XY is shifted by (-offset_x, -offset_y) and
     whose Z is set to *z*.  Falls back to a straight Line between the two
     translated endpoints for non-line curve types."""
     try:
+        if not curve.IsBound:
+            c = curve.Center
+            return Arc.Create(XYZ(c.X - offset_x, c.Y - offset_y, z), curve.Radius,
+                              0.0, 2.0 * math.pi, XYZ.BasisX, XYZ.BasisY)
         p0 = curve.GetEndPoint(0)
         p1 = curve.GetEndPoint(1)
         np0 = XYZ(p0.X - offset_x, p0.Y - offset_y, z)
@@ -273,7 +309,7 @@ def _project_curve_to_z(curve, offset_x, offset_y, z):
             center = curve.Center
             nc = XYZ(center.X - offset_x, center.Y - offset_y, z)
             return Arc.Create(nc, curve.Radius, curve.GetEndParameter(0),
-                              curve.GetEndParameter(1), XYZ.BasisX, XYZ.BasisY)
+                              curve.GetEndParameter(1), curve.XDirection, curve.YDirection)
 
         # Generic fallback: straight line between translated endpoints
         return Line.CreateBound(np0, np1)

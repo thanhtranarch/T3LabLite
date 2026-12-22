@@ -6,7 +6,7 @@ Shared by the Point Cloud to Model window (GUI/PointCloudDialog.py) and the
 build_from_point_cloud AI tool (core/tools/from_source.py). No WPF here; the
 Revit API names are imported when Revit is present, so the pure half
 (from_detections, region_from_args) loads in tests.
-Test: dev/test_tools_create_domain.py.
+Test: lite_guard/test_tools_create_domain.py.
 """
 
 import math
@@ -15,7 +15,7 @@ from Services.point_cloud_analysis import (
     DetectedColumn, DetectedFloor, DetectedOpening, DetectedRoof, DetectedStair,
     DetectedWall, mm_to_ft)
 from Snippets._builders import create_ceiling, create_floor, create_footprint_roof
-from Snippets._compat import committed, disposing
+from Snippets._compat import committed, disposing, elem_name, level_z
 from Snippets.revit_handlers import silence_warnings
 
 try:
@@ -53,6 +53,7 @@ class ElementBuilder(object):
         self._wall_types  = self._load_wall_types()
         self._floor_types = self._load_floor_types()
         self._levels      = self._load_levels()
+        self.notes        = []      # what the user has to check, for the summary
 
     def _start(self, t):
         """Start a transaction with warnings dismissed and errors resolved.
@@ -72,7 +73,10 @@ class ElementBuilder(object):
     def _load_wall_types(self):
         if self.doc is None:
             return []
-        return list(FilteredElementCollector(self.doc).OfClass(WallType).ToElements())
+        # Basic only: a curtain wall type of the nearest width would win otherwise,
+        # and cannot host the doors and windows.
+        return [wt for wt in FilteredElementCollector(self.doc).OfClass(WallType).ToElements()
+                if wt.Kind == DB.WallKind.Basic]
 
     def _load_floor_types(self):
         if self.doc is None:
@@ -108,6 +112,22 @@ class ElementBuilder(object):
         return self._levels.get(level_name) or (
             sorted(self._levels.values(), key=lambda l: l.Elevation)[0]
             if self._levels else None)
+
+    def _note(self, text):
+        if text not in self.notes:
+            self.notes.append(text)
+
+    def storey_height(self, level_name, limit_ft):
+        """Height from a level to the next one up, at most limit_ft.
+
+        Levels closer than 2.2 m (slab edge, ceiling, beam levels) are not a storey.
+        """
+        lv = self._get_level(level_name)
+        if lv is None:
+            return limit_ft
+        z = level_z(lv)
+        gaps = [level_z(other) - z for other in self._levels.values()]
+        return min([limit_ft] + [g for g in gaps if g >= mm_to_ft(2200.0)])
 
     def _set_offset_from_level(self, elem, bip, offset_ft):
         """Set a height-above-level offset parameter, ignoring failures."""
@@ -183,7 +203,7 @@ class ElementBuilder(object):
             self._start(t)
             try:
                 floor = create_floor(self.doc, self._loops(cl), ft.Id, lv.Id,
-                                     d['z_ft'] - lv.Elevation)
+                                     d['z_ft'] - level_z(lv))
                 if not committed(t):
                     return None           # rolled back by Revit
                 return floor
@@ -209,7 +229,7 @@ class ElementBuilder(object):
                     t.RollBack()
                     return None
                 ceiling = create_ceiling(self.doc, self._loops(cl), ct.Id, lv.Id,
-                                         d['z_ft'] - lv.Elevation)
+                                         d['z_ft'] - level_z(lv))
                 if not committed(t):
                     return None           # rolled back by Revit
                 return ceiling
@@ -219,7 +239,7 @@ class ElementBuilder(object):
                 return None
 
     def build_column(self, elem):
-        """Place a structural (or architectural) column family instance."""
+        """Place a structural (or architectural) column at the detected size and height."""
         d  = elem._data
         lv = self._get_level(elem.LevelName)
         if not lv:
@@ -237,16 +257,36 @@ class ElementBuilder(object):
         if not col_symbols:
             return None
 
-        sym = col_symbols[0]
+        from Snippets import _cad_geometry as geo, _cad_revit as cr
+        sized = [s for s in col_symbols
+                 if all(any(s.LookupParameter(n) is not None for n in names)
+                        for names in (cr.RECT_WIDTH_PARAMS, cr.RECT_DEPTH_PARAMS))]
+        base = (sized or list(col_symbols))[0]
+        footprint = {'shape': 'rect', 'width': d['width_ft'], 'depth': d['depth_ft']}
+        step = mm_to_ft(25.0)           # scan noise is finer than any real column size
+        width, depth = geo.footprint_size(footprint, step)
         pt  = XYZ(d['cx'], d['cy'], d['z_bot_ft'])
 
         with disposing(Transaction(self.doc, "T3Lab: Create Column")) as t:
             self._start(t)
             try:
+                sym, applied = cr._duplicate_sized(
+                    self.doc, base, geo.footprint_type_name(footprint, step),
+                    [(cr.RECT_WIDTH_PARAMS, width), (cr.RECT_DEPTH_PARAMS, depth)],
+                    {}, cr._family_symbols(self.doc, base))
+                if not applied:
+                    self._note(u'Columns use type "{}" at its own size: its family has no '
+                               u'width and depth parameters.'.format(elem_name(base)))
                 if not sym.IsActive:
                     sym.Activate()
                 col = self.doc.Create.NewFamilyInstance(
                     pt, sym, lv, StructuralType.Column)
+                z = level_z(lv)
+                cr._set_param(col, BuiltInParameter.FAMILY_TOP_LEVEL_PARAM, lv.Id)
+                cr._set_param(col, BuiltInParameter.FAMILY_TOP_LEVEL_OFFSET_PARAM,
+                              d['z_top_ft'] - z)
+                cr._set_param(col, BuiltInParameter.FAMILY_BASE_LEVEL_OFFSET_PARAM,
+                              d['z_bot_ft'] - z)
                 if not committed(t):
                     return None           # rolled back by Revit
                 return col
@@ -281,6 +321,8 @@ class ElementBuilder(object):
         if not syms:
             return None
         sym = syms[0]
+        self._note(u'{}s use type "{}" at its own size: check it against the scan.'.format(
+            elem.Type, elem_name(sym)))
         lv  = self._get_level(elem.LevelName)
         if not lv:
             return None
@@ -337,7 +379,7 @@ class ElementBuilder(object):
                 roof = create_footprint_roof(self.doc, ca, lv, rt)
                 self._set_offset_from_level(
                     roof, BuiltInParameter.ROOF_LEVEL_OFFSET_PARAM,
-                    z_ft - lv.Elevation)
+                    z_ft - level_z(lv))
                 if not committed(t):
                     return None           # rolled back by Revit
                 return roof
@@ -350,21 +392,23 @@ class ElementBuilder(object):
         """Stub — stair creation requires the Architecture API; skipped here."""
         return None
 
-    def build_all(self, elements, default_wall_height_ft=None, created=None):
+    def build_all(self, elements, default_wall_height_ft=None, created=None,
+                  walls_to_next_level=False):
         """
         Create all selected elements in dependency order, in one
         TransactionGroup (one undo step). `created`, a list, receives the
-        new element ids. Returns {'counts': {...}, 'errors': int, 'skipped': {...}}.
+        new element ids. `walls_to_next_level` ends each wall at the level above
+        when that is lower than the default height.
+        Returns {'counts': {...}, 'errors': int, 'skipped': {...}, 'notes': [...]}.
         """
         if default_wall_height_ft is None:
             default_wall_height_ft = mm_to_ft(3000.0)
 
         counts = {k: 0 for k in ['Wall', 'Floor', 'Ceiling', 'Column',
                                   'Door', 'Window', 'Stair', 'Roof']}
-        skipped       = {'Stair': 0}
+        skipped       = {'Stair': 0, 'NoHost': 0}
         errors        = 0
         created_walls = {}   # id(detected wall _data dict) → Revit Wall element
-        wall_order = []      # creation order: IronPython 2.7 dicts are unordered
 
         def made(element):
             if element and created is not None:
@@ -378,11 +422,13 @@ class ElementBuilder(object):
                 if not elem.Include:
                     continue
                 if elem.Type == 'Wall':
-                    w = made(self.build_wall(elem, default_wall_height_ft))
+                    height = default_wall_height_ft
+                    if walls_to_next_level:
+                        height = self.storey_height(elem.LevelName, height)
+                    w = made(self.build_wall(elem, height))
                     if w:
                         counts['Wall'] += 1
                         created_walls[id(elem._data)] = w
-                        wall_order.append(w)
                     else:
                         errors += 1
 
@@ -414,22 +460,25 @@ class ElementBuilder(object):
                     skipped['Stair'] += 1
 
             # Pass 3: doors / windows — host into the wall each opening was
-            # detected in; fall back to any created wall
-            fallback_wall = wall_order[0] if wall_order else None
+            # detected in. That wall was unticked or failed: skip the opening,
+            # another wall would put it in the wrong place.
             for elem in elements:
                 if not elem.Include:
                     continue
                 if elem.Type not in ('Door', 'Window'):
                     continue
-                host = created_walls.get(id(elem._data['host_wall_data']),
-                                         fallback_wall)
+                host = created_walls.get(id(elem._data['host_wall_data']))
+                if host is None:
+                    skipped['NoHost'] += 1
+                    continue
                 r = made(self.build_opening(elem, host))
                 if r:   counts[elem.Type] += 1
                 else:   errors += 1
 
             tg.Assimilate()
 
-        return {'counts': counts, 'errors': errors, 'skipped': skipped}
+        return {'counts': counts, 'errors': errors, 'skipped': skipped,
+                'notes': self.notes}
 
 
 # ── Detections in, as detect_point_cloud_elements returns them (mm) ──────────

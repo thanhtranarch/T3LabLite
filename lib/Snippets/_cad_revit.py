@@ -22,7 +22,7 @@ import Autodesk.Revit.DB as DB
 
 from Snippets._builders import create_ceiling, create_floor
 from Snippets import _cad_geometry as geo
-from Snippets._compat import disposing, eid_value, elem_name
+from Snippets._compat import disposing, eid_value, elem_name, level_z, short_error
 from Snippets.revit_handlers import silence_warnings
 
 TOL = geo.TOL
@@ -582,8 +582,14 @@ def _wall_type_for(doc, base_type, thickness_mm, cache, result):
         if elem_name(wt) == name:
             cache[thickness_mm] = wt
             return wt
-    wt = base_type.Duplicate(name)
-    cs = wt.GetCompoundStructure()
+
+    def keep_base(why):
+        result.notes.append(u"{} mm walls use {}: {}".format(
+            thickness_mm, elem_name(base_type), why))
+        cache[thickness_mm] = base_type
+        return base_type
+
+    cs = base_type.GetCompoundStructure()
     if cs is not None:
         layers = cs.GetLayers()
         idx = 0
@@ -593,8 +599,18 @@ def _wall_type_for(doc, base_type, thickness_mm, cache, result):
                 break
         # the core layer takes up whatever the other layers do not
         others = sum(layers[i].Width for i in range(layers.Count) if i != idx)
-        cs.SetLayerWidth(idx, max(geo.mm(thickness_mm) - others, geo.mm(1)))
-        wt.SetCompoundStructure(cs)
+        core = geo.mm(thickness_mm) - others
+        if core < geo.mm(1):
+            # A type named after a width it does not have would be reused by name later.
+            return keep_base(u"its finish layers alone are {:.0f} mm".format(geo.to_mm(others)))
+        cs.SetLayerWidth(idx, core)
+    wt = base_type.Duplicate(name)
+    if cs is not None:
+        try:
+            wt.SetCompoundStructure(cs)
+        except Exception as ex:
+            doc.Delete(wt.Id)
+            return keep_base(u"Revit refused the new thickness ({})".format(short_error(ex)))
     result.notes.append(u"Wall type created: {}".format(name))
     cache[thickness_mm] = wt
     return wt
@@ -607,7 +623,7 @@ def create_walls(doc, items, level, base_type, height_ft, base_offset_ft,
     cache = {}
 
     def body():
-        z = level.Elevation
+        z = level_z(level)
         for i, (x0, y0, x1, y1, thk) in enumerate(items):
             _tick(progress, i, len(items))
             if math.hypot(x1 - x0, y1 - y0) < TOL:
@@ -659,7 +675,7 @@ def create_floors(doc, groups, floor_type_id, level, offset_ft, structural, prog
         return create_floor(doc, loops, floor_type_id, level.Id, offset_ft or 0.0, structural)
 
     def body():
-        z = level.Elevation
+        z = level_z(level)
         for i, (outer, holes) in enumerate(groups):
             _tick(progress, i, len(groups))
             try:
@@ -692,7 +708,7 @@ def create_ceilings(doc, groups, ceiling_type_id, level, offset_ft, progress=Non
         return create_ceiling(doc, loops, ceiling_type_id, level.Id, offset_ft)
 
     def body():
-        z = level.Elevation
+        z = level_z(level)
         for i, (outer, holes) in enumerate(groups):
             _tick(progress, i, len(groups))
             try:
@@ -725,7 +741,7 @@ def create_rooms(doc, level, view, edges, points, make_lines, make_rooms,
     stats = {"occupied": 0, "open": 0}
 
     def body():
-        z = level.Elevation
+        z = level_z(level)
         total = len(points) + (1 if make_lines else 0)
         if make_lines and edges:
             _tick(progress, 0, total)
@@ -826,7 +842,7 @@ def create_columns(doc, footprints, level, top_level, height_ft, rect_symbol,
         return sym
 
     def body():
-        z = level.Elevation
+        z = level_z(level)
         for i, fp in enumerate(footprints):
             _tick(progress, i, len(footprints))
             try:
@@ -873,7 +889,7 @@ def create_beams(doc, items, level, base_symbol, z_offset_ft, match_size, progre
     size_failed = [0]
 
     def body():
-        z = level.Elevation + z_offset_ft
+        z = level_z(level) + z_offset_ft
         for i, (x0, y0, x1, y1, w_mm, h_mm) in enumerate(items):
             _tick(progress, i, len(items))
             if math.hypot(x1 - x0, y1 - y0) < geo.mm(100):
@@ -1034,12 +1050,30 @@ def connect_with_elbows(doc, created, tol=0.03):
         d = (p1 - p0).Normalize()
         ends.append((idx, p0, d))
         ends.append((idx, p1, d.Negate()))
+    # Buckets of plain floats: comparing every pair of ends through .NET froze
+    # Revit on a drawing with thousands of runs.
+    points = [(p.X, p.Y, p.Z) for _idx, p, _d in ends]
+    cells = {}
+
+    def cell(pt):
+        return tuple(int(math.floor(v / tol)) for v in pt)
+
+    for i, pt in enumerate(points):
+        cells.setdefault(cell(pt), []).append(i)
+
+    def ends_near(i):
+        x, y, z = points[i]
+        cx, cy, cz = cell(points[i])
+        return sorted(j for dx in (-1, 0, 1) for dy in (-1, 0, 1) for dz in (-1, 0, 1)
+                      for j in cells.get((cx + dx, cy + dy, cz + dz), ())
+                      if j > i and (points[j][0] - x) ** 2 + (points[j][1] - y) ** 2 +
+                      (points[j][2] - z) ** 2 <= tol * tol)
+
     used = [False] * len(ends)
     for i in range(len(ends)):
         if used[i]:
             continue
-        group = [i] + [j for j in range(i + 1, len(ends))
-                       if not used[j] and ends[i][1].DistanceTo(ends[j][1]) <= tol]
+        group = [i] + [j for j in ends_near(i) if not used[j]]
         if len(group) < 2:
             continue
         for gi in group:
@@ -1071,7 +1105,7 @@ def create_mep_runs(doc, key, segments, level, offset_ft, type_id, system_id,
     stats = {"size": 0, "elbows": 0, "elbow_skipped": 0}
 
     def body():
-        z = level.Elevation + offset_ft
+        z = level_z(level) + offset_ft
         created = []
         for i, (x0, y0, x1, y1, w) in enumerate(segments):
             _tick(progress, i, len(segments))

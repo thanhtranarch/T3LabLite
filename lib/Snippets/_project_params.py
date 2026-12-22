@@ -85,7 +85,9 @@ def delete_project_parameters(doc, definition_keys, transaction_factory=None):
             except Exception as exc:
                 failed.append((name, _short_error(exc)))
         if deleted:
-            transaction.Commit()
+            status = transaction.Commit()
+            if status is not None and str(status) != "Committed":
+                raise Exception("Revit rolled the change back; nothing was deleted")
         else:
             transaction.RollBack()
     except Exception:

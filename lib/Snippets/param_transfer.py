@@ -400,10 +400,14 @@ class _TempSharedFile(object):
             f.write("# Temporary file written by T3Lab Parameter Transfer\n")
             f.write("*META\tVERSION\tMINVERSION\n")
             f.write("META\t2\t1\n")
-        self.app.SharedParametersFilename = self.path
-        self.file = self.app.OpenSharedParameterFile()
-        if self.file is None:
-            raise Exception("Revit could not open a temporary shared parameter file")
+        try:
+            self.app.SharedParametersFilename = self.path
+            self.file = self.app.OpenSharedParameterFile()
+            if self.file is None:
+                raise Exception("Revit could not open a temporary shared parameter file")
+        except Exception:
+            self.__exit__()         # `with` skips it when __enter__ raises
+            raise
         return self
 
     def definition(self, info, guid):
@@ -538,7 +542,9 @@ def execute(doc, actions, step=None, transaction_name=None):
                     done += 1
                 results.append((action.info.name, outcome, message))
             if done:
-                transaction.Commit()
+                status = transaction.Commit()
+                if status is not None and str(status) != "Committed":
+                    raise Exception("Revit rolled the transfer back; nothing was changed")
             else:
                 transaction.RollBack()
         except Exception:

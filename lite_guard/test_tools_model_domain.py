@@ -5,11 +5,12 @@ cut_wall_openings, create_door_thresholds against a fake Revit API.
 The shipped Snippets/finish_floors.py, Snippets/wall_tools.py and
 Services/join_service.py run here; only Autodesk / System / pyrevit are faked.
 
-Run:  python dev/test_tools_model_domain.py
+Run:  python lite_guard/test_tools_model_domain.py
 """
 import ast
 import io
 import logging
+import math
 import os
 import sys
 import tempfile
@@ -160,8 +161,20 @@ class Wall(El):
         El.__init__(self, i, 'Wall {}'.format(i), **kw)
         self.box = Box(*box)
         self.WallType = SimpleNamespace(Kind=kind)
-        self.Location = SimpleNamespace(Curve='line')
-        self.Width = 0.5
+        (x0, y0, z0), (x1, y1, _z1) = box
+        self.Location = Run((x0, (y0 + y1) / 2.0, z0), (x1, (y0 + y1) / 2.0, z0))
+        self.Width = float(y1 - y0)
+
+
+def Run(*points):
+    """A location curve through `points`."""
+    return SimpleNamespace(Curve=SimpleNamespace(Tessellate=lambda: [XYZ(*p) for p in points]))
+
+
+def mep(el, box, a, b, width, height):
+    el.box, el.Location = Box(*box), Run(a, b)
+    el.params.update(RBS_CURVE_WIDTH_PARAM=P(width), RBS_CURVE_HEIGHT_PARAM=P(height))
+    return el
 
 
 class Floor(El):
@@ -205,7 +218,7 @@ class RevitLinkInstance(El):
         return self.ldoc
 
     def GetTotalTransform(self):
-        return SimpleNamespace(OfPoint=lambda p: p + self.shift)
+        return SimpleNamespace(OfPoint=lambda p: p + self.shift, OfVector=lambda v: v)
 
 
 class Room(El):
@@ -382,7 +395,7 @@ def install_fakes():
         ViewDetailLevel=None, Solid=type('Solid', (), {}),
         GeometryInstance=type('GeometryInstance', (), {}),
         GeometryElement=type('GeometryElement', (), {}), BooleanOperationsUtils=None,
-        BooleanOperationsType=None, ElementId=Id)
+        BooleanOperationsType=None, SolidUtils=None, ElementId=Id)
     for k, v in names.items():
         setattr(db, k, v)
     structure = types.ModuleType('Autodesk.Revit.DB.Structure')
@@ -568,15 +581,18 @@ print('[cut_wall_openings]')
 cdoc = Doc('MEP host.rvt')
 cw = cdoc.add(Wall(60, ((0, -0.5, 0), (20, 0.5, 10))))
 cdoc.add(Wall(61, ((0, 5, 0), (20, 6, 10)), kind='Curtain'))
-duct = cdoc.add(El(70, 'Duct', bic='OST_DuctCurves'))
-duct.box = Box((4, -3, 4), (6, 3, 5))                      # crosses wall 60
-far = cdoc.add(El(71, 'Duct', bic='OST_DuctCurves'))
-far.box = Box((4, 30, 4), (6, 33, 5))
+# 2 ft x 1 ft duct along Y, across wall 60
+duct = mep(cdoc.add(El(70, 'Duct', bic='OST_DuctCurves')), ((4, -3, 4), (6, 3, 5)),
+           (5, -3, 4.5), (5, 3, 4.5), 2.0, 1.0)
+far = mep(cdoc.add(El(71, 'Duct', bic='OST_DuctCurves')), ((4, 30, 4), (6, 33, 5)),
+          (5, 30, 4.5), (5, 33, 4.5), 2.0, 1.0)
 col = cdoc.add(El(72, 'Column', bic='OST_Columns'))
 col.box = Box((9, -1, 0), (10, 1, 10))
 ldoc = Doc('Plumbing.rvt')
 pipe = ldoc.add(El(80, 'Pipe', bic='OST_PipeCurves'))
-pipe.box = Box((-1, -40, 2), (1, -36, 3))                  # crosses once moved by +38 in Y
+pipe.params['RBS_PIPE_OUTER_DIAMETER'] = P(1.0)
+pipe.Location = Run((0, -40, 2.5), (0, -36, 2.5))
+pipe.box = Box((-0.5, -40, 2), (0.5, -36, 3))                  # crosses once moved by +38 in Y
 cdoc.add(RevitLinkInstance(90, ldoc, XYZ(2, 38, 0)))
 cdoc.add(FamilySymbol(95, 'Wall Opening Void', '200x200'))
 cdoc.add(FamilySymbol(96, 'Window Fixed', '900x1200', hosted=False))
@@ -600,8 +616,8 @@ check('unknown opening family -> list', TS.run('cut_wall_openings', cdoc, {
 del LOG[:]
 r = TS.run('cut_wall_openings', cdoc, {'element_ids': [60], 'clearance_mm': 50})
 made = cdoc.GetElement(r['opening_ids'][0]) if r.get('opening_ids') else None
-check('run: family placed and sized (box + 2 x clearance)', r['success'] and r['created_count']
-      == 1 and made is not None and abs(made.params['Width'].value - (6 + 100 / 304.8)) < 1e-9
+check('run: family placed and sized (section + 2 x clearance)', r['success'] and r['created_count']
+      == 1 and made is not None and abs(made.params['Width'].value - (2 + 100 / 304.8)) < 1e-9
       and abs(made.params['Height'].value - (1 + 100 / 304.8)) < 1e-9, r)
 check('one group around the transaction', ('assimilate', 'T3Lab: Wall Cut Profile') in LOG
       and ('commit', 'T3Lab: Wall Cut Profile') in LOG, LOG)
@@ -614,6 +630,100 @@ check('wall_opening method', r['success'] and cdoc.GetElement(r['opening_ids'][0
 r = TS.run('cut_wall_openings', cdoc, {'element_ids': [60], 'categories': ['cable_trays']})
 check('nothing crosses -> error, group rolled back', 'no cutting element' in r['error']
       and LOG[-1][0] == 'rollback', (r, LOG[-3:]))
+
+holed = Room(34, L1)
+shape = holed.GetBoundarySegments(SimpleNamespace(SpatialElementBoundaryLocation=None))
+holed.GetBoundarySegments = lambda opt: shape + [[]]        # its opening does not close
+made = FF.FloorGenerator(doc)
+check('a room opening that is not closed is a failure, not a floor over the hole',
+      made.generate_floors([holed], doc.GetElement(20))[1] == 0
+      and 'open boundary' in made.failures[0][1], made.failures)
+
+
+# ── wall cut geometry ───────────────────────────────────────────────────────
+print('[wall cut geometry]')
+
+
+def straight(i, a, b, width=0.5, z=(0, 10)):
+    w = Wall(i, ((0, 0, z[0]), (1, 1, z[1])))
+    w.Location, w.Width = Run(a + (z[0],), b + (z[0],)), width
+    return w
+
+
+def duct_at(a, b, width=1.0, height=1.0, bic='OST_DuctCurves'):
+    pts = list(zip(a, b))
+    pad = (width / 2.0, width / 2.0, height / 2.0)
+    return mep(El(name='Duct', bic=bic), ([min(p) - q for p, q in zip(pts, pad)],
+                                          [max(p) + q for p, q in zip(pts, pad)]),
+               a, b, width, height)
+
+
+def hits_of(walls, *cutters):
+    d = Doc()
+    for c in cutters:
+        d.add(c)
+    cats = [('x', Cat(BIC[b])) for b in ('OST_DuctCurves', 'OST_StructuralFraming',
+                                         'OST_Columns')]
+    return WT.find_hits(walls, WT.collect_cutters([(d, None)], cats), 0.0)
+
+
+def near(got, want):
+    return all(abs(a - b) < 1e-6 for a, b in zip(got, want))
+
+
+three = [straight(200 + i, (0, y), (20, y)) for i, y in enumerate((5, 20, 55))]
+got = hits_of(three, duct_at((8, 0, 7), (8, 60, 7), 2.0, 1.0))
+check('one long duct through three walls: each opening sits on its own wall',
+      [h[1]['point'] for h in got] == [(8, 5, 7), (8, 20, 7), (8, 55, 7)]
+      and all(near((h[1]['width'], h[1]['height']), (2, 1)) for h in got), got)
+got = hits_of([straight(210, (0, 0), (20, 20))], duct_at((10, 0, 7), (10, 20, 7), 1.0, 1.0))
+check('45 degree wall: opening on the crossing, wide enough for entry and exit', len(got) == 1
+      and near(got[0][1]['point'], (10, 10, 7)) and
+      near([got[0][1]['width'], got[0][1]['height']], (2 ** 0.5 + 0.5, 1.0)), got)
+wall = straight(220, (0, 5), (20, 5))
+check('box overlap without a crossing (duct passes the wall end) gives no opening',
+      hits_of([wall], duct_at((25, 0, 7), (15, 4.4, 7))) == [])
+check('a beam bearing on the wall is not cut', hits_of(
+    [wall], duct_at((8, 5, 7), (8, 30, 7), bic='OST_StructuralFraming')) == [])
+arc = straight(221, (0, 0), (1, 0))
+arc.Location = Run(*[(10 * math.cos(t / 10.0), 10 * math.sin(t / 10.0), 0) for t in range(16)])
+got = hits_of([arc], duct_at((0, 0, 5), (14, 14, 5)))
+check('arc wall: one opening on the arc', len(got) == 1 and
+      abs(math.hypot(*got[0][1]['point'][:2]) - 10) < 0.05, got)
+
+
+class RolledBack(Txn):
+    def Commit(self):
+        self.state = 'rolledback'
+        return 'RolledBack'
+
+
+gdoc = Doc()
+gdoc.add(duct_at((8, 0, 7), (8, 10, 7)))
+sys.modules['Autodesk.Revit.DB'].Transaction = RolledBack
+ids = []
+check('a commit Revit rolls back creates nothing', WT.execute_openings(
+    gdoc, [wall], [(gdoc, None)], [('Ducts', Cat(BIC['OST_DuctCurves']))], WT.METHOD_OPENING, 0.0,
+    None, ids) == (0, 1) and ids == [])
+sys.modules['Autodesk.Revit.DB'].Transaction = Txn
+fixed = FamilySymbol(97, 'Fixed Void', 'one size')
+gdoc.Create.NewFamilyInstance = lambda *a: gdoc.add(FamilyInstance(params={'Width': P(1.0, True)}))
+ids, unsized = [], []
+WT.execute_openings(gdoc, [wall], [(gdoc, None)], [('Ducts', Cat(BIC['OST_DuctCurves']))],
+                    WT.METHOD_FAMILY, 0.0, fixed, ids, unsized_ids=unsized)
+check('a family without Width / Height is reported', len(ids) == 1 and unsized == ids, unsized)
+
+lvl_a, lvl_b = Level(301, 'A', 0.0), Level(302, 'B', 10.0)
+ldoc = Doc()
+ldoc.add(lvl_a), ldoc.add(lvl_b)
+stuck = Wall(310, ((0, 0, 0), (1, 1, 1)), params={
+    'WALL_BASE_CONSTRAINT': P(lvl_a.Id), 'WALL_BASE_OFFSET': P(3.0)})
+stuck.params['WALL_BASE_OFFSET'].Set = lambda v: False
+check('offset refused: the level goes back too', WT.adjust_element(ldoc, stuck, lvl_b) is False
+      and stuck.params['WALL_BASE_CONSTRAINT'].value == lvl_a.Id)
+slab = Floor(311, params={'LEVEL_PARAM': P(lvl_a.Id), 'FLOOR_HEIGHTABOVELEVEL_PARAM': P(0.0)})
+check('"top" leaves a floor alone', 'no top level' in
+      WT.plan_rehost(ldoc, slab, lvl_b, adjust_base=False).get('reason', ''))
 
 
 # ── auto_join ───────────────────────────────────────────────────────────────

@@ -1,10 +1,11 @@
 # -*- coding: utf-8 -*-
 """The IFC-SG check report as worksheets for Snippets.schedule_data.write_xlsx.
-Pure Python, no Excel needed. Test: dev/test_ifcsg_report.py.
+Pure Python, no Excel needed. Test: lite_guard/test_ifcsg_report.py.
 """
 import datetime
 
-STATUS_FILL = {"pass": "C8E6C9", "fail": "FFCDD2", "warning": "FFECB3", "no_elements": "E0E0E0"}
+STATUS_FILL = {"pass": "C8E6C9", "fail": "FFCDD2", "warning": "FFECB3", "no_elements": "E0E0E0",
+               "unsupported": "E0E0E0"}
 SAMPLE_IDS = 20
 
 
@@ -18,7 +19,7 @@ def report_sheets(config, results, project_name, now=None):
                ["Source", config.source], ["Date", now.strftime("%Y-%m-%d %H:%M:%S")],
                ["Total Checks", len(results)], ["Passed", count("pass")],
                ["Failed (all missing)", count("fail")], ["Warning (partial)", count("warning")],
-               ["No Elements", count("no_elements")]]
+               ["No Elements", count("no_elements") + count("unsupported")]]
     detail = [[r.discipline, r.category, r.param_name, r.status.upper(), r.total_elements,
                r.missing_count, ", ".join(str(eid) for eid in r.element_ids[:SAMPLE_IDS])]
               for r in results]

@@ -58,6 +58,7 @@ Executed code receives these names:
 
 from __future__ import unicode_literals
 
+import io
 import threading
 import json
 from core import jsonsafe
@@ -99,6 +100,18 @@ def set_auto_start(enabled):
         _p.set_setting(AUTO_START_KEY, bool(enabled))
     except Exception:
         pass
+
+
+def _read_text(path):
+    """A task file as text: UTF-8, with or without a BOM (never the ANSI page)."""
+    with io.open(path, 'r', encoding='utf-8-sig') as f:
+        return f.read()
+
+
+def _write_text(path, text):
+    """UTF-8, through a temp file: a polling agent never reads half a result."""
+    from core import paths as _p
+    _p.atomic_write(path, text.encode('utf-8'))
 
 # ── Optional Revit UI imports ───────────────────────────────────────────────────
 HAS_REVIT_UI = False
@@ -178,22 +191,42 @@ else:
 
 
 _PROCESS_WATCHER_KEY = '_t3lab_task_watcher_singleton'
+# '1' / '0' text: the one thing about the watcher every Python engine can read.
+_RUNNING_KEY = _PROCESS_WATCHER_KEY + '_running'
+
+
+def _flag_running(on):
+    try:
+        from System import AppDomain
+        AppDomain.CurrentDomain.SetData(_RUNNING_KEY, '1' if on else '0')
+    except Exception:
+        pass
+
+
+def _flagged_running():
+    """True / False, or None when no watcher of this version has run."""
+    try:
+        from System import AppDomain
+        value = AppDomain.CurrentDomain.GetData(_RUNNING_KEY)
+        return None if value is None else '{}'.format(value) == '1'
+    except Exception:
+        return None
 
 
 class _ForeignWatcher(object):
-    """Stand-in for a watcher another Python engine runs in this Revit.
+    """What a `#! python3` tool sees of the watcher IronPython hosts.
 
-    startup.py (IronPython) starts the watcher at Revit start and anchors it on
-    the AppDomain. A `#! python3` tool reading that anchor gets an opaque CLR
-    object whose Python methods it cannot call, so MCP Control showed
-    "'Object_1$1' object has no attribute 'get_status'" and disabled the row
-    for a watcher that was running fine. This reports it as running, and keeps
-    CPython from starting a second watcher next to it.
+    The AppDomain anchor arrives as an opaque CLR object there, so this only
+    reports the state; MCPService starts / stops it through core/mcp_ipy_host.
     """
 
+    def __init__(self, anchored=True):
+        self._anchored = anchored
+
     def get_status(self):
+        running = _flagged_running()
         return {
-            'running':        True,
+            'running':        self._anchored if running is None else running,
             'data_dir':       T3LAB_DATA_DIR,
             'task_file':      TASK_FILE,
             'result_file':    RESULT_FILE,
@@ -206,7 +239,7 @@ class _ForeignWatcher(object):
         return True
 
     def stop(self):
-        raise RuntimeError('The file watcher was started with Revit; '
+        raise RuntimeError('The file watcher runs in another pyRevit engine; '
                            'restart Revit to stop it.')
 
 
@@ -222,6 +255,10 @@ def _get_process_watcher():
             return existing if _usable(existing) else _ForeignWatcher()
     except Exception:
         pass
+    if HAS_REVIT_UI and sys.platform != 'cli':
+        # A CPython thread freezes while Revit is idle (CLAUDE.md rule 8): the
+        # watcher lives in IronPython, so never create or anchor one here.
+        return _ForeignWatcher(anchored=False)
     return getattr(sys, _PROCESS_WATCHER_KEY, None)
 
 
@@ -297,6 +334,7 @@ class TaskFileWatcher(object):
         self._last_py_mtime = self._current_py_mtime()
 
         self._running = True
+        _flag_running(True)
         self._thread  = threading.Thread(target=self._watch_loop)
         self._thread.daemon = True
         self._thread.start()
@@ -312,12 +350,12 @@ class TaskFileWatcher(object):
     def stop(self):
         """Stop the watcher thread."""
         self._running = False
+        _flag_running(False)
 
     @staticmethod
     def _current_task_id():
         try:
-            with open(TASK_FILE, 'r') as f:
-                return json.load(f).get('task_id')
+            return json.loads(_read_text(TASK_FILE)).get('task_id')
         except Exception:
             return None
 
@@ -355,8 +393,7 @@ class TaskFileWatcher(object):
         if not os.path.isfile(TASK_FILE):
             return
         try:
-            with open(TASK_FILE, 'r') as f:
-                task = json.load(f)
+            task = json.loads(_read_text(TASK_FILE))
         except Exception:
             return
 
@@ -381,13 +418,16 @@ class TaskFileWatcher(object):
             return
         self._last_py_mtime = mtime
 
+        task_id = 'plain_{}'.format(int(mtime * 1000))
         try:
-            with open(TASK_PY_FILE, 'r') as f:
-                code = f.read()
+            code = _read_text(TASK_PY_FILE)
+        except UnicodeDecodeError:
+            self._write_result(task_id, error='task.py is not UTF-8: save it as '
+                                              'UTF-8 and write it again.', plain=True)
+            return
         except Exception:
             return
 
-        task_id = 'plain_{}'.format(int(mtime * 1000))
         task = {'task_id': task_id, 'code': code, '_plain': True}
         self._dispatch(task)
 
@@ -480,8 +520,7 @@ class TaskFileWatcher(object):
         }
         # Always write structured JSON
         try:
-            with open(RESULT_FILE, 'w') as f:
-                f.write(jsonsafe.dumps(result, indent=2))
+            _write_text(RESULT_FILE, jsonsafe.dumps(result, indent=2))
         except Exception:
             pass
 
@@ -489,8 +528,7 @@ class TaskFileWatcher(object):
         if plain:
             try:
                 txt = output if output else 'ERROR: {}'.format(error)
-                with open(RESULT_TXT, 'w') as f:
-                    f.write(txt)
+                _write_text(RESULT_TXT, txt)
             except Exception:
                 pass
 

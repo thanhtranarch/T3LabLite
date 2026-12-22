@@ -47,7 +47,8 @@ from System.Windows.Forms import (FolderBrowserDialog, OpenFileDialog,
                                   DialogResult, NativeWindow)
 from System.Windows.Interop import WindowInteropHelper
 from System.Windows.Media.Imaging import BitmapImage, BitmapCacheOption
-from System import Uri, UriKind, IntPtr
+from System.Windows.Threading import DispatcherTimer
+from System import Uri, UriKind, IntPtr, TimeSpan
 
 from Autodesk.Revit.DB import (
     ElementId,
@@ -306,6 +307,7 @@ class BatchLinkDialog(T3WPFWindow):
         self._suspend_path_event = False
         self._folder_texts = {False: u"", True: u""}   # each source keeps its folder
         self._path_type_index = 0
+        self._path_timer = None        # delays the scan while a path is typed
         self._cloud_catalog = None     # _cloud_links.CloudCatalog, built on first use
         self._link_stale = False       # Link Models waits for its tab to scan
 
@@ -1079,7 +1081,7 @@ class BatchLinkDialog(T3WPFWindow):
         if first is None:
             first = next((r for r in self._disp_rows if r.IsEnabled), None)
         if first is not None:
-            first.IsSelected = True
+            # Focused, not ticked: a tick would join every later Apply.
             self.grid_disp_links.SelectedItem = first
             if self._disp_focus is not first:
                 self._focus_display_row(first)
@@ -1330,7 +1332,8 @@ class BatchLinkDialog(T3WPFWindow):
                     row.Severity = "Danger"
                 self._do_events()
 
-            transaction.Commit()
+            if transaction.Commit() != TransactionStatus.Committed:
+                raise RuntimeError("Revit rolled the change back")
         except Exception as ex:
             if transaction.HasStarted() and not transaction.HasEnded():
                 transaction.RollBack()
@@ -1615,6 +1618,9 @@ class BatchLinkDialog(T3WPFWindow):
             return
         if not self._confirm_discard_ws("close Batch Link", "Discard and close"):
             args.Cancel = True
+            return
+        if self._path_timer is not None:
+            self._path_timer.Stop()
 
     # ── EVENT HANDLERS: TABS ─────────────────────────────────────────────────
 
@@ -1854,6 +1860,7 @@ class BatchLinkDialog(T3WPFWindow):
         self._mng_run("Removing links", rows,
                       lambda r: _links.remove_link(self.doc, r.record),
                       transaction_name="Batch Link — remove links")
+        self._cloud_catalog = None      # it still marks the removed models as linked
         if self._ws_link_rows:
             self._load_link_worksets()
 
@@ -1891,6 +1898,19 @@ class BatchLinkDialog(T3WPFWindow):
 
     def folder_path_changed(self, sender, e):
         if self._suspend_path_event:
+            return
+        # Scan once the typing stops: every prefix of the path is a folder too, and
+        # some of them ("C:\\") are whole drives.
+        if self._path_timer is None:
+            self._path_timer = DispatcherTimer()
+            self._path_timer.Interval = TimeSpan.FromMilliseconds(600)
+            self._path_timer.Tick += self._folder_path_settled
+        self._path_timer.Stop()
+        self._path_timer.Start()
+
+    def _folder_path_settled(self, sender, e):
+        self._path_timer.Stop()
+        if self._is_busy:
             return
         path = self.tb_folder_path.Text.strip()
         # Cloud mode lists every known model while the box is empty.

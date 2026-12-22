@@ -6,7 +6,7 @@ Purge (window and AI tool), Mana Views, Mana Styles, the view template transfer.
 Revit deletes a material or pattern that is still in use without a word (the
 material turns to By Category, the lines turn solid), so a place missing here is
 lost work.
-Test: dev/test_usage.py. IronPython 2.7 safe.
+Test: lite_guard/test_usage.py. IronPython 2.7 safe.
 """
 from Snippets._compat import eid_value
 
@@ -38,8 +38,12 @@ def type_counts(doc, cls):
 
 
 def template_views(doc):
-    """{view template id: [views that use it]}."""
-    from Autodesk.Revit.DB import View
+    """{view template id: [views, then view types (ViewFamilyType) that use it]}.
+
+    A view type names the template its new views start with, so a template no view
+    has today can still be in use.
+    """
+    from Autodesk.Revit.DB import View, ViewFamilyType
     out = {}
     for view in _collect(doc, View):
         try:
@@ -50,7 +54,46 @@ def template_views(doc):
             continue                        # some system views have no template
         if key > 0:
             out.setdefault(key, []).append(view)
+    for view_type in _collect(doc, ViewFamilyType):
+        try:
+            key = eid_value(view_type.DefaultTemplateId)
+        except Exception:
+            continue                        # this view type takes no template
+        if key > 0:
+            out.setdefault(key, []).append(view_type)
     return out
+
+
+def types_in_use(doc):
+    """Ids of the types something needs: placed elements of any class (a tag is not
+    a FamilyInstance), and the types other types name - profiles, balusters, heads,
+    curtain panels, wall sweeps."""
+    from Autodesk.Revit.DB import ElementType, FilteredElementCollector
+    used = set()
+    for element in FilteredElementCollector(doc).WhereElementIsNotElementType():
+        try:
+            _add(used, element.GetTypeId())
+        except Exception:
+            pass
+    for element_type in _collect(doc, ElementType):
+        named = set()
+        _add_id_params(element_type, named)
+        _add_wall_sweeps(element_type, named)
+        _add_railing_parts(element_type, named)
+        named.discard(eid_value(element_type.Id))
+        used |= named
+    return used
+
+
+def families_in_use(doc, used_types=None):
+    """Ids of the families that own a type in use."""
+    from Autodesk.Revit.DB import FamilySymbol
+    used = types_in_use(doc) if used_types is None else used_types
+    families = set()
+    for symbol in _collect(doc, FamilySymbol):
+        if eid_value(symbol.Id) in used:
+            _add(families, symbol.Family.Id)
+    return families
 
 
 def line_style_counts(doc):
@@ -163,6 +206,39 @@ def _add_id_params(element, used):
     for param in element.Parameters:
         if param.StorageType == StorageType.ElementId:
             _add(used, param.AsElementId())
+
+
+def _add_wall_sweeps(element_type, used):
+    """Profiles of the sweeps and reveals built into a wall type."""
+    from Autodesk.Revit import DB
+    if getattr(DB, 'WallType', None) is None or not isinstance(element_type, DB.WallType):
+        return
+    try:
+        structure = element_type.GetCompoundStructure()
+        kinds = (DB.WallSweepType.Sweep, DB.WallSweepType.Reveal)
+    except Exception:
+        return
+    if structure is None:
+        return                              # curtain or stacked wall
+    for kind in kinds:
+        for info in structure.GetWallSweepsInfo(kind) or ():
+            _add(used, info.ProfileId)
+
+
+def _add_railing_parts(element_type, used):
+    """Rail profiles, balusters and posts: kept in the railing type, not in parameters."""
+    if type(element_type).__name__ != 'RailingType':
+        return
+    rails = element_type.RailStructure
+    for index in range(rails.GetNonContinuousRailCount()):
+        _add(used, rails.GetNonContinuousRail(index).ProfileId)
+    placement = element_type.BalusterPlacement
+    pattern, posts = placement.BalusterPattern, placement.PostPattern
+    for index in range(pattern.GetBalusterCount()):
+        _add(used, pattern.GetBaluster(index).BalusterFamilyId)
+    for post in (posts.StartPost, posts.CornerPost, posts.EndPost):
+        _add(used, post.BalusterFamilyId)
+    _add(used, placement.BalusterPerTreadFamilyId)
 
 
 def _add_type_params(doc, class_names, used):

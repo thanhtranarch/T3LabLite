@@ -3,11 +3,12 @@
 
 import os
 import sys
+from contextlib import contextmanager
 
 from pyrevit import revit, forms, script
 from GUI.WPF_Base import T3WPFWindow, to_items_source
 from GUI.T3Dialog import confirm, show_error, show_info, show_warning
-from Snippets._compat import eid_value
+from Snippets._compat import disposing, eid_value, short_error
 from Snippets._host import get_revit_version
 
 
@@ -36,6 +37,7 @@ from Autodesk.Revit.DB import (
     Workset,
     WorksetKind,
     Transaction,
+    TransactionGroup,
     WorksetTable,
     DeleteWorksetSettings,
     DeleteWorksetOption,
@@ -46,7 +48,6 @@ from Autodesk.Revit.DB import (
 )
 
 XAML_FILE = os.path.join(os.path.dirname(__file__), 'Tools', 'ManaWorkset.xaml')
-DEFAULT_LIST_FILE = os.path.join(os.path.dirname(__file__), 'workset_list.txt')
 logger = script.get_logger()
 REVIT_VERSION = get_revit_version()
 
@@ -126,6 +127,7 @@ class WorksetItem(object):
 
 
 from Services.workset_service import (
+    DEFAULT_LIST_FILE,
     load_workset_list,
     save_workset_list,
     get_user_worksets,
@@ -180,6 +182,71 @@ def _find_best_match(target, candidates):
             best_len = length
             best = c
     return best
+
+
+def _move_plan(names, all_names):
+    """([(workset to delete, workset its elements go to)], names with nowhere to go).
+    A workset that is being deleted too is never the destination."""
+    going = set(names)
+    keep = [n for n in all_names if n not in going]
+    plan = [(name, _find_best_match(name, keep)) for name in names]
+    return [p for p in plan if p[1]], [name for name, dest in plan if not dest]
+
+
+@contextmanager
+def _one_undo(doc, name):
+    """Group the transactions of the block into one undo step. Yields a list: leave
+    it empty and nothing is kept."""
+    with disposing(TransactionGroup(doc, name)) as group:
+        group.Start()
+        done = []
+        yield done
+        if done:
+            group.Assimilate()
+        else:
+            group.RollBack()
+
+
+def _delete_worksets(doc, names, title, owner=None):
+    """Confirm with every destination, then delete in one undo step.
+    Returns the number deleted, or None when the user did not go on."""
+    plan, stuck = _move_plan(names, get_workset_names(doc))
+    if not plan:
+        show_warning("No other workset is left to move the elements to. Keep at least one.",
+                     title=title, owner=owner)
+        return None
+    details = "\n".join("{}  ->  {}".format(name, dest) for name, dest in plan)
+    if stuck:
+        details += "\n\nKept, nowhere to move their elements: " + ", ".join(stuck)
+    count = "{} workset{}".format(len(plan), "" if len(plan) == 1 else "s")
+    if not confirm("Delete {}? Their elements move to the workset on the right.".format(count),
+                   title=title, ok_text="Delete " + count, danger=True, details=details,
+                   owner=owner):
+        return None
+    with _one_undo(doc, "T3Lab: " + title) as done:
+        for name, dest in plan:
+            if _remove_workset(doc, name, dest, get_user_worksets(doc)):
+                done.append(name)
+    return len(done)
+
+
+def _read_list(path, title, owner=None):
+    """Names in the list file, or None after telling the user why not."""
+    try:
+        return load_workset_list(path)
+    except Exception as ex:
+        show_error("The workset list could not be read. Pick another file with Import List.",
+                   title=title, details="{}\n{}".format(path, short_error(ex)), owner=owner)
+        return None
+
+
+def _enable(doc, owner=None):
+    errors = []
+    if enable_worksharing(doc, errors):
+        return True
+    show_error("Worksharing could not be enabled.", title="Enable Worksharing",
+               details="\n".join(errors) or None, owner=owner)
+    return False
 
 
 def _remove_workset(doc, ws_delete_name, ws_move_name, all_worksets):
@@ -590,9 +657,14 @@ class WorksetManagerWindow(T3WPFWindow):
 
     def _update_list_path_display(self):
         try:
-            self.list_path_text.Text = self.list_file_path
+            self.list_path_text.Text = self._list_label()
         except Exception:
             pass
+
+    def _list_label(self):
+        if self.list_file_path == DEFAULT_LIST_FILE and not os.path.isfile(DEFAULT_LIST_FILE):
+            return "Built-in T3Lab list"
+        return self.list_file_path
 
     def btn_enable_ws_click(self, sender, e):
         if not confirm(
@@ -604,7 +676,7 @@ class WorksetManagerWindow(T3WPFWindow):
             ok_text="Enable Worksharing", owner=self
         ):
             return
-        if enable_worksharing(self._doc):
+        if _enable(self._doc, owner=self):
             self._set_worksharing_state(enabled=True)
             self._refresh_worksets()
             self.status_text.Text = "Worksharing enabled successfully."
@@ -623,10 +695,14 @@ class WorksetManagerWindow(T3WPFWindow):
         if name in existing:
             show_warning("Workset '{}' already exists.".format(name), title="Duplicate", owner=self)
             return
-        created = create_worksets(self._doc, [name], existing)
+        errors = []
+        created = create_worksets(self._doc, [name], existing, errors)
         if created:
             self._refresh_worksets(select_names=created)
             self.status_text.Text = "Created workset: {}.".format(name)
+        else:
+            show_error("Workset '{}' was not created.".format(name), title="Create Workset",
+                       details="\n".join(reason for _n, reason in errors) or None, owner=self)
 
     def btn_delete_click(self, sender, e):
         selected = list(self.ws_grid.SelectedItems)
@@ -634,27 +710,9 @@ class WorksetManagerWindow(T3WPFWindow):
             show_warning("Select one or more worksets to delete.", title="No Selection", owner=self)
             return
         names = [item.Name for item in selected]
-        if not confirm(
-            "Delete {} workset(s)?\n\n{}\n\n"
-            "Elements will be moved to the closest matching workset.".format(
-                len(names), "\n".join("  • " + n for n in names)),
-            title="Delete Workset(s)",
-            ok_text="Delete", danger=True, owner=self
-        ):
+        deleted = _delete_worksets(self._doc, names, "Delete Worksets", owner=self)
+        if deleted is None:
             return
-        all_names = get_workset_names(self._doc)
-        deleted = 0
-        for name in names:
-            keep = [n for n in all_names if n != name]
-            dest = _find_best_match(name, keep)
-            if dest:
-                current = get_user_worksets(self._doc)
-                if _remove_workset(self._doc, name, dest, current):
-                    all_names = keep
-                    deleted += 1
-            else:
-                show_warning("Cannot delete '{}': no other workset to move elements to.".format(name),
-                             title="Delete Failed", owner=self)
         self._refresh_worksets()
         self.status_text.Text = "Deleted {} of {} workset(s).".format(deleted, len(names))
 
@@ -662,12 +720,16 @@ class WorksetManagerWindow(T3WPFWindow):
         picked = forms.pick_file(file_ext="txt")
         if not picked:
             return
+        if _read_list(picked, "Import List", owner=self) is None:
+            return
         self.list_file_path = picked
         self._update_list_path_display()
         self.status_text.Text = "Workset list source set to: {}".format(picked)
 
     def btn_create_list_click(self, sender, e):
-        workset_list = load_workset_list(self.list_file_path)
+        workset_list = _read_list(self.list_file_path, "Workset List", owner=self)
+        if workset_list is None:
+            return
         existing = get_workset_names(self._doc)
         to_create = [n for n in workset_list if n not in existing]
         if not to_create:
@@ -675,19 +737,27 @@ class WorksetManagerWindow(T3WPFWindow):
                          title="Nothing to Create", owner=self)
             return
         if not confirm(
-            "Create {} new workset(s) from:\n{}?".format(len(to_create), self.list_file_path),
+            "Create {} new workset(s) from:\n{}?".format(len(to_create), self._list_label()),
             title="Create from List",
             ok_text="Create", owner=self
         ):
             return
-        created = create_worksets(self._doc, to_create, existing)
+        errors = []
+        with _one_undo(self._doc, "T3Lab: Create Worksets from List") as done:
+            done.extend(create_worksets(self._doc, to_create, existing, errors))
         self._refresh_worksets()
-        self.status_text.Text = "Created {} workset(s) from list.".format(len(created))
+        self.status_text.Text = "Created {} of {} workset(s) from list.".format(
+            len(done), len(to_create))
+        if errors:
+            show_warning("{} workset(s) could not be created.".format(len(errors)),
+                         title="Create from List", owner=self,
+                         details="\n".join("{}: {}".format(n, r) for n, r in errors[:15]))
 
     def btn_remove_unused_click(self, sender, e):
-        workset_list = load_workset_list(self.list_file_path)
+        workset_list = _read_list(self.list_file_path, "Workset List", owner=self)
+        if workset_list is None:
+            return
         existing_ws = get_user_worksets(self._doc)
-        existing_names = [ws.Name for ws in existing_ws]
         unused = [ws for ws in existing_ws if ws.Name not in workset_list]
         if not unused:
             show_info("Every workset is in the source list.", title="Remove Unlisted", owner=self)
@@ -700,22 +770,18 @@ class WorksetManagerWindow(T3WPFWindow):
         )
         if not selected_names:
             return
-        keep_names = [n for n in existing_names if n not in selected_names]
-        deleted = 0
-        for name in selected_names:
-            dest = _find_best_match(name, keep_names)
-            if dest:
-                current = get_user_worksets(self._doc)
-                if _remove_workset(self._doc, name, dest, current):
-                    deleted += 1
-            else:
-                logger.warning("No destination for '{}', skipping.".format(name))
+        deleted = _delete_worksets(self._doc, list(selected_names),
+                                   "Remove Unlisted Worksets", owner=self)
+        if deleted is None:
+            return
         self._refresh_worksets()
-        self.status_text.Text = "Removed {} workset(s).".format(deleted)
+        self.status_text.Text = "Removed {} of {} workset(s).".format(
+            deleted, len(selected_names))
 
     def btn_create_views_click(self, sender, e):
         self.status_text.Text = "Creating workset views…"
-        created, skipped, error = create_workset_views(self._doc)
+        failed = []
+        created, skipped, error = create_workset_views(self._doc, failed)
         if error:
             show_error("Error: {}".format(error), title="Create Workset Views", owner=self)
             self.status_text.Text = "Error creating views."
@@ -724,6 +790,10 @@ class WorksetManagerWindow(T3WPFWindow):
         if skipped:
             msg += "  Skipped {} (already exist).".format(len(skipped))
         self.status_text.Text = msg
+        if failed:
+            show_warning("{} workset(s) got no view: Revit refused the name.".format(len(failed)),
+                         title="Create Workset Views", owner=self,
+                         details="\n".join("{}: {}".format(n, r) for n, r in failed[:15]))
 
     def btn_refresh_click(self, sender, e):
         self._refresh_worksets()
@@ -739,9 +809,10 @@ def quick_remove_unused(doc=None):
         show_warning("Document is not workshared.", title="Workset Manager")
         return
 
-    workset_list = load_workset_list()
+    workset_list = _read_list(DEFAULT_LIST_FILE, "Workset Manager")
+    if workset_list is None:
+        return
     existing_worksets = get_user_worksets(d)
-    existing_names = [ws.Name for ws in existing_worksets]
     unused = [ws for ws in existing_worksets if ws.Name not in workset_list]
 
     if not unused:
@@ -757,19 +828,10 @@ def quick_remove_unused(doc=None):
     if not selected_names:
         return
 
-    keep_names = [n for n in existing_names if n not in selected_names]
-    deleted = 0
-    for name in selected_names:
-        dest = _find_best_match(name, keep_names)
-        if dest:
-            current = get_user_worksets(d)
-            if _remove_workset(d, name, dest, current):
-                deleted += 1
-        else:
-            logger.warning("No destination found for '{}', skipping".format(name))
-
-    show_info("Removed {} of {} selected workset(s).".format(deleted, len(selected_names)),
-              title="Workset Manager")
+    deleted = _delete_worksets(d, list(selected_names), "Remove Unlisted Worksets")
+    if deleted is not None:
+        show_info("Removed {} of {} selected workset(s).".format(deleted, len(selected_names)),
+                  title="Workset Manager")
 
 
 def show_workset_manager(doc=None):
@@ -781,7 +843,7 @@ def show_workset_manager(doc=None):
         res = confirm("Document is not workshared.\n\nWould you like to enable worksharing now?",
                       title="Workset Manager", ok_text="Enable Worksharing")
         if res:
-            if enable_worksharing(d):
+            if _enable(d):
                 win = WorksetManagerWindow(d)
                 win.ShowDialog()
         return

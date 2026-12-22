@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """BatchOut export report: one row per queue item x format, written as XLSX or CSV.
 
-Revit-free; tested by `dev/test_batchout_report.py`.
+Revit-free; tested by `lite_guard/test_batchout_report.py`.
 """
 
 import csv
@@ -81,7 +81,9 @@ def build_rows(items, reasons=None, model='', exported_at=None):
             'size': str(getattr(item, 'Size', '') or ''),
             'orientation': str(getattr(item, 'Orientation', '') or ''),
             'status': status,
-            'reason': '' if exported else reasons.get((number, fmt), ''),
+            # The row's own reason first: two views may share one name.
+            'reason': '' if exported else (getattr(item, 'Reason', '')
+                                           or reasons.get((number, fmt), '')),
             'file': path if exported else '',
             'file_kb': _file_kb(path) if exported else '',
             'model': model or '',

@@ -517,15 +517,19 @@ class CloneDrawingDialog(T3WPFWindow):
 
     # ── RUN ──────────────────────────────────────────────────────────────────
 
-    def _replace_plan(self, chosen):
+    def _replace_plan(self, chosen, settings):
         """{target_id: replaceable ids} for the delete confirmation (replace policy)."""
         plan = {}
+        for row in self._src_rows:
+            row.spec.clone_dims = bool(row.clone_dims)      # an unticked view keeps its dimensions
         for row in chosen:
             if not row.has_drawing:
                 continue
             try:
                 element = self.doc.GetElement(make_eid(row.assembly_id))
-                plan[row.assembly_id] = dc.replaceable_ids(self.doc, element, self._views_index)
+                plan[row.assembly_id] = dc.replaceable_ids(
+                    self.doc, element, self._src_specs, self._source.mark, settings,
+                    self._views_index)
             except Exception:
                 plan[row.assembly_id] = []
         return plan
@@ -844,7 +848,7 @@ class CloneDrawingDialog(T3WPFWindow):
         replace_plan = {}
         delete_count = 0
         if settings.existing == dc.EXISTING_REPLACE:
-            replace_plan = self._replace_plan(chosen)
+            replace_plan = self._replace_plan(chosen, settings)
             delete_count = sum(len(ids) for plan in replace_plan.values() for _, ids in plan)
         message, details, ok_text = dc.confirm_text(self._source.mark, self._src_specs,
                                                     len(chosen), settings, delete_count)
@@ -854,10 +858,12 @@ class CloneDrawingDialog(T3WPFWindow):
             if not confirm(u"Delete %s on the target views before cloning?"
                            % _plural(delete_count, u"annotation element"),
                            title=TITLE, ok_text=u"Delete and clone", danger=True,
-                           details=(u"Tags, dimensions, text notes, detail items and symbols owned by "
-                                    u"the views of %s. Views, sheets, viewports and model elements "
-                                    u"are never deleted. Ctrl+Z undoes the whole run."
-                                    % _plural(len(replace_plan), u"assembly", u"assemblies"))):
+                           details=(u"%s on the views of %s that match a source view, including "
+                                    u"annotations drawn by hand there. Kinds set to Skip, "
+                                    u"multi-rebar annotations, rebar dimensions, other views, sheets "
+                                    u"and model elements are kept. Ctrl+Z undoes the whole run."
+                                    % (u", ".join(dc.replaced_kinds(settings)),
+                                       _plural(len(replace_plan), u"assembly", u"assemblies")))):
                 return
         self._run_clone(settings, chosen, replace_plan)
 

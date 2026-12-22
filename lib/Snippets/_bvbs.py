@@ -4,7 +4,7 @@ _bvbs.py
 ========
 BVBS (Bundesvereinigung der Bausoftware) writer — the ``.abs`` file that
 bending machines read. Revit has no native BVBS export; Tekla users expect
-one. Pure Python: no Revit import, so ``dev/test_bvbs_writer.py`` runs it
+one. Pure Python: no Revit import, so ``lite_guard/test_bvbs_writer.py`` runs it
 outside Revit. (``chain_to_shape`` imports ``Snippets._rebar`` lazily; that
 module is import-safe without Revit too.)
 
@@ -24,7 +24,7 @@ reinforcement data" v3.1, section "Checksum block", and its worked examples):
 sum the ASCII codes of every character from the start of the record up to and
 **including** the ``C`` that opens the checksum block, then
 ``checksum = 96 - (sum % 32)``. Guideline example: ``"abcde@C"`` -> 78.
-Reference line from the guideline (example 1), used by dev/test_bvbs_writer.py::
+Reference line from the guideline (example 1), used by lite_guard/test_bvbs_writer.py::
 
     BF2D@HjTestPDF@r417@ia@p1@l1000@n10@e0.888@d12@gB500A@s48@v@Gl400@w90@l600@w0@C72@
 
@@ -412,6 +412,12 @@ def verify_file(path, records=None):
     return problems
 
 
+# First words of a write_verified problem that is about the disk, not the content.
+WRITE_ERROR = "cannot write"
+MOVE_ERROR = "cannot move the file into place"
+WRITE_ERRORS = (WRITE_ERROR, MOVE_ERROR)
+
+
 def write_verified(path, records):
     """Write `records` to `path` only if the file reads back clean.
 
@@ -429,7 +435,7 @@ def write_verified(path, records):
     try:
         _write_lines(tmp, lines)
     except (IOError, OSError) as exc:
-        return 0, skipped, ["cannot write %s: %s" % (tmp, exc)]
+        return 0, skipped, [WRITE_ERROR + " %s: %s" % (tmp, exc)]
     problems = verify_file(tmp, good)
     if problems:
         try:
@@ -445,7 +451,7 @@ def write_verified(path, records):
             os.remove(tmp)
         except OSError:
             pass
-        return 0, skipped, ["cannot move the file into place at %s: %s" % (path, exc)]
+        return 0, skipped, [MOVE_ERROR + " at %s: %s" % (path, exc)]
     problems = verify_file(path, good)
     return (len(lines) if not problems else 0), skipped, problems
 
@@ -655,19 +661,39 @@ def sample_positions(existing, full_up_to=12):
     return [existing[0], existing[len(existing) // 2], existing[-1]]
 
 
-def length_check(revit_length_mm, outer_sum_mm, bends, diameter_mm, roll_diameter_mm=0.0):
+def bend_shortening(angle_deg, diameter_mm, roll_diameter_mm):
+    """Most a bend can take off the sum of its two outer legs (mm).
+
+    The legs meet at the outer corner, so the loss is 2 tan(a/2)(r + d) minus the
+    arc: small at 90 degrees, 8-9 d for a 135 degree stirrup hook.
+    """
+    radius = roll_diameter_mm / 2.0
+    loose = radius + 2.0 * diameter_mm
+    angle = abs(angle_deg)
+    if angle >= 179.999:        # a U-turn has no corner; its legs are plain lengths
+        return loose
+    half = math.radians(min(angle, 150.0)) / 2.0
+    exact = 2.0 * math.tan(half) * (radius + diameter_mm) \
+        - (radius + diameter_mm / 2.0) * 2.0 * half
+    return max(loose, exact + 0.5 * diameter_mm)
+
+
+def length_check(revit_length_mm, outer_sum_mm, bends, diameter_mm, roll_diameter_mm=0.0,
+                 angles=None):
     """Plausibility of Revit's bar length against the outer legs: (ok, text).
 
     A cut length can never exceed the sum of the outer legs (corners only
     shorten it) and falls short by a bounded amount per bend. A length outside
     that window means the legs written to the file do not match the bar Revit
     schedules - exactly the mistake a bending machine cannot recover from.
+    ``angles``: the bend angles; without them every bend counts as 90 degrees.
     """
     if not revit_length_mm or revit_length_mm <= 0:
         return True, u""
     roll = roll_diameter_mm if roll_diameter_mm and roll_diameter_mm > 0 else 4.0 * diameter_mm
     slack_up = 2.0
-    slack_down = bends * (roll / 2.0 + 2.0 * diameter_mm) + 5.0
+    slack_down = 5.0 + sum(bend_shortening(a, diameter_mm, roll)
+                           for a in (angles if angles is not None else [90.0] * bends))
     if revit_length_mm > outer_sum_mm + slack_up:
         return False, (u"Revit length %d mm is longer than the outer legs add up to (%d mm)"
                        % (int(round(revit_length_mm)), int(round(outer_sum_mm))))

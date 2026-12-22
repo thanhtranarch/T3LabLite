@@ -27,7 +27,7 @@ from System import Uri
 from System.Diagnostics import Process, ProcessStartInfo
 from System.Windows import WindowState, Clipboard
 
-from pyrevit import revit, forms, script
+from pyrevit import HOST_APP, script
 from GUI.WPF_Base import T3WPFWindow
 from GUI.T3Dialog import show_error, show_info, show_warning
 
@@ -35,6 +35,11 @@ _XAML = os.path.join(os.path.dirname(__file__), 'Tools', 'Feedback.xaml')
 
 FEEDBACK_RECIPIENT = "trantienthanh909@gmail.com"
 SUBJECT_PREFIX     = "[T3Lab Feedback]"
+
+# Mail clients cut or refuse longer links (a Vietnamese letter takes up to 9
+# characters): the message is on the clipboard, so ask for a paste instead.
+MAILTO_MAX = 2000
+PASTE_NOTE = "Press Ctrl+V here to paste the feedback message."
 
 logger = script.get_logger()
 
@@ -50,18 +55,16 @@ def _safe_get(getter, default=""):
 
 
 def _revit_context():
-    """Collect non-identifying Revit context to include in the feedback body."""
-    doc = revit.doc
-    app = _safe_get(lambda: doc.Application) if doc else None
+    """Revit version only: no document name (it can name a client). Works with
+    no document open."""
+    app = _safe_get(lambda: HOST_APP.app)
 
     revit_version = _safe_get(lambda: app.VersionNumber, "unknown")
     revit_build   = _safe_get(lambda: app.VersionBuild, "unknown")
-    doc_title     = _safe_get(lambda: doc.Title, "<no open document>") if doc else "<no open document>"
 
     return {
         "revit_version": revit_version,
         "revit_build":   revit_build,
-        "doc_title":     doc_title,
         "timestamp":     datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
     }
 
@@ -84,7 +87,6 @@ def _build_body(feedback_type, message, user_name, user_email, ctx):
         "Reply-to      : {}".format(user_email or "(not provided)"),
         "Submitted     : {}".format(ctx["timestamp"]),
         "Revit version : {} (build {})".format(ctx["revit_version"], ctx["revit_build"]),
-        "Document      : {}".format(ctx["doc_title"]),
         "",
         "-- Message --",
         message.strip(),
@@ -99,13 +101,19 @@ def _url_encode(text):
     return Uri.EscapeDataString(text or "")
 
 
-def _open_mailto(to_addr, subject, body):
-    """Open the user's default mail client with a prefilled message."""
-    mailto = "mailto:{to}?subject={subj}&body={body}".format(
+def _mailto_url(to_addr, subject, body):
+    return "mailto:{to}?subject={subj}&body={body}".format(
         to=to_addr,
         subj=_url_encode(subject),
         body=_url_encode(body),
     )
+
+
+def _open_mailto(to_addr, subject, body, copied):
+    """Open the user's default mail client with a prefilled message."""
+    mailto = _mailto_url(to_addr, subject, body)
+    if copied and len(mailto) > MAILTO_MAX:
+        mailto = _mailto_url(to_addr, subject, PASTE_NOTE)
     psi = ProcessStartInfo(mailto)
     psi.UseShellExecute = True
     Process.Start(psi)
@@ -118,7 +126,6 @@ class FeedbackWindow(T3WPFWindow):
 
     def __init__(self):
         T3WPFWindow.__init__(self, _XAML)
-        self.doc = revit.doc
 
     # -------- chrome / title bar --------
     def minimize_button_clicked(self, sender, e):
@@ -162,34 +169,39 @@ class FeedbackWindow(T3WPFWindow):
         subject = _build_subject(feedback_type, subject_user)
         body    = _build_body(feedback_type, message, user_name, user_email, ctx)
 
+        # Windows does not say whether a mail app really opened: keep the message
+        # on the clipboard and the window open, so it is never lost.
+        copied = False
         try:
-            _open_mailto(FEEDBACK_RECIPIENT, subject, body)
-            self._set_status("Opened your email client -- please press Send to deliver.")
-            show_info("Your default email client has opened with the feedback "
-                "ready to send to {}.\n\nPlease press Send in that window "
-                "to deliver it.".format(FEEDBACK_RECIPIENT),
-                      title="Feedback ready to send", owner=self)
-            self.Close()
+            Clipboard.SetText("To: {}\nSubject: {}\n\n{}".format(
+                FEEDBACK_RECIPIENT, subject, body))
+            copied = True
+        except Exception as cex:
+            logger.error("Clipboard copy failed: {}".format(cex))
+        try:
+            _open_mailto(FEEDBACK_RECIPIENT, subject, body, copied)
         except Exception as ex:
             logger.error("Could not open mail client: {}".format(ex))
-            # Fallback: copy to clipboard so the user can paste it manually
-            try:
-                clipboard_payload = "To: {}\nSubject: {}\n\n{}".format(
-                    FEEDBACK_RECIPIENT, subject, body
-                )
-                Clipboard.SetText(clipboard_payload)
+            if copied:
                 show_warning("Could not open a mail client automatically.\n\n"
                     "The feedback message has been copied to your clipboard. "
                     "Please paste it into an email to {}.".format(FEEDBACK_RECIPIENT),
                              title="Feedback -- manual send", owner=self)
                 self._set_status("Mail client unavailable -- copied to clipboard.", error=True)
-            except Exception as cex:
-                logger.error("Clipboard copy also failed: {}".format(cex))
+            else:
                 show_error("Could not open a mail client or copy to clipboard.\n\n"
                     "Please email {} manually.\n\nError: {}".format(
                         FEEDBACK_RECIPIENT, ex
                     ),
                            title="Feedback -- send failed", owner=self)
+            return
+        show_info("Press Send in your email app to deliver the feedback to {}."
+                  "{}\n\nThis window stays open until you close it.".format(
+                      FEEDBACK_RECIPIENT,
+                      "\n\nNo email window? The message is on the clipboard: paste it "
+                      "into an email." if copied else ""),
+                  title="Feedback ready to send", owner=self)
+        self._set_status("Handed to your email app -- press Send there.")
 
 
 def show_feedback_dialog():

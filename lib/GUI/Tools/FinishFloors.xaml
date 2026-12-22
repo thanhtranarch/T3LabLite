@@ -2472,6 +2472,8 @@
                             <DataGridTextColumn Header="NUMBER" Binding="{Binding Number}" Width="110" IsReadOnly="True"
                                                 ElementStyle="{StaticResource T3.Cell.Mono}"/>
                             <DataGridTextColumn Header="NAME" Binding="{Binding Name}" Width="*" IsReadOnly="True"/>
+                            <DataGridTextColumn Header="PHASE" Binding="{Binding Phase}" Width="120" IsReadOnly="True"
+                                                ElementStyle="{StaticResource T3.Cell.Muted}"/>
                             <DataGridTextColumn Header="LEVEL" Binding="{Binding Level}" Width="120" IsReadOnly="True"
                                                 ElementStyle="{StaticResource T3.Cell.Muted}"/>
                         </DataGrid.Columns>

@@ -227,7 +227,9 @@ class VirtualPrinterTests(unittest.TestCase):
 
 DIALOG = os.path.join(LIB, 'GUI', 'BatchOutDialog.py')
 LOOP = ('_export_pdf_with_pdf24', '_pdf24_is_virtual', '_pdf24_as_pdf', '_pdf24_page_setup',
-        '_element_of', '_reserve_filename', '_note_failure', 'update_export_item_progress')
+        '_element_of', '_reserve_filename', '_note_failure', 'update_export_item_progress',
+        '_label_of', '_queue_row', '_set_row_reason', '_note_skipped_fatal', '_export_name',
+        '_typed_filename', '_safe_name')
 
 
 def _assigns(node, prefix):
@@ -322,6 +324,9 @@ class PrintLoopTests(unittest.TestCase):
         w.export_preview_list = mock.Mock()
         w._flush_ui = w._update_progress = mock.Mock()
         w._failed_items = []
+        w._skipped_fatal = []
+        w._skip_fatal = False
+        w._is_known_fatal = lambda number, fmt: number == 'BAD'
         w._overall_counter = 0
         w.get_export_filename = lambda item: item.SheetNumber
         w._pdf24_paper_for = lambda item: ('Use Sheet Size', 'Landscape')
@@ -339,8 +344,8 @@ class PrintLoopTests(unittest.TestCase):
         items = [SimpleNamespace(SheetNumber=n, CustomFilename='', Sheet=SimpleNamespace(SheetNumber=n))
                  for n in numbers]
         w.export_items = self.rows = [
-            SimpleNamespace(SheetNumber=n, Format='PDF', Progress=0, OutputFile='',
-                            Status=self.scope['QUEUE_QUEUED']) for n in numbers]
+            SimpleNamespace(SheetNumber=item.SheetNumber, Source=item, Format='PDF', Progress=0,
+                            OutputFile='', Status=self.scope['QUEUE_QUEUED']) for item in items]
         w._overall_total = len(numbers)
         count = w._export_pdf_with_pdf24(items, self.folder)
         self.assertEqual(self.registry.hkcu(), self.user)
@@ -356,6 +361,12 @@ class PrintLoopTests(unittest.TestCase):
 
     def pdf(self, number):
         return os.path.join(self.folder, number + '.pdf')
+
+    def test_skip_them_leaves_the_known_fatal_sheet_unprinted(self):
+        self.window._skip_fatal = True
+        self.assertEqual(self.export('BAD', 'A1'), 1)
+        self.assertEqual(self.states()[0], (0, self.scope['QUEUE_SKIPPED']))
+        self.assertFalse(os.path.exists(self.pdf('BAD')))
 
     def test_every_saved_page_is_exported(self):
         self.assertEqual(self.export('A1', 'A2'), 2)

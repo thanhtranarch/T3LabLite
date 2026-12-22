@@ -386,89 +386,84 @@ class FilterScanner(BasePurgeScanner):
         """Scan for unused filters"""
         self.unused_items = []
         
-        try:
-            # Get all filters
-            collector = FilteredElementCollector(self.doc)
-            all_filters = collector.OfClass(FilterElement).ToElements()
+        # Get all filters
+        collector = FilteredElementCollector(self.doc)
+        all_filters = collector.OfClass(FilterElement).ToElements()
+        
+        # Separate ParameterFilterElement from other filters
+        param_filters = []
+        for f in all_filters:
+            try:
+                if isinstance(f, ParameterFilterElement):
+                    param_filters.append(f)
+            except:
+                pass
+        
+        self.total_items = len(param_filters)
+        self.report_progress(0, self.total_items, "Collecting filters...")
+        
+        # Build usage dictionary from views
+        usage_dict = {}
+        
+        all_views = FilteredElementCollector(self.doc).OfClass(View).ToElements()
+        views_and_templates = list(all_views)
+        
+        for i, view in enumerate(views_and_templates):
+            if self.is_cancelled():
+                return []
             
-            # Separate ParameterFilterElement from other filters
-            param_filters = []
-            for f in all_filters:
+            if i % 50 == 0:
+                self.report_progress(i, len(views_and_templates), 
+                                   "Scanning views/templates ({}/{})...".format(i, len(views_and_templates)))
+            
+            try:
+                # Get filters applied to view
+                filter_ids = view.GetFilters()
+                for fid in filter_ids:
+                    if fid and _eid_int(fid) > 0:
+                        usage_dict[_eid_int(fid)] = True
+            except:
+                pass
+        
+        # Check which filters are unused
+        for i, filter_elem in enumerate(param_filters):
+            if self.is_cancelled():
+                return []
+            
+            self.report_progress(i, self.total_items, 
+                               "Analyzing filters ({}/{})...".format(i + 1, self.total_items))
+            
+            # Skip system filters
+            if self.is_system_element(filter_elem):
+                continue
+            
+            # Check if used
+            if _eid_int(filter_elem.Id) not in usage_dict:
+                # Get filter categories
                 try:
-                    if isinstance(f, ParameterFilterElement):
-                        param_filters.append(f)
+                    cats = filter_elem.GetCategories()
+                    cat_names = []
+                    for cat_id in cats:
+                        try:
+                            cat = self.doc.Settings.Categories.get_Item(cat_id)
+                            if cat:
+                                cat_names.append(cat.Name)
+                        except:
+                            pass
+                    
+                    item = self.create_item_dict(filter_elem, {
+                        'type': 'Filter',
+                        'categories': ', '.join(cat_names[:3]) if cat_names else 'None'
+                    })
+                    item['warning'] = 'Check before deleting'
+                    self.unused_items.append(item)
                 except:
                     pass
-            
-            self.total_items = len(param_filters)
-            self.report_progress(0, self.total_items, "Collecting filters...")
-            
-            # Build usage dictionary from views
-            usage_dict = {}
-            
-            all_views = FilteredElementCollector(self.doc).OfClass(View).ToElements()
-            views_and_templates = list(all_views)
-            
-            for i, view in enumerate(views_and_templates):
-                if self.is_cancelled():
-                    return []
-                
-                if i % 50 == 0:
-                    self.report_progress(i, len(views_and_templates), 
-                                       "Scanning views/templates ({}/{})...".format(i, len(views_and_templates)))
-                
-                try:
-                    # Get filters applied to view
-                    filter_ids = view.GetFilters()
-                    for fid in filter_ids:
-                        if fid and _eid_int(fid) > 0:
-                            usage_dict[_eid_int(fid)] = True
-                except:
-                    pass
-            
-            # Check which filters are unused
-            for i, filter_elem in enumerate(param_filters):
-                if self.is_cancelled():
-                    return []
-                
-                self.report_progress(i, self.total_items, 
-                                   "Analyzing filters ({}/{})...".format(i + 1, self.total_items))
-                
-                # Skip system filters
-                if self.is_system_element(filter_elem):
-                    continue
-                
-                # Check if used
-                if _eid_int(filter_elem.Id) not in usage_dict:
-                    # Get filter categories
-                    try:
-                        cats = filter_elem.GetCategories()
-                        cat_names = []
-                        for cat_id in cats:
-                            try:
-                                cat = self.doc.Settings.Categories.get_Item(cat_id)
-                                if cat:
-                                    cat_names.append(cat.Name)
-                            except:
-                                pass
-                        
-                        item = self.create_item_dict(filter_elem, {
-                            'type': 'Filter',
-                            'categories': ', '.join(cat_names[:3]) if cat_names else 'None'
-                        })
-                        item['warning'] = 'Check before deleting'
-                        self.unused_items.append(item)
-                    except:
-                        pass
-            
-            self.report_progress(self.total_items, self.total_items, 
-                               "Scan complete. Found {} unused filters.".format(len(self.unused_items)))
-            
-            return self.unused_items
-            
-        except Exception as e:
-            self.report_progress(0, 0, "Error scanning filters: {}".format(str(e)))
-            return []
+        
+        self.report_progress(self.total_items, self.total_items, 
+                           "Scan complete. Found {} unused filters.".format(len(self.unused_items)))
+        
+        return self.unused_items
 
 
 # SCANNER FACTORY

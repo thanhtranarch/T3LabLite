@@ -13,15 +13,16 @@ clr.AddReference('PresentationCore')
 clr.AddReference('RevitAPI')
 clr.AddReference('RevitAPIUI')
 
-from GUI.T3Dialog import show_info, show_warning
+from GUI.T3Dialog import confirm, show_info, show_warning
 from GUI.WPF_Base import T3WPFWindow, to_items_source
 from Snippets import param_values
+from Snippets._compat import committed, eid_value
 from Snippets._picking import pick_element_ids
 from Snippets._units import project_length_unit
 
 from Autodesk.Revit.DB import (
     FilteredElementCollector, BuiltInCategory, BuiltInParameter,
-    TextNote, Transaction, ElementId
+    TextNote, Transaction, ElementId, XYZ
 )
 from Autodesk.Revit.UI.Selection import ISelectionFilter
 
@@ -123,6 +124,8 @@ class TextToElementDialog(T3WPFWindow):
         self.btn_preview.Click += self._on_find_intersections
         self.btn_run.Click += self._on_run
         self.cmb_category.SelectionChanged += self._on_category_changed
+        self.cmb_parameter.SelectionChanged += self._clear_preview
+        self.txt_tolerance.TextChanged += self._clear_preview
         self.rb_from_view.Checked += self._on_source_mode_changed
         self.rb_pick_items.Checked += self._on_source_mode_changed
 
@@ -276,10 +279,21 @@ class TextToElementDialog(T3WPFWindow):
     # -------------------------------------------------------------------------
 
     def _on_source_mode_changed(self, sender, args):
+        self._clear_preview()
         self._update_source_info()
+
+    def _clear_preview(self, sender=None, args=None):
+        """The pairs found belong to the inputs they were found with."""
+        if not self._transfer_list:
+            return
+        self._transfer_list = []
+        self.dg_preview.ItemsSource = to_items_source([])
+        self.btn_run.IsEnabled = False
+        self.txt_content_status.Text = "Inputs changed. Click Find Intersections again."
 
     def _on_category_changed(self, sender, args):
         """When category changes, load parameters from sampled elements."""
+        self._clear_preview()
         item = self.cmb_category.SelectedItem
         if item is None:
             self.cmb_parameter.IsEnabled = False
@@ -381,18 +395,28 @@ class TextToElementDialog(T3WPFWindow):
         # Find intersections
         rows = []
         self._transfer_list = []
+        nearest, contested = {}, set()      # element id -> (distance, text, element)
         try:
             view = self._doc.ActiveView
+            boxes = [(elem, self._paper_box(elem.get_BoundingBox(view), view))
+                     for elem in elements]
             for tn in text_notes:
                 text_content = self._get_text_content(tn)
                 if not text_content:
                     continue
-                for elem in elements:
-                    if self._text_note_intersects_element(tn, elem, view, tolerance_feet):
-                        elem_name = self._get_element_name(elem)
-                        elem_id = self._get_element_id_str(elem)
-                        rows.append(PreviewRow(text_content, elem_name, elem_id))
-                        self._transfer_list.append((text_content, elem, str(param_name)))
+                marks = self._note_marks(tn, view)
+                for elem, box in boxes:
+                    if box is not None and any(self._touches(m, box, tolerance_feet)
+                                               for m in marks):
+                        key = self._get_element_id_str(elem)
+                        found = min(self._distance(m, box) for m in marks)
+                        if key in nearest:
+                            contested.add(key)
+                        if key not in nearest or found < nearest[key][0]:
+                            nearest[key] = (found, text_content, elem)
+            for key, (_found, text_content, elem) in nearest.items():
+                rows.append(PreviewRow(text_content, self._get_element_name(elem), key))
+                self._transfer_list.append((text_content, elem, str(param_name)))
         except Exception as ex:
             self._set_status("Error finding intersections: {}".format(str(ex)))
             return
@@ -403,7 +427,9 @@ class TextToElementDialog(T3WPFWindow):
         if rows:
             self.btn_run.IsEnabled = True
             self._set_status("{} intersection(s) found".format(len(rows)))
-            self.txt_content_status.Text = "{} intersection(s) ready to transfer".format(len(rows))
+            self.txt_content_status.Text = "{} intersection(s) ready to transfer{}".format(
+                len(rows), ". {} touched by several notes: the nearest note is used".format(
+                    len(contested)) if contested else "")
         else:
             self.btn_run.IsEnabled = False
             self._set_status("No intersections found — try a larger tolerance")
@@ -415,6 +441,19 @@ class TextToElementDialog(T3WPFWindow):
             self._set_status("Nothing to transfer — run Find Intersections first")
             return
 
+        replaced = 0
+        for text_content, elem, param_name in self._transfer_list:
+            param = param_values.lookup(elem, param_name)
+            current = param.AsString() if param is not None else None
+            replaced += 1 if current and current != text_content else 0
+        if replaced and not confirm(
+                "Replace the text already in {} of {} element(s)?".format(
+                    replaced, len(self._transfer_list)),
+                title="Text to Element", ok_text="Replace",
+                details="Parameter: {}. One Ctrl+Z undoes the transfer.".format(
+                    self._transfer_list[0][2]), owner=self):
+            return
+
         tally = param_values.Tally()
 
         try:
@@ -423,7 +462,12 @@ class TextToElementDialog(T3WPFWindow):
             try:
                 for text_content, elem, param_name in self._transfer_list:
                     tally.add(param_values.set_named(elem, param_name, text_content))
-                t.Commit()
+                if not committed(t):
+                    msg = "Nothing was changed: Revit rolled the transfer back"
+                    self._set_status(msg)
+                    self.txt_content_status.Text = msg
+                    show_warning(msg + ".", title="Text to Element", owner=self)
+                    return
             except Exception as ex:
                 t.RollBack()
                 self._set_status("Transaction failed: {}".format(str(ex)))
@@ -464,57 +508,41 @@ class TextToElementDialog(T3WPFWindow):
         except Exception:
             return []
 
-    def _boxes_intersect(self, bb1, bb2, tolerance_feet):
-        """Return True if the two bounding boxes overlap (2D, XY plane) within tolerance."""
-        if bb1 is None or bb2 is None:
-            return False
-        x_overlap = (
-            bb1.Min.X - tolerance_feet <= bb2.Max.X and
-            bb1.Max.X + tolerance_feet >= bb2.Min.X
-        )
-        y_overlap = (
-            bb1.Min.Y - tolerance_feet <= bb2.Max.Y and
-            bb1.Max.Y + tolerance_feet >= bb2.Min.Y
-        )
-        return x_overlap and y_overlap
+    def _on_paper(self, points, view):
+        """(right, up) of model points in the view: plan, section and elevation alike."""
+        right, up = view.RightDirection, view.UpDirection
+        return [(p.DotProduct(right), p.DotProduct(up)) for p in points]
 
-    def _point_in_box(self, pt, bb, tolerance_feet):
-        """Return True if 2D point (X, Y) falls within bounding box plus tolerance."""
-        if pt is None or bb is None:
-            return False
-        return (
-            bb.Min.X - tolerance_feet <= pt.X <= bb.Max.X + tolerance_feet and
-            bb.Min.Y - tolerance_feet <= pt.Y <= bb.Max.Y + tolerance_feet
-        )
+    def _paper_box(self, bb, view):
+        """(min right, min up, max right, max up) of a bounding box in the view."""
+        if bb is None:
+            return None
+        lo, hi, tr = bb.Min, bb.Max, bb.Transform
+        pts = self._on_paper([tr.OfPoint(XYZ(x, y, z)) for x in (lo.X, hi.X)
+                              for y in (lo.Y, hi.Y) for z in (lo.Z, hi.Z)], view)
+        us, vs = [p[0] for p in pts], [p[1] for p in pts]
+        return min(us), min(vs), max(us), max(vs)
 
-    def _text_note_intersects_element(self, tn, elem, view, tolerance_feet):
-        """Check if a TextNote touches or points to an element via BB, Coord, or Leaders."""
-        elem_bb = elem.get_BoundingBox(view)
-        if elem_bb is None:
-            return False
-
-        # 1. Direct bounding box overlap
-        tn_bb = tn.get_BoundingBox(view)
-        if tn_bb is not None and self._boxes_intersect(tn_bb, elem_bb, tolerance_feet):
-            return True
-
-        # 2. Text Note insertion coordinate
-        if hasattr(tn, "Coord") and tn.Coord is not None:
-            if self._point_in_box(tn.Coord, elem_bb, tolerance_feet):
-                return True
-
-        # 3. Leader arrowheads pointing to the element
+    def _note_marks(self, tn, view):
+        """[box] a note stands for in the view: its text, insertion point, leader ends."""
+        marks = [self._paper_box(tn.get_BoundingBox(view), view)]
+        points = [getattr(tn, "Coord", None)]
         try:
-            leaders = tn.GetLeaders()
-            if leaders:
-                for leader in leaders:
-                    if hasattr(leader, "End") and leader.End is not None:
-                        if self._point_in_box(leader.End, elem_bb, tolerance_feet):
-                            return True
+            points += [leader.End for leader in tn.GetLeaders()]
         except Exception:
             pass
+        marks += [p + p for p in self._on_paper([p for p in points if p is not None], view)]
+        return [m for m in marks if m is not None]
 
-        return False
+    @staticmethod
+    def _distance(mark, box):
+        """Between the centres, squared: ranks the notes that touch one element."""
+        return sum(((mark[i] + mark[i + 2]) - (box[i] + box[i + 2])) ** 2 for i in (0, 1))
+
+    @staticmethod
+    def _touches(mark, box, tolerance_feet):
+        return (mark[0] - tolerance_feet <= box[2] and mark[2] + tolerance_feet >= box[0] and
+                mark[1] - tolerance_feet <= box[3] and mark[3] + tolerance_feet >= box[1])
 
     def _get_text_content(self, text_note):
         """Return stripped text content of a TextNote."""
@@ -541,14 +569,8 @@ class TextToElementDialog(T3WPFWindow):
         return "Element {}".format(self._get_element_id_str(element))
 
     def _get_element_id_str(self, element):
-        """Return element id as string — handles both IntegerValue and Value APIs."""
-        try:
-            return str(element.Id.IntegerValue)
-        except Exception:
-            try:
-                return str(element.Id.Value)
-            except Exception:
-                return str(element.Id)
+        """Element id as text."""
+        return str(eid_value(element.Id))
 
     def _get_tolerance_feet(self):
         """Tolerance typed in txt_tolerance → internal feet. A bare number is

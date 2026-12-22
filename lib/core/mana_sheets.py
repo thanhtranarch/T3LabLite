@@ -1,4 +1,5 @@
 """Revit operations owned by ManaSheets; callers supply staged fields only."""
+import re
 import uuid
 from pyrevit import DB
 from Snippets._compat import fold
@@ -44,6 +45,19 @@ def excel_updates(rows):
         if "id" in data or "sheet_number" in data:
             out.append(data)
     return out
+
+
+def natural_key(number):
+    """Sheet number order: A-2 before A-10, case ignored."""
+    return [(0, int(part), "") if part.isdigit() else (1, 0, fold(part))
+            for part in re.split("([0-9]+)", number or "") if part]
+
+
+def number_text(start, offset):
+    """Number `offset` after START AT, keeping its zero padding: "001", 9 -> "010"."""
+    start = str(start or "").strip()
+    text = str(int(start) + offset)
+    return text.zfill(len(start)) if start.startswith("0") else text
 
 
 def sheet_values(element):
@@ -101,7 +115,7 @@ def validate_renumber(doc, pairs):
     if any(not number for number in targets):
         raise ValueError("Sheet numbers cannot be empty")
     if len({fold(number) for number in targets}) != len(targets):
-        raise ValueError("Preview contains duplicate sheet numbers")
+        raise ValueError("Two sheets would get the same number")
     ids = {sheet.Id for sheet, _ in pairs}
     if len(ids) != len(pairs):
         raise ValueError("A sheet appears more than once")
@@ -109,7 +123,7 @@ def validate_renumber(doc, pairs):
               for sheet in DB.FilteredElementCollector(doc).OfClass(DB.ViewSheet)
               if sheet.Id not in ids}
     if any(fold(number) in others for number in targets):
-        raise ValueError("A preview number belongs to an unselected sheet")
+        raise ValueError("A new number belongs to a sheet that is not being renumbered")
     return [(sheet, number) for (sheet, _), number in zip(pairs, targets)]
 
 
@@ -131,3 +145,72 @@ def renumber_sheets(doc, pairs, progress=None):
             raise RuntimeError("Renumber cancelled; no sheet numbers changed")
     _write(doc, "Renumber sheets", apply)
     return len(pairs)
+
+
+def _number_swaps(edits):
+    """Indexes of the edits whose numbers must change together: the new number is
+    still held by another edited sheet (swap, shift)."""
+    renamed = [i for i, (_sheet, changes) in enumerate(edits) if "sheet_number" in changes]
+    holder = {fold(edits[i][0].SheetNumber): i for i in renamed}
+    out = set()
+    for i in renamed:
+        j = holder.get(fold(str(edits[i][1]["sheet_number"] or "").strip()))
+        if j is not None and j != i:
+            out.update((i, j))
+    return sorted(out)
+
+
+def apply_edits(doc, edits, progress=None):
+    """Write [(sheet, {field: value})] as one undo step.
+
+    Returns [(changes written, reason or "")], one per edit; ({}, "") after Stop.
+    A refused sheet keeps its old values and does not undo the others.
+    """
+    results = []
+    group = DB.TransactionGroup(doc, "T3Lab: Apply sheet changes")
+    try:
+        if group.Start() != DB.TransactionStatus.Started:
+            raise RuntimeError("Revit did not start the sheet changes")
+        numbered, refused = set(), ""
+        for index, (sheet, changes) in enumerate(edits):
+            if progress is not None and not progress(index, len(edits)):
+                break
+            if index == 0:
+                swaps = _number_swaps(edits)
+                if swaps:
+                    try:
+                        renumber_sheets(doc, [(edits[i][0], edits[i][1]["sheet_number"])
+                                              for i in swaps])
+                        numbered = set(swaps)
+                    except Exception as ex:
+                        refused = str(ex)
+            written, reason = {}, ""
+            rest = dict(changes)
+            if index in numbered:
+                written["sheet_number"] = rest.pop("sheet_number")
+            elif refused and index in swaps:
+                results.append(({}, refused))
+                continue
+            if rest:
+                try:
+                    update_sheet(doc, sheet, rest)
+                    written.update(rest)
+                except Exception as ex:
+                    reason = str(ex)
+            results.append((written, reason))
+        # Sheets renumbered together before a Stop: report their numbers too.
+        for index in range(len(results), len(edits)):
+            results.append(({"sheet_number": edits[index][1]["sheet_number"]}
+                            if index in numbered else {}, ""))
+        if any(written for written, _reason in results):
+            if group.Assimilate() != DB.TransactionStatus.Committed:
+                raise RuntimeError("Revit did not keep the sheet changes")
+        else:
+            group.RollBack()
+        return results
+    except Exception:
+        if group.GetStatus() == DB.TransactionStatus.Started:
+            group.RollBack()
+        raise
+    finally:
+        group.Dispose()

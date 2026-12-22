@@ -158,3 +158,36 @@ jobs:
           python3 lite_guard/test_tools_model_domain.py
           python3 lite_guard/test_tools_create_domain.py
           python3 lite_guard/test_tools_launch.py
+      - name: Test the tools fixed in the tool review and the Assistant turn / document rules
+        run: |
+          python3 lite_guard/test_annotation_data_fixes.py
+          python3 lite_guard/test_assembly_rules.py
+          python3 lite_guard/test_assistant_turns.py
+          python3 lite_guard/test_auto_join_embedded.py
+          python3 lite_guard/test_bg_theme.py
+          python3 lite_guard/test_bvbs_writer.py
+          python3 lite_guard/test_cad_revit_create.py
+          python3 lite_guard/test_clone_drawing_v2.py
+          python3 lite_guard/test_famigen_builder.py
+          python3 lite_guard/test_file_watcher.py
+          python3 lite_guard/test_group_manager.py
+          python3 lite_guard/test_group_transactions.py
+          python3 lite_guard/test_image_vectorizer.py
+          python3 lite_guard/test_join_transactions.py
+          python3 lite_guard/test_make_pattern.py
+          python3 lite_guard/test_mana_loca.py
+          python3 lite_guard/test_mana_sched_flow.py
+          python3 lite_guard/test_mcp_teacher.py
+          python3 lite_guard/test_model_auditor.py
+          python3 lite_guard/test_model_datum.py
+          python3 lite_guard/test_pdf_import.py
+          python3 lite_guard/test_place_views.py
+          python3 lite_guard/test_pointcloud_detect.py
+          python3 lite_guard/test_rebar_check_rules.py
+          python3 lite_guard/test_rebar_wizard_layout.py
+          python3 lite_guard/test_ribbon_names.py
+          python3 lite_guard/test_service_transactions.py
+          python3 lite_guard/test_settings_secrets.py
+          python3 lite_guard/test_sheetgen_logic.py
+          python3 lite_guard/test_style_naming.py
+          python3 lite_guard/test_tool_selection_states.py

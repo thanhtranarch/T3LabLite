@@ -4,11 +4,12 @@
 Everything goes through one Apply button. Revit rebuilds the ribbon at every
 start, so tab titles and visibility last until Revit closes; the short names are
 kept. Rows are DataRowViews (real .NET values), so cells bind directly.
-Test: dev/test_ribbon_names.py.
+Test: lite_guard/test_ribbon_names.py.
 """
 
 import os
 from GUI.WPF_Base import T3WPFWindow
+from ribbon_memory import tab_names
 import clr
 clr.AddReference("System.Data")
 from System import Boolean as System_Boolean
@@ -27,9 +28,13 @@ KEEP_VISIBLE = frozenset((
     "Create", "In-Place Model", "In-Place Mass", "Zone", "Family Editor", "pyRevit", "MEOS"))
 
 
+# T3Lab's own tab holds this very button: hidden, only a Revit restart undoes it.
+OWN_TABS = frozenset(tab_names())
+
+
 def can_hide(tab, full):
-    """False for Revit's own tabs, contextual ones ('Modify | Walls') included."""
-    return full not in KEEP_VISIBLE and not getattr(tab, "IsContextualTab", False)
+    """False for T3Lab's tab and Revit's own, contextual ones ('Modify | Walls') included."""
+    return full not in KEEP_VISIBLE and full not in OWN_TABS and not getattr(tab, "IsContextualTab", False)
 
 
 def like_pattern(text):

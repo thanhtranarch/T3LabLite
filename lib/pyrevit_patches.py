@@ -197,8 +197,20 @@ def _read(path):
 
 
 def _write(path, text, newline):
-    with io.open(path, "w", encoding="utf-8", newline="") as fh:
-        fh.write(text.replace(u"\n", newline))
+    """Through a temp file: half a sessionmgr.py (crash, two Revits starting
+    together) stops pyRevit loading for every extension."""
+    from core.paths import replace_file
+    tmp = "%s.%d.t3lab-tmp" % (path, os.getpid())
+    try:
+        with io.open(tmp, "w", encoding="utf-8", newline="") as fh:
+            fh.write(text.replace(u"\n", newline))
+        replace_file(tmp, path)
+    finally:
+        try:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        except Exception:
+            pass
 
 
 def status(path=None):

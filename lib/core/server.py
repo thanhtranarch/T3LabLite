@@ -3465,6 +3465,7 @@ class T3LabAIServer(object):
 
     def _restore_teaching_state(self):
         """Load persisted teaching_enabled + sandbox_doc from mcp_paths.json."""
+        self._teach_stamp = self._teaching_stamp()
         try:
             from core import paths
             data = paths.load_settings() or {}
@@ -3474,6 +3475,36 @@ class T3LabAIServer(object):
         except Exception:
             self._teaching_enabled = False
             self._sandbox_doc = None
+
+    @staticmethod
+    def _teaching_stamp():
+        """(mtime, size) of mcp_paths.json, or None."""
+        try:
+            from core import paths
+            st = os.stat(paths.settings_file())
+            return (st.st_mtime, st.st_size)
+        except Exception:
+            return None
+
+    def _sync_teaching_state(self):
+        """Pick up a teaching / sandbox change saved by another engine: MCP
+        Control (CPython) holds its own server object, so without this the
+        write-lock it shows only applied after a Revit restart. An unreadable
+        file keeps the current state (never drops the lock). Never raises."""
+        stamp = self._teaching_stamp()
+        if stamp is None or stamp == getattr(self, '_teach_stamp', None):
+            return
+        try:
+            from core import paths
+            data, ok = paths._read_settings()
+            if not ok:
+                return
+            self._teaching_enabled = bool(data.get('teaching_enabled', False))
+            sb = data.get('sandbox_doc')
+            self._sandbox_doc = sb if isinstance(sb, dict) else None
+            self._teach_stamp = stamp
+        except Exception:
+            pass
 
     def set_teaching_mode(self, on):
         """Enable/disable teaching capture + sandbox write-lock. Persisted."""
@@ -3498,6 +3529,7 @@ class T3LabAIServer(object):
 
     def get_teaching_status(self):
         """{'enabled', 'sandbox', 'session_open', 'sessions_recorded'}."""
+        self._sync_teaching_state()
         sessions = 0
         try:
             sessions = len([f for f in os.listdir(self._teach_data_dir())
@@ -3548,6 +3580,7 @@ class T3LabAIServer(object):
         (no Revit). Returns a result dict, or None when `tool_name` is not one
         of them so the normal execution path runs."""
         args = arguments or {}
+        self._sync_teaching_state()
 
         # ── Session boundaries ──────────────────────────────────────────────
         if tool_name == self._TEACH_BEGIN_TOOL:
@@ -3698,6 +3731,7 @@ class T3LabAIServer(object):
         begin_teaching, an implicit session is opened so nothing is lost.
         Never raises.
         """
+        self._sync_teaching_state()
         if not self._teaching_enabled:
             return
         # Wiki reads stay out too: the local model is trained on these steps
@@ -5499,6 +5533,7 @@ class T3LabAIServer(object):
         # HERE, on the Revit main thread, where `doc` is resolved (reading a
         # doc's Title/PathName off the HTTP thread would be unsafe). Read tools
         # are unaffected; teaching mode OFF is a no-op.
+        self._sync_teaching_state()
         if self._teaching_enabled and doc is not None:
             try:
                 from Intelligence.tool_schema import is_model_modifying
@@ -9973,6 +10008,7 @@ class T3LabAIServer(object):
                 return {
                     'success': True,
                     'saved_path': report['saved_path'],
+                    'replaced_existing_file': bool(report.get('replaced')),
                     'category': report['category'],
                     'template': report['template'],
                     'built': report['built'], 'total': report['total'],

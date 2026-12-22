@@ -100,6 +100,37 @@ python lite_guard/test_t3dialog.py
 python lite_guard/test_family_transfer.py
 python lite_guard/test_mana_sheets.py
 python lite_guard/test_mana_views.py
+python lite_guard/test_annotation_data_fixes.py
+python lite_guard/test_assembly_rules.py
+python lite_guard/test_assistant_turns.py
+python lite_guard/test_auto_join_embedded.py
+python lite_guard/test_bg_theme.py
+python lite_guard/test_bvbs_writer.py
+python lite_guard/test_cad_revit_create.py
+python lite_guard/test_clone_drawing_v2.py
+python lite_guard/test_famigen_builder.py
+python lite_guard/test_file_watcher.py
+python lite_guard/test_group_manager.py
+python lite_guard/test_group_transactions.py
+python lite_guard/test_image_vectorizer.py
+python lite_guard/test_join_transactions.py
+python lite_guard/test_make_pattern.py
+python lite_guard/test_mana_loca.py
+python lite_guard/test_mana_sched_flow.py
+python lite_guard/test_mcp_teacher.py
+python lite_guard/test_model_auditor.py
+python lite_guard/test_model_datum.py
+python lite_guard/test_pdf_import.py
+python lite_guard/test_place_views.py
+python lite_guard/test_pointcloud_detect.py
+python lite_guard/test_rebar_check_rules.py
+python lite_guard/test_rebar_wizard_layout.py
+python lite_guard/test_ribbon_names.py
+python lite_guard/test_service_transactions.py
+python lite_guard/test_settings_secrets.py
+python lite_guard/test_sheetgen_logic.py
+python lite_guard/test_style_naming.py
+python lite_guard/test_tool_selection_states.py
 python dev/test_icons_t3gon.py
 ```
 

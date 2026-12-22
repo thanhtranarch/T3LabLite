@@ -134,11 +134,17 @@ class GroupTypeRecord(object):
             return self.workset_names[0]
         return "%d worksets" % len(self.workset_names)
 
+    @property
+    def is_unused(self):
+        """Not placed and not part of anything. An attached detail group belongs to a
+        model group and can still be shown on it, so not placed is not unused."""
+        return self.instance_count == 0 and self.kind != KIND_ATTACHED
+
     def audit_issues(self):
         """Cleanup findings for this group type, as a list of short phrases."""
         issues = list(name_problems(self.name))
         if self.instance_count == 0:
-            issues.append("Unused")
+            issues.append("Unused" if self.is_unused else "Not shown")
         elif self.instance_count == 1:
             issues.append("Single instance")
         if len(self.workset_names) > 1:
@@ -386,8 +392,9 @@ def purge_group_types(doc, records, progress=None):
         for index, record in enumerate(records, 1):
             if progress:
                 progress(index, total, record.name)
-            if record.instance_count:
-                results.append((record, False, "Still placed"))
+            if not record.is_unused:
+                results.append((record, False, "Still placed" if record.instance_count
+                                else "Attached to a model group"))
                 continue
             try:
                 doc.Delete(record.group_type.Id)
@@ -467,7 +474,7 @@ def duplicate_names(records):
 # ── PLACEMENT: WHERE THE GROUP INSTANCES SIT ─────────────────────────────────
 # Everything below feeds the Placement tab's plan view. The Revit reads are
 # isolated in collect_placements(); the geometry maths underneath it is plain
-# Python so it can be unit-tested outside Revit (see dev/test_group_manager.py).
+# Python so it can be unit-tested outside Revit (see lite_guard/test_group_manager.py).
 
 class GroupPlacement(object):
     """One placed group instance, reduced to what a plan view needs."""

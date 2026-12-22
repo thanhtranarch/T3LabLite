@@ -75,6 +75,12 @@ class FakeRevit(object):
     def pick_folder(self, initial):
         return r'C:\Families'
 
+    replace = True
+
+    def confirm_replace(self, path):
+        self.asked = path
+        return self.replace
+
     def copy_text(self, text):
         self.copied = text
 
@@ -248,6 +254,20 @@ class ControllerTests(unittest.TestCase):
         created = of_type(posts, 'created')[-1]
         self.assertIn('Parametric: 1 reference plane(s), 1 labelled dimension(s), 2 locked face(s).',
                       created['lines'])
+
+    def test_create_asks_before_replacing_a_file(self):
+        folder = tempfile.mkdtemp()
+        open(os.path.join(folder, 'Side Table 500.rfa'), 'w').close()
+        revit = FakeRevit()
+        revit.pick_folder = lambda initial: folder
+        revit.replace = False
+        ctl, posts = controller(revit=revit)
+        ctl.handle({'type': 'create', 'json': json.dumps(GOOD)})
+        self.assertEqual(revit.created, [])
+        self.assertFalse(ctl.busy)
+        revit.replace = True
+        ctl.handle({'type': 'create', 'json': json.dumps(GOOD)})
+        self.assertEqual(len(revit.created), 1)
 
     def test_history_lists_and_loads(self):
         http = FakeHttp((200, submit(GOOD)))

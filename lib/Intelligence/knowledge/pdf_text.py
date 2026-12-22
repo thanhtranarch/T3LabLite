@@ -218,8 +218,8 @@ class _Pdf(object):
 
     # ── page tree ─────────────────────────────────────────────────────────
 
-    def page_objects(self):
-        """Page object numbers in document order."""
+    def page_objects(self, limit=MAX_PAGES):
+        """Page object numbers in document order (limit None = all)."""
         root = None
         for num, (body, _s) in self.objs.items():
             if br'/Type' in body and br'/Pages' in body and br'/Kids' in body:
@@ -252,7 +252,7 @@ class _Pdf(object):
         if not ordered:   # malformed tree → fall back to object order
             ordered = [n for n in sorted(self.objs)
                        if _RE_TYPE_PAGE.search(self.get(n)[0])]
-        return ordered[:MAX_PAGES]
+        return ordered[:limit]
 
     # ── fonts / ToUnicode ─────────────────────────────────────────────────
 
@@ -516,6 +516,15 @@ def render_content(data, font_maps):
     text = re.sub(r'[ \t]+', ' ', text)
     text = re.sub(r'\n\s*\n\s*\n+', '\n\n', text)
     return text.strip()
+
+
+def page_count(path):
+    """Number of pages, or 0 when the file cannot be read (caller falls back)."""
+    try:
+        with open(path, 'rb') as f:
+            return len(_Pdf(f.read()).page_objects(limit=None))
+    except Exception:
+        return 0
 
 
 def extract_pages(path, max_pages=MAX_PAGES):

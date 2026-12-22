@@ -619,6 +619,23 @@ def test_setting():
     AC.set_enabled(False)
 
 
+def test_failed_save_is_reported():
+    print('[setting: a locked mcp_paths.json raises, the button shows it]')
+    from core import paths
+    real = paths.set_setting
+    paths.set_setting = lambda key, value: False
+    try:
+        for name, fn in (('set_enabled', lambda: AC.set_enabled(True)),
+                         ('set_option', lambda: AC.set_option(AC.OPTIONS[0][0], True))):
+            try:
+                fn()
+                check('{} raises'.format(name), False)
+            except IOError:
+                check('{} raises'.format(name), True)
+    finally:
+        paths.set_setting = real
+
+
 def test_server_hook():
     print('[server hook]')
     src = open(os.path.join(LIB, 'core', 'server.py'), encoding='utf-8').read()
@@ -1363,6 +1380,7 @@ if __name__ == '__main__':
         test_agent_names()
         test_visible_work()
         test_setting()
+        test_failed_save_is_reported()
         test_server_hook()
         test_agent_stamp()
         test_settings_dialog()

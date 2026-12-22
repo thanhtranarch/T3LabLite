@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Annotation tools as specs: auto_dimension (Auto Dimension window, headless;
 Snippets/_auto_dimension). Doc: docs/agents/tool-specs.md.
-Test: dev/test_tools_create_domain.py."""
+Test: lite_guard/test_tools_create_domain.py."""
 from __future__ import unicode_literals
 
 from core.tool_specs import ToolSpec
@@ -135,7 +135,7 @@ def auto_dimension(doc, args):
     if opts['check_min']:
         for d in made:
             try:
-                short += len([s for s in d.Segments
+                short += len([s for s in (list(d.Segments) or [d])
                               if s.Value is not None and s.Value < opts['min_seg_feet']])
             except Exception:
                 pass

@@ -40,7 +40,8 @@ from GUI.T3Dialog import (confirm as t3_confirm, show_error as t3_error,
                           show_info as t3_info, show_warning as t3_warning)
 
 from Snippets import _rebar_check as rc
-from Snippets._assembly import select_in_revit
+from Snippets._assembly import (collect_assemblies, mark_changes, mark_changes_text,
+                                select_in_revit)
 from Snippets._compat import short_error
 from Snippets._host import resolve_uidoc
 
@@ -280,9 +281,18 @@ class RebarCheckDialog(T3WPFWindow):
             notes.append(u"scan stopped, results are partial")
         if self._deep_partial:
             notes.append(u"geometry read stopped, results are partial")
+        unread = self._unread_checks()
+        if unread:
+            notes.append(rc.unread_text(unread))
         if notes:
             text += u" \u00b7 " + u"; ".join(notes)
         self._set_status(text, "warn" if (self._issues or notes) else "ok")
+
+    def _unread_checks(self):
+        data = self._scan_data
+        if data is None:
+            return []
+        return rc.unread_checks(data.rows, data.hosts, self._legs, self._boxes)
 
     # ── GRID ─────────────────────────────────────────────────────────────────
 
@@ -294,7 +304,8 @@ class RebarCheckDialog(T3WPFWindow):
         self._shown = [by_issue[id(issue)] for issue in issues if id(issue) in by_issue]
         self.set_items_source(self.grid_issues, self._shown)
         total_rebar = len(self._scan_data.rows) if self._scan_data is not None else 0
-        self.grid_issues_empty.Text = rc.empty_text(total_rebar, len(self._issues))
+        self.grid_issues_empty.Text = rc.empty_text(total_rebar, len(self._issues),
+                                                    self._unread_checks())
         self.grid_issues_empty.Visibility = (Visibility.Collapsed if self._shown
                                              else Visibility.Visible)
         self.txt_shown.Text = u"%d of %s shown" % (len(self._shown),
@@ -424,7 +435,7 @@ class RebarCheckDialog(T3WPFWindow):
                        u"Open a plan, section or 3D view and try again.")
             return
         if error:
-            self._set_status(u"Isolate needs a model view.", "warn")
+            self._set_status(u"Nothing was isolated.", "warn")
             t3_warning(error, title=u"Rebar Check", owner=self)
             return
         self._set_status(u"Isolated %s in the active view — close this window to see it; "
@@ -473,8 +484,17 @@ class RebarCheckDialog(T3WPFWindow):
                        u"Nothing was changed. Rescan and try again.")
             return False
         self._end_progress()
+        changes = []
+        try:
+            after = collect_assemblies(self.doc)
+            changes = mark_changes(self._scan_data.assemblies, after)
+            self._scan_data.assemblies = after
+        except Exception:
+            pass                            # the old marks stay; Rescan reads them again
         self._rebuild_issues()
         self._report_sync(results)
+        if changes:
+            t3_info(mark_changes_text(changes), title=u"Sync rebar", owner=self)
         return True
 
     def _report_sync(self, results):

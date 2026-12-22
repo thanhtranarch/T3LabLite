@@ -19,6 +19,8 @@ Releasing a new version:
 
 ## [Unreleased]
 
+## [2.13.0] - 2026-12-22
+
 ### Changed
 - **More tools ask before they change the model:** Contains Manager, Parameter Manager, Workset Manager, Text to Element, BG Theme on all 3D views, and overwriting a family or pattern file.
 - **T3Lab Assistant keeps one conversation per model** and follows the active one.

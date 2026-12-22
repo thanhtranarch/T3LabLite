@@ -4,7 +4,7 @@
 Revit side of GUI/FinishFloorsDialog.py and the
 room_to_floor / create_door_thresholds tools (core/tools/model.py). Revit is
 imported inside functions: the MCP server (IronPython 2.7) and the tests load
-this module without it. Test: dev/test_tools_model_domain.py.
+this module without it. Test: lite_guard/test_tools_model_domain.py.
 """
 import logging
 
@@ -152,6 +152,9 @@ class FloorGenerator(object):
             loops = make_loops([seg.GetCurve() for seg in loop] for loop in room_boundaries)
             if not loops.Count:
                 return self._fail("boundary is not closed")
+            if loops.Count < len(list(room_boundaries)):
+                # Left out, that opening would be covered by the floor.
+                return self._fail("an opening in the room has an open boundary")
             with disposing(Transaction(self.doc, "T3Lab: Create Floor")) as t:
                 t.Start()
                 silence_warnings(t)
@@ -170,9 +173,8 @@ class FloorGenerator(object):
 
 # ── Doors ──────────────────────────────────────────────────────────
 
-def _get_wall_thickness_at_point(wall, point):
-    """Measure the actual wall thickness at a given point by projecting it
-    onto the wall's exterior and interior side faces."""
+def _get_wall_section_at_point(wall, point):
+    """(thickness, point midway between the faces) of the wall at `point`, or None."""
     from Autodesk.Revit.DB import HostObjectUtils, ShellLayerType, Wall
     try:
         if not isinstance(wall, Wall):
@@ -195,7 +197,7 @@ def _get_wall_thickness_at_point(wall, point):
 
         thickness = ext_proj.XYZPoint.DistanceTo(int_proj.XYZPoint)
         if thickness > 0.001:
-            return thickness
+            return thickness, (ext_proj.XYZPoint + int_proj.XYZPoint) * 0.5
     except Exception:
         pass
     return None
@@ -301,9 +303,13 @@ class ThresholdGenerator(object):
 
                     wall = door.Host
                     if wall:
-                        thickness = _get_wall_thickness_at_point(wall, p)
-                        if thickness is None:
+                        section = _get_wall_section_at_point(wall, p)
+                        if section is None:
                             thickness = wall.Width
+                        else:
+                            # The door's own origin may sit on one face of the wall.
+                            thickness, middle = section
+                            p = XYZ(middle.X, middle.Y, z)
                     else:
                         thickness = 150 * MM_TO_FT
 

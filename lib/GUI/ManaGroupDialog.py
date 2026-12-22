@@ -345,6 +345,8 @@ class ManaGroupDialog(T3WPFWindow):
                 row.set_status("Clean", "Success")
             elif "Unused" in found:
                 row.set_status("Unused", "Warning")
+            elif found == ["Not shown"]:
+                row.set_status("Attached, not shown", "Success")
             else:
                 row.set_status("%d finding%s" % (len(found), "" if len(found) == 1 else "s"),
                                "Warning")
@@ -563,9 +565,11 @@ class ManaGroupDialog(T3WPFWindow):
                 row.NewName = _group_ops.build_new_name(row.record.name, **rules)
 
         # Every name that will exist after the rename, to catch collisions.
+        # A checked row the filter hides is not renamed, so it keeps its name.
         planned = {}
+        renaming = set(id(r) for r in self._checked(self._ren_rows))
         for row in self._ren_rows:
-            final = (row.NewName if row.IsSelected else row.record.name) or ""
+            final = (row.NewName if id(row) in renaming else row.record.name) or ""
             key = final.strip().lower()
             planned[key] = planned.get(key, 0) + 1
 
@@ -743,18 +747,19 @@ class ManaGroupDialog(T3WPFWindow):
             self._set_status("Check at least one group type on the Cleanup tab first.")
             return
 
-        unused = [r for r in rows if r.record.instance_count == 0]
+        unused = [r for r in rows if r.record.is_unused]
         placed = len(rows) - len(unused)
         if not unused:
             self._set_status(
-                "Nothing to purge — all %d checked group type%s are still placed in the model."
+                "Nothing to purge — all %d checked group type%s are placed in the model or "
+                "attached to a model group."
                 % (len(rows), "" if len(rows) == 1 else "s"))
             return
 
         detail = "%d unused group type%s will be deleted from the project browser." % (
             len(unused), "" if len(unused) == 1 else "s")
         if placed:
-            detail += " %d still-placed type%s stay untouched." % (
+            detail += " %d placed or attached type%s stay untouched." % (
                 placed, "" if placed == 1 else "s")
         if not t3_confirm(detail,
                           title="Purge unused group types",
@@ -877,6 +882,7 @@ class ManaGroupDialog(T3WPFWindow):
     def search_text_changed(self, sender, e):
         if getattr(self, '_loading', True):
             return
+        self._recompute_names()      # hidden rows are not renamed
         self._apply_filter()
         # The search box sits in the shared toolbar, so it narrows the plan's
         # legend too — otherwise typing a name would visibly do nothing here.
@@ -886,6 +892,7 @@ class ManaGroupDialog(T3WPFWindow):
     def kind_filter_changed(self, sender, e):
         if getattr(self, '_loading', True):
             return
+        self._recompute_names()
         self._apply_filter()
 
     # ── EVENT HANDLERS: SELECTION ────────────────────────────────────────────
@@ -909,7 +916,7 @@ class ManaGroupDialog(T3WPFWindow):
 
     def select_unused_clicked(self, sender, e):
         for row in self._visible(self._cln_rows):
-            row.IsSelected = row.record.instance_count == 0
+            row.IsSelected = row.record.is_unused
         self._after_selection_change()
 
     def select_issues_clicked(self, sender, e):
@@ -1345,14 +1352,19 @@ class ManaGroupDialog(T3WPFWindow):
     def plot_legend_toggled(self, sender, e):
         if getattr(self, '_loading', True):
             return
-        row = getattr(sender, 'DataContext', None)
+        # The handler sits on the ListBox (routed Click): sender is the list, the
+        # ticked box is the original source.
+        box = getattr(e, 'OriginalSource', None)
+        if not isinstance(box, CheckBox):
+            box = sender
+        row = getattr(box, 'DataContext', None)
         if row is not None:
             # Read the CheckBox, NOT row.IsVisible. Under pythonnet a TwoWay
             # binding does not reliably write back into a Python property, so
             # the tick can flip on screen while the object still says True —
             # which showed up as "9 boxes unticked, 130 instances still plotted".
             # The control's own state is the one that is always right.
-            visible = bool(sender.IsChecked)
+            visible = bool(box.IsChecked)
             row.IsVisible = visible
             if visible:
                 self._plot_hidden.discard(row.type_id)

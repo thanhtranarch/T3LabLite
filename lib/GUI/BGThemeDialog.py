@@ -6,8 +6,8 @@ dict supplied by the launcher script (keeps Revit API logic out of WPF
 code, per project rules).
 
 Callbacks contract (missing keys degrade gracefully):
-    apply_background(r, g, b)                       -> None
-    save_config(cfg_dict)                           -> None
+    apply_background(r, g, b)                       -> None, raises
+    save_config(cfg_dict)                           -> bool
     get_3d_context()                                -> {"view_name": str|None, "count_3d": int}
     apply_view_gradient(sky, horizon, ground, all_) -> (ok, message)
     clear_view_background(all_)                     -> (ok, message)
@@ -32,6 +32,7 @@ except Exception:
 
 from pyrevit import forms
 from GUI.WPF_Base import T3WPFWindow
+from GUI.T3Dialog import confirm
 
 try:
     from System import TimeSpan
@@ -222,6 +223,7 @@ class BackgroundThemeWindow(T3WPFWindow):
         }
 
         self._suspend = False
+        self._loading = False       # _show_rgb: no live apply
         self._eyedrop = False
         self._sample_bmp = None
         self._sample_gfx = None
@@ -288,7 +290,8 @@ class BackgroundThemeWindow(T3WPFWindow):
         self._build_grad_presets()
         self._update_grad_ui()
 
-        self.set_rgb(cfg.get("r", 0), cfg.get("g", 0), cfg.get("b", 0))
+        # Showing a colour is not picking one: no live apply here.
+        self._show_rgb(cfg.get("r", 0), cfg.get("g", 0), cfg.get("b", 0))
 
     # ------------------------------------------------------------ chrome
 
@@ -359,6 +362,16 @@ class BackgroundThemeWindow(T3WPFWindow):
     def set_rgb(self, r, g, b):
         self._set_color(clamp255(r), clamp255(g), clamp255(b))
 
+    def _show_rgb(self, r, g, b):
+        """Load a colour into the picker without applying it to Revit."""
+        if self._live_timer.IsEnabled:
+            self._on_live_tick(None, None)      # a colour just picked still applies
+        self._loading = True
+        try:
+            self.set_rgb(r, g, b)
+        finally:
+            self._loading = False
+
     def _set_color(self, r, g, b, source=None, hsv=None):
         """Central colour setter — syncs every control except `source`."""
         self._r, self._g, self._b = clamp255(r), clamp255(g), clamp255(b)
@@ -418,7 +431,7 @@ class BackgroundThemeWindow(T3WPFWindow):
             Canvas.SetTop(self.HueThumb, ty)
 
     def _on_color_changed(self):
-        if self.LiveApply.IsChecked:
+        if self.LiveApply.IsChecked and not self._loading:
             self._live_timer.Stop()
             self._live_timer.Start()
 
@@ -768,7 +781,7 @@ class BackgroundThemeWindow(T3WPFWindow):
         role = str(sender.Tag)
         rgb = self._grad.get(role)
         if rgb:
-            self.set_rgb(rgb[0], rgb[1], rgb[2])
+            self._show_rgb(rgb[0], rgb[1], rgb[2])
             self._status("%s colour loaded into the picker" % role.capitalize())
 
     def _on_grad_from_picker(self, sender, args):
@@ -819,10 +832,27 @@ class BackgroundThemeWindow(T3WPFWindow):
         self._update_grad_ui()
         self._status("Gradient preset '%s' loaded — press Apply Gradient" % name)
 
+    def _confirm_all_views(self, action):
+        """With 'all 3D views' ticked: say how many views change, then ask."""
+        if not bool(self.AllViews3D.IsChecked):
+            return True
+        cb = self._cb("get_3d_context")
+        try:
+            count = (cb() or {}).get("count_3d", 0) if cb else 0
+        except Exception:
+            count = 0
+        if not count:
+            return True             # nothing to change: the callback says why
+        return confirm("%s all %d 3D view(s) in this project?" % (action, count),
+                       title="3D Background", ok_text="Change %d View(s)" % count,
+                       details="One Undo step puts every view back.", owner=self)
+
     def _on_apply_gradient(self, sender, args):
         cb = self._cb("apply_view_gradient")
         if not cb:
             self._status("3D background is not available in this session")
+            return
+        if not self._confirm_all_views("Apply this gradient to"):
             return
         try:
             ok, msg = cb(self._grad["sky"], self._grad["horizon"],
@@ -838,6 +868,8 @@ class BackgroundThemeWindow(T3WPFWindow):
         cb = self._cb("clear_view_background")
         if not cb:
             self._status("3D background is not available in this session")
+            return
+        if not self._confirm_all_views("Clear the background of"):
             return
         try:
             ok, msg = cb(bool(self.AllViews3D.IsChecked))
@@ -936,21 +968,24 @@ class BackgroundThemeWindow(T3WPFWindow):
         cb = self._cb("apply_background")
         if not cb:
             self._status("Apply is not available in this session")
-            return
+            return False
         try:
             cb(self._r, self._g, self._b)
         except Exception as ex:
             self._status("Apply failed: %s" % ex)
-            return
+            return False
         if record_recent:
             self._push_recent((self._r, self._g, self._b))
         if announce:
             self._status("Applied %s to the model background"
                          % to_hex(self._r, self._g, self._b))
+        return True
 
     def _on_apply(self, sender, args):
-        self._apply_to_revit(record_recent=True, announce=True)
-        self._save_config()
+        applied = self._apply_to_revit(record_recent=True, announce=True)
+        if not self._save_config() and applied:
+            self._status("Applied to the model background, but the theme settings "
+                         "could not be saved")
 
     def _collect_config(self):
         return {
@@ -970,9 +1005,10 @@ class BackgroundThemeWindow(T3WPFWindow):
         cb = self._cb("save_config")
         if cb:
             try:
-                cb(self._collect_config())
+                return cb(self._collect_config()) is not False
             except Exception:
-                pass
+                return False
+        return True
 
     def _on_closing(self, sender, args):
         if self._eyedrop:

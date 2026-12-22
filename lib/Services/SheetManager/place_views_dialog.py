@@ -249,49 +249,6 @@ class PlaceViewsDialog(Window):
         Grid.SetColumn(mid_stack, 1)
         body.Children.Add(mid_stack)
 
-        # Placement method
-        pm_gb = GroupBox()
-        pm_gb.Header = "Placement Method"
-        pm_gb.BorderBrush = BORDER
-        pm_gb.Margin = Thickness(0, 0, 0, 8)
-        pm_gb.Foreground = DARK
-        pm_gb.FontWeight = FontWeights.SemiBold
-
-        pm_sp = StackPanel()
-        pm_sp.Margin = Thickness(6, 4, 6, 6)
-
-        self._rb_manual = RadioButton()
-        self._rb_manual.Content = "Manual Selection"
-        self._rb_manual.IsChecked = True
-        self._rb_manual.FontWeight = FontWeights.SemiBold
-        self._rb_manual.Foreground = DARK
-        self._rb_manual.Margin = Thickness(0, 0, 0, 2)
-        self._rb_manual.Checked += self._on_mode_changed
-
-        manual_hint = Label()
-        manual_hint.Content = "Select views and placement mode below"
-        manual_hint.FontSize = 11
-        manual_hint.Foreground = GRAY
-        manual_hint.Margin = Thickness(16, 0, 0, 6)
-
-        self._rb_excel = RadioButton()
-        self._rb_excel.Content = "From Excel File"
-        self._rb_excel.Foreground = DARK
-        self._rb_excel.Margin = Thickness(0, 0, 0, 2)
-        self._rb_excel.Checked += self._on_mode_changed
-
-        excel_hint = Label()
-        excel_hint.Content = "Load Sheet → View mapping from Excel"
-        excel_hint.FontSize = 11
-        excel_hint.Foreground = GRAY
-        excel_hint.Margin = Thickness(16, 0, 0, 0)
-
-        for ctrl in [self._rb_manual, manual_hint, self._rb_excel, excel_hint]:
-            pm_sp.Children.Add(ctrl)
-
-        pm_gb.Content = pm_sp
-        mid_stack.Children.Add(pm_gb)
-
         # Place Mode (one-per-sheet / distribute)
         self._mode_gb = GroupBox()
         self._mode_gb.Header = "Sheet Mode"
@@ -320,6 +277,12 @@ class PlaceViewsDialog(Window):
 
         for ctrl in [self._rb_one, self._rb_all, self._rb_dist]:
             mode_sp.Children.Add(ctrl)
+
+        hint = Label()
+        hint.Content = "Schedules are not listed here: drag\nthem from the Project Browser."
+        hint.FontSize = 11
+        hint.Foreground = GRAY
+        mode_sp.Children.Add(hint)
         self._mode_gb.Content = mode_sp
         mid_stack.Children.Add(self._mode_gb)
 
@@ -507,8 +470,10 @@ class PlaceViewsDialog(Window):
                 placed_view_ids.add(vp.ViewId.Value if hasattr(vp.ViewId, 'Value') else vp.ViewId.IntegerValue)
 
             self._all_views = []
+            # A schedule goes on a sheet as a ScheduleSheetInstance, never as a Viewport.
             skip_types = [ViewType.DrawingSheet, ViewType.ProjectBrowser,
-                          ViewType.SystemBrowser, ViewType.Undefined]
+                          ViewType.SystemBrowser, ViewType.Undefined, ViewType.Internal,
+                          ViewType.Schedule, ViewType.PanelSchedule]
 
             for v in collector:
                 if v.IsTemplate:
@@ -597,19 +562,9 @@ class PlaceViewsDialog(Window):
     def _on_select_none(self, sender, args):
         self._view_listbox.UnselectAll()
 
-    def _on_mode_changed(self, sender, args):
-        manual = self._rb_manual.IsChecked
-        self._mode_gb.IsEnabled    = bool(manual)
-        self._arrange_gb.IsEnabled = bool(manual)
-
     # ── Place Views (Manual) ─────────────────────────────────────────────────
     def _on_place_views(self, sender, args):
         try:
-            if self._rb_excel.IsChecked:
-                show_warning("Excel mode not implemented yet.\nUse Manual Selection.",
-                             title="Not Available", owner=self)
-                return
-
             # Get selected view indices
             selected_indices = list(self._view_listbox.SelectedItems)
             if not selected_indices:
@@ -655,9 +610,14 @@ class PlaceViewsDialog(Window):
                 if t.Commit() != TransactionStatus.Committed:
                     raise RuntimeError("Revit did not commit the viewport placement")
                 expected = len(selected_views) * (len(self._sheets) if mode == 'all_on_each' else 1)
-                show_info("Placed {} of {} requested viewport(s).".format(success, expected),
-                          title="Done", owner=self)
-                self._populate_sheet_grid()
+                text = "Placed {} of {} requested viewport(s).".format(success, expected)
+                refused = self._svc.refused
+                if refused:
+                    text += "\n\nNot placed:\n" + "\n".join(refused[:12])
+                    if len(refused) > 12:
+                        text += "\n... and {} more".format(len(refused) - 12)
+                (show_warning if refused else show_info)(text, title="Done", owner=self)
+                self._load_views()          # the [on sheet] tags changed
 
             except Exception as ex:
                 if t.GetStatus() == TransactionStatus.Started:

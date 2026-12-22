@@ -825,16 +825,26 @@ def _line_category_id(gs):
 
 
 def _sheet_placements(doc, schedule_id):
-    out = []
+    """[(sheet id, point, rotation, was split)]. A split schedule has one
+    instance per segment (Revit 2022+); only the first one is returned, or every
+    segment would come back as a full schedule."""
+    out, segments = [], []
     want = eid_value(schedule_id)
     for inst in DB.FilteredElementCollector(doc).OfClass(DB.ScheduleSheetInstance):
         try:
             if eid_value(inst.ScheduleId) != want or inst.IsTitleblockRevisionSchedule:
                 continue
             rot = getattr(inst, 'Rotation', None)
-            out.append((inst.OwnerViewId, inst.Point, rot))
+            segment = getattr(inst, 'SegmentIndex', -1)
+            if isinstance(segment, int) and segment >= 0:
+                segments.append((segment, inst.OwnerViewId, inst.Point, rot))
+            else:
+                out.append((inst.OwnerViewId, inst.Point, rot, False))
         except Exception:
             pass
+    if segments:
+        first = min(segments, key=lambda s: s[0])
+        out.append(first[1:] + (len(segments) > 1,))
     return out
 
 
@@ -919,10 +929,16 @@ def update_table(doc, view, info, path_override=None):
             if kind == KIND_SCHEDULE:
                 old_name, old_id = view.Name, view.Id
                 places = _sheet_placements(doc, old_id)
+                template_id = getattr(view, 'ViewTemplateId', None)
                 new_view, _ = _render(doc, kind, old_name + " (updating)", table, info, styles)
                 doc.Delete(old_id)
                 new_view.Name = unique_view_name(doc, old_name)
-                for sheet_id, point, rot in places:
+                if template_id is not None and eid_value(template_id) != -1:
+                    _try(new_view, 'ViewTemplateId', template_id)
+                for sheet_id, point, rot, was_split in places:
+                    if was_split:
+                        warnings.append("'{}' was split on its sheet: it is placed whole at the "
+                                        "first segment, split it again.".format(old_name))
                     try:
                         inst = DB.ScheduleSheetInstance.Create(doc, sheet_id, new_view.Id, point)
                         if rot is not None:

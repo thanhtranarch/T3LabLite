@@ -11,6 +11,7 @@ from System.Windows.Controls import (Grid, Label, Button, TextBox, ListBox, Comb
 import System
 from GUI import t3_code_ui
 from GUI.T3Dialog import confirm, show_error, show_info, show_warning
+from Snippets._compat import committed, short_error
 
 
 class CustomParametersDialog(Window):
@@ -143,20 +144,20 @@ class CustomParametersDialog(Window):
         template_btns.Children.Add(standard_btn)
         
         standard_desc = Label()
-        standard_desc.Content = "  Designer, Checker, Approver fields"
+        standard_desc.Content = "  Designed, Checked, Drawn and Approved By"
         standard_desc.Foreground = t3_code_ui.brush("T3.TextMuted")
         standard_desc.FontSize = 11
         template_btns.Children.Add(standard_desc)
         
         clear_btn = Button()
-        clear_btn.Content = "Clear All Parameters"
+        clear_btn.Content = "Clear Designed / Checked / Drawn / Approved By"
         clear_btn.Height = 35
         clear_btn.Margin = Thickness(0, 10, 0, 0)
         clear_btn.Click += lambda s, e: self.apply_template('clear')
         template_btns.Children.Add(clear_btn)
         
         clear_desc = Label()
-        clear_desc.Content = "  Set all editable parameters to '-'"
+        clear_desc.Content = "  Set these four fields to '-'"
         clear_desc.Foreground = t3_code_ui.brush("T3.TextMuted")
         clear_desc.FontSize = 11
         template_btns.Children.Add(clear_desc)
@@ -243,39 +244,37 @@ class CustomParametersDialog(Window):
         if not result:
             return
         
-        # Apply parameter
-        from Autodesk.Revit.DB import Transaction
-        
-        t = Transaction(self.doc, "Update Parameters")
-        t.Start()
-        
+        self._write("Update Parameters", lambda: self.params_service.bulk_update_parameter(
+            self.selected_sheets, param['name'], value))
+
+    def _write(self, label, action):
+        """Run action() -> (written, problems) as one undo step and say what happened."""
+        from Autodesk.Revit.DB import Transaction, TransactionStatus
+        t = Transaction(self.doc, "T3Lab: " + label)
         try:
-            print("DEBUG: Starting bulk update of '{}' to '{}'".format(param['name'], value))
-            success_count = self.params_service.bulk_update_parameter(
-                self.selected_sheets, param['name'], value)
-            
-            t.Commit()
-            
-            if success_count == len(self.selected_sheets):
-                show_info("Updated {} sheet(s) successfully!".format(success_count),
-                          title="Success", owner=self)
-            elif success_count > 0:
-                show_warning("Updated {} of {} sheet(s).\n\nSome sheets could not be updated. Check console for details.".format(
-                        success_count, len(self.selected_sheets)),
-                             title="Partial Success", owner=self)
-            else:
-                show_error("Failed to update any sheets.\n\nCheck console for error details.",
-                           title="Failed", owner=self)
-            
+            t.Start()
+            written, problems = action()
+            if not written:
+                t.RollBack()
+            elif not committed(t):
+                raise RuntimeError("Revit rolled the change back. No sheet was changed.")
         except Exception as e:
-            t.RollBack()
-            show_error("Error: {}\n\nCheck console for details.".format(str(e)), owner=self)
-            import traceback
-            try:                     # ScriptIO has no write() under CPython
-                traceback.print_exc()
-            except Exception:
-                pass
-    
+            if t.GetStatus() == TransactionStatus.Started:
+                t.RollBack()
+            show_error("The sheets were not updated: {}".format(short_error(e)), owner=self)
+            return
+        text = "Wrote {} value{} on {} selected sheet{}.".format(
+            written, "" if written == 1 else "s",
+            len(self.selected_sheets), "" if len(self.selected_sheets) == 1 else "s")
+        if not problems:
+            show_info(text, title="Parameters Updated", owner=self)
+            return
+        text += "\n\n{} not written:\n{}".format(len(problems), "\n".join(problems[:12]))
+        if len(problems) > 12:
+            text += "\n... and {} more".format(len(problems) - 12)
+        show_warning(text, title="Some Values Were Not Written" if written
+                     else "Nothing Was Written", owner=self)
+
     def apply_template(self, template_name):
         """Apply parameter template"""
         if template_name == 'standard':
@@ -283,10 +282,10 @@ class CustomParametersDialog(Window):
             template = {
                 'name': 'Standard',
                 'parameters': {
-                    'Designed By': 'Designer',
-                    'Checked By': 'Checker',
-                    'Drawn By': 'Drafter',
-                    'Approved By': 'Approver'
+                    'designed_by': 'Designer',
+                    'checked_by': 'Checker',
+                    'drawn_by': 'Drafter',
+                    'approved_by': 'Approver'
                 }
             }
         elif template_name == 'clear':
@@ -294,38 +293,25 @@ class CustomParametersDialog(Window):
             template = {
                 'name': 'Clear',
                 'parameters': {
-                    'Designed By': '-',
-                    'Checked By': '-',
-                    'Drawn By': '-',
-                    'Approved By': '-'
+                    'designed_by': '-',
+                    'checked_by': '-',
+                    'drawn_by': '-',
+                    'approved_by': '-'
                 }
             }
         else:
             return
         
-        result = confirm("Apply '{}' template to {} sheet(s)?".format(
-                template['name'], len(self.selected_sheets)),
+        result = confirm("Overwrite Designed By, Checked By, Drawn By and Approved By "
+                         "on {} sheet(s) with {}?".format(
+                             len(self.selected_sheets),
+                             "'-'" if template_name == 'clear'
+                             else "Designer, Checker, Drafter and Approver"),
                          title="Confirm", ok_text="Apply", owner=self)
         
         if not result:
             return
         
-        # Apply template
-        from Autodesk.Revit.DB import Transaction
-        
-        t = Transaction(self.doc, "Apply Template")
-        t.Start()
-        
-        try:
-            results = self.params_service.apply_parameter_template(
-                self.selected_sheets, template)
-            
-            t.Commit()
-            
-            total = sum(results.values())
-            show_info("Applied template successfully!\n\nTotal updates: {}".format(total),
-                      title="Success", owner=self)
-            
-        except Exception as e:
-            t.RollBack()
-            show_error("Error: {}".format(str(e)), owner=self)
+        self._write("Apply Parameter Template",
+                    lambda: self.params_service.apply_parameter_template(
+                        self.selected_sheets, template))

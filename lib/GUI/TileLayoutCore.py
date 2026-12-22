@@ -186,6 +186,57 @@ def rotate_poly(pts, angle_deg, cx=0.0, cy=0.0):
                cy + (p.x-cx)*s + (p.y-cy)*c) for p in pts]
 
 
+def subtract_holes(poly, holes, clip):
+    """Simple polygons covering `poly` without `holes`; `poly` is already inside the convex
+    `clip` (a tile). Even-odd sweep: a slab per vertex x, strips between the same two edges
+    joined."""
+    x0, y0, x1, y1 = poly_bbox(clip)
+    cut = []
+    for hole in holes:
+        hx0, hy0, hx1, hy1 = poly_bbox(hole)
+        if hx0 >= x1 or hx1 <= x0 or hy0 >= y1 or hy1 <= y0:
+            continue
+        part = clean_poly(sutherland_hodgman(hole, clip))
+        if part and poly_area(part) > MIN_AREA:
+            cut.append(part)
+    if not cut:
+        return [poly]
+    edges = []
+    for ring in [poly] + cut:
+        for i, p in enumerate(ring):
+            q = ring[(i + 1) % len(ring)]
+            if abs(p.x - q.x) > 1e-9:
+                edges.append((p, q) if p.x < q.x else (q, p))
+
+    def at(e, x):
+        p, q = e
+        return p.y + (q.y - p.y) * (x - p.x) / (q.x - p.x)
+
+    xs = []
+    for x in sorted(p.x for ring in [poly] + cut for p in ring):
+        if not xs or x - xs[-1] > 1e-9:
+            xs.append(x)
+    out, open_strips = [], {}
+    for xa, xb in zip(xs, xs[1:]):
+        mid = (xa + xb) * 0.5
+        span = sorted((at(e, mid), i) for i, e in enumerate(edges) if e[0].x < mid < e[1].x)
+        strips = {}
+        for (ya, i), (yb, j) in zip(span[::2], span[1::2]):
+            if yb - ya > 1e-9:
+                strips[(i, j)] = open_strips.pop((i, j), xa)
+        out += [(key, start, xa) for key, start in open_strips.items()]
+        open_strips = strips
+    out += [(key, start, xs[-1]) for key, start in open_strips.items()]
+    polys = []
+    for (i, j), xa, xb in out:
+        lo, hi = edges[i], edges[j]
+        ring = clean_poly([V2(xa, at(lo, xa)), V2(xb, at(lo, xb)),
+                           V2(xb, at(hi, xb)), V2(xa, at(hi, xa))])
+        if ring and poly_area(ring) > MIN_AREA:
+            polys.append(ring)
+    return polys
+
+
 def tile_rect(ox, oy, tw, th):
     return [V2(ox, oy), V2(ox+tw, oy), V2(ox+tw, oy+th), V2(ox, oy+th)]
 
@@ -463,11 +514,12 @@ class OffCut(object):
 
 class NestingEngine(object):
 
-    def __init__(self, tile_w, tile_h, use_nesting, floor_pts):
+    def __init__(self, tile_w, tile_h, use_nesting, floor_pts, holes=()):
         self.tile_w      = tile_w
         self.tile_h      = tile_h
         self.use_nesting = use_nesting
         self.floor_pts   = ensure_ccw(floor_pts)
+        self.holes       = holes or ()      # shafts, column cut-outs: never tiled
 
         self.pieces      = []
         self.offcuts     = []
@@ -534,10 +586,12 @@ class NestingEngine(object):
                 clipped = clean_poly(sutherland_hodgman(fpts, tp))
                 if clipped is None: continue
 
-            ia = poly_area(clipped)
+            frags = (subtract_holes(clipped, self.holes, ensure_ccw(tp)) if self.holes
+                     else [clipped])
+            ia = sum(poly_area(f) for f in frags)
             if ia < MIN_AREA: continue
             ta = poly_area(tp)
-            out.append({'tid': tid, 'fragments': [clipped],
+            out.append({'tid': tid, 'fragments': frags,
                         'inside_area': ia, 'tile_pts': tp,
                         'tile_area': ta,
                         'ratio': ia / ta if ta > 1e-14 else 0.0})
@@ -825,7 +879,8 @@ class LayoutOption(object):
                         gp['pattern'], angle, dx, dy)
         tiles = grid.generate(gp['floor_pts'])
         engine = NestingEngine(gp['tile_w'], gp['tile_h'],
-                               gp['use_nesting'], gp['floor_pts'])
+                               gp['use_nesting'], gp['floor_pts'],
+                               gp.get('holes'))
         self.pieces = engine.process(tiles)
         self._nesting_log = engine.nesting_log
         gp['angle'] = angle
@@ -934,7 +989,8 @@ class OptionGenerator(object):
                         pattern, angle, dx, dy)
         tiles = grid.generate(floor_info.pts)
         engine = NestingEngine(self.tile_w, self.tile_h,
-                               self.use_nesting, floor_info.pts)
+                               self.use_nesting, floor_info.pts,
+                               getattr(floor_info, 'holes', None))
         pieces = engine.process(tiles)
 
         desc = variant_desc(dx, dy, angle, self.unit)
@@ -948,6 +1004,7 @@ class OptionGenerator(object):
             'joint'       : self.joint,
             'use_nesting' : self.use_nesting,
             'floor_pts'   : floor_info.pts,
+            'holes'       : getattr(floor_info, 'holes', None),
             'unit'        : self.unit,      # label unit only — never geometry
         }
         # Option id assigned by the caller (after sorting/dedup)

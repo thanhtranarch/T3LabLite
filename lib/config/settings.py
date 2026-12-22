@@ -17,6 +17,7 @@ import io
 import os
 import json
 from core import jsonsafe
+from core.paths import atomic_write
 
 from config import secret_store as secrets
 
@@ -117,7 +118,8 @@ class T3LabAISettings(object):
             return self._get_default_settings()
 
         try:
-            with io.open(self._settings_file, 'r', encoding='utf-8') as f:
+            # utf-8-sig: a BOM (Notepad, PowerShell 5.1) is not a corrupt file.
+            with io.open(self._settings_file, 'r', encoding='utf-8-sig') as f:
                 return json.load(f)
         except ValueError as ex:
             # Malformed / truncated JSON. json.JSONDecodeError subclasses
@@ -159,9 +161,13 @@ class T3LabAISettings(object):
         two Revit sessions from overwriting each other: without it, a session
         holding a stale in-memory dict wipes whatever the other one saved.
         """
+        before = self._settings
         self._settings = self._load_settings()
         mutator(self._settings)
-        return self.save_settings()
+        saved = self.save_settings()
+        if not saved:
+            self._settings = before     # not on disk = not in effect
+        return saved
 
     def _get_default_settings(self):
         """Get default settings"""
@@ -291,7 +297,7 @@ class T3LabAISettings(object):
     def save_settings(self):
         """Save settings to file.
 
-        Uses core.jsonsafe (ASCII) + io.open(utf-8) so non-ASCII values
+        Uses core.jsonsafe (ASCII) + UTF-8 bytes so non-ASCII values
         (Vietnamese usernames, unicode paths) never break the dump
         under IronPython 2.7.
 
@@ -302,8 +308,8 @@ class T3LabAISettings(object):
             return False
         try:
             payload = jsonsafe.dumps(self._settings, indent=2)
-            with io.open(self._settings_file, 'w', encoding='utf-8') as f:
-                f.write(payload)
+            # Atomic: another Revit reading half a file would quarantine it.
+            atomic_write(self._settings_file, payload.encode('utf-8'))
             return True
         except Exception:
             return False
@@ -439,7 +445,7 @@ class T3LabAISettings(object):
 
     def get_username(self):
         """Return the saved user name, or ''. Lite reads config/lite_user.py."""
-        return self._settings.get('username', '')
+        return self._settings.get('username') or ''
 
     def set_username(self, username):
         """Persist the user name."""

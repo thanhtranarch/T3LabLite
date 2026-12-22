@@ -430,7 +430,7 @@ class AssistantToolCards(object):
             is_destructive=srv.is_destructive,
             preapproved_edits=bool(getattr(self.win, '_plan_preapproved', False)))
 
-    def _run_gated_tool(self, srv, gate, name, args, viet):
+    def _run_gated_tool(self, srv, gate, name, args, viet, policy=None):
         """Gate, then execute, one tool call. WORKER THREAD.
 
         Returns the result, or agent_loop.declined_result(name) on no / Stop /
@@ -441,6 +441,11 @@ class AssistantToolCards(object):
         if verdict != GATE_RUN:
             if not self._confirm_tool_blocking(name, args, viet, kind=verdict):
                 return declined_result(name)
+        # Checked after the card: the user may have switched while it was open.
+        if policy is not None and self.win._doc_changed():
+            return {'error': u"The user switched to another document, so nothing was "
+                             u"run. Stop here; do not retry.",
+                    'cancelled': True, 'tool': name}
         res = srv._execute_tool(name, args)
         if gate.modifies(name, args):
             self._note_model_changed()

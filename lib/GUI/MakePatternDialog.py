@@ -17,6 +17,7 @@ from GUI.WPF_Base import T3WPFWindow
 # Core Pattern Engine
 from Pattern.patmaker import (
     PatternCompiler,
+    find_pattern,
     make_pattern,
     export_pattern_to_file,
     HAS_REVIT
@@ -45,6 +46,7 @@ if HAS_REVIT:
 # user sees and types follows the target: a MODEL pattern is a real-world
 # length (project unit), a DRAFTING pattern is measured on paper (mm in a
 # metric project, inches in an imperial one).
+from GUI.T3Dialog import confirm
 from Snippets._units import project_length_unit, paper_unit, MM_PER_FT, MILLIMETERS
 
 
@@ -103,6 +105,7 @@ class MakePatternDialog(T3WPFWindow):
         self.mod_w = 600.0
         self.mod_h = 300.0
         self.shift_ratio = 0.0
+        self.shift_columns = False    # True: columns move up instead of rows sideways
 
         # Snapping & drawing flags
         self.snap_enabled = True
@@ -271,8 +274,9 @@ class MakePatternDialog(T3WPFWindow):
         # 1: Running Bond 1/2 (0.5)
         # 2: Running Bond 1/3 (0.3333)
         # 3: Running Bond 1/4 (0.25)
-        # 4: Vertical Stagger (0.5 vertical)
-        ratios = [0.0, 0.5, 0.333333, 0.25, 0.5]
+        # 4: Vertical Stagger (every second column up by 0.5)
+        ratios = [0.0, 0.5, 1.0 / 3.0, 0.25, 0.5]
+        self.shift_columns = (sel == 4)
         self.shift_ratio = ratios[sel] if sel < len(ratios) else 0.0
         self._redraw_all()
 
@@ -477,6 +481,15 @@ class MakePatternDialog(T3WPFWindow):
                 self.temp_line_shape = None
             self._redraw_editor()
 
+    def _tile_origin(self, col, row, wrap=False):
+        """Lower-left corner (mm) of a repeated module. wrap: keep the shift within one module."""
+        moved = self.shift_ratio * (col if self.shift_columns else row)
+        if wrap:
+            moved %= 1.0
+        if self.shift_columns:
+            return col * self.mod_w, (row + moved) * self.mod_h
+        return (col + moved) * self.mod_w, row * self.mod_h
+
     # ── ACTIONS: UNDO / REDO / CLEAR / IMPORT ─────────────────────────────────
 
     def _on_undo_click(self, sender, e):
@@ -498,6 +511,17 @@ class MakePatternDialog(T3WPFWindow):
             self.lines = []
             self._redraw_all()
 
+    def _view_axes(self, doc):
+        """(right, up) of the active view: linework picked in a section or an
+        elevation is flat in model X/Y."""
+        try:
+            view = doc.ActiveView
+            if view.RightDirection and view.UpDirection:
+                return view.RightDirection, view.UpDirection
+        except Exception:
+            pass                    # a view without a direction, e.g. a schedule
+        return DB.XYZ.BasisX, DB.XYZ.BasisY
+
     def _on_import_revit_click(self, sender, e):
         if not HAS_REVIT or not revit.doc:
             self._set_status("Revit document not available.", is_error=True)
@@ -510,6 +534,7 @@ class MakePatternDialog(T3WPFWindow):
 
         imported_lines = []
         doc = revit.doc
+        right, up = self._view_axes(doc)
         u_min, u_max = float('inf'), float('-inf')
         v_min, v_max = float('inf'), float('-inf')
 
@@ -527,13 +552,13 @@ class MakePatternDialog(T3WPFWindow):
             if curve:
                 tess = curve.Tessellate()
                 for i in range(len(tess) - 1):
-                    p1 = tess[i]
-                    p2 = tess[i + 1]
+                    p1 = (tess[i].DotProduct(right), tess[i].DotProduct(up))
+                    p2 = (tess[i + 1].DotProduct(right), tess[i + 1].DotProduct(up))
                     # Update bounds (in feet)
-                    u_min = min(u_min, p1.X, p2.X)
-                    u_max = max(u_max, p1.X, p2.X)
-                    v_min = min(v_min, p1.Y, p2.Y)
-                    v_max = max(v_max, p1.Y, p2.Y)
+                    u_min = min(u_min, p1[0], p2[0])
+                    u_max = max(u_max, p1[0], p2[0])
+                    v_min = min(v_min, p1[1], p2[1])
+                    v_max = max(v_max, p1[1], p2[1])
                     imported_lines.append((p1, p2))
 
         if not imported_lines:
@@ -554,10 +579,10 @@ class MakePatternDialog(T3WPFWindow):
         self.lines = []
 
         for p1, p2 in imported_lines:
-            x1 = (p1.X - u_min) * ft_to_mm
-            y1 = (p1.Y - v_min) * ft_to_mm
-            x2 = (p2.X - u_min) * ft_to_mm
-            y2 = (p2.Y - v_min) * ft_to_mm
+            x1 = (p1[0] - u_min) * ft_to_mm
+            y1 = (p1[1] - v_min) * ft_to_mm
+            x2 = (p2[0] - u_min) * ft_to_mm
+            y2 = (p2[1] - v_min) * ft_to_mm
             self.lines.append(((x1, y1), (x2, y2)))
 
         self._set_status("Imported {} lines from Revit selection.".format(len(self.lines)))
@@ -611,13 +636,7 @@ class MakePatternDialog(T3WPFWindow):
                 (-1, 1), (1, 1), (-1, -1), (1, -1)
             ]
             for (ox_tile, oy_tile) in offsets:
-                # Apply shift if vertical tile
-                shift_x = 0.0
-                if oy_tile != 0:
-                    shift_x = self.mod_w * self.shift_ratio * oy_tile
-
-                tile_dx = ox_tile * self.mod_w + shift_x
-                tile_dy = oy_tile * self.mod_h
+                tile_dx, tile_dy = self._tile_origin(ox_tile, oy_tile)
 
                 for (p1, p2) in self.lines:
                     gp1 = self._module_to_screen(p1[0] + tile_dx, p1[1] + tile_dy)
@@ -688,10 +707,7 @@ class MakePatternDialog(T3WPFWindow):
         # Draw tile boundaries & lines across repeats x repeats grid
         for row in range(repeats):
             for col in range(repeats):
-                # Calculate shift for this row
-                row_shift_x = (row * self.mod_w * self.shift_ratio) % self.mod_w
-                tile_orig_x = col * self.mod_w + row_shift_x
-                tile_orig_y = row * self.mod_h
+                tile_orig_x, tile_orig_y = self._tile_origin(col, row, wrap=True)
 
                 # Module boundary rect in preview
                 px_l = ox + tile_orig_x * scale
@@ -731,7 +747,8 @@ class MakePatternDialog(T3WPFWindow):
             self.txt_pattern_name.Text or "Test",
             self.mod_w, self.mod_h,
             is_model=bool(self.rb_type_model.IsChecked),
-            shift_ratio=self.shift_ratio
+            shift_ratio=self.shift_ratio,
+            shift_columns=self.shift_columns
         )
         grids = compiler.compile_lines(self.lines)
         self.txt_grid_stats.Text = "Fill Grids: {} | Shift: {:.0f}%".format(
@@ -773,6 +790,7 @@ class MakePatternDialog(T3WPFWindow):
                     self.mod_h,
                     is_model=is_model,
                     shift_ratio=self.shift_ratio,
+                    shift_columns=self.shift_columns,
                     # .pat in the project's unit system: MM (metric) / INCH
                     unit='MM' if self._model_unit.is_metric else 'INCH'
                 )
@@ -795,20 +813,34 @@ class MakePatternDialog(T3WPFWindow):
         is_model = bool(self.rb_type_model.IsChecked)
         create_fr = bool(self.chk_create_filled_region.IsChecked)
 
+        # The compiler cleans the name; look for the one it will write.
+        name = PatternCompiler(name, self.mod_w, self.mod_h).name
+        replaced = find_pattern(revit.doc, name, is_model) is not None
+        if replaced and not confirm(
+                "A {} pattern named '{}' is already in this project.\n\nReplacing it changes every "
+                "material, region and view override that uses it. To keep it, cancel and type "
+                "another pattern name.".format("model" if is_model else "drafting", name),
+                title="Replace Pattern", ok_text="Replace", danger=True, owner=self):
+            self._set_status("Nothing changed. Type another pattern name to keep '{}'.".format(name),
+                             is_error=True)
+            return
+
         try:
-            fpe = make_pattern(
+            _fpe, region = make_pattern(
                 name=name,
                 lines=self.lines,
                 width=self.mod_w,
                 height=self.mod_h,
                 is_model=is_model,
                 shift_ratio=self.shift_ratio,
+                shift_columns=self.shift_columns,
                 doc=revit.doc,
                 create_filled_region=create_fr
             )
-            msg = "Pattern '{}' created successfully in Revit!".format(name)
+            msg = "Pattern '{}' {} in Revit.".format(name, "replaced" if replaced else "created")
             if create_fr:
-                msg += " (Filled Region type added)"
+                msg += (" Filled Region type ready." if region is not None else
+                        " No Filled Region type was added: this project has none to copy.")
             self._set_status(msg)
         except Exception as ex:
             self._set_status("Failed to create pattern: {}".format(str(ex)), is_error=True)

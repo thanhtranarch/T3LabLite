@@ -221,7 +221,7 @@ class AssistantDocuments(object):
             except Exception:
                 pass
 
-            _rid = getattr(self.win, '_request_id', 0)
+            _rid = self.win._turn_rid()
             if self.win._cancelled():
                 self.win._finish_cancelled(_rid)
                 return True          # MUST be True — see below
@@ -306,7 +306,7 @@ class AssistantDocuments(object):
                 pass
 
             agent = CommentAgent()
-            _rid = getattr(self.win, '_request_id', 0)
+            _rid = self.win._turn_rid()
             if self.win._cancelled():
                 self.win._finish_cancelled(_rid)
                 return True
@@ -402,10 +402,12 @@ class AssistantDocuments(object):
                            else agent.build_note_instruction(item, report))
             setter(u"Đang chạy..." if _v else u"Running...", False)
             self.win._set_busy(True)
+            _rid, _policy = self.win._request_id, self.win._new_request_policy()
 
             def _work():
                 handled = False
                 try:
+                    self.win._enter_turn(_rid, _policy)
                     from Intelligence.llm_router import LLMRouter
                     provider = LLMRouter().get_active_provider()
                     spec = get_spec('revit_action') if HAS_SPECIALISTS else None
@@ -427,7 +429,8 @@ class AssistantDocuments(object):
                         else:
                             setter(u"Thất bại — thử lại" if _v
                                    else u"Failed — try again", False)
-                            self.win._set_busy(False)
+                            if not self.win._turn_over(_rid):
+                                self.win._set_busy(False)
                     except Exception:
                         pass
                 try:

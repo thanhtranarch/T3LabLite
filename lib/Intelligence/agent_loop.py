@@ -945,7 +945,8 @@ class AgentLoop(object):
 
             if resp is None:
                 # Later turns failing still leave earlier work worth reporting.
-                status = "failed" if iteration == 1 else "done"
+                # "done" would present half a job as the answer.
+                status = "failed" if iteration == 1 else "incomplete"
                 return self._finish(status, last_text, None, iteration, tool_runs)
 
             self._note_usage(resp.get("usage"), resp.get("model"))

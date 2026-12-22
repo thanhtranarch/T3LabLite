@@ -6,11 +6,12 @@ and the auto_dimension AI tool (core/tools/auto_dimension.py).
 Each view runs in its own Transaction; a caller that needs one undo step wraps
 the views in a TransactionGroup. on_error(message) receives a failed view's
 transaction error (the window shows it; the AI tool returns it).
-Test: dev/test_tools_create_domain.py.
+Test: lite_guard/test_tools_create_domain.py.
 """
 
 import math
 
+from Snippets._compat import committed
 from Snippets.revit_handlers import silence_warnings
 from Autodesk.Revit.DB import (
     FilteredElementCollector,
@@ -69,6 +70,26 @@ def _is_valid_view(view):
         ViewType.EngineeringPlan,
     )
     return view.ViewType in allowed
+
+
+def _is_vertical_view(view):
+    """Section or elevation, or a detail view cut vertically (a section callout)."""
+    if view.ViewType in (ViewType.Section, ViewType.Elevation):
+        return True
+    if view.ViewType != ViewType.Detail:
+        return False
+    try:
+        return abs(view.ViewDirection.Z) < 0.5
+    except Exception:
+        return False
+
+
+def _commit_dims(transaction, created_dims):
+    """Commit; returns the dimensions still in the model. Failure handling may
+    delete some of them (resolve_errors) or roll the whole view back."""
+    if not committed(transaction):
+        raise RuntimeError("Revit rolled the dimensions back")
+    return [d for d in created_dims if getattr(d, 'IsValidObject', True)]
 
 
 def _curve_direction(curve):
@@ -609,7 +630,7 @@ def _dimension_string(doc_ref, view, line, refs, dim_type, label,
     msg = "{} — elements: {}".format(error, ", ".join(owners[:5]))
     if fresh:
         logger.warning("{} failed: {}".format(label, msg))
-    if failures is not None and len(failures) < 5:
+    if failures is not None:
         failures.append(msg)
     return None
 
@@ -622,7 +643,7 @@ def _create_chain_dim(doc_ref, view, ref_pos_list, axis, perp, margin, dim_type,
     axis='X': horizontal dim line at y=perp (measures X distances).
     axis='Y': vertical dim line at x=perp (measures Y distances).
     span_lo/span_hi: if provided, extend the dim line to this range (full grid extent).
-    failures: optional list to accumulate error messages for diagnostics.
+    failures: optional list, one message per rejected string (callers count it).
     reported: optional set of element labels already logged (see _dimension_string).
     Returns the created Dimension element, or None on failure.
     """
@@ -664,7 +685,7 @@ def dim_one_view(doc, view, do_walls, do_struct_cols, do_arch_cols, do_grids,
     # Section / Elevation views live in their own vertical plane — the XY
     # plan math below cannot produce valid dim lines there (it used to
     # yield 0 dims with a confusing diagnostic). Handle them separately.
-    if view.ViewType in (ViewType.Section, ViewType.Elevation):
+    if _is_vertical_view(view):
         return dim_section_view(doc, view, do_grids, dim_type, l3_feet,
                                 on_error=on_error)
 
@@ -687,7 +708,9 @@ def dim_one_view(doc, view, do_walls, do_struct_cols, do_arch_cols, do_grids,
         .ToElements()
     )
     if not all_grids:
-        return (0, 0, [], [])
+        # Every string is tied to a grid, so there is nothing to measure from.
+        return (0, 0, ["No grid is visible in view '{}': show the grids there "
+                       "and run again".format(view.Name)], [])
 
     v_grids, h_grids = _separate_grids(all_grids)
 
@@ -1464,7 +1487,7 @@ def dim_one_view(doc, view, do_walls, do_struct_cols, do_arch_cols, do_grids,
                         created_dims.append(d)
                         dims_created += 1
 
-        t.Commit()
+        created_dims = _commit_dims(t, created_dims)
 
     except Exception as ex:
         try:
@@ -1475,7 +1498,7 @@ def dim_one_view(doc, view, do_walls, do_struct_cols, do_arch_cols, do_grids,
             view.Name, ex))
         return (0, dim_attempts[0], dim_failures, [])
 
-    return (dims_created, dim_attempts[0], dim_failures, created_dims)
+    return (len(created_dims), dim_attempts[0], dim_failures, created_dims)
 
 
 def dim_section_view(doc, view, do_grids, dim_type, l3_feet, on_error=None):
@@ -1582,7 +1605,7 @@ def dim_section_view(doc, view, do_grids, dim_type, l3_feet, on_error=None):
             created_dims.append(d)
             dims_created += 1
 
-        t.Commit()
+        created_dims = _commit_dims(t, created_dims)
     except Exception as ex:
         try:
             t.RollBack()
@@ -1592,7 +1615,7 @@ def dim_section_view(doc, view, do_grids, dim_type, l3_feet, on_error=None):
             view.Name, ex))
         return (0, attempts[0], failures, [])
 
-    return (dims_created, attempts[0], failures, created_dims)
+    return (len(created_dims), attempts[0], failures, created_dims)
 
 
 def _report(on_error, msg):

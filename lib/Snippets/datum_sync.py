@@ -144,8 +144,11 @@ def get_view_levels_data(doc, view):
 
 
 def sync_grids_to_view(doc, target_view, source_grids_data,
-                       sync_extents=True, sync_bubbles=True, sync_leaders=True):
-    """Apply source grid datum data to target view."""
+                       sync_extents=True, sync_bubbles=True, sync_leaders=True,
+                       problems=None):
+    """Apply source grid datum data to target view. problems (list) receives the reasons
+    some datums, or their extents, were left as they were."""
+    problems = [] if problems is None else problems
     collector = (DB.FilteredElementCollector(doc, target_view.Id)
                  .OfClass(DB.Grid)
                  .WhereElementIsNotElementType())
@@ -205,6 +208,8 @@ def sync_grids_to_view(doc, target_view, source_grids_data,
                         grid.SetDatumExtentType(DB.DatumEnds.End1, target_view, DB.DatumExtentType.ViewSpecific)
                         grid.SetCurveInView(DB.DatumExtentType.ViewSpecific, target_view, new_curve)
                         modified = True
+                    else:
+                        problems.append("grid {}: extents not valid in this view".format(grid.Name))
 
             # 2. Bubble visibility
             if sync_bubbles:
@@ -240,15 +245,19 @@ def sync_grids_to_view(doc, target_view, source_grids_data,
 
             if modified:
                 applied_count += 1
-        except Exception:
+        except Exception as ex:
+            problems.append("grid {}: {}".format(grid.Name, ex))
             continue
 
     return applied_count
 
 
 def sync_levels_to_view(doc, target_view, source_levels_data,
-                        sync_extents=True, sync_bubbles=True, sync_leaders=True):
-    """Apply source level datum data to target elevation/section view."""
+                        sync_extents=True, sync_bubbles=True, sync_leaders=True,
+                        problems=None):
+    """Apply source level datum data to target elevation/section view; problems as in
+    sync_grids_to_view."""
+    problems = [] if problems is None else problems
     if not is_elevation_or_section(target_view):
         return 0
 
@@ -279,23 +288,25 @@ def sync_levels_to_view(doc, target_view, source_levels_data,
                     p0 = src_curve.GetEndPoint(0)
                     p1 = src_curve.GetEndPoint(1)
                     t0 = tgt_curve.GetEndPoint(0)
-                    t1 = tgt_curve.GetEndPoint(1)
 
-                    # Project horizontal extents based on view direction
-                    if abs(target_view.ViewDirection.X) > abs(target_view.ViewDirection.Y):
-                        pt0 = DB.XYZ(t0.X, p0.Y, t0.Z)
-                        pt1 = DB.XYZ(t1.X, p1.Y, t1.Z)
-                    else:
-                        pt0 = DB.XYZ(p0.X, t0.Y, t0.Z)
-                        pt1 = DB.XYZ(p1.X, t1.Y, t1.Z)
-
-                    if pt0.DistanceTo(pt1) > 0.001:
+                    # Slide the source ends along the target's own line.
+                    run = p1 - p0
+                    right = target_view.RightDirection
+                    along = abs(run.DotProduct(right))
+                    new_curve = None
+                    if along > 0.001 and along > 0.99 * run.GetLength():
+                        pt0 = t0 + right * (p0 - t0).DotProduct(right)
+                        pt1 = t0 + right * (p1 - t0).DotProduct(right)
                         new_curve = DB.Line.CreateBound(pt0, pt1)
-                        if level.IsCurveValidInView(DB.DatumExtentType.ViewSpecific, target_view, new_curve):
-                            level.SetDatumExtentType(DB.DatumEnds.End0, target_view, DB.DatumExtentType.ViewSpecific)
-                            level.SetDatumExtentType(DB.DatumEnds.End1, target_view, DB.DatumExtentType.ViewSpecific)
-                            level.SetCurveInView(DB.DatumExtentType.ViewSpecific, target_view, new_curve)
-                            modified = True
+                    if new_curve is not None and level.IsCurveValidInView(
+                            DB.DatumExtentType.ViewSpecific, target_view, new_curve):
+                        level.SetDatumExtentType(DB.DatumEnds.End0, target_view, DB.DatumExtentType.ViewSpecific)
+                        level.SetDatumExtentType(DB.DatumEnds.End1, target_view, DB.DatumExtentType.ViewSpecific)
+                        level.SetCurveInView(DB.DatumExtentType.ViewSpecific, target_view, new_curve)
+                        modified = True
+                    else:
+                        problems.append("level {}: extents not copied (the views do not face "
+                                        "the same way)".format(level.Name))
 
             # 2. Bubbles
             if sync_bubbles:
@@ -329,7 +340,8 @@ def sync_levels_to_view(doc, target_view, source_levels_data,
 
             if modified:
                 applied_count += 1
-        except Exception:
+        except Exception as ex:
+            problems.append("level {}: {}".format(level.Name, ex))
             continue
 
     return applied_count

@@ -9,8 +9,9 @@ try:
 except Exception:
     DB = None
 
+from Snippets._compat import committed
 from core.extension_paths import bundle_path
-from core.paths import user_data_path
+from core.paths import atomic_write, user_data_path
 
 LIB_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXT_DIR = os.path.dirname(LIB_DIR)
@@ -67,17 +68,17 @@ def load_config():
         except Exception:
             data = {}
 
-    if "r" not in data:
-        try:
-            from pyrevit import revit
-            app = getattr(revit, 'app', None)
-            if app is None:
-                c = __revit__.Application.BackgroundColor
-            else:
-                c = app.BackgroundColor
-            data["r"], data["g"], data["b"] = c.Red, c.Green, c.Blue
-        except Exception:
-            data["r"] = data["g"] = data["b"] = 0
+    # The real background first: it may have been changed in Revit's Options.
+    try:
+        from pyrevit import revit
+        app = getattr(revit, 'app', None)
+        if app is None:
+            c = __revit__.Application.BackgroundColor
+        else:
+            c = app.BackgroundColor
+        data["r"], data["g"], data["b"] = c.Red, c.Green, c.Blue
+    except Exception:
+        pass
 
     data["r"] = clamp(data.get("r", 0))
     data["g"] = clamp(data.get("g", 0))
@@ -114,16 +115,16 @@ def load_config():
 
 
 def save_config(cfg):
-    """Persist configuration to disk."""
+    """Persist configuration to disk. Returns False when it was not saved."""
     try:
-        with open(CONFIG_PATH, "w") as f:
-            json.dump(cfg, f, indent=2)
+        atomic_write(CONFIG_PATH, json.dumps(cfg, indent=2).encode('utf-8'))
+        return True
     except Exception:
-        pass
+        return False
 
 
 def apply_background(r, g, b):
-    """Set Revit application canvas background color."""
+    """Set Revit application canvas background color. Raises when Revit refuses."""
     try:
         from pyrevit import revit
         app = getattr(revit, 'app', None)
@@ -132,10 +133,7 @@ def apply_background(r, g, b):
         else:
             app.BackgroundColor = DB.Color(clamp(r), clamp(g), clamp(b))
     except Exception:
-        try:
-            __revit__.Application.BackgroundColor = DB.Color(clamp(r), clamp(g), clamp(b))
-        except Exception:
-            pass
+        __revit__.Application.BackgroundColor = DB.Color(clamp(r), clamp(g), clamp(b))
 
 
 def quick_cycle():
@@ -245,7 +243,8 @@ def _set_views_background(bg, all_views, action_label):
                 done += 1
             except Exception:
                 failed += 1
-        t.Commit()
+        if not committed(t):
+            return False, "Revit rolled the change back; no 3D view was changed."
     except Exception as ex:
         try:
             t.RollBack()

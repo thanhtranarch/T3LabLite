@@ -4,13 +4,27 @@
 Shared by the classic FamiGen dialog, FamiGen Studio and the MCP tool
 ``famigen_create_family``. ``FamilyGen.builder.report_lines`` re-exports it.
 """
+import os
+import re
+
+
+def safe_file_name(name):
+    cleaned = re.sub(r'[\\/*?:"<>|]', "_", (name or '').strip()) or 'T3Lab_Family'
+    return cleaned[:120]
+
+
+def family_file_path(folder, name):
+    """The .rfa a family of this name is saved as; the windows ask before replacing one."""
+    return os.path.join(folder, safe_file_name(name) + '.rfa')
 
 
 def report_lines(report, limit=12):
     """English summary lines for a build report (what / where / next)."""
     lines = ["Built {} of {} part(s).".format(report.get('built', 0), report.get('total', 0))]
     if report.get('saved_path'):
-        lines.append("Saved to: {}".format(report['saved_path']))
+        lines.append("Saved to: {}{}".format(
+            report['saved_path'],
+            " (replaced the file with that name)" if report.get('replaced') else ""))
     if report.get('loaded'):
         lines.append("Loaded into the active project.")
     mats = report.get('materials_created', []) + report.get('materials_reused', [])

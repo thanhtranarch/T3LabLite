@@ -44,8 +44,9 @@ from core.advanced_view_manager import (
 )
 
 from core.view_template import calculate_viewtemplate_usage
-from core.mana_views import (PendingCommit, delete_views, duplicate_views, excel_table,
-                             excel_updates, rename_template, write_field)
+from core.mana_views import (OneUndo, PendingCommit, delete_impact, delete_views,
+                             duplicate_views, excel_table, excel_updates, name_swaps,
+                             rename_template, rename_together, templates_by_name, write_field)
 duplicate_templates = duplicate_views
 delete_templates = delete_views
 
@@ -651,8 +652,32 @@ class ViewManagerWindow(T3WPFWindow):
     # One writer per field, so Apply stays a table lookup rather than a ladder
     # of ifs that has to be kept in step with the columns.
     def _view_writers(self):
+        templates = templates_by_name(self.doc)
         return {field: (lambda doc, item, value, field=field:
-                        write_field(doc, item, field, value)) for field in VIEW_EDIT_FIELDS}
+                        write_field(doc, item, field, value, templates))
+                for field in VIEW_EDIT_FIELDS}
+
+    def _apply_name_swaps(self, rows, undo):
+        """Write the staged names that wait for each other (A <-> B, A-1 -> A-2 -> ...)
+        together; returns how many. If Revit refuses, they stay staged and the one by
+        one pass names the culprit."""
+        edits = [(item, _pend.pending_of(item)["name"]) for item in rows
+                 if "name" in _pend.pending_of(item)]
+        picked = [edits[i] for i in name_swaps([(item.element, name) for item, name in edits])]
+        if not picked:
+            return 0
+        try:
+            rename_together(self.doc, [(item.element, name) for item, name in picked])
+        except PendingCommit:
+            undo.pending = True
+            raise
+        except Exception:
+            return 0
+        undo.written = True
+        for item, name in picked:
+            item._mana_original["name"] = name
+            _pend.unstage(item, "name")
+        return len(picked)
 
     def _on_views_apply(self, sender, args):
         if not self._flush_edits():
@@ -671,44 +696,48 @@ class ViewManagerWindow(T3WPFWindow):
         if not result:
             return
 
-        writers = self._view_writers()
         applied = 0
         stopped = False
         failed = []
         self.begin_progress(len(rows), disable=[sender])
         try:
-            for index, item in enumerate(rows):
-                if self.is_cancelled:
-                    break
-                if not self.step_progress(index, "Applying {}/{}...".format(index + 1, len(rows))):
-                    break
-                for field, value in _pend.pending_of(item).items():
-                    writer = writers.get(field)
-                    if writer is None:
-                        _pend.unstage(item, field)
-                        continue
-                    try:
-                        # Each writer opens its own transaction, so one rejected
-                        # cell cannot roll back the cells that already worked.
-                        writer(self.doc, item, value)
-                        item._mana_original[field] = value
-                        _pend.unstage(item, field)
-                        applied += 1
-                    except Exception as ex:
-                        failed.append(u"{} · {}: {}".format(
-                            getattr(item, "name", "?"), field,
-                            str(ex).split("\n")[0][:60]))
-                        if isinstance(ex, PendingCommit):
-                            stopped = True
-                            break
-                if stopped:
-                    break
+            with OneUndo(self.doc, "Apply view changes") as undo:
+                writers = self._view_writers()
+                applied += self._apply_name_swaps(rows, undo)
+                for index, item in enumerate(rows):
+                    if self.is_cancelled:
+                        break
+                    if not self.step_progress(index, "Applying {}/{}...".format(index + 1, len(rows))):
+                        break
+                    for field, value in _pend.pending_of(item).items():
+                        writer = writers.get(field)
+                        if writer is None:
+                            _pend.unstage(item, field)
+                            continue
+                        try:
+                            # Each writer opens its own transaction, so one rejected
+                            # cell cannot roll back the cells that already worked.
+                            writer(self.doc, item, value)
+                            undo.written = True
+                            item._mana_original[field] = value
+                            _pend.unstage(item, field)
+                            applied += 1
+                        except Exception as ex:
+                            failed.append(u"{} · {}: {}".format(
+                                getattr(item, "name", "?"), field,
+                                str(ex).split("\n")[0][:60]))
+                            if isinstance(ex, PendingCommit):
+                                stopped = undo.pending = True
+                                break
+                    if stopped:
+                        break
+        except Exception as ex:
+            failed.append(u"{}".format(str(ex).split("\n")[0]))
         finally:
             cancelled = self.is_cancelled
             self.end_progress()
 
-        # Re-read the model: a rejected cell must go back to showing what Revit
-        # actually holds, not the value that was refused.
+        # Re-read the model; refused edits stay staged on top of it.
         self._load_views_data()
         self._load_templates_data()
         self._apply_views_filters()
@@ -717,7 +746,8 @@ class ViewManagerWindow(T3WPFWindow):
         summary = "Applied {} cell{}".format(applied, "" if applied == 1 else "s")
         if failed:
             summary += ", {} refused".format(len(failed))
-            show_warning("These edits were refused by Revit and are not in the model:\n\n"
+            show_warning("Revit refused these edits. They are not in the model; the cells stay "
+                "amber, so correct them or press Apply again to retry:\n\n"
                 + "\n".join(failed[:12])
                 + ("\n..." if len(failed) > 12 else ""),
                          title="Some edits were refused", owner=self)
@@ -742,19 +772,26 @@ class ViewManagerWindow(T3WPFWindow):
 
         applied = 0
         failed = []
-        for item in rows:
-            new_name = _pend.pending_of(item).get("name")
-            if new_name is None:
-                continue
-            try:
-                if rename_template(self.doc, item.view_template, new_name):
-                    item.name = new_name
-                    _pend.unstage(item, "name")
-                    applied += 1
-                else:
-                    failed.append(u"{}: rejected".format(item.name))
-            except Exception as ex:
-                failed.append(u"{}: {}".format(item.name, str(ex).split("\n")[0][:60]))
+        try:
+            with OneUndo(self.doc, "Rename view templates") as undo:
+                applied += self._apply_name_swaps(rows, undo)
+                for item in rows:
+                    new_name = _pend.pending_of(item).get("name")
+                    if new_name is None:
+                        continue
+                    try:
+                        rename_template(self.doc, item.element, new_name)
+                        undo.written = True
+                        item.name = new_name
+                        _pend.unstage(item, "name")
+                        applied += 1
+                    except Exception as ex:
+                        failed.append(u"{}: {}".format(item.name, str(ex).split("\n")[0][:60]))
+                        if isinstance(ex, PendingCommit):
+                            undo.pending = True
+                            break
+        except Exception as ex:
+            failed.append(u"{}".format(str(ex).split("\n")[0]))
 
         self._load_templates_data()
         self._load_views_data()
@@ -764,7 +801,8 @@ class ViewManagerWindow(T3WPFWindow):
         summary = "Renamed {} template{}".format(applied, "" if applied == 1 else "s")
         if failed:
             summary += ", {} refused".format(len(failed))
-            show_warning("These renames were refused by Revit:\n\n" + "\n".join(failed[:12]),
+            show_warning("Revit refused these renames. The cells stay amber, so correct them "
+                         "or press Apply again to retry:\n\n" + "\n".join(failed[:12]),
                          title="Some renames were refused", owner=self)
         self._set_status(summary + ".")
 
@@ -842,18 +880,33 @@ class ViewManagerWindow(T3WPFWindow):
                          title="Nothing Selected", owner=self)
             return
             
-        result = confirm("Are you sure you want to DELETE {} selected view(s)?".format(len(selected)),
-                         title="Confirm Delete", ok_text="Delete", danger=True, owner=self)
+        elements = [item.element for item in selected]
+        dependents, placements = delete_impact(self.doc, elements)
+        text = "Delete {} selected view(s)?".format(len(selected))
+        if dependents:
+            text += "\n\n{} dependent view(s) will be deleted too:\n{}".format(
+                len(dependents), self._short_list(dependents))
+        if placements:
+            text += "\n\n{} placement(s) will disappear from sheets:\n{}".format(
+                len(placements), self._short_list(placements))
+        result = confirm(text, title="Confirm Delete", ok_text="Delete", danger=True, owner=self)
         if result:
             try:
-                success_count, error_count = delete_views(self.doc, [item.element for item in selected])
-                msg = "Deleted: {}".format(success_count)
-                if error_count > 0:
-                    msg += "\nFailed: {}".format(error_count)
-                show_info(msg, title="Result", owner=self)
+                self._show_deleted(*delete_views(self.doc, elements))
                 self._on_views_refresh(None, None)
             except Exception as ex:
                 show_error("Error: {}".format(str(ex)), owner=self)
+
+    @staticmethod
+    def _short_list(lines, limit=8):
+        more = len(lines) - limit
+        return "\n".join(lines[:limit]) + ("\n... and {} more".format(more) if more > 0 else "")
+
+    def _show_deleted(self, count, failed):
+        text = "Deleted: {}".format(count)
+        if failed:
+            text += "\n\nNot deleted ({}):\n{}".format(len(failed), self._short_list(failed, 12))
+        (show_warning if failed else show_info)(text, title="Result", owner=self)
 
     # ── TEMPLATES Tab Logics ──────────────────────────────────────
     def _load_templates_data(self):
@@ -1047,7 +1100,7 @@ class ViewManagerWindow(T3WPFWindow):
         if in_use:
             msg = "WARNING: {} template(s) are IN USE and CANNOT be deleted:\n\n".format(len(in_use))
             for item in in_use[:5]:
-                msg += "  - '{}': {} views\n".format(item.name, item.usage_count)
+                msg += "  - '{}': used by {} view(s) or view type(s)\n".format(item.name, item.usage_count)
             if len(in_use) > 5:
                 msg += "  ... and {} more\n".format(len(in_use) - 5)
             show_warning(msg, title="Templates In Use", owner=self)
@@ -1063,11 +1116,7 @@ class ViewManagerWindow(T3WPFWindow):
         if result:
             try:
                 templates_to_delete = [item.view_template for item in can_delete]
-                success_count, error_count = delete_templates(self.doc, templates_to_delete)
-                msg = "Deleted: {}".format(success_count)
-                if error_count > 0:
-                    msg += "\nFailed: {}".format(error_count)
-                show_info(msg, title="Result", owner=self)
+                self._show_deleted(*delete_templates(self.doc, templates_to_delete))
                 self._on_tmpl_refresh(None, None)
             except Exception as ex:
                 show_error("Error: {}".format(str(ex)), owner=self)

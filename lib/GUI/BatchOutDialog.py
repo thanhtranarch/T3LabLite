@@ -97,6 +97,12 @@ try:
     HAS_NAVISWORKS = True
 except:
     HAS_NAVISWORKS = False
+try:
+    # The options class ships with Revit; the exporter is a separate add-in.
+    if HAS_NAVISWORKS:
+        HAS_NAVISWORKS = bool(DB.OptionalFunctionalityUtils.IsNavisworksExporterAvailable())
+except Exception:
+    pass
 
 # DEFINE VARIABLES
 logger = script.get_logger()
@@ -254,6 +260,7 @@ class SheetItem(_Reactive):
         self.DrawnBy = ""
         self.CheckedBy = ""
         self.CustomFilename = ""
+        self.PatternFilename = ""   # last name the pattern gave (see _export_name)
 
         if not lazy:
             self._load_revision_params()
@@ -358,6 +365,7 @@ class ViewItem(_Reactive):
         self.Status = "Ready"
         self.Progress = 0
         self.CustomFilename = ""
+        self.PatternFilename = ""   # last name the pattern gave (see _export_name)
         self.Size = self.Scale
         self.Revision = self.Phase
         self.Orientation = "-"
@@ -477,6 +485,8 @@ class ExportPreviewItem(object):
         # Views alias Revision to Phase, so only a sheet's revision is reported.
         self.Revision = getattr(item, 'Revision', '') if hasattr(item, 'Sheet') else ''
         self.OutputFile = ''  # set on a confirmed export; read by the report
+        self.Source = item    # rows are matched by item: two views may share a name
+        self.Reason = ''
         self.Format = format_name
         self.Size = size
         self.Orientation = orientation
@@ -549,6 +559,10 @@ class ExportProfile(object):
         self.PDFHideUnreferencedTags = False
         self.PDFViewLinksBlue = False
         self.CombinePDF = False
+        # None = not in the file (older profile): the control keeps its value
+        self.PDFAutoDetectSize = None
+        self.IFCVersionIndex = None
+        self.ImageSettings = None
         # "Revit" (doc.Export) or "PDF24" (PDF24 Creator printer, Services/batchout_pdf24.py)
         self.PDFEngine = "Revit"
 
@@ -596,6 +610,9 @@ class ExportProfile(object):
             'PDFViewLinksBlue': self.PDFViewLinksBlue,
             'CombinePDF': self.CombinePDF,
             'PDFEngine': self.PDFEngine,
+            'PDFAutoDetectSize': self.PDFAutoDetectSize,
+            'IFCVersionIndex': self.IFCVersionIndex,
+            'ImageSettings': self.ImageSettings,
             'DWGVersion': self.DWGVersion,
             'CADExportSetup': self.CADExportSetup,
             'CADExportViewsOnSheets': self.CADExportViewsOnSheets,
@@ -709,6 +726,7 @@ class ExportManagerWindow(T3WPFWindow):
             self.all_views = []
             self.filtered_views = []
             self.export_items = []
+            self._sheet_set_ids = None      # element ids of the ticked sheet sets, None = no filter
             self._export_running = False
             self.selection_mode = "sheets"  # "sheets" or "views"
             self.profiles = []  # List of ExportProfile objects
@@ -769,7 +787,7 @@ class ExportManagerWindow(T3WPFWindow):
 
             if not HAS_NAVISWORKS:
                 self.export_nwd.IsEnabled = False
-                self.export_nwd.ToolTip = "Navisworks export not available — NavisworksExportOptions missing in this Revit version"
+                self.export_nwd.ToolTip = "Navisworks export not available: install the Navisworks NWC Export Utility for this Revit version"
 
             if not HAS_IFC:
                 self.export_ifc.IsEnabled = False
@@ -834,7 +852,8 @@ class ExportManagerWindow(T3WPFWindow):
         if 0 <= index < len(self.profiles):
             profile = self.profiles[index]
             self.apply_profile_to_ui(profile)
-            self.status_text.Text = "Profile '{}' applied".format(profile.Name)
+            self.status_text.Text = "Profile '{}' applied{}".format(
+                profile.Name, self._cad_setup_note)
 
     def import_profile_clicked(self, sender, e):
         """Copy a profile JSON from any folder (shared drive, email) into the picker."""
@@ -870,7 +889,8 @@ class ExportManagerWindow(T3WPFWindow):
             return
         self.load_profiles(select_name=name)
         self.apply_profile_to_ui(ExportProfile.from_dict(data))
-        self.status_text.Text = "Profile '{}' imported and applied".format(name)
+        self.status_text.Text = "Profile '{}' imported and applied{}".format(
+            name, self._cad_setup_note)
 
     def save_profile_clicked(self, sender, e):
         """Save the current settings as a profile; any folder works (share it with the team)."""
@@ -929,7 +949,7 @@ class ExportManagerWindow(T3WPFWindow):
             with open(self.latest_setup_file, 'r') as f:
                 data = json.load(f)
             self.apply_profile_to_ui(ExportProfile.from_dict(data))
-            self.status_text.Text = "Latest setup restored"
+            self.status_text.Text = "Latest setup restored" + self._cad_setup_note
             logger.info("Latest setup restored")
         except Exception as ex:
             logger.warning("Could not restore latest setup: {}".format(ex))
@@ -990,6 +1010,19 @@ class ExportManagerWindow(T3WPFWindow):
                 return False
         return True
 
+    IMAGE_CHECKS = ('img_fit_to_page', 'img_zoom_to', 'img_dir_horizontal', 'img_dir_vertical')
+    IMAGE_TEXTS = ('img_fit_pixels', 'img_zoom_percent')
+    IMAGE_COMBOS = ('img_shaded_format', 'img_nonshaded_format', 'img_dpi')
+
+    def _apply_image_settings(self, settings):
+        for name, value in (settings or {}).items():
+            if name in self.IMAGE_CHECKS:
+                getattr(self, name).IsChecked = bool(value)
+            elif name in self.IMAGE_TEXTS:
+                getattr(self, name).Text = str(value)
+            elif name in self.IMAGE_COMBOS:
+                getattr(self, name).SelectedIndex = int(value)
+
     def get_current_settings_as_profile(self):
         """Capture current UI settings as a profile."""
         profile = ExportProfile()
@@ -1013,6 +1046,12 @@ class ExportManagerWindow(T3WPFWindow):
         profile.PDFViewLinksBlue = self.pdf_view_links_blue.IsChecked if self.pdf_view_links_blue.IsChecked is not None else False
         profile.CombinePDF = self.combine_pdf.IsChecked if self.combine_pdf.IsChecked is not None else False
         profile.PDFEngine = self._pdf_engine()
+        profile.PDFAutoDetectSize = bool(self.pdf_auto_detect_size.IsChecked)
+        profile.IFCVersionIndex = int(self.ifc_version.SelectedIndex)
+        profile.ImageSettings = dict(
+            [(name, bool(getattr(self, name).IsChecked)) for name in self.IMAGE_CHECKS]
+            + [(name, str(getattr(self, name).Text or "")) for name in self.IMAGE_TEXTS]
+            + [(name, int(getattr(self, name).SelectedIndex)) for name in self.IMAGE_COMBOS])
 
         if self.dwg_version.SelectedItem:
             profile.DWGVersion = self.dwg_version.SelectedItem.Content
@@ -1078,16 +1117,18 @@ class ExportManagerWindow(T3WPFWindow):
             self.pdf_view_links_blue.IsChecked = profile.PDFViewLinksBlue
             self.combine_pdf.IsChecked = profile.CombinePDF
             self.pdf_engine.SelectedIndex = 1 if profile.PDFEngine == "PDF24" else 0
+            if profile.PDFAutoDetectSize is not None:
+                self.pdf_auto_detect_size.IsChecked = bool(profile.PDFAutoDetectSize)
+            if profile.IFCVersionIndex is not None:
+                self.ifc_version.SelectedIndex = int(profile.IFCVersionIndex)
+            self._apply_image_settings(profile.ImageSettings)
 
             for i in range(self.dwg_version.Items.Count):
                 if self.dwg_version.Items[i].Content == profile.DWGVersion:
                     self.dwg_version.SelectedIndex = i
                     break
 
-            for i in range(self.cad_export_setup.Items.Count):
-                if self.cad_export_setup.Items[i].Content == profile.CADExportSetup:
-                    self.cad_export_setup.SelectedIndex = i
-                    break
+            self._select_cad_setup(profile.CADExportSetup)
 
             self.cad_export_views_on_sheets.IsChecked = profile.CADExportViewsOnSheets
             self.cad_export_links_as_external.IsChecked = profile.CADExportLinksAsExternal
@@ -1102,6 +1143,11 @@ class ExportManagerWindow(T3WPFWindow):
             self.reverse_order.IsChecked = profile.ReverseOrder
 
             self.naming_pattern.Text = profile.NamingPattern
+            # Names made by the previous pattern must not outlive it.
+            for item in list(self.all_sheets) + list(self.all_views):
+                if not self._typed_filename(item):
+                    item.CustomFilename = item.PatternFilename = ""
+            self.sheets_listview.Items.Refresh()
 
             self.write_report.IsChecked = bool(profile.WriteReport)
             report_format = batchout_report.normalize_format(profile.ReportFormat)
@@ -1111,7 +1157,8 @@ class ExportManagerWindow(T3WPFWindow):
                     break
             self._report_columns = batchout_report.normalize_columns(profile.ReportColumns)
 
-            self.status_text.Text = "Profile '{}' loaded successfully".format(profile.Name)
+            self.status_text.Text = "Profile '{}' loaded successfully{}".format(
+                profile.Name, self._cad_setup_note)
 
         except Exception as ex:
             logger.error("Error applying profile to UI: {}".format(ex))
@@ -1245,10 +1292,10 @@ class ExportManagerWindow(T3WPFWindow):
             return DB.ExportPaperFormat.ARCH_C
         elif "ARCH_D" in s or "ARCH D" in s:
             return DB.ExportPaperFormat.ARCH_D
+        elif "ARCH_E1" in s or "ARCH E1" in s:      # before ARCH E, which it contains
+            return DB.ExportPaperFormat.ARCH_E1
         elif "ARCH_E" in s or "ARCH E" in s:
             return DB.ExportPaperFormat.ARCH_E
-        elif "ARCH_E1" in s or "ARCH E1" in s:
-            return DB.ExportPaperFormat.ARCH_E1
         
         return DB.ExportPaperFormat.Default
 
@@ -1278,8 +1325,26 @@ class ExportManagerWindow(T3WPFWindow):
             logger.debug("Could not auto-detect paper size for sheet: {}".format(ex))
             return ("Use Sheet Size", "Landscape")
 
+    _cad_setup_note = ""    # added to the status line when the wanted setup is missing
+
+    def _select_cad_setup(self, name):
+        """Select a DWG setup by name; a missing one falls back to the default
+        entry and says so (it changes the layers of every DWG)."""
+        self._cad_setup_note = ""
+        for i in range(self.cad_export_setup.Items.Count):
+            if self.cad_export_setup.Items[i].Content == name:
+                self.cad_export_setup.SelectedIndex = i
+                return
+        self.cad_export_setup.SelectedIndex = 0
+        if name and not str(name).startswith("Use setup from file"):
+            self._cad_setup_note = (" | DWG setup '{}' is not in this model: "
+                                    "default DWG options are used").format(name)
+
     def load_cad_export_setups(self):
-        """Load available DWG export setups from the document."""
+        """Load available DWG export setups from the document; keeps the current pick."""
+        current = None
+        if self.cad_export_setup.SelectedItem is not None:
+            current = self.cad_export_setup.SelectedItem.Content
         try:
             self.cad_export_setup.Items.Clear()
 
@@ -1301,7 +1366,7 @@ class ExportManagerWindow(T3WPFWindow):
                 except:
                     pass
 
-            self.cad_export_setup.SelectedIndex = 0
+            self._select_cad_setup(current)
 
         except Exception as ex:
             logger.warning("Could not load CAD export setups: {}".format(ex))
@@ -1548,7 +1613,7 @@ class ExportManagerWindow(T3WPFWindow):
         if not views:
             return None, level
 
-        group = None
+        group = trans = None
         try:
             group = DB.TransactionGroup(self.doc, "BatchOut safe-mode export")
             group.Start()
@@ -1586,6 +1651,9 @@ class ExportManagerWindow(T3WPFWindow):
             return group, level_used
         except Exception as ex:
             logger.error("Could not enter safe mode: {}".format(ex))
+            # A group cannot roll back around a transaction that is still open.
+            if trans is not None and trans.HasStarted() and not trans.HasEnded():
+                trans.RollBack()
             if group is not None:
                 try:
                     group.RollBack()
@@ -1697,9 +1765,10 @@ class ExportManagerWindow(T3WPFWindow):
         """Category ids of the elements the Bad Geometry check flagged for THIS model."""
         ids = []
         try:
-            if not os.path.exists(self.BAD_GEOMETRY_FILE):
+            findings = bad_geometry_file()
+            if not os.path.exists(findings):
                 return ids
-            with open(self.BAD_GEOMETRY_FILE, 'r') as f:
+            with open(findings, 'r') as f:
                 data = json.load(f)
             if data.get('doc') and data.get('doc') != self.doc.Title:
                 return ids
@@ -1907,20 +1976,22 @@ class ExportManagerWindow(T3WPFWindow):
 
     def _note_skipped_fatal(self, sheet_number, fmt):
         """Record + surface a sheet skipped because it previously killed Revit."""
+        item, sheet_number = sheet_number, self._label_of(sheet_number)
         label = "{} ({})".format(sheet_number, fmt)
         if label not in self._skipped_fatal:
             self._skipped_fatal.append(label)
         if not hasattr(self, '_failure_reasons'):
             self._failure_reasons = {}
-        self._failure_reasons[(str(sheet_number), fmt)] = \
-            "skipped: crashed Revit's {} exporter on an earlier run".format(fmt)
+        reason = "skipped: crashed Revit's {} exporter on an earlier run".format(fmt)
+        self._failure_reasons[(str(sheet_number), fmt)] = reason
+        self._set_row_reason(item, fmt, reason)
         msg = "Skipped {} — this sheet crashed Revit's {} exporter before.".format(
             sheet_number, fmt)
         logger.warning(msg)
         self._update_progress(
             int(self._overall_counter * 100.0 / max(1, self._overall_total)), msg)
         try:
-            self.update_export_item_progress(sheet_number, fmt, 0, QUEUE_SKIPPED)
+            self.update_export_item_progress(item, fmt, 0, QUEUE_SKIPPED)
         except Exception:
             pass
 
@@ -1965,6 +2036,7 @@ class ExportManagerWindow(T3WPFWindow):
         self._used_filenames = set()
         self._failed_items = []
         self._verify_misses = 0
+        self._run_notes = []        # files written, but not as asked
         self._failure_reasons = {}  # (item number, format) -> reason, for the report
         self._last_output_file = ''  # last confirmed file; update_export_item_progress reads it
 
@@ -2043,8 +2115,26 @@ class ExportManagerWindow(T3WPFWindow):
         self._verify_misses = getattr(self, '_verify_misses', 0) + 1
         return False
 
+    @staticmethod
+    def _label_of(item):
+        return item if isinstance(item, str) else str(getattr(item, 'SheetNumber', 'Unknown'))
+
+    def _queue_row(self, item, fmt):
+        """Queue row of a list item, or the first row with that number (a label)."""
+        for row in self.export_items:
+            if row.Format == fmt and (row.SheetNumber == item if isinstance(item, str)
+                                      else getattr(row, 'Source', None) is item):
+                return row
+        return None
+
+    def _set_row_reason(self, item, fmt, reason):
+        row = self._queue_row(item, fmt)
+        if row is not None:
+            row.Reason = reason
+
     def _note_failure(self, label, fmt, reason):
-        """Record + surface an item that produced no file."""
+        """Record + surface an item (list row or its label) that produced no file."""
+        item, label = label, self._label_of(label)
         reason = str(reason)
         if len(reason) > 160:
             reason = reason[:157] + "..."
@@ -2054,9 +2144,10 @@ class ExportManagerWindow(T3WPFWindow):
         if not hasattr(self, '_failure_reasons'):
             self._failure_reasons = {}
         self._failure_reasons[(str(label), fmt)] = reason
+        self._set_row_reason(item, fmt, reason)
         logger.error("NOT exported: {}".format(entry))
         try:
-            self.update_export_item_progress(label, fmt, 0, QUEUE_FAILED)
+            self.update_export_item_progress(item, fmt, 0, QUEUE_FAILED)
         except Exception:
             pass
 
@@ -2075,8 +2166,8 @@ class ExportManagerWindow(T3WPFWindow):
                     item.SheetNumber = item.View.Name
                     item.ViewName = item.View.Name
             except Exception as ex:
-                self._note_failure(str(getattr(item, 'SheetNumber', 'Unknown')),
-                                   fmt, "could not be read from the model: {}".format(ex))
+                self._note_failure(item, fmt,
+                                    "could not be read from the model: {}".format(ex))
 
     def _element_of(self, item):
         """(element, display_name) for a SheetItem or ViewItem; (None, label) otherwise."""
@@ -2111,6 +2202,7 @@ class ExportManagerWindow(T3WPFWindow):
             from System.Windows import Thickness
 
             self.sheet_set_checklist.Children.Clear()
+            self._sheet_set_ids = None      # every set comes back unticked
 
             try:
                 t3_cb_style = self.FindResource("T3.CheckBox")
@@ -2146,7 +2238,9 @@ class ExportManagerWindow(T3WPFWindow):
                     cb.Checked += self._sheet_set_item_changed
                     cb.Unchecked += self._sheet_set_item_changed
                     self.sheet_set_checklist.Children.Add(cb)
+                self._update_sheet_set_label()
             else:
+                self._update_sheet_set_label()
                 from System.Windows.Controls import TextBlock as TB
                 from System.Windows.Media import SolidColorBrush, Color
                 hint = TB()
@@ -2174,6 +2268,7 @@ class ExportManagerWindow(T3WPFWindow):
                 if hasattr(child, 'Tag') and child.Tag is not None:
                     child.IsChecked = False
             self._update_sheet_set_label()
+            self._sheet_set_ids = None
             self.apply_filters()
             self.update_selection_count()
         except Exception as ex:
@@ -2214,6 +2309,14 @@ class ExportManagerWindow(T3WPFWindow):
         except Exception as ex:
             logger.debug("Error updating sheet set label: {}".format(ex))
 
+    @staticmethod
+    def _item_id(item):
+        """Element id of a list row; None once the element was deleted."""
+        try:
+            return eid_value((item.Sheet if hasattr(item, 'Sheet') else item.View).Id)
+        except Exception:
+            return None
+
     def _apply_sheet_set_filter(self):
         """Queue the sheet-set filter — reads ViewSheetSets, needs API context."""
         self._run_in_api_context(self._apply_sheet_set_filter_api)
@@ -2227,32 +2330,35 @@ class ExportManagerWindow(T3WPFWindow):
                 if hasattr(child, 'Tag') and child.Tag is not None and child.IsChecked
             ]
             if not checked_sets:
+                self._sheet_set_ids = None
                 self.apply_filters()
                 return
 
             all_ids = set()
             for set_name in checked_sets:
                 ids = self.get_sheet_ids_from_set(set_name)
-                all_ids.update(ids)
+                all_ids.update(eid_value(i) for i in ids)
 
+            self._sheet_set_ids = all_ids
+            self.apply_filters()
             if not all_ids:
                 self.status_text.Text = "No sheets found in selected sets"
                 return
 
-            self.apply_filters(sheet_set_ids=list(all_ids))
-
             selected_count = 0
-            for sheet_item in self.all_sheets:
-                if sheet_item.Sheet.Id in all_ids:
-                    sheet_item.IsSelected = True
-                    selected_count += 1
-                else:
-                    sheet_item.IsSelected = False
+            self._batch_updating = True     # one recount below, not one per row
+            try:
+                for item in (self.all_sheets if self.selection_mode == "sheets"
+                             else self.all_views):
+                    item.IsSelected = self._item_id(item) in all_ids
+                    selected_count += int(item.IsSelected)
+            finally:
+                self._batch_updating = False
 
             self.sheets_listview.Items.Refresh()
             self.update_selection_count()
-            self.status_text.Text = "'{}': {} sheets selected".format(
-                self.sheet_set_summary.Text, selected_count)
+            self.status_text.Text = "'{}': {} {} selected".format(
+                self.sheet_set_summary.Text, selected_count, self.selection_mode)
 
         except Exception as ex:
             logger.error("Error applying sheet set filter: {}".format(ex))
@@ -2271,7 +2377,9 @@ class ExportManagerWindow(T3WPFWindow):
                 .OfCategory(BuiltInCategory.OST_Sheets)\
                 .WhereElementIsNotElementType()
 
-            sheets = [s for s in sheets_collector if isinstance(s, ViewSheet)]
+            # A placeholder sheet has no graphics: every export of it fails.
+            sheets = [s for s in sheets_collector
+                      if isinstance(s, ViewSheet) and not s.IsPlaceholder]
             sheets.sort(key=lambda x: x.SheetNumber)
 
             self.all_sheets = []
@@ -2380,7 +2488,7 @@ class ExportManagerWindow(T3WPFWindow):
             self.filtered_views = list(self.all_views)
 
             self._fill_view_type_filter()
-            self.update_items_list()
+            self.apply_filters()
             self.status_text.Text = "Loaded {} views | Revit {}".format(
                 len(self.all_views), REVIT_VERSION)
 
@@ -2505,7 +2613,7 @@ class ExportManagerWindow(T3WPFWindow):
                 if not self.all_sheets:
                     self.load_sheets()
                 else:
-                    self.update_items_list()
+                    self.apply_filters()
                 if hasattr(self, 'view_type_filter'):
                     self.view_type_filter.Visibility = Visibility.Collapsed
                 if hasattr(self, 'col_number'):
@@ -2521,7 +2629,7 @@ class ExportManagerWindow(T3WPFWindow):
                     # First load queries the document → API context
                     self._run_in_api_context(self.load_views)
                 else:
-                    self.update_items_list()
+                    self.apply_filters()
                 if hasattr(self, 'view_type_filter'):
                     self.view_type_filter.Visibility = Visibility.Visible
                 if hasattr(self, 'col_number'):
@@ -2669,10 +2777,10 @@ class ExportManagerWindow(T3WPFWindow):
         """Save current selection as a new View/Sheet Set."""
         try:
             if self.selection_mode == "sheets":
-                selected_items = [s for s in self.filtered_sheets if s.IsSelected]
+                selected_items = [s for s in self.all_sheets if s.IsSelected]
                 mode_name = "Sheet"
             else:
-                selected_items = [v for v in self.filtered_views if v.IsSelected]
+                selected_items = [v for v in self.all_views if v.IsSelected]
                 mode_name = "View"
 
             if not selected_items:
@@ -2705,6 +2813,7 @@ class ExportManagerWindow(T3WPFWindow):
                 t.Commit()
 
             self.load_sheet_sets_for_filter()
+            self.apply_filters()        # the reloaded sets are unticked
 
             self.status_text.Text = "Saved '{}' with {} {}s".format(
                 set_name, len(selected_items), mode_name.lower())
@@ -2744,12 +2853,26 @@ class ExportManagerWindow(T3WPFWindow):
         self.status_text.Text = "Refreshing..."
         self._run_in_api_context(self._do_refresh)
 
+    def _restore_rows(self, items, selected_ids, typed):
+        """Ticks and hand-typed filenames of the rows a refresh replaced."""
+        self._batch_updating = True     # one recount at the end, not one per row
+        try:
+            for item in items:
+                key = self._item_id(item)
+                item.IsSelected = key in selected_ids
+                item.CustomFilename = typed.get(key, "")
+        finally:
+            self._batch_updating = False
+
     def _do_refresh(self):
         """Re-collect sheets/views/sets from the model, preserving current selection."""
         try:
-            selected_sheet_ids = set(eid_value(s.Sheet.Id) for s in self.all_sheets if s.IsSelected)
-            selected_view_ids = set(eid_value(v.View.Id) for v in self.all_views if v.IsSelected)
+            selected_sheet_ids = set(self._item_id(s) for s in self.all_sheets if s.IsSelected)
+            selected_view_ids = set(self._item_id(v) for v in self.all_views if v.IsSelected)
             had_views = bool(self.all_views)
+            typed = dict((self._item_id(i), self._typed_filename(i))
+                         for i in list(self.all_sheets) + list(self.all_views)
+                         if self._typed_filename(i))
 
             # Drop stale caches so sheet sizes re-detect against the live model
             self._titleblock_size_cache = {}
@@ -2760,42 +2883,39 @@ class ExportManagerWindow(T3WPFWindow):
             self.load_sheet_sets_for_filter()
 
             self.load_sheets()
-            for item in self.all_sheets:
-                if eid_value(item.Sheet.Id) in selected_sheet_ids:
-                    item.IsSelected = True
+            self._restore_rows(self.all_sheets, selected_sheet_ids, typed)
 
             # Views load lazily on first mode switch — only reload if present
             if had_views or self.selection_mode == "views":
                 self.load_views()
-                for item in self.all_views:
-                    if eid_value(item.View.Id) in selected_view_ids:
-                        item.IsSelected = True
+                self._restore_rows(self.all_views, selected_view_ids, typed)
 
             self.apply_filters()
             self.update_selection_count()
 
             count = len(self.all_sheets) if self.selection_mode == "sheets" else len(self.all_views)
-            self.status_text.Text = "Refreshed — {} {} loaded | Revit {}".format(
-                count, self.selection_mode, REVIT_VERSION)
+            self.status_text.Text = "Refreshed — {} {} loaded | Revit {}{}".format(
+                count, self.selection_mode, REVIT_VERSION, self._cad_setup_note)
 
         except Exception as ex:
             logger.error("Error refreshing document data: {}".format(ex))
             self.status_text.Text = "Refresh failed — see pyRevit log"
 
-    def apply_filters(self, sheet_set_ids=None):
-        """Apply search + filters; sheet_set_ids optionally limits sheets to a ViewSheetSet."""
+    def apply_filters(self):
+        """Apply search, view type, ticked sheet sets and Reverse order to the list."""
         # Not yet hydrated (called during XAML loading)
         if not hasattr(self, 'search_textbox'):
             return
 
         search_text = self.search_textbox.Text.lower() if self.search_textbox.Text else ""
+        set_ids = getattr(self, '_sheet_set_ids', None)
+        reverse = bool(getattr(getattr(self, 'reverse_order', None), 'IsChecked', False))
 
         if self.selection_mode == "sheets":
             self.filtered_sheets = []
             for sheet in self.all_sheets:
-                if sheet_set_ids is not None:
-                    if sheet.Sheet.Id not in sheet_set_ids:
-                        continue
+                if set_ids is not None and self._item_id(sheet) not in set_ids:
+                    continue
 
                 if search_text:
                     if search_text not in sheet.SheetNumber.lower() and \
@@ -2804,13 +2924,10 @@ class ExportManagerWindow(T3WPFWindow):
 
                 self.filtered_sheets.append(sheet)
 
+            if reverse:
+                self.filtered_sheets.reverse()
             self.update_items_list()
-
-            if sheet_set_ids is not None:
-                # Status is set in filter_by_sheet_set method
-                pass
-            else:
-                self.status_text.Text = "Found {} sheets".format(len(self.filtered_sheets))
+            self.status_text.Text = "Found {} sheets".format(len(self.filtered_sheets))
         else:
             # Index 0 = "All Types", read by position (2026-10-10: a text test had
             # drifted from the XAML label and filtered every view out).
@@ -2821,6 +2938,9 @@ class ExportManagerWindow(T3WPFWindow):
 
             self.filtered_views = []
             for view in self.all_views:
+                if set_ids is not None and self._item_id(view) not in set_ids:
+                    continue
+
                 if search_text:
                     if search_text not in view.ViewName.lower() and \
                        search_text not in view.ViewType.lower():
@@ -2832,6 +2952,8 @@ class ExportManagerWindow(T3WPFWindow):
 
                 self.filtered_views.append(view)
 
+            if reverse:
+                self.filtered_views.reverse()
             self.update_items_list()
             self.status_text.Text = "Found {} views".format(len(self.filtered_views))
 
@@ -2990,7 +3112,7 @@ class ExportManagerWindow(T3WPFWindow):
 
                 for item in items_list:
                     filename = self.get_export_filename(item)
-                    item.CustomFilename = filename
+                    item.CustomFilename = item.PatternFilename = filename
 
                 self.sheets_listview.Items.Refresh()
 
@@ -3002,8 +3124,7 @@ class ExportManagerWindow(T3WPFWindow):
 
 
     def reverse_order_changed(self, sender, e):
-        self.filtered_sheets.reverse()
-        self.update_sheets_list()
+        self.apply_filters()
 
     def nav_toggle_clicked(self, sender, e):
         try:
@@ -3188,6 +3309,23 @@ class ExportManagerWindow(T3WPFWindow):
             if hasattr(self, 'progress_text') and self.progress_text:
                 self.progress_text.Text = "Error preparing preview: {}".format(ex)
 
+    @staticmethod
+    def _typed_filename(item):
+        """The name typed in the row, '' when it is empty or came from the pattern."""
+        name = getattr(item, 'CustomFilename', '') or ''
+        return '' if name == getattr(item, 'PatternFilename', '') else name
+
+    def _export_name(self, item):
+        """Typed name, else the pattern read now: the sheet number, the pattern or
+        the date may have changed since the FILENAME column was filled."""
+        return self._safe_name(self._typed_filename(item)) or self.get_export_filename(item)
+
+    @staticmethod
+    def _safe_name(name):
+        for char in '<>:"/\\|?*':
+            name = name.replace(char, '_')
+        return name
+
     def get_export_filename(self, item):
         """Filename from the naming pattern, read live from the sheet/view (SheetItem or
         ViewItem); any element parameter can be a {placeholder}."""
@@ -3251,9 +3389,9 @@ class ExportManagerWindow(T3WPFWindow):
                             if param.StorageType == DB.StorageType.String:
                                 param_value = param.AsString() or ""
                             elif param.StorageType == DB.StorageType.Integer:
-                                param_value = str(param.AsInteger())
+                                param_value = param.AsValueString() or str(param.AsInteger())
                             elif param.StorageType == DB.StorageType.Double:
-                                param_value = str(param.AsDouble())
+                                param_value = param.AsValueString() or str(param.AsDouble())
                             elif param.StorageType == DB.StorageType.ElementId:
                                 elem_id = param.AsElementId()
                                 if elem_id and eid_value(elem_id) > 0:
@@ -3322,8 +3460,15 @@ class ExportManagerWindow(T3WPFWindow):
             try:
                 replacements["{ViewType}"] = item.ViewType
                 replacements["{Scale}"] = item.Scale if hasattr(item, 'Scale') else ""
+                replacements["{ViewScale}"] = replacements["{Scale}"]
             except:
                 pass
+
+            try:
+                replacements["{Discipline}"] = element.get_Parameter(
+                    DB.BuiltInParameter.VIEW_DISCIPLINE).AsValueString()
+            except Exception:
+                replacements["{Discipline}"] = ""
 
             try:
                 phase_param = element.get_Parameter(DB.BuiltInParameter.VIEW_PHASE)
@@ -3345,33 +3490,29 @@ class ExportManagerWindow(T3WPFWindow):
             except:
                 replacements["{Level}"] = ""
 
-        filename = pattern
-        for placeholder, value in replacements.items():
-            filename = filename.replace(placeholder, str(value))
+        # A placeholder this sheet/view has no value for becomes '', not "{Phase}"
+        # (same as Services/sheet_export.file_stem).
+        def value_of(match):
+            value = replacements.get(match.group(0))
+            return "" if value is None else str(value)
+        return self._safe_name(_re.sub(r'\{[^{}]+\}', value_of, pattern))
 
-        invalid_chars = ['<', '>', ':', '"', '/', '\\', '|', '?', '*']
-        for char in invalid_chars:
-            filename = filename.replace(char, '_')
-
-        return filename
-
-    def update_export_item_progress(self, sheet_number, format_name, progress, status=""):
-        """Update one queue row; the row being exported is scrolled into view."""
+    def update_export_item_progress(self, item, format_name, progress, status=""):
+        """Update the queue row of `item`; the row being exported is scrolled into view."""
         try:
-            for item in self.export_items:
-                if item.SheetNumber == sheet_number and item.Format == format_name:
-                    item.Progress = progress
-                    if status:
-                        item.Status = status
-                    elif progress >= 100:
-                        item.Status = QUEUE_EXPORTED
-                        item.OutputFile = getattr(self, '_last_output_file', '') or ''
-                    elif progress > 0:
-                        item.Status = QUEUE_EXPORTING
-                    self.export_preview_list.Items.Refresh()
-                    if item.Status == QUEUE_EXPORTING:
-                        self.export_preview_list.ScrollIntoView(item)
-                    break
+            row = self._queue_row(item, format_name)
+            if row is not None:
+                row.Progress = progress
+                if status:
+                    row.Status = status
+                elif progress >= 100:
+                    row.Status = QUEUE_EXPORTED
+                    row.OutputFile = getattr(self, '_last_output_file', '') or ''
+                elif progress > 0:
+                    row.Status = QUEUE_EXPORTING
+                self.export_preview_list.Items.Refresh()
+                if row.Status == QUEUE_EXPORTING:
+                    self.export_preview_list.ScrollIntoView(row)
         except Exception:
             pass
         self._flush_ui()
@@ -3527,6 +3668,7 @@ class ExportManagerWindow(T3WPFWindow):
             self._ask_safe_mode(selected_items)
 
             # Risky items last so a native crash cannot cost the rest of the batch
+            page_order = selected_items     # a combined PDF keeps its page order
             selected_items = self._order_risky_last(selected_items)
 
             # Queue repaints per item from here: user dialogs go before this
@@ -3555,7 +3697,8 @@ class ExportManagerWindow(T3WPFWindow):
                 folder = os.path.join(output_folder, "PDF") if split_by_format else output_folder
                 if not os.path.exists(folder):
                     os.makedirs(folder)
-                count = self.export_to_pdf(selected_items, folder)
+                count = self.export_to_pdf(
+                    page_order if self.combine_pdf.IsChecked else selected_items, folder)
                 total_exported += confirmed_count(
                     "PDF", count, 1 if self.combine_pdf.IsChecked else len(selected_items))
 
@@ -3632,6 +3775,10 @@ class ExportManagerWindow(T3WPFWindow):
                     "\n\nSAFE MODE was used for:\n  {}\n\nThe model itself was "
                     "left untouched (rolled back). Review these files before "
                     "issuing them.".format("\n  ".join(self._safe_applied)))
+
+            run_notes = getattr(self, '_run_notes', None)
+            if run_notes:
+                safe_note += "\n\nCHECK THESE FILES:\n  {}".format("\n  ".join(run_notes))
 
             fail_note = ""
             if self._failed_items:
@@ -3720,6 +3867,9 @@ class ExportManagerWindow(T3WPFWindow):
                     logger.warning("Could not apply export setup '{}': {}".format(
                         selected_setup_name, setup_ex))
                     dwg_options = DWGExportOptions()
+                    self._run_notes.append(
+                        "All DWG files: export setup '{}' could not be loaded, default "
+                        "layers and colours were used ({})".format(selected_setup_name, setup_ex))
             else:
                 dwg_options = DWGExportOptions()
 
@@ -3769,7 +3919,7 @@ class ExportManagerWindow(T3WPFWindow):
                 try:
                     element, element_name = self._element_of(item)
                     if element is None:
-                        self._note_failure(element_name, "DWG",
+                        self._note_failure(item, "DWG",
                                            "row is neither a sheet nor a view")
                         continue
 
@@ -3778,7 +3928,7 @@ class ExportManagerWindow(T3WPFWindow):
                     safe_level = None
                     if self._is_known_fatal(item.SheetNumber, "DWG"):
                         if self._skip_fatal:
-                            self._note_skipped_fatal(item.SheetNumber, "DWG")
+                            self._note_skipped_fatal(item, "DWG")
                             continue
                         if self._safe_mode and not self._safe_ladder_exhausted(
                                 item.SheetNumber, "DWG"):
@@ -3791,13 +3941,13 @@ class ExportManagerWindow(T3WPFWindow):
                                 "being exported without mitigation.".format(
                                     item.SheetNumber))
 
-                    self.update_export_item_progress(item.SheetNumber, "DWG", 50, "Exporting...")
+                    self.update_export_item_progress(item, "DWG", 50, "Exporting...")
                     self._update_progress(
                         int(self._overall_counter * 100.0 / max(1, self._overall_total)),
                         "Exporting {} to DWG...".format(element_name)
                     )
 
-                    filename = item.CustomFilename or self.get_export_filename(item)
+                    filename = self._export_name(item)
 
                     if filename.lower().endswith('.dwg'):
                         filename = filename[:-4]
@@ -3824,15 +3974,16 @@ class ExportManagerWindow(T3WPFWindow):
                     self._write_crash_marker(item.SheetNumber, "DWG",
                                              safe_level=safe_level)
 
-                    if self.api_adapter:
-                        self.api_adapter.export_dwg(output_folder, filename, view_ids, dwg_options)
-                    else:
-                        if REVIT_VERSION >= 2022:
-                            self.doc.Export(output_folder, filename, view_ids, dwg_options)
+                    try:
+                        if self.api_adapter:
+                            self.api_adapter.export_dwg(output_folder, filename, view_ids, dwg_options)
                         else:
-                            self.doc.Export(output_folder, filename, view_ids, dwg_options)
-
-                    self._clear_crash_marker()
+                            if REVIT_VERSION >= 2022:
+                                self.doc.Export(output_folder, filename, view_ids, dwg_options)
+                            else:
+                                self.doc.Export(output_folder, filename, view_ids, dwg_options)
+                    finally:   # also when Revit refused: it did not crash
+                        self._clear_crash_marker()
 
                     if folder_before is not None:
                         # Images the hide could not reach (e.g. inside a title
@@ -3851,14 +4002,14 @@ class ExportManagerWindow(T3WPFWindow):
                             int(self._overall_counter * 100.0 / max(1, self._overall_total)),
                             "Exported {} to DWG".format(element_name)
                         )
-                        self.update_export_item_progress(item.SheetNumber, "DWG", 100)
+                        self.update_export_item_progress(item, "DWG", 100)
                     else:
-                        self._note_failure(item.SheetNumber, "DWG",
+                        self._note_failure(item, "DWG",
                                            "Revit wrote no DWG file")
 
                 except Exception as ex:
                     logger.error("Error exporting {} to DWG: {}".format(element_name, ex))
-                    self._note_failure(str(getattr(item, 'SheetNumber', element_name)),
+                    self._note_failure(item,
                                        "DWG", ex)
                 finally:
                     # Safe mode must NEVER leave the model modified.
@@ -3886,25 +4037,25 @@ class ExportManagerWindow(T3WPFWindow):
                 try:
                     element, element_name = self._element_of(item)
                     if element is None:
-                        self._note_failure(element_name, "DGN",
+                        self._note_failure(item, "DGN",
                                            "row is neither a sheet nor a view")
                         continue
 
                     if self._is_known_fatal(item.SheetNumber, "DGN"):
                         if self._skip_fatal:
-                            self._note_skipped_fatal(item.SheetNumber, "DGN")
+                            self._note_skipped_fatal(item, "DGN")
                             continue
                         logger.warning(
                             "'{}' crashed Revit's DGN exporter before — exporting "
                             "anyway (queued last).".format(item.SheetNumber))
 
-                    self.update_export_item_progress(item.SheetNumber, "DGN", 50, "Exporting...")
+                    self.update_export_item_progress(item, "DGN", 50, "Exporting...")
                     self._update_progress(
                         int(self._overall_counter * 100.0 / max(1, self._overall_total)),
                         "Exporting {} to DGN...".format(element_name)
                     )
 
-                    filename = item.CustomFilename or self.get_export_filename(item)
+                    filename = self._export_name(item)
                     if filename.lower().endswith('.dgn'):
                         filename = filename[:-4]
                     filename = self._reserve_filename(output_folder, filename, ".dgn")
@@ -3917,8 +4068,10 @@ class ExportManagerWindow(T3WPFWindow):
                     started_at = time.time()
 
                     self._write_crash_marker(item.SheetNumber, "DGN")
-                    self.doc.Export(output_folder, filename, view_ids, dgn_options)
-                    self._clear_crash_marker()
+                    try:
+                        self.doc.Export(output_folder, filename, view_ids, dgn_options)
+                    finally:   # also when Revit refused: it did not crash
+                        self._clear_crash_marker()
 
                     if self._verify_export(expected_file, prev_mtime, started_at, ".dgn"):
                         exported_count += 1
@@ -3927,14 +4080,14 @@ class ExportManagerWindow(T3WPFWindow):
                             int(self._overall_counter * 100.0 / max(1, self._overall_total)),
                             "Exported {} to DGN".format(element_name)
                         )
-                        self.update_export_item_progress(item.SheetNumber, "DGN", 100)
+                        self.update_export_item_progress(item, "DGN", 100)
                     else:
-                        self._note_failure(item.SheetNumber, "DGN",
+                        self._note_failure(item, "DGN",
                                            "Revit wrote no DGN file")
 
                 except Exception as ex:
                     logger.error("Error exporting {} to DGN: {}".format(element_name, ex))
-                    self._note_failure(str(getattr(item, 'SheetNumber', element_name)),
+                    self._note_failure(item,
                                        "DGN", ex)
 
             return exported_count
@@ -3942,6 +4095,19 @@ class ExportManagerWindow(T3WPFWindow):
         except Exception as ex:
             logger.error("DGN export failed: {}".format(ex))
             return 0
+
+    def _apply_pdf_view_options(self, pdf_options):
+        """Hide options and link colour, written both ways: an unticked box must
+        also win over a Revit default of True."""
+        for prop, box in (('HideReferencePlane', self.pdf_hide_ref_planes),
+                          ('HideScopeBoxes', self.pdf_hide_scope_boxes),
+                          ('HideCropBoundaries', self.pdf_hide_crop_boundaries),
+                          ('HideUnreferencedViewTags', self.pdf_hide_unreferenced_tags),
+                          ('ViewLinksInBlue', self.pdf_view_links_blue)):
+            try:
+                setattr(pdf_options, prop, bool(box.IsChecked))
+            except Exception as ex:
+                logger.debug("{} not supported in Revit {}: {}".format(prop, REVIT_VERSION, ex))
 
     def export_to_pdf(self, items, output_folder):
         """Export items (sheets or views) to PDF (combined or one file per item)."""
@@ -3967,11 +4133,11 @@ class ExportManagerWindow(T3WPFWindow):
                     for item in items:
                         number = getattr(item, 'SheetNumber', None)
                         if number and self._skip_fatal and self._is_known_fatal(number, "PDF"):
-                            self._note_skipped_fatal(number, "PDF")
+                            self._note_skipped_fatal(item, "PDF")
                             continue
                         element, label = self._element_of(item)
                         if element is None:
-                            self._note_failure(label, "PDF",
+                            self._note_failure(item, "PDF",
                                                "row is neither a sheet nor a view")
                             continue
                         element_ids.Add(element.Id)
@@ -3983,7 +4149,7 @@ class ExportManagerWindow(T3WPFWindow):
 
                     # Only rows included in the native call can become successful.
                     for item in included_items:
-                        self.update_export_item_progress(item.SheetNumber, "PDF", 50, "Exporting...")
+                        self.update_export_item_progress(item, "PDF", 50, "Exporting...")
                     self._update_progress(
                         int(self._overall_counter * 100.0 / max(1, self._overall_total)),
                         "Exporting combined PDF with {} items...".format(len(included_items)))
@@ -3993,7 +4159,7 @@ class ExportManagerWindow(T3WPFWindow):
                         first_name = first_name[:20]
                     if not hasattr(included_items[-1], 'Sheet'):
                         last_name = last_name[:20]
-                    filename = "{}-{}_Combined".format(first_name, last_name)
+                    filename = self._safe_name("{}-{}_Combined".format(first_name, last_name))
                     filename = self._reserve_filename(output_folder, filename, ".pdf")
                     expected_file = os.path.join(output_folder, filename + ".pdf")
                     before_output = self._native_output_stamp(expected_file)
@@ -4013,30 +4179,7 @@ class ExportManagerWindow(T3WPFWindow):
                             hide_crop_boundaries=self.pdf_hide_crop_boundaries.IsChecked,
                             hide_unreferenced_tags=self.pdf_hide_unreferenced_tags.IsChecked
                         )
-                    else:
-                        try:
-                            if self.pdf_hide_ref_planes.IsChecked:
-                                pdf_options.HideReferencePlane = True
-                        except Exception as ex:
-                            logger.debug("HideReferencePlane not supported in Revit {}: {}".format(REVIT_VERSION, ex))
-
-                        try:
-                            if self.pdf_hide_scope_boxes.IsChecked:
-                                pdf_options.HideScopeBoxes = True
-                        except Exception as ex:
-                            logger.debug("HideScopeBoxes not supported in Revit {}: {}".format(REVIT_VERSION, ex))
-
-                        try:
-                            if self.pdf_hide_crop_boundaries.IsChecked:
-                                pdf_options.HideCropBoundaries = True
-                        except Exception as ex:
-                            logger.debug("HideCropBoundaries not supported in Revit {}: {}".format(REVIT_VERSION, ex))
-
-                        try:
-                            if self.pdf_hide_unreferenced_tags.IsChecked:
-                                pdf_options.HideUnreferencedViewTags = True
-                        except Exception as ex:
-                            logger.debug("HideUnreferencedViewTags not supported in Revit {}: {}".format(REVIT_VERSION, ex))
+                    self._apply_pdf_view_options(pdf_options)
 
                     is_auto = self.pdf_auto_detect_size.IsChecked
                     manual_size = self.pdf_paper_size.SelectedItem.Content if self.pdf_paper_size.SelectedItem else "Use Sheet Size"
@@ -4072,14 +4215,15 @@ class ExportManagerWindow(T3WPFWindow):
                     self._write_crash_marker(filename, "PDF-combined",
                                              self._raster_level_for(None) or "Presentation")
 
-                    if self.api_adapter:
-                        export_result = self.api_adapter.export_pdf(output_folder, filename, element_ids, pdf_options)
-                    else:
-                        # Export(folder, IList<ElementId>, options): no name argument,
-                        # the filename comes from PDFExportOptions.FileName
-                        export_result = self.doc.Export(output_folder, element_ids, pdf_options)
-
-                    self._clear_crash_marker()
+                    try:
+                        if self.api_adapter:
+                            export_result = self.api_adapter.export_pdf(output_folder, filename, element_ids, pdf_options)
+                        else:
+                            # Export(folder, IList<ElementId>, options): no name argument,
+                            # the filename comes from PDFExportOptions.FileName
+                            export_result = self.doc.Export(output_folder, element_ids, pdf_options)
+                    finally:   # also when Revit refused: it did not crash
+                        self._clear_crash_marker()
                     if not export_result:
                         raise RuntimeError(
                             "Revit reported an incomplete combined PDF export. Any output file was kept.")
@@ -4092,17 +4236,17 @@ class ExportManagerWindow(T3WPFWindow):
                             "PDF combined: {} sheets exported".format(len(included_items))
                         )
                         for item in included_items:
-                            self.update_export_item_progress(item.SheetNumber, "PDF", 100)
+                            self.update_export_item_progress(item, "PDF", 100)
                     else:
                         # One call for every page: no file means none exported
                         for item in included_items:
-                            self._note_failure(getattr(item, 'SheetNumber', 'Unknown'),
+                            self._note_failure(item,
                                                "PDF", "combined PDF produced no new or updated nonempty output")
 
                 except Exception as ex:
                     logger.error("Error exporting combined PDF: {}".format(ex))
                     for item in included_items:
-                        self._note_failure(getattr(item, 'SheetNumber', 'Unknown'),
+                        self._note_failure(item,
                                            "PDF", "combined PDF failed: {}".format(ex))
 
             else:
@@ -4113,7 +4257,7 @@ class ExportManagerWindow(T3WPFWindow):
                     try:
                         element, element_name = self._element_of(item)
                         if element is None:
-                            self._note_failure(element_name, "PDF",
+                            self._note_failure(item, "PDF",
                                                "row is neither a sheet nor a view")
                             continue
 
@@ -4122,7 +4266,7 @@ class ExportManagerWindow(T3WPFWindow):
                         safe_level = None
                         if self._is_known_fatal(item.SheetNumber, "PDF"):
                             if self._skip_fatal:
-                                self._note_skipped_fatal(item.SheetNumber, "PDF")
+                                self._note_skipped_fatal(item, "PDF")
                                 continue
                             if self._safe_mode and not self._safe_ladder_exhausted(
                                     item.SheetNumber, "PDF"):
@@ -4135,13 +4279,13 @@ class ExportManagerWindow(T3WPFWindow):
                                     "is being exported without mitigation.".format(
                                         item.SheetNumber))
 
-                        self.update_export_item_progress(item.SheetNumber, "PDF", 50, "Exporting...")
+                        self.update_export_item_progress(item, "PDF", 50, "Exporting...")
                         self._update_progress(
                             int(self._overall_counter * 100.0 / max(1, self._overall_total)),
                             "Exporting {} to PDF...".format(element_name)
                         )
 
-                        filename = item.CustomFilename or self.get_export_filename(item)
+                        filename = self._export_name(item)
 
                         if filename.lower().endswith('.pdf'):
                             filename = filename[:-4]
@@ -4172,30 +4316,7 @@ class ExportManagerWindow(T3WPFWindow):
                                 hide_crop_boundaries=self.pdf_hide_crop_boundaries.IsChecked,
                                 hide_unreferenced_tags=self.pdf_hide_unreferenced_tags.IsChecked
                             )
-                        else:
-                            try:
-                                if self.pdf_hide_ref_planes.IsChecked:
-                                    pdf_options.HideReferencePlane = True
-                            except Exception as ex:
-                                logger.debug("HideReferencePlane not supported in Revit {}: {}".format(REVIT_VERSION, ex))
-
-                            try:
-                                if self.pdf_hide_scope_boxes.IsChecked:
-                                    pdf_options.HideScopeBoxes = True
-                            except Exception as ex:
-                                logger.debug("HideScopeBoxes not supported in Revit {}: {}".format(REVIT_VERSION, ex))
-
-                            try:
-                                if self.pdf_hide_crop_boundaries.IsChecked:
-                                    pdf_options.HideCropBoundaries = True
-                            except Exception as ex:
-                                logger.debug("HideCropBoundaries not supported in Revit {}: {}".format(REVIT_VERSION, ex))
-
-                            try:
-                                if self.pdf_hide_unreferenced_tags.IsChecked:
-                                    pdf_options.HideUnreferencedViewTags = True
-                            except Exception as ex:
-                                logger.debug("HideUnreferencedViewTags not supported in Revit {}: {}".format(REVIT_VERSION, ex))
+                        self._apply_pdf_view_options(pdf_options)
 
                         is_auto = self.pdf_auto_detect_size.IsChecked
                         manual_size = self.pdf_paper_size.SelectedItem.Content if self.pdf_paper_size.SelectedItem else "Use Sheet Size"
@@ -4244,14 +4365,14 @@ class ExportManagerWindow(T3WPFWindow):
                                                  raster_level or "Presentation",
                                                  safe_level=safe_level)
 
-                        if self.api_adapter:
-                            export_result = self.api_adapter.export_pdf(output_folder, filename, element_ids, pdf_options)
-                        else:
-                            # no name argument: see the combined branch
-                            export_result = self.doc.Export(output_folder, element_ids, pdf_options)
-
-                        # Survived: drop the breadcrumb so it is not taken for a crash
-                        self._clear_crash_marker()
+                        try:
+                            if self.api_adapter:
+                                export_result = self.api_adapter.export_pdf(output_folder, filename, element_ids, pdf_options)
+                            else:
+                                # no name argument: see the combined branch
+                                export_result = self.doc.Export(output_folder, element_ids, pdf_options)
+                        finally:   # also when Revit refused: it did not crash
+                            self._clear_crash_marker()
 
                         if not export_result:
                             raise RuntimeError("Revit reported PDF export failure; any output file was kept for review")
@@ -4264,9 +4385,9 @@ class ExportManagerWindow(T3WPFWindow):
                                 int(self._overall_counter * 100.0 / max(1, self._overall_total)),
                                 "Exported {} to PDF".format(element_name)
                             )
-                            self.update_export_item_progress(item.SheetNumber, "PDF", 100)
+                            self.update_export_item_progress(item, "PDF", 100)
                         else:
-                            self._note_failure(item.SheetNumber, "PDF",
+                            self._note_failure(item, "PDF",
                                                "Revit wrote no PDF file")
 
                         # Reclaim raster buffers every 10 sheets: a full GC on Revit's
@@ -4279,7 +4400,7 @@ class ExportManagerWindow(T3WPFWindow):
 
                     except Exception as ex:
                         logger.error("Error exporting {} to PDF: {}".format(element_name, ex))
-                        self._note_failure(str(getattr(item, 'SheetNumber', element_name)),
+                        self._note_failure(item,
                                            "PDF", ex)
                     finally:
                         # Safe mode must NEVER leave the model modified.
@@ -4318,7 +4439,7 @@ class ExportManagerWindow(T3WPFWindow):
         if problem:
             logger.error(problem)
             for item in items:
-                self._note_failure(getattr(item, 'SheetNumber', 'Unknown'), "PDF", problem)
+                self._note_failure(item, "PDF", problem)
             return 0
 
         combine = bool(self.combine_pdf.IsChecked)
@@ -4357,16 +4478,19 @@ class ExportManagerWindow(T3WPFWindow):
             for index, item in enumerate(items):
                 label = str(getattr(item, 'SheetNumber', 'Unknown'))
                 if misses >= self.PDF24_MAX_MISSES:
-                    self._note_failure(label, "PDF", "skipped: PDF24 saved nothing for the "
+                    self._note_failure(item, "PDF", "skipped: PDF24 saved nothing for the "
                                        "previous {} sheets".format(misses))
                     continue
                 try:
                     element, element_name = self._element_of(item)
                     if element is None:
-                        self._note_failure(label, "PDF", "row is neither a sheet nor a view")
+                        self._note_failure(item, "PDF", "row is neither a sheet nor a view")
+                        continue
+                    if self._skip_fatal and self._is_known_fatal(item.SheetNumber, "PDF"):
+                        self._note_skipped_fatal(item, "PDF")
                         continue
                     # A QUEUE_* state, or _end_live_progress never closes the row out.
-                    self.update_export_item_progress(item.SheetNumber, "PDF", 50, QUEUE_EXPORTING)
+                    self.update_export_item_progress(item, "PDF", 50, QUEUE_EXPORTING)
                     self._update_progress(
                         int(self._overall_counter * 100.0 / max(1, self._overall_total)),
                         "Printing {} to PDF24...".format(element_name))
@@ -4374,7 +4498,7 @@ class ExportManagerWindow(T3WPFWindow):
                     if combine:
                         filename = "{:04d}".format(index + 1)
                     else:
-                        filename = item.CustomFilename or self.get_export_filename(item)
+                        filename = self._export_name(item)
                         if filename.lower().endswith('.pdf'):
                             filename = filename[:-4]
                         filename = self._reserve_filename(work_folder, filename, ".pdf")
@@ -4408,7 +4532,7 @@ class ExportManagerWindow(T3WPFWindow):
                         + [page[1] for page in pages], extra=[prn] if prn else ())
                     if found is None:
                         misses += 1
-                        self._note_failure(label, "PDF", "PDF24 saved no file within {:.0f} s"
+                        self._note_failure(item, "PDF", "PDF24 saved no file within {:.0f} s"
                                            .format(self.PDF24_PAGE_TIMEOUT))
                         continue
                     found = self._pdf24_as_pdf(found, expected_file, gs)
@@ -4424,15 +4548,15 @@ class ExportManagerWindow(T3WPFWindow):
                         exported_count += 1
                         self._overall_counter += 1
                         self._last_output_file = expected_file
-                        self.update_export_item_progress(item.SheetNumber, "PDF", 100)
+                        self.update_export_item_progress(item, "PDF", 100)
                 except Exception as ex:
                     logger.error("Error printing {} to PDF24: {}".format(label, ex))
-                    self._note_failure(label, "PDF", ex)
+                    self._note_failure(item, "PDF", ex)
         except Exception as ex:
             logger.error("PDF24 export failed: {}".format(ex))
             for item in items:
                 if not any(item is p[0] for p in pages):
-                    self._note_failure(getattr(item, 'SheetNumber', 'Unknown'), "PDF",
+                    self._note_failure(item, "PDF",
                                        "PDF24 export failed: {}".format(ex))
         finally:
             session.restore()
@@ -4557,7 +4681,8 @@ class ExportManagerWindow(T3WPFWindow):
             return 0
         first = self._element_of(pages[0][0])[1]
         last = self._element_of(pages[-1][0])[1]
-        name = self._reserve_filename(output_folder, "{}-{}_Combined".format(first, last), ".pdf")
+        name = self._reserve_filename(
+            output_folder, self._safe_name("{}-{}_Combined".format(first, last)), ".pdf")
         target = os.path.join(output_folder, name + ".pdf")
         before = self._native_output_stamp(target)
         cmd = batchout_pdf24.join_command(doctool, [p[1] for p in pages], output_folder, name)
@@ -4571,12 +4696,12 @@ class ExportManagerWindow(T3WPFWindow):
         if self._confirm_native_output(target, before):
             self._overall_counter += len(pages)
             for item, _ in pages:
-                self.update_export_item_progress(item.SheetNumber, "PDF", 100)
+                self.update_export_item_progress(item, "PDF", 100)
             return 1
         logger.warning("PDF24 could not join the pages; one PDF per sheet was kept instead.")
         kept = 0
         for item, path in pages:
-            base = item.CustomFilename or self.get_export_filename(item)
+            base = self._export_name(item)
             if base.lower().endswith('.pdf'):
                 base = base[:-4]
             dest = os.path.join(output_folder, self._reserve_filename(output_folder, base, ".pdf") + ".pdf")
@@ -4586,9 +4711,9 @@ class ExportManagerWindow(T3WPFWindow):
                 shutil.move(path, dest)     # temp folder may be on another drive
                 kept += 1
                 self._overall_counter += 1
-                self.update_export_item_progress(item.SheetNumber, "PDF", 100)
+                self.update_export_item_progress(item, "PDF", 100)
             except Exception as ex:
-                self._note_failure(item.SheetNumber, "PDF", "could not keep the printed page: {}".format(ex))
+                self._note_failure(item, "PDF", "could not keep the printed page: {}".format(ex))
         return kept
 
     def export_to_dwf(self, items, output_folder):
@@ -4605,25 +4730,25 @@ class ExportManagerWindow(T3WPFWindow):
                 try:
                     element, element_name = self._element_of(item)
                     if element is None:
-                        self._note_failure(element_name, "DWF",
+                        self._note_failure(item, "DWF",
                                            "row is neither a sheet nor a view")
                         continue
 
                     if self._is_known_fatal(item.SheetNumber, "DWF"):
                         if self._skip_fatal:
-                            self._note_skipped_fatal(item.SheetNumber, "DWF")
+                            self._note_skipped_fatal(item, "DWF")
                             continue
                         logger.warning(
                             "'{}' crashed Revit's DWF exporter before — exporting "
                             "anyway (queued last).".format(item.SheetNumber))
 
-                    self.update_export_item_progress(item.SheetNumber, "DWF", 50, "Exporting...")
+                    self.update_export_item_progress(item, "DWF", 50, "Exporting...")
                     self._update_progress(
                         int(self._overall_counter * 100.0 / max(1, self._overall_total)),
                         "Exporting {} to DWF...".format(element_name)
                     )
 
-                    filename = item.CustomFilename or self.get_export_filename(item)
+                    filename = self._export_name(item)
 
                     if filename.lower().endswith('.dwf'):
                         filename = filename[:-4]
@@ -4638,8 +4763,10 @@ class ExportManagerWindow(T3WPFWindow):
                     started_at = time.time()
 
                     self._write_crash_marker(item.SheetNumber, "DWF")
-                    self.doc.Export(output_folder, filename, view_set, dwf_options)
-                    self._clear_crash_marker()
+                    try:
+                        self.doc.Export(output_folder, filename, view_set, dwf_options)
+                    finally:   # also when Revit refused: it did not crash
+                        self._clear_crash_marker()
 
                     if self._verify_export(expected_file, prev_mtime, started_at, ".dwf"):
                         exported_count += 1
@@ -4648,14 +4775,14 @@ class ExportManagerWindow(T3WPFWindow):
                             int(self._overall_counter * 100.0 / max(1, self._overall_total)),
                             "Exported {} to DWF".format(element_name)
                         )
-                        self.update_export_item_progress(item.SheetNumber, "DWF", 100)
+                        self.update_export_item_progress(item, "DWF", 100)
                     else:
-                        self._note_failure(item.SheetNumber, "DWF",
+                        self._note_failure(item, "DWF",
                                            "Revit wrote no DWF file")
 
                 except Exception as ex:
                     logger.error("Error exporting {} to DWF: {}".format(element_name, ex))
-                    self._note_failure(str(getattr(item, 'SheetNumber', element_name)),
+                    self._note_failure(item,
                                        "DWF", ex)
 
             return exported_count
@@ -4681,25 +4808,25 @@ class ExportManagerWindow(T3WPFWindow):
                 try:
                     element, element_name = self._element_of(item)
                     if element is None:
-                        self._note_failure(element_name, "NWC",
+                        self._note_failure(item, "NWC",
                                            "row is neither a sheet nor a view")
                         continue
 
                     if self._is_known_fatal(item.SheetNumber, "NWC"):
                         if self._skip_fatal:
-                            self._note_skipped_fatal(item.SheetNumber, "NWC")
+                            self._note_skipped_fatal(item, "NWC")
                             continue
                         logger.warning(
                             "'{}' crashed Revit's NWC exporter before — exporting "
                             "anyway (queued last).".format(item.SheetNumber))
 
-                    self.update_export_item_progress(item.SheetNumber, "NWC", 50, "Exporting...")
+                    self.update_export_item_progress(item, "NWC", 50, "Exporting...")
                     self._update_progress(
                         int(self._overall_counter * 100.0 / max(1, self._overall_total)),
                         "Exporting {} to NWC...".format(element_name)
                     )
 
-                    filename = item.CustomFilename or self.get_export_filename(item)
+                    filename = self._export_name(item)
                     if filename.lower().endswith('.nwc'):
                         filename = filename[:-4]
                     filename = self._reserve_filename(output_folder, filename, ".nwc")
@@ -4712,8 +4839,10 @@ class ExportManagerWindow(T3WPFWindow):
                     nwd_options.ViewId = element.Id
 
                     self._write_crash_marker(item.SheetNumber, "NWC")
-                    self.doc.Export(output_folder, filename, nwd_options)
-                    self._clear_crash_marker()
+                    try:
+                        self.doc.Export(output_folder, filename, nwd_options)
+                    finally:   # also when Revit refused: it did not crash
+                        self._clear_crash_marker()
 
                     if self._verify_export(expected_file, prev_mtime, started_at, ".nwc"):
                         exported_count += 1
@@ -4722,14 +4851,14 @@ class ExportManagerWindow(T3WPFWindow):
                             int(self._overall_counter * 100.0 / max(1, self._overall_total)),
                             "Exported {} to NWC".format(element_name)
                         )
-                        self.update_export_item_progress(item.SheetNumber, "NWC", 100)
+                        self.update_export_item_progress(item, "NWC", 100)
                     else:
-                        self._note_failure(item.SheetNumber, "NWC",
+                        self._note_failure(item, "NWC",
                                            "Revit wrote no NWC file")
 
                 except Exception as ex:
                     logger.error("Error exporting {} to NWC: {}".format(element_name, ex))
-                    self._note_failure(str(getattr(item, 'SheetNumber', element_name)),
+                    self._note_failure(item,
                                        "NWC", ex)
 
             return exported_count
@@ -4759,7 +4888,7 @@ class ExportManagerWindow(T3WPFWindow):
                 trans = None
                 try:
                     for item in items:
-                        self.update_export_item_progress(item.SheetNumber, "IFC", 50, "Exporting...")
+                        self.update_export_item_progress(item, "IFC", 50, "Exporting...")
                     self._update_progress(
                         int(self._overall_counter * 100.0 / max(1, self._overall_total)),
                         "Exporting entire model to IFC..."
@@ -4794,13 +4923,15 @@ class ExportManagerWindow(T3WPFWindow):
 
                     # One call for the whole model: the breadcrumb records the job.
                     self._write_crash_marker(filename, "IFC")
-                    trans = Transaction(self.doc, "T3Lab: Export IFC")
-                    trans.Start()
-                    options = trans.GetFailureHandlingOptions()
-                    options.SetForcedModalHandling(True)
-                    trans.SetFailureHandlingOptions(options)
-                    exported = self.doc.Export(output_folder, filename, ifc_options)
-                    self._clear_crash_marker()
+                    try:
+                        trans = Transaction(self.doc, "T3Lab: Export IFC")
+                        trans.Start()
+                        options = trans.GetFailureHandlingOptions()
+                        options.SetForcedModalHandling(True)
+                        trans.SetFailureHandlingOptions(options)
+                        exported = self.doc.Export(output_folder, filename, ifc_options)
+                    finally:   # also when Revit refused: it did not crash
+                        self._clear_crash_marker()
                     if not exported:
                         raise RuntimeError("Revit reported that the IFC export failed")
                     status = trans.Commit()
@@ -4816,7 +4947,7 @@ class ExportManagerWindow(T3WPFWindow):
                         "IFC exported"
                     )
                     for item in items:
-                        self.update_export_item_progress(item.SheetNumber, "IFC", 100)
+                        self.update_export_item_progress(item, "IFC", 100)
                 except Exception as ex:
                     if trans is not None and trans.GetStatus() == DB.TransactionStatus.Pending:
                         raise _PendingExportError(
@@ -4826,7 +4957,7 @@ class ExportManagerWindow(T3WPFWindow):
                         trans.RollBack()
                     logger.error("Error exporting to IFC: {}".format(ex))
                     for item in items:
-                        self._note_failure(getattr(item, 'SheetNumber', 'Unknown'),
+                        self._note_failure(item,
                                            "IFC", "model IFC export failed: {}. Any output files were kept.".format(ex))
 
             return exported_count
@@ -4852,25 +4983,25 @@ class ExportManagerWindow(T3WPFWindow):
                 try:
                     element, element_name = self._element_of(item)
                     if element is None:
-                        self._note_failure(element_name, "IMG",
+                        self._note_failure(item, "IMG",
                                            "row is neither a sheet nor a view")
                         continue
 
                     if self._is_known_fatal(item.SheetNumber, "IMG"):
                         if self._skip_fatal:
-                            self._note_skipped_fatal(item.SheetNumber, "IMG")
+                            self._note_skipped_fatal(item, "IMG")
                             continue
                         logger.warning(
                             "'{}' crashed Revit's image exporter before — exporting "
                             "anyway (queued last).".format(item.SheetNumber))
 
-                    self.update_export_item_progress(item.SheetNumber, "IMG", 50, "Exporting...")
+                    self.update_export_item_progress(item, "IMG", 50, "Exporting...")
                     self._update_progress(
                         int(self._overall_counter * 100.0 / max(1, self._overall_total)),
                         "Exporting {} to Image...".format(element_name)
                     )
 
-                    filename = item.CustomFilename or self.get_export_filename(item)
+                    filename = self._export_name(item)
 
                     if filename.lower().endswith(('.png', '.jpg')):
                         filename = filename.rsplit('.', 1)[0]
@@ -4943,8 +5074,10 @@ class ExportManagerWindow(T3WPFWindow):
                     img_options.SetViewsAndSheets(view_ids)
 
                     self._write_crash_marker(item.SheetNumber, "IMG")
-                    self.doc.ExportImage(img_options)
-                    self._clear_crash_marker()
+                    try:
+                        self.doc.ExportImage(img_options)
+                    finally:   # also when Revit refused: it did not crash
+                        self._clear_crash_marker()
 
                     time.sleep(0.3)
 
@@ -4983,14 +5116,14 @@ class ExportManagerWindow(T3WPFWindow):
                             "Exported {} to Image".format(element_name)
                         )
                         self._last_output_file = expected_file
-                        self.update_export_item_progress(item.SheetNumber, "IMG", 100)
+                        self.update_export_item_progress(item, "IMG", 100)
                     else:
-                        self._note_failure(item.SheetNumber, "IMG",
+                        self._note_failure(item, "IMG",
                                            "Revit wrote no image file")
 
                 except Exception as ex:
                     logger.error("Error exporting {} to Image: {}".format(element_name, ex))
-                    self._note_failure(str(getattr(item, 'SheetNumber', element_name)),
+                    self._note_failure(item,
                                        "IMG", ex)
 
             return exported_count

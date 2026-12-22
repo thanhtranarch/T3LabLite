@@ -85,7 +85,7 @@ def get_view_crop_data(view):
 def sync_crop_to_view(doc, target_view, source_crop_data,
                       apply_shape=True, set_active=True, set_visible=True,
                       sync_annotation_crop=True):
-    """Apply source crop data to a target view."""
+    """Apply source crop data to a target view; raises when the shape cannot be copied."""
     if not hasattr(target_view, "GetCropRegionShapeManager"):
         return False
     try:
@@ -95,7 +95,7 @@ def sync_crop_to_view(doc, target_view, source_crop_data,
 
     success = False
 
-    # 1. Activate crop box
+    # 1. Crop box on/off and visibility
     if set_active:
         target_view.CropBoxActive = True
         success = True
@@ -111,42 +111,45 @@ def sync_crop_to_view(doc, target_view, source_crop_data,
             anno_param.Set(1 if source_crop_data.annotation_active else 0)
             success = True
 
-    # 3. Apply Shape
-    if apply_shape and source_crop_data.curve_loops and shape_mgr.CanHaveShape:
-        for loop in source_crop_data.curve_loops:
-            try:
-                # Test validity on target view directly
-                if shape_mgr.IsCropRegionShapeValid(loop):
-                    shape_mgr.RemoveCropRegionShape()
-                    shape_mgr.SetCropShape(loop)
-                    success = True
-                    break
-                else:
-                    # If target is on different Z plane, project loop curves to target view plane
-                    curves = list(loop)
-                    if curves:
-                        target_box = target_view.CropBox
-                        target_z = target_box.Min.Z if target_box else 0.0
-                        projected_loop = DB.CurveLoop()
-                        for c in curves:
-                            p0 = c.GetEndPoint(0)
-                            p1 = c.GetEndPoint(1)
-                            pt0 = DB.XYZ(p0.X, p0.Y, target_z)
-                            pt1 = DB.XYZ(p1.X, p1.Y, target_z)
-                            if pt0.DistanceTo(pt1) > 0.001:
-                                if isinstance(c, DB.Arc):
-                                    mid = c.Evaluate(0.5, True)
-                                    pt_mid = DB.XYZ(mid.X, mid.Y, target_z)
-                                    projected_loop.Append(DB.Arc.Create(pt0, pt1, pt_mid))
-                                else:
-                                    projected_loop.Append(DB.Line.CreateBound(pt0, pt1))
-                        
-                        if shape_mgr.IsCropRegionShapeValid(projected_loop):
-                            shape_mgr.RemoveCropRegionShape()
-                            shape_mgr.SetCropShape(projected_loop)
-                            success = True
-                            break
-            except Exception:
-                continue
+    # 3. Shape. Raising makes the caller roll this view back instead of leaving it cropped
+    # without the shape.
+    if apply_shape and source_crop_data.curve_loops:
+        if not shape_mgr.CanHaveShape:
+            raise ValueError("this view cannot take a crop shape")
+        _set_shape(target_view, shape_mgr, source_crop_data.curve_loops)
+        success = True
 
     return success
+
+
+def _set_shape(target_view, shape_mgr, loops):
+    """Set the first loop that fits; raises with the reason when none does."""
+    reason = "the source crop shape does not fit this view (different plane or direction)"
+    for loop in loops:
+        for make in (lambda: loop, lambda: _on_view_plane(target_view, loop)):
+            try:
+                candidate = make()
+                if candidate is None or not shape_mgr.IsCropRegionShapeValid(candidate):
+                    continue
+                # SetCropShape replaces the old shape: nothing to remove first, and a
+                # refusal keeps it.
+                shape_mgr.SetCropShape(candidate)
+                return
+            except Exception as ex:
+                reason = str(ex) or reason
+    raise ValueError(reason)
+
+
+def _on_view_plane(view, loop):
+    """The loop moved along the view direction onto the view's own plane, or None when the
+    loop is not parallel to that plane (a plan crop for a section)."""
+    normal, origin = view.ViewDirection, view.Origin
+    shift = None
+    for c in loop:
+        d = (origin - c.GetEndPoint(0)).DotProduct(normal)
+        if shift is not None and abs(d - shift) > 1e-3:
+            return None
+        shift = d
+    if shift is None:
+        return None
+    return DB.CurveLoop.CreateViaTransform(loop, DB.Transform.CreateTranslation(normal * shift))

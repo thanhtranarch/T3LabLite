@@ -99,69 +99,65 @@ class WallTypeScanner(BasePurgeScanner):
         """
         unused_items = []
         
-        try:
-            # Step 1: Collect all wall types
-            wall_types = FilteredElementCollector(self.doc)\
-                .OfClass(WallType)\
-                .ToElements()
-            
-            # Step 2: Build usage dictionary from wall instances
-            usage_dict = {}
-            walls = FilteredElementCollector(self.doc)\
-                .OfClass(Wall)\
-                .ToElements()
-            
-            for wall in walls:
-                try:
-                    # Skip in-place families
-                    if hasattr(wall, 'Symbol') and wall.Symbol:
-                        symbol = wall.Symbol
-                        if hasattr(symbol, 'Family') and symbol.Family:
-                            family = symbol.Family
-                            if hasattr(family, 'IsInPlace') and family.IsInPlace:
-                                continue
-                    
-                    wall_type_id = wall.GetTypeId()
-                    if wall_type_id and wall_type_id != ElementId.InvalidElementId:
-                        usage_dict[_eid_int(wall_type_id)] = \
-                            usage_dict.get(_eid_int(wall_type_id), 0) + 1
-                except:
+        # Step 1: Collect all wall types
+        wall_types = FilteredElementCollector(self.doc)\
+            .OfClass(WallType)\
+            .ToElements()
+        
+        # Step 2: Build usage dictionary from wall instances
+        usage_dict = {}
+        walls = FilteredElementCollector(self.doc)\
+            .OfClass(Wall)\
+            .ToElements()
+        
+        for wall in walls:
+            try:
+                # Skip in-place families
+                if hasattr(wall, 'Symbol') and wall.Symbol:
+                    symbol = wall.Symbol
+                    if hasattr(symbol, 'Family') and symbol.Family:
+                        family = symbol.Family
+                        if hasattr(family, 'IsInPlace') and family.IsInPlace:
+                            continue
+                
+                wall_type_id = wall.GetTypeId()
+                if wall_type_id and wall_type_id != ElementId.InvalidElementId:
+                    usage_dict[_eid_int(wall_type_id)] = \
+                        usage_dict.get(_eid_int(wall_type_id), 0) + 1
+            except:
+                continue
+        
+        # Step 3: Find unused wall types
+        for wall_type in wall_types:
+            try:
+                # Skip system/built-in types
+                if self._is_system_type(wall_type):
                     continue
-            
-            # Step 3: Find unused wall types
-            for wall_type in wall_types:
-                try:
-                    # Skip system/built-in types
-                    if self._is_system_type(wall_type):
-                        continue
-                    
-                    # Get type ID
-                    type_id = _eid_int(wall_type.Id)
-                    
-                    # Check if used
-                    if type_id in usage_dict:
-                        continue
-                    
-                    # Check if should protect defaults
-                    if self.protect_defaults and self._is_default_type(wall_type):
-                        continue
-                    
-                    # Get wall type kind
-                    wall_kind = self._get_wall_kind(wall_type)
-                    
-                    # Create item dictionary using base class method
-                    item = self.create_item_dict(wall_type, {
-                        'type': wall_kind
-                    })
-                    
-                    unused_items.append(item)
-                    
-                except Exception as e:
-                    # Skip problematic types
+                
+                # Get type ID
+                type_id = _eid_int(wall_type.Id)
+                
+                # Check if used
+                if type_id in usage_dict:
                     continue
-            
-        except Exception as e:
-            print("Error scanning wall types: {}".format(str(e)))
+                
+                # Check if should protect defaults
+                if self.protect_defaults and self._is_default_type(wall_type):
+                    continue
+                
+                # Get wall type kind
+                wall_kind = self._get_wall_kind(wall_type)
+                
+                # Create item dictionary using base class method
+                item = self.create_item_dict(wall_type, {
+                    'type': wall_kind
+                })
+                
+                unused_items.append(item)
+                
+            except Exception as e:
+                # Skip problematic types
+                continue
         
         return unused_items
     
@@ -247,70 +243,66 @@ class FloorTypeScanner(BasePurgeScanner):
         """
         unused_items = []
         
-        try:
-            # Step 1: Collect all floor types
-            floor_types = FilteredElementCollector(self.doc)\
-                .OfClass(FloorType)\
-                .ToElements()
-            
-            # Step 2: Build usage dictionary from floor instances
-            usage_dict = {}
-            floors = FilteredElementCollector(self.doc)\
-                .OfClass(Floor)\
-                .ToElements()
-            
-            for floor in floors:
-                try:
-                    # Skip in-place families
-                    if hasattr(floor, 'Symbol') and floor.Symbol:
-                        symbol = floor.Symbol
-                        if hasattr(symbol, 'Family') and symbol.Family:
-                            family = symbol.Family
-                            if hasattr(family, 'IsInPlace') and family.IsInPlace:
-                                continue
-                    
-                    floor_type_id = floor.GetTypeId()
-                    if floor_type_id and floor_type_id != ElementId.InvalidElementId:
-                        usage_dict[_eid_int(floor_type_id)] = \
-                            usage_dict.get(_eid_int(floor_type_id), 0) + 1
-                except:
+        # Step 1: Collect all floor types
+        floor_types = FilteredElementCollector(self.doc)\
+            .OfClass(FloorType)\
+            .ToElements()
+        
+        # Step 2: Build usage dictionary from floor instances
+        usage_dict = {}
+        floors = FilteredElementCollector(self.doc)\
+            .OfClass(Floor)\
+            .ToElements()
+        
+        for floor in floors:
+            try:
+                # Skip in-place families
+                if hasattr(floor, 'Symbol') and floor.Symbol:
+                    symbol = floor.Symbol
+                    if hasattr(symbol, 'Family') and symbol.Family:
+                        family = symbol.Family
+                        if hasattr(family, 'IsInPlace') and family.IsInPlace:
+                            continue
+                
+                floor_type_id = floor.GetTypeId()
+                if floor_type_id and floor_type_id != ElementId.InvalidElementId:
+                    usage_dict[_eid_int(floor_type_id)] = \
+                        usage_dict.get(_eid_int(floor_type_id), 0) + 1
+            except:
+                continue
+        
+        # Step 3: Find unused floor types
+        for floor_type in floor_types:
+            try:
+                # Skip system/built-in types
+                if self._is_system_type(floor_type):
                     continue
-            
-            # Step 3: Find unused floor types
-            for floor_type in floor_types:
-                try:
-                    # Skip system/built-in types
-                    if self._is_system_type(floor_type):
-                        continue
-                    
-                    # Get type ID
-                    type_id = _eid_int(floor_type.Id)
-                    
-                    # Check if used
-                    if type_id in usage_dict:
-                        continue
-                    
-                    # Check if should protect defaults
-                    if self.protect_defaults and self._is_default_type(floor_type):
-                        continue
-                    
-                    # Get thickness info
-                    thickness = self._get_thickness(floor_type)
-                    
-                    # Create item dictionary using base class method
-                    item = self.create_item_dict(floor_type, {
-                        'type': 'Floor Type',
-                        'thickness': thickness
-                    })
-                    
-                    unused_items.append(item)
-                    
-                except Exception as e:
-                    # Skip problematic types
+                
+                # Get type ID
+                type_id = _eid_int(floor_type.Id)
+                
+                # Check if used
+                if type_id in usage_dict:
                     continue
-            
-        except Exception as e:
-            print("Error scanning floor types: {}".format(str(e)))
+                
+                # Check if should protect defaults
+                if self.protect_defaults and self._is_default_type(floor_type):
+                    continue
+                
+                # Get thickness info
+                thickness = self._get_thickness(floor_type)
+                
+                # Create item dictionary using base class method
+                item = self.create_item_dict(floor_type, {
+                    'type': 'Floor Type',
+                    'thickness': thickness
+                })
+                
+                unused_items.append(item)
+                
+            except Exception as e:
+                # Skip problematic types
+                continue
         
         return unused_items
     
@@ -393,70 +385,66 @@ class RoofTypeScanner(BasePurgeScanner):
         """
         unused_items = []
         
-        try:
-            # Step 1: Collect all roof types
-            roof_types = FilteredElementCollector(self.doc)\
-                .OfClass(RoofType)\
-                .ToElements()
-            
-            # Step 2: Build usage dictionary from roof instances
-            usage_dict = {}
-            roofs = FilteredElementCollector(self.doc)\
-                .OfClass(RoofBase)\
-                .ToElements()
-            
-            for roof in roofs:
-                try:
-                    # Skip in-place families
-                    if hasattr(roof, 'Symbol') and roof.Symbol:
-                        symbol = roof.Symbol
-                        if hasattr(symbol, 'Family') and symbol.Family:
-                            family = symbol.Family
-                            if hasattr(family, 'IsInPlace') and family.IsInPlace:
-                                continue
-                    
-                    roof_type_id = roof.GetTypeId()
-                    if roof_type_id and roof_type_id != ElementId.InvalidElementId:
-                        usage_dict[_eid_int(roof_type_id)] = \
-                            usage_dict.get(_eid_int(roof_type_id), 0) + 1
-                except:
+        # Step 1: Collect all roof types
+        roof_types = FilteredElementCollector(self.doc)\
+            .OfClass(RoofType)\
+            .ToElements()
+        
+        # Step 2: Build usage dictionary from roof instances
+        usage_dict = {}
+        roofs = FilteredElementCollector(self.doc)\
+            .OfClass(RoofBase)\
+            .ToElements()
+        
+        for roof in roofs:
+            try:
+                # Skip in-place families
+                if hasattr(roof, 'Symbol') and roof.Symbol:
+                    symbol = roof.Symbol
+                    if hasattr(symbol, 'Family') and symbol.Family:
+                        family = symbol.Family
+                        if hasattr(family, 'IsInPlace') and family.IsInPlace:
+                            continue
+                
+                roof_type_id = roof.GetTypeId()
+                if roof_type_id and roof_type_id != ElementId.InvalidElementId:
+                    usage_dict[_eid_int(roof_type_id)] = \
+                        usage_dict.get(_eid_int(roof_type_id), 0) + 1
+            except:
+                continue
+        
+        # Step 3: Find unused roof types
+        for roof_type in roof_types:
+            try:
+                # Skip system/built-in types
+                if self._is_system_type(roof_type):
                     continue
-            
-            # Step 3: Find unused roof types
-            for roof_type in roof_types:
-                try:
-                    # Skip system/built-in types
-                    if self._is_system_type(roof_type):
-                        continue
-                    
-                    # Get type ID
-                    type_id = _eid_int(roof_type.Id)
-                    
-                    # Check if used
-                    if type_id in usage_dict:
-                        continue
-                    
-                    # Check if should protect defaults
-                    if self.protect_defaults and self._is_default_type(roof_type):
-                        continue
-                    
-                    # Get thickness info
-                    thickness = self._get_thickness(roof_type)
-                    
-                    # Create item dictionary using base class method
-                    item = self.create_item_dict(roof_type, {
-                        'type': 'Roof Type',
-                        'thickness': thickness
-                    })
-                    
-                    unused_items.append(item)
-                    
-                except Exception as e:
-                    # Skip problematic types
+                
+                # Get type ID
+                type_id = _eid_int(roof_type.Id)
+                
+                # Check if used
+                if type_id in usage_dict:
                     continue
-            
-        except Exception as e:
-            print("Error scanning roof types: {}".format(str(e)))
+                
+                # Check if should protect defaults
+                if self.protect_defaults and self._is_default_type(roof_type):
+                    continue
+                
+                # Get thickness info
+                thickness = self._get_thickness(roof_type)
+                
+                # Create item dictionary using base class method
+                item = self.create_item_dict(roof_type, {
+                    'type': 'Roof Type',
+                    'thickness': thickness
+                })
+                
+                unused_items.append(item)
+                
+            except Exception as e:
+                # Skip problematic types
+                continue
         
         return unused_items
     

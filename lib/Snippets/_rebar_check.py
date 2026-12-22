@@ -14,7 +14,7 @@ Two halves, kept apart on purpose:
   ``AssemblyRecord`` lists (built by ``_rebar.build_rebar_index`` and
   ``_assembly.collect_assemblies``) into ``Issue`` rows, filter and summarise
   them, and plan the two fixes. No Revit import at module level, so
-  ``dev/test_rebar_check_rules.py`` exercises the shipped source.
+  ``lite_guard/test_rebar_check_rules.py`` exercises the shipped source.
 * REVIT        - host lookup, bounding boxes, bar centre-lines (for the
   duplicate-number geometry test), temporary isolate and the Sync fix. The scan
   is read-only; the only model changes are Sync (one TransactionGroup, one
@@ -41,6 +41,7 @@ from Snippets._assembly import (
     filter_assembly_candidates,
 )
 from Snippets._compat import (
+    committed,
     disposing,
     eid_value,
     elem_name,
@@ -302,7 +303,8 @@ def check_drawings(assemblies):
 
 
 def _cheap_signature(row):
-    return (row.shape, row.bar_type, row.quantity)
+    # Not the quantity: one mark is one bar, sets of any count share it.
+    return (row.shape, row.bar_type)
 
 
 def _number_groups(rows):
@@ -317,8 +319,8 @@ def _number_groups(rows):
 def legs_needed(rows):
     """Ids whose centre-line decides the duplicate-number test.
 
-    A group of bars sharing (partition, number) that already differ in shape,
-    bar type or quantity is a duplicate without any geometry. Only groups that
+    A group of bars sharing (partition, number) that already differ in shape
+    or bar type is a duplicate without any geometry. Only groups that
     look identical on those need the leg chains compared, so only their bars
     are read (the slow part, risk R11).
     """
@@ -350,9 +352,9 @@ def canonical_legs(legs):
 def check_duplicates(rows, legs_of=None, marks=None):
     """`dup`: bars sharing (partition, number) that are not the same bar.
 
-    "Same bar" = same shape, bar type, quantity and leg chain (rounded to 1 mm).
+    "Same bar" = same shape, bar type and leg chain (rounded to 1 mm).
     ``legs_of(id)`` returns the hashable leg chain for a bar, or None when the
-    geometry was not read; without it only shape / type / quantity separate
+    geometry was not read; without it only shape / type separate
     bars. One row per number, reporting the least common variant first.
     """
     marks = marks or {}
@@ -368,8 +370,8 @@ def check_duplicates(rows, legs_of=None, marks=None):
             variants.setdefault(_cheap_signature(row) + (legs,), []).append(row)
         for row in unread:
             # An unreadable bar never makes a group look different: it joins a
-            # variant with the same shape / type / quantity when there is one.
-            home = next((key for key in variants if key[:3] == _cheap_signature(row)),
+            # variant with the same shape / type when there is one.
+            home = next((key for key in variants if key[:2] == _cheap_signature(row)),
                         _cheap_signature(row) + (None,))
             variants.setdefault(home, []).append(row)
         if len(variants) < 2:
@@ -463,7 +465,7 @@ def run_checks(rows, hosts, assemblies, legs=None, boxes=None):
 
     ``legs`` (``{bar_id: leg chain}``) and ``boxes`` (``BoxData``) are the deep
     inputs; ``None`` means the geometry was not read, so ``bbox`` finds nothing
-    and ``dup`` compares shape / type / quantity only. ``hosts=None`` means the
+    and ``dup`` compares shape / type only. ``hosts=None`` means the
     hosts were not read (a stopped scan): the host and member checks are skipped
     instead of flagging every bar.
     """
@@ -537,12 +539,37 @@ def ready_text(summary):
     return u"Ready — no issues in %s" % counts
 
 
-def empty_text(total_rebar, total_issues):
+def unread_checks(rows, hosts, legs, boxes):
+    """Names of the checks that still wait for bar geometry (chip labels).
+
+    "No issues" is only true for what was read, so the window names these.
+    """
+    out = []
+    if legs is None and legs_needed(rows):
+        out.append(u"Duplicate number")
+    if boxes is None and hosts and any(
+            r.kind in BAR_KINDS and r.host_id in hosts for r in rows):
+        out.append(u"Outside host")
+    return out
+
+
+def unread_text(names):
+    """Status note naming the checks that need the bar geometry, u"" when all ran."""
+    if not names:
+        return u""
+    return u"%s not checked yet \u2014 click %s to read the bar geometry" % (
+        u" and ".join(names), u"the chip" if len(names) == 1 else u"their chips")
+
+
+def empty_text(total_rebar, total_issues, unread=()):
     """Empty state of the grid; the count is injected here, not in the XAML."""
     if total_issues:
         return (u"No issue matches this filter — %s in total.\n"
                 u"Change the filter or clear the search box."
                 % plural(total_issues, u"issue"))
+    if unread:
+        return (u"No issues found so far — %s rebar checked.\n%s."
+                % (fmt_count(total_rebar), unread_text(unread)))
     return (u"No issues found — %s rebar checked.\n"
             u"Change the filter or rescan after editing the model." % fmt_count(total_rebar))
 
@@ -852,7 +879,9 @@ def isolate_in_active_view(doc, uidoc, ids):
         t.Start()
         try:
             view.IsolateElementsTemporary(net_list(ElementId, wanted))
-            t.Commit()
+            if not committed(t):
+                return 0, (u"Revit rolled the isolate back while checking the model, so the "
+                           u"view is unchanged. Open another view and try again.")
         except Exception as exc:
             _rollback(t)
             return 0, (u"Revit could not isolate the elements in this view: %s. "

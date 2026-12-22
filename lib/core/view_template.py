@@ -6,11 +6,22 @@ Handles Revit API operations for View Templates.
 
 from pyrevit import DB
 
+from Snippets._compat import committed
 from Snippets.usage import template_views
 
+def _commit(transaction):
+    if not committed(transaction):
+        raise RuntimeError("Revit rolled the change back")
+
+
+def _undo(transaction):
+    if transaction.GetStatus() == DB.TransactionStatus.Started:
+        transaction.RollBack()
+
+
 def calculate_viewtemplate_usage(doc, template_items):
-    """Write usage_count / usage_percentage on the rows; returns the number of views
-    that have a template."""
+    """Write usage_count / usage_percentage on the rows; returns the number of uses
+    (views, and view types that name a default template)."""
     counts = dict((key, len(views)) for key, views in template_views(doc).items())
     total = sum(counts.values())
     for item in template_items:
@@ -24,10 +35,10 @@ def rename_template(doc, template, new_name):
     t.Start()
     try:
         template.Name = new_name
-        t.Commit()
+        _commit(t)
         return True
     except Exception as e:
-        t.RollBack()
+        _undo(t)
         raise e
 
 
@@ -48,10 +59,10 @@ def duplicate_templates(doc, templates):
                     success_count += 1
             except:
                 pass
-        t.Commit()
+        _commit(t)
         return success_count
     except Exception as e:
-        t.RollBack()
+        _undo(t)
         raise e
 
 def delete_templates(doc, templates):
@@ -69,8 +80,8 @@ def delete_templates(doc, templates):
                 success_count += 1
             except:
                 error_count += 1
-        t.Commit()
+        _commit(t)
         return success_count, error_count
     except Exception as e:
-        t.RollBack()
+        _undo(t)
         raise e

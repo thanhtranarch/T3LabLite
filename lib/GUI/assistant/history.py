@@ -15,6 +15,7 @@ from __future__ import unicode_literals
 __author__  = "Tran Tien Thanh"
 __title__   = "Assistant History"
 
+import datetime
 import io
 import json
 import os
@@ -83,6 +84,16 @@ def _active_doc():
         return None
 
 
+def _get_doc_title():
+    """Title of the current Revit document, or None (same source as _get_doc_key)."""
+    try:
+        from Snippets._host import resolve_doc
+        doc, _err = resolve_doc()
+        return doc.Title if doc is not None else None
+    except Exception:
+        return None
+
+
 def _get_doc_key():
     """Return a filesystem-safe key for the current Revit document.
 
@@ -123,13 +134,15 @@ def save_chat_history(doc_key, messages, summary=u"", session=None):
     messages: [{role, content, ts}]; summary: rolling summary of turns out of
     the window; session: {'session_id', 'session_notes', 'session_path'}
     (Intelligence.session_context). Every message is kept; only what reaches
-    the model is bounded (context budget).
+    the model is bounded (context budget). Returns False when not saved.
     """
     try:
         from core import jsonsafe
+        from core.paths import atomic_write
         path = _history_file(doc_key)
         to_save = list(messages or [])
-        # Serialize FIRST, then write in one shot (no truncated file). MUST be
+        # Serialize FIRST, then replace the file whole (a crash or a full disk
+        # mid-write once emptied it). MUST be
         # jsonsafe, not json.dumps(ensure_ascii=True): IronPython 2.7's escaper
         # raises on non-ASCII and Vietnamese chats were silently never saved.
         payload = {"doc_key": doc_key, "messages": to_save,
@@ -137,11 +150,11 @@ def save_chat_history(doc_key, messages, summary=u"", session=None):
         for key, val in (session or {}).items():
             if val:
                 payload[key] = val
-        data = jsonsafe.dumps(payload, indent=2)
-        with io.open(path, 'w', encoding='utf-8') as f:
-            f.write(data)
+        atomic_write(path, jsonsafe.dumps(payload, indent=2).encode('utf-8'))
+        return True
     except Exception as ex:
         logger.debug(u"Could not save chat history: {}".format(_exc_text(ex)))
+        return False
 
 
 def _is_stale_tool_call_blob(role, content):
@@ -176,14 +189,31 @@ def _history_path_for_read(doc_key):
     return None
 
 
+def _read_history_file(path):
+    """The saved chat as a dict. An unreadable one is set aside as
+    `<name>.corrupt-<time>`: the next message would overwrite it."""
+    with io.open(path, 'r', encoding='utf-8') as f:
+        text = f.read()
+    try:
+        data = json.loads(text)
+        if isinstance(data, dict):
+            return data
+    except ValueError:
+        pass
+    aside = u"{}.corrupt-{}".format(
+        path, datetime.datetime.now().strftime("%Y%m%d%H%M%S"))
+    os.rename(path, aside)
+    logger.warning(u"Chat history was unreadable; kept as {}".format(aside))
+    return {}
+
+
 def load_chat_history(doc_key):
     """Load saved messages for doc_key.  Returns [] if none / error."""
     try:
         path = _history_path_for_read(doc_key)
         if not path:
             return []
-        with io.open(path, 'r', encoding='utf-8') as f:
-            data = json.load(f)
+        data = _read_history_file(path)
         return [m for m in data.get("messages", [])
                 if not _is_stale_tool_call_blob(m.get("role", ""),
                                                 m.get("content", ""))]
@@ -198,8 +228,7 @@ def load_chat_summary(doc_key):
         path = _history_path_for_read(doc_key)
         if not path:
             return u""
-        with io.open(path, 'r', encoding='utf-8') as f:
-            data = json.load(f)
+        data = _read_history_file(path)
         return data.get("summary") or u""
     except Exception as ex:
         logger.debug(u"Could not load chat summary: {}".format(_exc_text(ex)))
@@ -213,8 +242,7 @@ def load_chat_session(doc_key):
         path = _history_path_for_read(doc_key)
         if not path:
             return {}
-        with io.open(path, 'r', encoding='utf-8') as f:
-            data = json.load(f)
+        data = _read_history_file(path)
         return {'session_id': data.get('session_id') or None,
                 'session_notes': data.get('session_notes') or [],
                 'session_path': data.get('session_path') or None}

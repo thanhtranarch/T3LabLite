@@ -27,7 +27,7 @@ import System.Windows
 from System.Windows import Visibility
 
 from GUI.assistant._log import logger
-from GUI.assistant.constants import (_ICON_AMBER, _ICON_EDIT, _ICON_LIST,
+from GUI.assistant.constants import (_ICON_AMBER, _ICON_EDIT, _ICON_LIST, _ICON_PENDING,
                                      _ICON_SLATE, _ICON_SYNC, _ICON_WARNING,
                                      _PLAN_APPROVAL_TIMEOUT, _PLAN_CANCEL,
                                      _PLAN_EDIT, _PLAN_RUN, _PLAN_SUPERSEDED,
@@ -76,6 +76,9 @@ class AssistantPlans(object):
                 # Cancel the graph state: stops between layers instead of
                 # failing every remaining node.
                 state.cancel()
+                return None
+            if self.win._doc_changed():
+                state.cancel()          # the next steps are for the other model
                 return None
             step = self._plan_step_of(node)
             self._mark_plan_step(progress, step, 'running')
@@ -227,6 +230,7 @@ class AssistantPlans(object):
         total = len(nodes)
         mgr = get_task_manager()
         base_history = list(history)
+        rid = self.win._turn_rid()
 
         state = {"cards": {}, "tasks": {}, "done": 0}
 
@@ -238,6 +242,8 @@ class AssistantPlans(object):
 
         def _on_done(task, _node):
             def _ui():
+                if self.win._turn_over(rid):
+                    return
                 self._update_task_card(state["cards"].get(_node.id), task, viet)
                 if task.status == DONE and task.result:
                     self.win._append_bot_message(u"**{}**\n\n{}".format(
@@ -258,6 +264,7 @@ class AssistantPlans(object):
 
         for node in nodes:
             def _fn(task, _n=node):
+                self.win._enter_turn(rid)       # a pool thread
                 return self._run_agent_text(provider, base_history, _n,
                                             cancel_check=task.is_cancelled)
 
@@ -383,7 +390,7 @@ class AssistantPlans(object):
             return False
 
         viet = _is_viet_text(raw)
-        rid = getattr(self.win, '_request_id', 0)
+        rid = self.win._turn_rid()
         progress = {"card": None}
 
         # Decide BEFORE anything is shown, so the caller can fall through.
@@ -418,6 +425,16 @@ class AssistantPlans(object):
             except Exception as ex:
                 logger.debug(u"parallel tasks skipped: {}".format(_exc_text(ex)))
 
+        if approved and self.win._doc_changed():
+            # The plan was made for, and approved on, another model.
+            def _refuse():
+                self.win._hide_typing_indicator()
+                self.win._say_doc_changed(viet)
+                self.win._set_busy(False)
+            if self.win._claim_turn(rid):
+                self.win._ui_invoke(_refuse)
+            return True
+
         if approved:
             # Edits approved on the card: "Ask before edits" skips per-call
             # asks (destructive still confirm). Reset in finally and by the
@@ -449,8 +466,12 @@ class AssistantPlans(object):
             self.win._finish_cancelled(rid)
             return True
 
+        policy, doc_changed = self.win._turn_policy(), self.win._doc_changed()
+
         def _finish():
             self.win._hide_typing_indicator()
+            if doc_changed and not policy.told:
+                self.win._say_doc_changed(viet)
             summary = self._graph_summary(result, viet)
             if summary:
                 self.win._append_bot_message(summary, icon=_ICON_SYNC,

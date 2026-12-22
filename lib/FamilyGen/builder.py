@@ -31,7 +31,6 @@ loop alignment, cylinder axis handling) moved here unchanged from
 import logging
 import math
 import os
-import re
 
 from Autodesk.Revit.DB import (
     Arc, BuiltInCategory, BuiltInParameter, Category, Color, CurveArrArray,
@@ -49,7 +48,8 @@ from Intelligence.family_schema import (
     expand_schema, material_parameter_name, parse_color, validate_family_schema,
     SUPPORTED_CATEGORIES,
 )
-from Snippets._compat import add_family_parameter, disposing, family_parameter_kind
+from Snippets._compat import add_family_parameter, committed, disposing, family_parameter_kind
+from FamilyGen.builder_report import family_file_path
 from FamilyGen.form_frames import local_to_world, path_ends, profile_at
 
 logger = logging.getLogger('T3Lab.FamilyGen')
@@ -66,8 +66,15 @@ from Snippets.revit_handlers import overwrite_load_options, silence_warnings
 
 
 def _start(transaction):
-    silence_warnings(transaction)
     transaction.Start()
+    silence_warnings(transaction)   # after Start: the options belong to one run of it
+
+
+def _commit(transaction):
+    if not committed(transaction):
+        raise FamilyBuildError(
+            "Revit rolled the family geometry back, so nothing was created. Simplify or remove "
+            "the parts listed in the preview warnings, then try again.")
 
 
 # ── templates ────────────────────────────────────────────────────────────────
@@ -158,6 +165,8 @@ class JsonFamilyBuilder(object):
         }
         self._shared = None         # (by guid, by name) of Revit's shared parameter file
         self._forms = {}            # geometry index -> created forms
+        self._labels = {}           # geometry index -> name in messages
+        self.new_family = True      # False: the user's own open family, keep its types
         self._materials = {}        # schema material name -> (Material, FamilyParameter|None)
         self._subcategories = {}
 
@@ -279,7 +288,7 @@ class JsonFamilyBuilder(object):
                 .format(type_name, key, kind, value, ex))
 
     def apply_types(self, types):
-        """First type = the current one (renamed); the rest via NewType."""
+        """First type = the current one (renamed) in a new family; the rest via NewType."""
         specs = [t for t in (types or []) if isinstance(t, dict)
                  and isinstance(t.get('name'), str) and t['name'].strip()]
         if not specs:
@@ -292,7 +301,7 @@ class JsonFamilyBuilder(object):
                 ftype = self._type_by_name(name)
                 if ftype is not None:
                     self.fm.CurrentType = ftype
-                elif index == 0 and self.fm.CurrentType is not None:
+                elif index == 0 and self.new_family and self.fm.CurrentType is not None:
                     self.fm.RenameCurrentType(name)
                     ftype = self.fm.CurrentType
                 else:
@@ -475,31 +484,36 @@ class JsonFamilyBuilder(object):
             elif seg_type in ("Arc", "Circle"):
                 nc = self._json_point(seg["center"], plane)
                 r = seg["radius"] * SCL
-                if seg_type == "Circle":
-                    a0, a1 = 0.0, FULL_TURN
-                else:
-                    a0 = seg.get("start_angle", 0.0)
-                    a1 = seg.get("end_angle", FULL_TURN)
-                if abs(a1 - a0) >= 6.2831 and split_full >= 2:
+                a0, a1, backwards = ((0.0, FULL_TURN, False) if seg_type == "Circle"
+                                     else self._angles(seg))
+                if a1 - a0 >= 6.2831 and split_full >= 2:
                     step = (a1 - a0) / split_full
                     return [Arc.Create(nc, r, a0 + i * step, a0 + (i + 1) * step, ax, ay)
                             for i in range(split_full)]
-                return Arc.Create(nc, r, a0, a1, ax, ay)
+                curve = Arc.Create(nc, r, a0, a1, ax, ay)
+                return curve.CreateReversed() if backwards else curve
             elif seg_type == "Ellipse":
                 nc = self._json_point(seg["center"], plane)
                 rx = seg["radius_x"] * SCL
                 ry = seg["radius_y"] * SCL
-                a0 = seg.get("start_angle", 0.0)
-                a1 = seg.get("end_angle", FULL_TURN)
-                if abs(a1 - a0) >= 6.2831 and split_full >= 2:
+                a0, a1, backwards = self._angles(seg)
+                if a1 - a0 >= 6.2831 and split_full >= 2:
                     step = (a1 - a0) / split_full
                     return [Ellipse.CreateCurve(nc, rx, ry, ax, ay,
                                                 a0 + i * step, a0 + (i + 1) * step)
                             for i in range(split_full)]
-                return Ellipse.CreateCurve(nc, rx, ry, ax, ay, a0, a1)
+                curve = Ellipse.CreateCurve(nc, rx, ry, ax, ay, a0, a1)
+                return curve.CreateReversed() if backwards else curve
         except Exception as ex:
             logger.warning("JSON curve skip: %s", ex)
         return None
+
+    @staticmethod
+    def _angles(seg):
+        """(low, high, backwards): the schema and the preview also accept a clockwise
+        arc (start_angle > end_angle); Revit only creates low -> high."""
+        a0, a1 = seg.get("start_angle", 0.0), seg.get("end_angle", FULL_TURN)
+        return min(a0, a1), max(a0, a1), a0 > a1
 
     @staticmethod
     def _endpoints(curve):
@@ -1030,10 +1044,13 @@ class JsonFamilyBuilder(object):
         Revit refuses (already cut, not touching) is simply skipped.
         """
         voids, solids = [], []
-        for forms in self._forms.values():
+        for idx, forms in sorted(self._forms.items()):
             for form in forms:
                 try:
-                    (solids if form.IsSolid else voids).append(form)
+                    if form.IsSolid:
+                        solids.append(form)
+                    else:
+                        voids.append((idx, form))
                 except Exception:
                     continue
         if not voids or not solids:
@@ -1044,7 +1061,8 @@ class JsonFamilyBuilder(object):
             return
         self.doc.Regenerate()
         cuts = 0
-        for void in voids:
+        touching = set()
+        for idx, void in voids:
             vbox = void.get_BoundingBox(None)
             for solid in solids:
                 sbox = solid.get_BoundingBox(None)
@@ -1053,12 +1071,17 @@ class JsonFamilyBuilder(object):
                         vbox.Min.Y <= sbox.Max.Y and sbox.Min.Y <= vbox.Max.Y and
                         vbox.Min.Z <= sbox.Max.Z and sbox.Min.Z <= vbox.Max.Z):
                     continue
+                touching.add(idx)
                 try:
                     SolidSolidCutUtils.AddCutBetweenSolids(self.doc, solid, void)
                     cuts += 1
                 except Exception:
                     pass
         self.report['void_cuts'] = cuts
+        for idx in sorted(set(i for i, _form in voids) - touching):
+            self.report['warnings'].append(
+                "{}: this void reaches no solid, so it cuts nothing; check its position"
+                .format(self._labels.get(idx, '#{}'.format(idx + 1))))
 
     # ── Swept Blend ─────────────────────────────────────────────────────
     def _swept_blend(self, geom_data, plane, sketch_plane, is_solid):
@@ -1163,6 +1186,7 @@ class JsonFamilyBuilder(object):
                     continue
                 is_solid = geom_data.get("is_solid", True)
                 self._forms[idx] = list(created)
+                self._labels[idx] = label
                 for form in created:
                     self._set_detail_levels(form, geom_data.get('detail_levels'), label)
                     if is_solid and geom_data.get('material'):
@@ -1216,19 +1240,15 @@ def default_output_folder():
     return os.path.join(os.path.expanduser('~'), 'Documents', 'T3Lab', 'FamiGen')
 
 
-def safe_file_name(name):
-    cleaned = re.sub(r'[\\/*?:"<>|]', "_", (name or '').strip()) or 'T3Lab_Family'
-    return cleaned[:120]
-
-
 def build_into_document(fam_doc, schema):
     """Add the schema's geometry to an already open family document (one Transaction)."""
     warnings = _checked(schema)
     builder = JsonFamilyBuilder(fam_doc)
+    builder.new_family = False
     with disposing(Transaction(fam_doc, "T3Lab - FamiGen")) as t:
         _start(t)
         report = builder.build(schema)
-        t.Commit()
+        _commit(t)
     report['warnings'] = list(warnings) + report['warnings']
     return report
 
@@ -1250,7 +1270,7 @@ def create_family(app, schema, output_folder, project_doc=None, load_into_projec
         except OSError as ex:
             raise FamilyBuildError("The output folder '{}' cannot be created: {}"
                                    .format(output_folder, ex))
-    save_path = os.path.join(output_folder, safe_file_name(schema.get('family_name')) + '.rfa')
+    save_path = family_file_path(output_folder, schema.get('family_name'))
 
     fam_doc = app.NewFamilyDocument(template)
     try:
@@ -1271,9 +1291,10 @@ def create_family(app, schema, output_folder, project_doc=None, load_into_projec
                 raise FamilyBuildError(
                     "No part could be built, so the family was not saved:\n- "
                     + "\n- ".join(report['skipped'][:8]))
-            t.Commit()
+            _commit(t)
         options = SaveAsOptions()
         options.OverwriteExistingFile = True
+        report['replaced'] = os.path.isfile(save_path)
         try:
             fam_doc.SaveAs(save_path, options)
         except Exception as ex:

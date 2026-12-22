@@ -27,8 +27,9 @@ import System.Windows
 
 from pyrevit import revit, DB, forms
 from GUI.WPF_Base import T3WPFWindow
-from GUI.T3Dialog import show_error, show_info, show_warning
+from GUI.T3Dialog import confirm, show_error, show_info, show_warning
 from Snippets import param_values
+from Snippets._compat import committed
 from Autodesk.Revit.DB import FilteredElementCollector, BuiltInCategory, BuiltInParameter
 from Autodesk.Revit.DB import Transaction, StorageType, XYZ, SpatialElementBoundaryOptions, ElementId
 from Autodesk.Revit.DB import SpatialElementBoundaryLocation, CurveLoop, AreaVolumeSettings
@@ -94,7 +95,7 @@ BBOX_CATEGORIES = [
     BuiltInCategory.OST_Walls, BuiltInCategory.OST_Floors, BuiltInCategory.OST_Ceilings,
     BuiltInCategory.OST_Columns, BuiltInCategory.OST_StructuralColumns,
     BuiltInCategory.OST_StructuralFraming, BuiltInCategory.OST_CurtainWallPanels,
-    BuiltInCategory.OST_Railings, BuiltInCategory.OST_Stairs,
+    BuiltInCategory.OST_StairsRailing, BuiltInCategory.OST_Stairs,
 ]
 
 # Revit compatibility
@@ -128,6 +129,23 @@ def get_room_parameters(elem):
         pass
     return sorted(params)
 
+def confirm_overwrite(pairs, param_name, owner):
+    """Ask before existing values are replaced. `pairs`: [(element, new value)]."""
+    replaced = cleared = 0
+    for elem, value in pairs:
+        old = get_param_value(elem, param_name)
+        if old and old != value:
+            replaced += 1
+            if not value:
+                cleared += 1
+    if not replaced:
+        return True
+    text = "'{}' already holds a value on {} of {} element(s). Replace {}?".format(
+        param_name, replaced, len(pairs), "it" if replaced == 1 else "them")
+    if cleared:
+        text += "\n\n{} of them will be CLEARED: the new value is empty.".format(cleared)
+    return confirm(text, title="Replace Values", ok_text="Replace", danger=True, owner=owner)
+
 def get_param_value(elem, param_name):
     return param_values.read_text(param_values.lookup(elem, param_name))
 
@@ -138,8 +156,15 @@ def get_boundary_elements(spatial_elem):
         opt.SpatialElementBoundaryLocation = SpatialElementBoundaryLocation.Finish
         calculator = DB.SpatialElementGeometryCalculator(doc)
         results = calculator.CalculateSpatialElementGeometry(spatial_elem)
-        for face in results.GetBoundaryFaceInfo():
-            boundary_ids.add(_eid_int(face.SpatialBoundaryElement.HostElementId))
+        # Floors and ceilings only show up here, never in GetBoundarySegments.
+        for face in results.GetGeometry().Faces:
+            for info in results.GetBoundaryFaceInfo(face):
+                host_id = _eid_int(info.SpatialBoundaryElement.HostElementId)
+                # The slab overhead is the floor of the storey above.
+                overhead = (info.SubfaceType == DB.SubfaceType.Top and isinstance(
+                    doc.GetElement(info.SpatialBoundaryElement.HostElementId), DB.Floor))
+                if host_id != -1 and not overhead:
+                    boundary_ids.add(host_id)
     except:
         try:
             opt = SpatialElementBoundaryOptions()
@@ -164,9 +189,9 @@ def get_area_polygon(area):
             polygon = []
             for seg in loops:
                 try:
-                    c = seg.GetCurve()
-                    pt = c.GetEndPoint(0)
-                    polygon.append((pt.X, pt.Y))
+                    # Tessellate follows arcs; the last point starts the next segment.
+                    for pt in list(seg.GetCurve().Tessellate())[:-1]:
+                        polygon.append((pt.X, pt.Y))
                 except:
                     pass
             if polygon:
@@ -174,6 +199,48 @@ def get_area_polygon(area):
     except:
         pass
     return polygons
+
+def get_level_range(area):
+    """(level id, z from, z to) of an area: from its level up to the next one."""
+    try:
+        level_id = _eid_int(area.LevelId)
+        heights = sorted((lv.Elevation, _eid_int(lv.Id)) for lv in
+                         FilteredElementCollector(doc).OfClass(DB.Level))
+        low = [z for z, lid in heights if lid == level_id][0]
+        above = [z for z, _ in heights if z > low + 0.01]
+        return level_id, low, above[0] if above else float('inf')
+    except Exception:
+        return None
+
+def get_elem_level_id(elem):
+    """Id of the level an element belongs to, or None when it carries none."""
+    try:
+        value = _eid_int(elem.LevelId)
+        if value != -1:
+            return value
+    except Exception:
+        pass
+    for name in ("FAMILY_LEVEL_PARAM", "INSTANCE_REFERENCE_LEVEL_PARAM", "SCHEDULE_LEVEL_PARAM"):
+        try:
+            value = _eid_int(elem.get_Parameter(getattr(BuiltInParameter, name)).AsElementId())
+            if value != -1:
+                return value
+        except Exception:
+            pass
+    return None
+
+def on_area_level(elem, level_range):
+    """An area is a flat outline: only elements of its own storey can be in it."""
+    if level_range is None:
+        return True
+    level_id, low, high = level_range
+    own = get_elem_level_id(elem)
+    if own is not None:
+        return own == level_id
+    bb = get_elem_bbox(elem)
+    if bb is None:
+        return True
+    return low - 0.1 <= (bb.Min.Z + bb.Max.Z) * 0.5 < high
 
 def get_elem_bbox(elem):
     try:
@@ -187,8 +254,9 @@ def get_spatial_bbox(spatial_elem):
     except:
         return None
 
+# Prefilters only: without a box nothing can be ruled out.
 def bbox_intersects_2d(bb1, bb2, tolerance=2.0):
-    if not bb1 or not bb2: return False
+    if not bb1 or not bb2: return True
     min1, max1 = bb1.Min, bb1.Max
     min2, max2 = bb2.Min, bb2.Max
     if min1.X - tolerance > max2.X or max1.X + tolerance < min2.X: return False
@@ -196,7 +264,7 @@ def bbox_intersects_2d(bb1, bb2, tolerance=2.0):
     return True
 
 def bbox_intersects_3d(bb1, bb2, tolerance=2.0):
-    if not bb1 or not bb2: return False
+    if not bb1 or not bb2: return True
     min1, max1 = bb1.Min, bb1.Max
     min2, max2 = bb2.Min, bb2.Max
     if min1.X - tolerance > max2.X or max1.X + tolerance < min2.X: return False
@@ -299,14 +367,26 @@ def pt_in_poly(pt_2d, poly):
     return inside
 
 def in_area_2d(pt_2d, polygons):
-    for poly in polygons:
-        if pt_in_poly(pt_2d, poly):
-            return True
+    """Even-odd over all loops: a point inside a hole is outside the area."""
+    return sum(1 for poly in polygons if pt_in_poly(pt_2d, poly)) % 2 == 1
+
+def opens_to_room(elem, room_elem):
+    """A door or window sits in the wall, outside both rooms it serves."""
+    room_id = _eid_int(room_elem.Id)
+    for name in ("FromRoom", "ToRoom"):
+        try:
+            room = getattr(elem, name)
+            if room is not None and _eid_int(room.Id) == room_id:
+                return True
+        except Exception:
+            pass
     return False
 
 def check_element_in_room(elem, room_elem, use_bbox=False, boundary_ids=None):
     try:
         if boundary_ids and _eid_int(elem.Id) in boundary_ids:
+            return True
+        if opens_to_room(elem, room_elem):
             return True
         if use_bbox:
             bb1 = get_elem_bbox(elem)
@@ -320,8 +400,10 @@ def check_element_in_room(elem, room_elem, use_bbox=False, boundary_ids=None):
     except: pass
     return False
 
-def check_element_in_area(elem, area_elem, polygons, use_bbox=False):
+def check_element_in_area(elem, area_elem, polygons, use_bbox=False, level_range=None):
     try:
+        if not on_area_level(elem, level_range):
+            return False
         if use_bbox:
             bb1 = get_elem_bbox(elem)
             bb2 = get_spatial_bbox(area_elem)
@@ -353,7 +435,8 @@ def check_element_in_spatial(elem, sp_item, use_bbox=False):
     if stype == ROOMS:
         return check_element_in_room(elem, sp_item.element, use_bbox, sp_item.boundary_ids)
     elif stype == AREAS:
-        return check_element_in_area(elem, sp_item.element, sp_item.polygons, use_bbox)
+        return check_element_in_area(elem, sp_item.element, sp_item.polygons, use_bbox,
+                                     sp_item.level_range)
     elif stype == SPACES:
         return check_element_in_space(elem, sp_item.element, use_bbox)
     elif stype == ZONES:
@@ -435,6 +518,49 @@ def get_scopebox_bbox(scopebox):
         pass
     return None
 
+def get_scopebox_frame(scopebox):
+    """(corner, three edge vectors) of a scope box, which may be rotated; None
+    when its lines cannot be read."""
+    try:
+        lines = [(o.GetEndPoint(0), o.GetEndPoint(1))
+                 for o in scopebox.get_Geometry(DB.Options()) if isinstance(o, DB.Line)]
+        corner = lines[0][0]
+        edges = []
+        for start, end in lines:
+            if start.DistanceTo(corner) < 0.01:
+                edges.append(end - start)
+            elif end.DistanceTo(corner) < 0.01:
+                edges.append(start - end)
+        return (corner, edges) if len(edges) == 3 else None
+    except Exception:
+        return None
+
+def point_in_frame(pt, frame, tolerance=0.1):
+    corner, edges = frame
+    offset = pt - corner
+    for edge in edges:
+        length = edge.GetLength()
+        along = offset.DotProduct(edge) / length
+        if along < -tolerance or along > length + tolerance:
+            return False
+    return True
+
+def get_solid_bbox(solid):
+    """World-aligned box. Solid.GetBoundingBox() is local to its Transform
+    (centred on the solid)."""
+    try:
+        box = solid.GetBoundingBox()
+        corners = [box.Transform.OfPoint(XYZ(x, y, z)) for x in (box.Min.X, box.Max.X)
+                   for y in (box.Min.Y, box.Max.Y) for z in (box.Min.Z, box.Max.Z)]
+        out = DB.BoundingBoxXYZ()
+        out.Min = XYZ(min(p.X for p in corners), min(p.Y for p in corners),
+                      min(p.Z for p in corners))
+        out.Max = XYZ(max(p.X for p in corners), max(p.Y for p in corners),
+                      max(p.Z for p in corners))
+        return out
+    except Exception:
+        return None
+
 def point_in_bbox(pt, bbox, tolerance=0.1):
     if not bbox: return False
     mn, mx = bbox.Min, bbox.Max
@@ -445,17 +571,19 @@ def point_in_bbox(pt, bbox, tolerance=0.1):
 def point_in_solid(pt, solid):
     if not solid: return False
     try:
-        # Check solid containment
+        # The segments are the parts of the ray INSIDE the solid: the point is
+        # inside only when one of them starts at it (a ray from below the mass
+        # also gives one segment).
         val = solid.IntersectWithCurve(
             DB.Line.CreateBound(pt, pt + XYZ(0,0,1000)),
             DB.SolidCurveIntersectionOptions()
         )
-        # Odd number of intersections means point is inside
-        return (val.SegmentCount % 2 != 0)
+        return any(val.GetCurveSegment(i).GetEndPoint(0).DistanceTo(pt) < 0.01
+                   for i in range(val.SegmentCount))
     except:
         try:
             # Fallback to Bounding Box
-            return point_in_bbox(pt, solid.GetBoundingBox())
+            return point_in_bbox(pt, get_solid_bbox(solid))
         except:
             return False
 
@@ -471,7 +599,7 @@ def check_element_in_mass(elem, sp_item, use_bbox=False):
     if not sp_item.solid: return False
     if use_bbox:
         bb1 = get_elem_bbox(elem)
-        bb2 = sp_item.solid.GetBoundingBox()
+        bb2 = get_solid_bbox(sp_item.solid)
         if not bbox_intersects_3d(bb1, bb2):
             return False
     pts = get_check_points_3d(elem)
@@ -488,7 +616,8 @@ def check_element_in_scopebox(elem, sp_item, use_bbox=False):
             return False
     pts = get_check_points_3d(elem)
     for pt in pts:
-        if point_in_bbox(pt, sp_item.bbox):
+        if (point_in_frame(pt, sp_item.box_frame) if sp_item.box_frame
+                else point_in_bbox(pt, sp_item.bbox)):
             return True
     return False
 
@@ -513,7 +642,7 @@ def get_cats():
         ("Structural Columns", BuiltInCategory.OST_StructuralColumns),
         ("Structural Framing", BuiltInCategory.OST_StructuralFraming),
         ("Curtain Wall Panels", BuiltInCategory.OST_CurtainWallPanels),
-        ("Railings", BuiltInCategory.OST_Railings),
+        ("Railings", BuiltInCategory.OST_StairsRailing),
         ("Stairs", BuiltInCategory.OST_Stairs),
         ("Casework", BuiltInCategory.OST_Casework),
         ("Air Terminals", BuiltInCategory.OST_DuctTerminal),
@@ -601,7 +730,7 @@ def get_categories():
         BuiltInCategory.OST_MechanicalEquipment, BuiltInCategory.OST_PlumbingFixtures, BuiltInCategory.OST_ElectricalEquipment,
         BuiltInCategory.OST_ElectricalFixtures, BuiltInCategory.OST_SpecialityEquipment, BuiltInCategory.OST_Columns,
         BuiltInCategory.OST_StructuralColumns, BuiltInCategory.OST_StructuralFraming, BuiltInCategory.OST_CurtainWallPanels,
-        BuiltInCategory.OST_Railings, BuiltInCategory.OST_Stairs, BuiltInCategory.OST_Casework,
+        BuiltInCategory.OST_StairsRailing, BuiltInCategory.OST_Stairs, BuiltInCategory.OST_Casework,
         BuiltInCategory.OST_DuctTerminal, BuiltInCategory.OST_CommunicationDevices, BuiltInCategory.OST_DataDevices,
         BuiltInCategory.OST_FireAlarmDevices, BuiltInCategory.OST_LightingDevices, BuiltInCategory.OST_NurseCallDevices,
         BuiltInCategory.OST_SecurityDevices, BuiltInCategory.OST_TelephoneDevices, BuiltInCategory.OST_PipeAccessory,
@@ -742,8 +871,10 @@ class Tab1SpatialItem:
         self.boundary_ids = set()
         self.all_params = []
         self.polygons = []
+        self.level_range = None
         self.solid = None
         self.bbox = None
+        self.box_frame = None
         self.spaces = []
         
         try:
@@ -760,6 +891,7 @@ class Tab1SpatialItem:
                 if p: self.name = p.AsString() or ""
                 self.boundary_ids = get_boundary_elements(elem)
                 self.polygons = get_area_polygon(elem)
+                self.level_range = get_level_range(elem)
                 self.all_params = get_room_parameters(elem)
             elif stype == SPACES:
                 self.number = elem.Number or ""
@@ -787,6 +919,7 @@ class Tab1SpatialItem:
             elif stype == SCOPEBOXES:
                 self.name = elem.Name or ""
                 self.bbox = get_scopebox_bbox(elem)
+                self.box_frame = get_scopebox_frame(elem)
                 self.all_params = get_room_parameters(elem)
             
             # Level ID
@@ -990,9 +1123,11 @@ class Tab2SpatialData:
         self.is_selected = False
         self.number, self.name, self.level = get_spatial_info(elem, stype)
         self.polygons = []
+        self.level_range = None
         self.boundary_ids = set()
         if stype == AREAS:
             self.polygons = get_area_polygon(elem)
+            self.level_range = get_level_range(elem)
         if stype in (ROOMS, SPACES):
             self.boundary_ids = get_boundary_elements(elem)
         self.contained_elements = []
@@ -1494,6 +1629,7 @@ class ManaContainsWindow(T3WPFWindow):
         self.t1_result_groups = []
         self.t1_all_groups = []
         groups = {}
+        shared = 0
         vo = bool(self.tab1_rb_view.IsChecked)
         
         try:
@@ -1504,14 +1640,18 @@ class ManaContainsWindow(T3WPFWindow):
                 for elem in elems:
                     try:
                         fname, tname = get_family_type_name(elem)
+                        placed = False
                         for sp_item in sel_sp:
                             inside = check_element_in_spatial(elem, sp_item, use_bbox)
                             if inside:
+                                if placed:      # one parameter holds one value
+                                    shared += 1
+                                    break
+                                placed = True
                                 key = (cat.name, fname, tname, sp_item.element_id)
                                 if key not in groups:
                                     groups[key] = Tab1ResultGroup(cat.name, fname, tname, sp_item)
                                 groups[key].add_element(elem)
-                                break
                     except: continue
             
             self.t1_all_groups = list(groups.values())
@@ -1520,8 +1660,11 @@ class ManaContainsWindow(T3WPFWindow):
             self._t1_ucards()
             
             total = sum([g.count for g in self.t1_all_groups])
-            show_info("Found " + str(total) + " element(s) in " + str(len(self.t1_all_groups)) + " groups.",
-                      title="Find Results", owner=self)
+            text = "Found " + str(total) + " element(s) in " + str(len(self.t1_all_groups)) + " groups."
+            if shared:
+                text += ("\n\n{} element(s) lie in more than one of the ticked items. Each is "
+                         "listed once, under the first.".format(shared))
+            show_info(text, title="Find Results", owner=self)
         except Exception as ex:
             show_error("Error during find: " + str(ex), owner=self)
 
@@ -1537,19 +1680,25 @@ class ManaContainsWindow(T3WPFWindow):
         mode = dlg.result["mode"]
         param = dlg.result["param"]
         if mode == "none": return
+        pairs = []
+        for grp in sel_groups:
+            val = grp.get_define_value(self.t1_define_params, self.t1_define_separator)
+            pairs.extend((elem, val) for elem in grp.elements)
+        if not confirm_overwrite(pairs, param, self):
+            return
         t = Transaction(doc, "Set Parameters - Contains Manager")
         t.Start()
         try:
             tally = param_values.Tally()
-            for grp in sel_groups:
-                val = grp.get_define_value(self.t1_define_params, self.t1_define_separator)
-                for elem in grp.elements:
-                    tally.add(param_values.set_named(elem, param, val))
-            t.Commit()
+            for elem, val in pairs:
+                tally.add(param_values.set_named(elem, param, val))
+            if not committed(t):
+                raise RuntimeError("Revit rolled the change back; nothing was written.")
             (show_warning if tally.failed else show_info)(
                 tally.message, title="Set Parameter", details=tally.details or None, owner=self)
         except Exception as ex:
-            t.RollBack()
+            if t.HasStarted() and not t.HasEnded():
+                t.RollBack()
             show_error(str(ex), owner=self)
 
     def _t1_sel(self, s, e):
@@ -1809,7 +1958,8 @@ class ManaContainsWindow(T3WPFWindow):
                 if si.spatial_type == ROOMS:
                     found = check_element_in_room(elem, si.element, boundary_ids=si.boundary_ids)
                 elif si.spatial_type == AREAS:
-                    found = check_element_in_area(elem, si.element, si.polygons)
+                    found = check_element_in_area(elem, si.element, si.polygons,
+                                                  level_range=si.level_range)
                 elif si.spatial_type == SPACES:
                     found = check_element_in_space(elem, si.element)
                 if found:
@@ -1942,17 +2092,22 @@ class ManaContainsWindow(T3WPFWindow):
             show_warning("Please specify a target parameter.", title="Apply Data", owner=self)
             return
             
+        if not confirm_overwrite([(r.spatial.element, r.agg_value) for r in sel_res],
+                                 tgt_param, self):
+            return
         t = Transaction(doc, "Apply Collected Data to Rooms")
         t.Start()
         try:
             tally = param_values.Tally()
             for r in sel_res:
                 tally.add(param_values.set_named(r.spatial.element, tgt_param, r.agg_value))
-            t.Commit()
+            if not committed(t):
+                raise RuntimeError("Revit rolled the change back; nothing was written.")
             (show_warning if tally.failed else show_info)(
                 tally.message, title="Apply Data", details=tally.details or None, owner=self)
         except Exception as ex:
-            t.RollBack()
+            if t.HasStarted() and not t.HasEnded():
+                t.RollBack()
             show_error(str(ex), owner=self)
 
     def _t2_on_select(self, s, e):
@@ -1970,6 +2125,16 @@ class ManaContainsWindow(T3WPFWindow):
 
 
 def main():
+    # The module stays loaded for the whole Revit session: without this the
+    # second click reads and writes the project that was active the first time.
+    global doc, uidoc
+    try:
+        doc, uidoc = revit.doc, revit.uidoc
+    except Exception:
+        doc = uidoc = None
+    if doc is None:
+        show_error("Open a project, then run ManaContains again.", title="ManaContains")
+        return
     try:
         win = ManaContainsWindow()
         win.ShowDialog()

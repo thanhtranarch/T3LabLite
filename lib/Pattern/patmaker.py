@@ -3,7 +3,7 @@
 T3Lab Pattern Maker Engine
 ==========================
 Modernized AutoCAD .pat & Revit FillPattern compiler.
-Calculates safe grids, offsets, shifts, and dash segments for seamless tiling.
+Calculates tiling directions, offsets, shifts, and dash segments for seamless tiling.
 Compatible with CPython 3 and Revit 2021-2026.
 """
 
@@ -12,8 +12,9 @@ import math
 import os
 import re
 import time
+from fractions import Fraction
 from math import sqrt, pi, sin, cos, degrees, atan2
-from Snippets._compat import disposing, net_list
+from Snippets._compat import committed, disposing, net_list
 
 # Fallback logger
 try:
@@ -39,15 +40,11 @@ except Exception:
 
 PI = pi
 HALF_PI = PI / 2.0
-TWO_PI = PI * 2.0
 ZERO_TOL = 1e-6
 COORD_RESOLUTION = 8
 
-MAX_MODEL_DOMAIN = 100.0  # feet
-MAX_DETAIL_DOMAIN = 10.0
-MAX_DOMAIN_MULT = 8
-RATIO_RESOLUTION = 2
-ANGLE_CORR_RATIO = 0.01
+MAX_TILE_STEPS = 10         # modules a line direction may cross before it repeats
+MAX_SHIFT_DENOMINATOR = 12  # finest tile shift: 1/12
 
 PAT_SEPARATOR = ', '
 PAT_FILE_TEMPLATE = (
@@ -177,131 +174,89 @@ class PatternLine(object):
         self.end_point.rotate(angle_rad, origin)
 
 
-class PatternSafeGrid(object):
+def _gcd(a, b):
+    a, b = abs(a), abs(b)
+    while b:
+        a, b = b, a % b
+    return a
+
+
+def _bezout(m, n):
+    """(x, y) with m*x + n*y == 1, for coprime m and n."""
+    r0, r1, x0, x1, y0, y1 = m, n, 1, 0, 0, 1
+    while r1:
+        k = r0 // r1
+        r0, r1 = r1, r0 - k * r1
+        x0, x1 = x1, x0 - k * x1
+        y0, y1 = y1, y0 - k * y1
+    return (x0, y0) if r0 > 0 else (-x0, -y0)
+
+
+class TileLattice(object):
+    """The points a module repeats at: (col, row) -> col * a + row * b.
+
+    Rows shifted (running bond): a = (W, 0), b = (W * shift, H).
+    Columns shifted (`shift_columns`): a = (W, H * shift), b = (0, H).
+    A fill grid only tiles when its span, offset and shift come from this
+    lattice (lite_guard/test_make_pattern.py compares both).
     """
-    Computes valid repeating parameters (Span, Offset, Shift) for a line family
-    traversing through a repeating domain (W x H) under given (u_tiles, v_tiles).
-    """
-    def __init__(self, domain_bounds, diag_angle, u_tiles, v_tiles, flipped=False):
-        self._bounds = domain_bounds
-        self._flipped = flipped
-        self._diag_angle = diag_angle
-        self._axis_line = PatternLine(
-            PatternPoint(0, 0),
-            PatternPoint(domain_bounds.u * u_tiles, domain_bounds.v * v_tiles)
-        )
-        self._determine_params(u_tiles, v_tiles)
 
-    def _determine_params(self, u_tiles, v_tiles):
-        if self._axis_line.angle <= self._diag_angle:
-            self._offset_direction = 1.0 if self._flipped else -1.0
-            self._angle = self._axis_line.angle
-            self._u_tiles = u_tiles
-            self._v_tiles = v_tiles
-            self._domain_u = self._bounds.u
-            self._domain_v = self._bounds.v
-        else:
-            self._offset_direction = -1.0 if self._flipped else 1.0
-            self._angle = (self._axis_line.angle - HALF_PI) if self._flipped else (HALF_PI - self._axis_line.angle)
-            self._u_tiles = v_tiles
-            self._v_tiles = u_tiles
-            self._domain_u = self._bounds.v
-            self._domain_v = self._bounds.u
-
-    @property
-    def grid_angle(self):
-        return (PI - self._axis_line.angle) if self._flipped else self._axis_line.angle
-
-    @property
-    def span(self):
-        return self._axis_line.length
-
-    @property
-    def offset(self):
-        if abs(self._angle) < ZERO_TOL:
-            return self._domain_v * self._offset_direction
-        return abs(self._domain_u * sin(self._angle) / max(1, self._v_tiles)) * self._offset_direction
-
-    @property
-    def shift(self):
-        if abs(self._angle) < ZERO_TOL:
-            return 0.0
-
-        if self._u_tiles == self._v_tiles == 1:
-            return abs(self._domain_u * cos(self._angle))
-
-        # Abstract offset axis search
-        off_u = abs(self.offset * sin(self._angle))
-        off_v = -abs(self.offset * cos(self._angle))
-        offset_vec = PatternPoint(off_u, off_v)
-
-        axis_start = PatternPoint(0, 0) + offset_vec
-        axis_end = PatternPoint(self._domain_u * self._u_tiles, self._domain_v * self._v_tiles) + offset_vec
-        offset_axis = PatternLine(axis_start, axis_end)
-
-        for u_mult in range(self._u_tiles + 1):
-            for v_mult in range(self._v_tiles + 1):
-                pt = PatternPoint(self._domain_u * u_mult, self._domain_v * v_mult)
-                if offset_axis.point_on_line(pt, tol=1e-4):
-                    return offset_axis.start_point.distance_to(pt)
-
-        return None
-
-    def is_valid(self):
-        return self.shift is not None
-
-
-class PatternDomain(object):
-    """Encapsulates the (0,0) -> (W,H) module domain and calculates safe angle grids."""
-    def __init__(self, width, height, is_model=True, expandable=True):
+    def __init__(self, width, height, shift_ratio=0.0, shift_columns=False):
         self.width = max(1e-4, float(width))
         self.height = max(1e-4, float(height))
-        self._bounds = PatternPoint(self.width, self.height)
-        self.is_model = is_model
-        self.expandable = expandable
-        self._max_domain = MAX_MODEL_DOMAIN if is_model else MAX_DETAIL_DOMAIN
-        self._target_domain = self._max_domain
-        self.diagonal = PatternLine(PatternPoint(0, 0), self._bounds)
-        self.safe_angles = []
-        self._calculate_safe_angles()
+        # A small exact ratio: 0.333333 must close after 3 rows, not a million.
+        ratio = Fraction(float(shift_ratio)).limit_denominator(MAX_SHIFT_DENOMINATOR)
+        self.ratio = float(ratio)
+        self.columns = bool(shift_columns)
+        self._steps = self._directions(ratio)
 
-    @property
-    def bounds(self):
-        return self._bounds
+    def vector(self, col, row):
+        if self.columns:
+            return (col * self.width, (row + col * self.ratio) * self.height)
+        return ((col + row * self.ratio) * self.width, row * self.height)
 
-    def _calculate_safe_angles(self):
-        self.safe_angles = []
-        diag_ang = self.diagonal.angle
+    def _directions(self, ratio):
+        """Primitive lattice steps (col, row), one per usable line direction."""
+        num, den = ratio.numerator, ratio.denominator
+        found = set()
 
-        # Standard orthogonal and diagonal angles
-        self.safe_angles.append(PatternSafeGrid(self._bounds, diag_ang, 1, 0, False))
-        self.safe_angles.append(PatternSafeGrid(self._bounds, diag_ang, 1, 0, True))
-        self.safe_angles.append(PatternSafeGrid(self._bounds, diag_ang, 1, 1, False))
-        self.safe_angles.append(PatternSafeGrid(self._bounds, diag_ang, 1, 1, True))
-        self.safe_angles.append(PatternSafeGrid(self._bounds, diag_ang, 0, 1, False))
+        def add(along, across):
+            # `across` = shifted rows (or columns) crossed, `along` the other axis
+            k = _gcd(along, across)
+            if k:
+                along, across = along // k, across // k
+                found.add((across, along) if self.columns else (along, across))
 
-        # Ratio search
-        processed_ratios = {1.0}
-        u_mult = 1
-        limit = max(10, int(self._target_domain / max(self.width, self.height, 1.0)))
+        for i in range(-MAX_TILE_STEPS, MAX_TILE_STEPS + 1):
+            for j in range(MAX_TILE_STEPS + 1):
+                add(i, j)
+                # the same direction as i x j whole modules (vertical, diagonal ...)
+                add(i * den - j * num, j * den)
+        out = []
+        for col, row in found:
+            x, y = self.vector(col, row)
+            out.append((atan2(y, x) % PI, sqrt(x * x + y * y), col, row))
+        return out
 
-        while u_mult <= limit:
-            v_mult = 1
-            while v_mult <= limit:
-                ratio = round(v_mult / float(u_mult), RATIO_RESOLUTION)
-                if ratio not in processed_ratios:
-                    ag1 = PatternSafeGrid(self._bounds, diag_ang, u_mult, v_mult, False)
-                    ag2 = PatternSafeGrid(self._bounds, diag_ang, u_mult, v_mult, True)
-                    if ag1.is_valid() and ag2.is_valid():
-                        self.safe_angles.append(ag1)
-                        self.safe_angles.append(ag2)
-                        processed_ratios.add(ratio)
-                v_mult += 1
-            u_mult += 1
+    def best_grid(self, angle):
+        """(angle, span, offset, shift) of the repeat direction nearest to `angle`."""
+        def rank(step):
+            diff = abs(step[0] - angle % PI)
+            return (round(min(diff, PI - diff), 7), step[1])
 
-    def get_best_grid(self, axis_angle):
-        norm_ang = axis_angle % PI
-        return min(self.safe_angles, key=lambda g: abs((g.grid_angle % PI) - norm_ang))
+        _angle, span, col, row = min(self._steps, key=rank)
+        px, py = self.vector(col, row)
+        if py < -ZERO_TOL or (abs(py) <= ZERO_TOL and px < 0):
+            px, py = -px, -py
+        ux, uy = px / span, py / span
+        # The neighbour line: the lattice step that closes one cell with (col, row).
+        x, y = _bezout(col, row)
+        nx, ny = self.vector(-y, x)
+        offset = ux * ny - uy * nx
+        shift = ux * nx + uy * ny
+        if offset < 0:
+            offset, shift = -offset, -shift
+        return atan2(uy, ux) % PI, span, offset, shift % span
 
 
 class PatternGrid(object):
@@ -325,13 +280,15 @@ class PatternCompiler(object):
     Compiles arbitrary line segments inside a module [0, W] x [0, H]
     into an AutoCAD .pat string and/or Revit FillPattern.
     """
-    def __init__(self, name, width, height, is_model=True, shift_ratio=0.0):
+    def __init__(self, name, width, height, is_model=True, shift_ratio=0.0,
+                 shift_columns=False):
         self.name = re.sub(r'[\r\n\t,;]', '_', name.strip()) or "T3_Custom_Pattern"
         self.width = float(width)
         self.height = float(height)
         self.is_model = is_model
         self.shift_ratio = float(shift_ratio)  # e.g. 0.0 (stack), 0.5 (running bond 1/2), 0.333
-        self.domain = PatternDomain(self.width, self.height, is_model=is_model)
+        # shift_columns: every column moves up (vertical stagger) instead of every row
+        self.lattice = TileLattice(self.width, self.height, self.shift_ratio, shift_columns)
         self.grids = []
 
     def compile_lines(self, lines):
@@ -343,58 +300,15 @@ class PatternCompiler(object):
         if not lines:
             return self.grids
 
-        # Group lines by approximate angle
-        angle_groups = {}
         for (p1, p2) in lines:
-            sp = PatternPoint(p1[0], p1[1])
-            ep = PatternPoint(p2[0], p2[1])
-            pline = PatternLine(sp, ep)
-            if pline.length < ZERO_TOL:
+            pl = PatternLine(PatternPoint(p1[0], p1[1]), PatternPoint(p2[0], p2[1]))
+            if pl.length < ZERO_TOL:
                 continue
-
-            # Snap to safe angle
-            safe_grid = self.domain.get_best_grid(pline.angle)
-            snapped_angle = safe_grid.grid_angle
-
-            # Group key by angle in degrees rounded to 1 decimal place
-            ang_key = round(degrees(snapped_angle) % 180.0, 1)
-            if ang_key not in angle_groups:
-                angle_groups[ang_key] = {
-                    'safe_grid': safe_grid,
-                    'lines': []
-                }
-            angle_groups[ang_key]['lines'].append(pline)
-
-        for ang_key, grp in angle_groups.items():
-            safe_grid = grp['safe_grid']
-            ang = safe_grid.grid_angle
-            offset = safe_grid.offset
-            shift = safe_grid.shift
-
-            # Apply user shift_ratio if the line is strictly horizontal or vertical
-            if abs(ang) < 1e-4 or abs(ang - PI) < 1e-4:
-                # Horizontal line: offset = height, shift = width * shift_ratio
-                offset = self.height
-                shift = self.width * self.shift_ratio
-            elif abs(ang - HALF_PI) < 1e-4:
-                # Vertical line: offset = width, shift = height * shift_ratio
-                offset = self.width
-                shift = self.height * self.shift_ratio
-
-            # Calculate dash segments for lines in this group
-            for pl in grp['lines']:
-                # Find line length and repetition span
-                span = safe_grid.span if safe_grid.span > pl.length else self.width
-                pen_down = pl.length
-                pen_up = max(0.0, span - pen_down)
-
-                segs = [round_coord(pen_down)]
-                if pen_up > ZERO_TOL:
-                    segs.append(round_coord(pen_up))
-
-                orig = PatternPoint(pl.start_point.u, pl.start_point.v)
-                pgrid = PatternGrid(ang, orig, offset, shift, segs)
-                self.grids.append(pgrid)
+            ang, span, offset, shift = self.lattice.best_grid(pl.angle)
+            # As long as its repeat (or longer): a solid line, which has no segments.
+            pen_up = span - pl.length
+            segs = [round_coord(pl.length), round_coord(pen_up)] if pen_up > 1e-3 else []
+            self.grids.append(PatternGrid(ang, pl.start_point, offset, shift, segs))
 
         return self.grids
 
@@ -440,7 +354,9 @@ class PatternCompiler(object):
         return output
 
     def create_revit_pattern(self, doc=None, create_filled_region=False):
-        """Creates or updates DB.FillPatternElement in current Revit Document."""
+        """Create the pattern, or replace the one of the same name and target.
+
+        Returns (FillPatternElement, FilledRegionType or None)."""
         if not HAS_REVIT or not DB:
             raise RuntimeError("Revit API is not available in current environment.")
 
@@ -475,14 +391,8 @@ class PatternCompiler(object):
         # List[T](python_list) has no matching constructor under pythonnet 3.
         fill_pat.SetFillGrids(net_list(DB.FillGrid, rvt_grids))
 
-        # Check existing FillPatternElement
-        collector = DB.FilteredElementCollector(doc).OfClass(DB.FillPatternElement)
-        target_fpe = None
-        for elem in collector:
-            existing_fp = elem.GetFillPattern()
-            if existing_fp and existing_fp.Name == self.name and existing_fp.Target == fp_target:
-                target_fpe = elem
-                break
+        target_fpe = find_pattern(doc, self.name, self.is_model)
+        region = None
 
         with disposing(DB.Transaction(doc, "T3Lab: Make Pattern")) as t:
             t.Start()
@@ -494,20 +404,20 @@ class PatternCompiler(object):
                     fpe_result = DB.FillPatternElement.Create(doc, fill_pat)
 
                 if create_filled_region and fpe_result:
-                    self._create_filled_region_type(doc, self.name, fpe_result.Id)
-
-                t.Commit()
-                return fpe_result
-            except Exception as ex:
+                    region = self._create_filled_region_type(doc, self.name, fpe_result.Id)
+            except Exception:
                 t.RollBack()
-                raise ex
+                raise
+            if not committed(t):
+                raise RuntimeError("Revit rolled the pattern back; nothing was created.")
+            return fpe_result, region
 
     def _create_filled_region_type(self, doc, name, pattern_id):
         """Duplicates an existing FilledRegionType and assigns the new pattern."""
         fr_collector = DB.FilteredElementCollector(doc).OfClass(DB.FilledRegionType)
         first_fr = fr_collector.FirstElement()
         if not first_fr:
-            return
+            return None
 
         # Check if type name exists
         for fr in fr_collector:
@@ -528,18 +438,30 @@ class PatternCompiler(object):
         return new_fr
 
 
+def find_pattern(doc, name, is_model=True):
+    """The FillPatternElement with this name and target, or None."""
+    target = DB.FillPatternTarget.Model if is_model else DB.FillPatternTarget.Drafting
+    for elem in DB.FilteredElementCollector(doc).OfClass(DB.FillPatternElement):
+        pattern = elem.GetFillPattern()
+        if pattern and pattern.Name == name and pattern.Target == target:
+            return elem
+    return None
+
+
 def make_pattern(name, lines, width, height, is_model=True, shift_ratio=0.0,
-                 doc=None, create_filled_region=False):
-    """Helper function to compile lines and create Revit pattern directly."""
-    compiler = PatternCompiler(name, width, height, is_model=is_model, shift_ratio=shift_ratio)
+                 doc=None, create_filled_region=False, shift_columns=False):
+    """Compile lines and create the Revit pattern: (FillPatternElement, FilledRegionType or None)."""
+    compiler = PatternCompiler(name, width, height, is_model=is_model, shift_ratio=shift_ratio,
+                               shift_columns=shift_columns)
     compiler.compile_lines(lines)
     return compiler.create_revit_pattern(doc=doc, create_filled_region=create_filled_region)
 
 
 def export_pattern_to_file(file_path, name, lines, width, height,
-                           is_model=True, shift_ratio=0.0, unit='MM'):
+                           is_model=True, shift_ratio=0.0, unit='MM', shift_columns=False):
     """Helper function to compile lines and export .pat file."""
-    compiler = PatternCompiler(name, width, height, is_model=is_model, shift_ratio=shift_ratio)
+    compiler = PatternCompiler(name, width, height, is_model=is_model, shift_ratio=shift_ratio,
+                               shift_columns=shift_columns)
     compiler.compile_lines(lines)
     pat_str = compiler.to_pat_string(unit=unit)
     with io.open(file_path, 'w', encoding='utf-8') as f:

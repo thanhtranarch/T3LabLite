@@ -37,6 +37,7 @@ import json
 import numbers
 import os
 import re
+import time
 
 SETTING_KEY = 'agent_cursors_enabled'
 MAX_TARGETS = 12            # bounding boxes per call: keeps a bulk edit cheap
@@ -234,9 +235,15 @@ def is_enabled():
     return bool(_settings().get(SETTING_KEY, False))
 
 
+def _save(key, value):
+    """Raises when mcp_paths.json could not be written: the button says so."""
+    if _paths().set_setting(key, value) is False:
+        raise IOError('mcp_paths.json could not be written (locked or read-only)')
+
+
 def set_enabled(on):
     """Persist the toggle; the next tool call picks it up."""
-    _paths().set_setting(SETTING_KEY, bool(on))
+    _save(SETTING_KEY, bool(on))
     _cache['mtime'] = None
     if not on:
         hide()
@@ -270,7 +277,7 @@ def on_model():
 def set_option(name, value):
     for opt, key, _default in OPTIONS:
         if opt == name:
-            _paths().set_setting(key, bool(value))
+            _save(key, bool(value))
             _cache['mtime'] = None
             return bool(value)
     raise KeyError(name)

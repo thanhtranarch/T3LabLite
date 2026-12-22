@@ -2847,7 +2847,7 @@
                                                  Style="{StaticResource T3.RadioButton}"
                                                  Checked="options_changed"
                                                  Content="Replace annotations (deletes them first)"
-                                                 ToolTip="Deletes tags, dimensions, text and detail items of the target views after a confirmation; views, sheets and model elements are never deleted"/>
+                                                 ToolTip="On target views that match a source view, deletes the kinds set to Clone after a confirmation, then clones them again; kinds set to Skip, views, sheets and model elements are kept"/>
 
                                     <TextBlock Text="MATCHING" Style="{StaticResource T3.Label}" Margin="0,24,0,4"/>
                                     <Separator Style="{StaticResource T3.Rule}" Margin="0,0,0,12"/>

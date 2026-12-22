@@ -6,7 +6,7 @@ open project (or a loaded link) into one or more open projects.
 Hai nửa tách bạch:
   * plan_transfer()  — Python thuần: quyết định family nào copy / overwrite /
                         bỏ qua và vì sao. Test được không cần Revit
-                        (dev/test_family_transfer.py).
+                        (lite_guard/test_family_transfer.py).
   * execute_plan()   — chạy kế hoạch trên Revit, gói trong MỘT TransactionGroup
                         ở project đích để Ctrl+Z gỡ cả lần chuyển bằng một bước.
                         execute_plans() chạy nó cho từng project đích được tick.
@@ -193,7 +193,7 @@ _HANDLERS = None
 def _overwrite_family(src_doc, dst_doc, action, overwrite_values):
     """EditFamily + LoadFamily vào đích, rồi xoá type thừa. Trả về số type được chọn."""
     from Autodesk.Revit.DB import Transaction, ElementId
-    from Snippets._compat import net_list
+    from Snippets._compat import committed, net_list
 
     family = src_doc.GetElement(action.family.family_id)
     fam_doc = src_doc.EditFamily(family)
@@ -214,11 +214,17 @@ def _overwrite_family(src_doc, dst_doc, action, overwrite_values):
         try:
             silence_warnings(t)
             dst_doc.Delete(net_list(ElementId, extra))
-            t.Commit()
+            if not committed(t):
+                raise RuntimeError(u"loaded, but Revit kept the types you did not select")
         except Exception:
             _rollback(t)
             raise
     return len(action.types)
+
+
+def _assimilated(group):
+    from Autodesk.Revit.DB import TransactionStatus
+    return group.Assimilate() == TransactionStatus.Committed
 
 
 def execute_plan(src_doc, dst_doc, actions, overwrite_values=False, step=None):
@@ -230,7 +236,7 @@ def execute_plan(src_doc, dst_doc, actions, overwrite_values=False, step=None):
     from Autodesk.Revit.DB import (TransactionGroup, Transaction, SubTransaction,
                                    ElementTransformUtils, CopyPasteOptions,
                                    Transform, ElementId)
-    from Snippets._compat import net_list
+    from Snippets._compat import committed, net_list
 
     results = [Result(a.family.name, "skipped", 0, a.reason)
                for a in actions if a.kind == SKIP_KIND]
@@ -270,14 +276,17 @@ def execute_plan(src_doc, dst_doc, actions, overwrite_values=False, step=None):
                     try:
                         ElementTransformUtils.CopyElements(
                             src_doc, ids, dst_doc, Transform.Identity, options)
-                        sub.Commit()
+                        if not committed(sub):
+                            raise RuntimeError(u"Revit rolled the copy back")
                         results.append(Result(action.family.name, "ok",
                                               len(action.types), u"copied"))
                     except Exception as exc:
                         _rollback(sub)
                         results.append(Result(action.family.name, "failed", 0,
                                               _error_text(exc)))
-                t.Commit()
+                if not committed(t):         # none of the copies is in the project
+                    results = [Result(r.name, "failed", 0, u"Revit rolled the copy back")
+                               if r.status == "ok" else r for r in results]
             except Exception:
                 _rollback(t)
                 raise
@@ -298,7 +307,8 @@ def execute_plan(src_doc, dst_doc, actions, overwrite_values=False, step=None):
 
         for action in pending:
             results.append(Result(action.family.name, "skipped", 0, u"stopped"))
-        group.Assimilate()
+        if not _assimilated(group):
+            raise RuntimeError(u"Revit rolled the transfer back")
     except Exception:
         _rollback(group)
         raise

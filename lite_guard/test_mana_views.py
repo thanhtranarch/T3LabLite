@@ -14,6 +14,7 @@ import sys
 import tempfile
 from types import SimpleNamespace as NS
 import unittest
+import uuid
 from unittest.mock import Mock, patch
 import zipfile
 from t3dialog_stub import t3_dialogs  # noqa: E402
@@ -37,6 +38,28 @@ def definitions(relative, scope, names=None):
     return NS(**scope)
 
 
+def short_error(ex):
+    return str(ex).split('\n')[0]
+
+
+class FakeGroup:
+    def __init__(self, doc, label):
+        self.label, self.end = label, None
+        doc.groups.append(self)
+
+    def Start(self):
+        return STATUS.Started
+
+    def Assimilate(self):
+        self.end = 'one undo step'
+
+    def RollBack(self):
+        self.end = 'rolled back'
+
+    def Dispose(self):
+        pass
+
+
 class FakeView:
     def __init__(self, doc, ident, name, template=False):
         self.doc, self.Id = doc, ident
@@ -45,10 +68,15 @@ class FakeView:
         self.title = ''
         self.readonly = self.reject_title = self.reject_duplicate_name = False
         self.can_duplicate = self.valid_template = True
+        self.dependents = []
 
     def __setattr__(self, key, value):
         if key == 'Name' and getattr(self, 'reject_duplicate_name', False):
             raise ValueError('duplicate naming rejected')
+        if key == 'Name' and any(v is not self and v.Name == value and
+                                 v.IsTemplate == self.__dict__.get('IsTemplate', v.IsTemplate)
+                                 for v in self.doc.views.values()):
+            raise ValueError('name is already in use')
         object.__setattr__(self, key, value)
 
     def get_Parameter(self, key):
@@ -63,6 +91,9 @@ class FakeView:
     def CanViewBeDuplicated(self, option):
         return self.can_duplicate
 
+    def GetDependentViewIds(self):
+        return list(self.dependents)
+
     def Duplicate(self, option):
         new = self.doc.add(self.Name + ' API copy', self.IsTemplate)
         new.reject_duplicate_name = self.doc.reject_duplicate_name
@@ -73,6 +104,7 @@ class FakeDoc:
     def __init__(self):
         self.views = {}
         self.reject_duplicate_name = False
+        self.groups, self.viewports = [], []
 
     def add(self, name, template=False):
         ident = max(self.views, default=0) + 1
@@ -84,8 +116,10 @@ class FakeDoc:
         return self.views[ident]
 
     def Delete(self, ident):
-        del self.views[ident]
-        return [ident]
+        gone = [ident] + self.views[ident].dependents
+        for key in gone:
+            del self.views[key]
+        return gone
 
 
 class FakeTransaction:
@@ -143,6 +177,7 @@ class ManaViewsTests(unittest.TestCase):
         self.view = self.doc.add('Plan')
         self.transactions = []
         self.outcomes = []
+        self.view_scans, self.view_types = 0, []
         self.start_status = STATUS.Started
 
         def factory(doc, label):
@@ -152,18 +187,25 @@ class ManaViewsTests(unittest.TestCase):
             return tx
 
         db = NS(Transaction=factory, TransactionStatus=STATUS,
-                FilteredElementCollector=lambda doc: NS(OfClass=lambda cls: list(doc.views.values())),
+                TransactionGroup=FakeGroup,
+                FilteredElementCollector=lambda doc: NS(OfClass=self.collect),
+                Viewport='Viewport', ScheduleSheetInstance='ScheduleSheetInstance',
                 View=FakeView, ElementId=NS(InvalidElementId=-1),
                 BuiltInParameter=NS(VIEW_DESCRIPTION=1),
                 ViewDetailLevel=NS(Coarse='Coarse', Medium='Medium', Fine='Fine'),
                 ViewDuplicateOption=NS(Duplicate='Duplicate'))
-        self.core = definitions('core/mana_views.py', {'DB': db})
+        self.core = definitions('core/mana_views.py', {
+            'DB': db, 'uuid': uuid, 'eid_value': lambda eid: eid, 'short_error': short_error,
+            'template_views': self.template_views})
         self.pend = definitions('GUI/GridPendingEdits.py',
                                 {'PENDING_ATTR': '_t3_pending', 'DIRTY_PREFIX': 'dirty_'})
         self.messages = Mock(return_value=True)     # confirm() answers yes
         self.scope = dict(T3WPFWindow=object, _pend=self.pend,
                           VIEW_EDIT_FIELDS=FIELDS, TMPL_EDIT_FIELDS=('name',),
                           **t3_dialogs(self.messages),
+                          **{name: getattr(self.core, name) for name in (
+                              'OneUndo', 'delete_impact', 'delete_views', 'name_swaps',
+                              'rename_together', 'templates_by_name')},
                           write_field=self.core.write_field, rename_template=self.core.rename_template,
                           PendingCommit=self.core.PendingCommit, excel_table=self.core.excel_table,
                           excel_updates=self.core.excel_updates,
@@ -182,6 +224,20 @@ class ManaViewsTests(unittest.TestCase):
         w.step_progress = Mock(return_value=True)
         w.views_grid = Mock()
         w._load_views_data = self.reload_views
+
+    def collect(self, cls):
+        if cls == 'Viewport':
+            return self.doc.viewports
+        self.view_scans += cls is FakeView
+        return [] if cls == 'ScheduleSheetInstance' else list(self.doc.views.values())
+
+    def template_views(self, doc):
+        """Snippets.usage.template_views: views, then view types naming a default."""
+        used = {}
+        for view in list(doc.views.values()) + self.view_types:
+            if view.ViewTemplateId > 0:
+                used.setdefault(view.ViewTemplateId, []).append(view)
+        return used
 
     def row(self, view):
         row = NS(id=view.Id, element=view, is_selected=False, name=view.Name, view_type='Plan',
@@ -275,14 +331,79 @@ class ManaViewsTests(unittest.TestCase):
         template = self.doc.add('Template', True)
         other = self.doc.add('Other')
         self.view.ViewTemplateId = template.Id
-        self.assertEqual(self.core.delete_views(self.doc, [template, other]), (1, 1))
+        self.assertEqual(self.core.delete_views(self.doc, [template, other]),
+                         (1, ['Template: in use by 1 view(s) or view type(s)']))
         self.assertIn(template.Id, self.doc.views)
         self.assertNotIn(other.Id, self.doc.views)
         self.assertEqual(len(self.transactions), 1)
 
+    def test_default_template_of_a_view_type_is_not_deleted(self):
+        template = self.doc.add('Template', True)
+        self.view_types = [NS(ViewTemplateId=template.Id)]
+        self.assertEqual(self.core.delete_views(self.doc, [template])[0], 0)
+        self.assertIn(template.Id, self.doc.views)
+
+    def test_delete_names_what_goes_with_the_views(self):
+        """Dependents and sheet placements are in the confirm; a selected dependent
+        that went with its parent is deleted, not failed."""
+        ticked, other = self.doc.add('Plan - A'), self.doc.add('Plan - B')
+        self.view.dependents = [ticked.Id, other.Id]
+        sheet = self.doc.add('Sheet')
+        sheet.SheetNumber = 'A101'
+        self.doc.viewports = [NS(ViewId=self.view.Id, SheetId=sheet.Id)]
+        self.window.all_views.append(self.row(ticked))
+        for row in self.window.all_views:
+            row.is_selected = True
+        self.window._on_views_refresh = Mock()
+        self.window._on_views_delete(None, None)
+        question, result = [str(call.args[0]) for call in self.messages.call_args_list]
+        self.assertIn('1 dependent view(s) will be deleted too:\nPlan - B', question)
+        self.assertIn('1 placement(s) will disappear from sheets:\nPlan (A101)', question)
+        self.assertEqual(result, 'Deleted: 2')
+        self.assertEqual(list(self.doc.views), [sheet.Id])
+
+    def test_apply_swaps_names_in_one_undo_step(self):
+        second = self.doc.add('Second')
+        self.window.all_views.append(self.row(second))
+        first_row, second_row = self.window.all_views
+        self.stage(first_row, 'name', 'Second')
+        self.stage(first_row, 'scale', '50')
+        self.stage(second_row, 'name', 'Plan')
+        self.window._on_views_apply(Mock(), None)
+        self.assertEqual((self.view.Name, second.Name, self.view.Scale), ('Second', 'Plan', 50))
+        self.assertEqual(self.pend.pending_count(self.window.all_views), 0)
+        self.assertEqual([g.end for g in self.doc.groups], ['one undo step'])
+        self.window._set_status.assert_called_with('Applied 3 cells.')
+
+    def test_template_names_can_be_swapped(self):
+        a, b = self.doc.add('TA', True), self.doc.add('TB', True)
+        self.window.all_templates_data = [self.row(a), self.row(b)]
+        for row, name in zip(self.window.all_templates_data, ('TB', 'TA')):
+            self.stage(row, 'name', name)
+        self.window._on_tmpl_apply(None, None)
+        self.assertEqual((a.Name, b.Name), ('TB', 'TA'))
+        self.assertEqual([g.end for g in self.doc.groups], ['one undo step'])
+
+    def test_apply_reads_the_template_list_once(self):
+        template = self.doc.add('Template', True)
+        for name in ('Second', 'Third'):
+            self.window.all_views.append(self.row(self.doc.add(name)))
+        for row in self.window.all_views:
+            self.stage(row, 'view_template', 'Template')
+        self.view_scans = 0
+        self.window._on_views_apply(Mock(), None)
+        self.assertEqual(self.view.ViewTemplateId, template.Id)
+        self.assertEqual(self.view_scans, 1)
+
+    def test_nothing_written_leaves_no_undo_step(self):
+        self.stage(self.window.all_views[0], 'scale', '0')
+        self.window._on_views_apply(Mock(), None)
+        self.assertEqual([g.end for g in self.doc.groups], ['rolled back'])
+
     def test_rejected_delete_restores_element(self):
         self.outcomes = [STATUS.RolledBack]
-        self.assertEqual(self.core.delete_views(self.doc, [self.view]), (0, 1))
+        self.assertEqual(self.core.delete_views(self.doc, [self.view]),
+                         (0, ['Plan: Revit did not commit Delete view']))
         self.assertIs(self.doc.views[self.view.Id], self.view)
 
     def test_template_rename_rollback_restores_original(self):

@@ -35,16 +35,27 @@ class Element(object):
 
 CLASSES = ('View CurveElement Material FilledRegionType LinePatternElement FillPatternElement '
            'TextNoteType TextNote DimensionType Dimension GroupType Group GridType LevelType WallType '
-           'FloorType RoofType CeilingType ElementType').split()
+           'FloorType RoofType CeilingType ElementType ViewFamilyType Family FamilySymbol FamilyInstance '
+           'IndependentTag RailingType ViewSheet ViewSchedule Viewport ScheduleSheetInstance '
+           'ImportInstance CADLinkType DesignOption ModelCurve').split()
 db = types.ModuleType('Autodesk.Revit.DB')
 for name in CLASSES:
     setattr(db, name, type(name, (Element,), {}))
-for name in ('GridType', 'LevelType', 'WallType', 'TextNoteType', 'DimensionType'):
+for name in ('GridType', 'LevelType', 'WallType', 'TextNoteType', 'DimensionType', 'FamilySymbol',
+             'RailingType', 'ViewFamilyType', 'CADLinkType', 'GroupType'):
     setattr(db, name, type(name, (db.ElementType,), {}))
 db.StorageType = NS(ElementId='ElementId', String='String')
 db.GraphicsStyleType = NS(Projection='P', Cut='C')
 db.FillPatternTarget = NS(Drafting='Drafting', Model='Model')
-db.BuiltInCategory = NS(OST_Lines='lines')
+for name in ('ViewSheet', 'ViewSchedule'):
+    setattr(db, name, type(name, (db.View,), {}))
+db.WallSweepType = NS(Sweep='sweep', Reveal='reveal')
+db.ViewType = NS(Legend='Legend', DrawingSheet='DrawingSheet', FloorPlan='FloorPlan')
+BIC = ('OST_GenericAnnotation OST_Tags OST_Callouts OST_DoorTags OST_WindowTags OST_RoomTags '
+       'OST_WallTags OST_AreaTags OST_MEPSpaceTags OST_DetailComponents OST_ProfileFamilies '
+       'OST_TitleBlocks OST_Viewers OST_Sheets OST_Revisions OST_RoomSeparationLines '
+       'OST_MEPSpaceSeparationLines OST_IOSAttachedDetailGroups OST_Doors OST_TextNotes').split()
+db.BuiltInCategory = NS(OST_Lines='lines', **dict((n, -2000 - i) for i, n in enumerate(BIC)))
 
 
 class Collector(object):
@@ -53,6 +64,14 @@ class Collector(object):
 
     def OfClass(self, cls):
         self.items = [e for e in self.items if isinstance(e, cls)]
+        return self
+
+    def OfCategory(self, bic):
+        self.items = [e for e in self.items if e.Category is not None and e.Category.Id == bic]
+        return self
+
+    def OwnedByView(self, view_id):
+        self.items = [e for e in self.items if getattr(e, 'OwnerViewId', -1) == view_id]
         return self
 
     def WhereElementIsNotElementType(self):
@@ -69,11 +88,21 @@ class Collector(object):
 db.FilteredElementCollector = Collector
 revit_pkg = types.ModuleType('Autodesk.Revit')
 revit_pkg.DB = db
-sys.modules.update({'Autodesk': types.ModuleType('Autodesk'), 'Autodesk.Revit': revit_pkg,
+arch = types.ModuleType('Autodesk.Revit.DB.Architecture')
+arch.Room = type('Room', (Element,), {})
+for name in ('SpatialElement', 'Area', 'ElementId', 'Transaction', 'TransactionGroup',
+             'TransactionStatus'):
+    setattr(db, name, type(name, (object,), {}))
+generic = types.ModuleType('System.Collections.Generic')
+generic.List = list
+sys.modules.update({'Autodesk.Revit.DB.Architecture': arch, 'System': types.ModuleType('System'),
+                    'System.Collections': types.ModuleType('System.Collections'),
+                    'System.Collections.Generic': generic, 'Autodesk': types.ModuleType('Autodesk'), 'Autodesk.Revit': revit_pkg,
                     'Autodesk.Revit.DB': db})
 
 from Snippets import usage                                           # noqa: E402
 from Services.ModelAuditor.smart_purge import purge_scanner as ps    # noqa: E402
+from Services.ModelAuditor.smart_purge.purge_categories_v2 import create_purge_categories  # noqa: E402
 
 
 class Category(object):
@@ -108,7 +137,58 @@ def doc(elements=(), categories=()):
               GetElement=by_id.get)
 
 
+BC = db.BuiltInCategory
+
+
+def bic(name):
+    return Category(getattr(BC, name), name=name)
+
+
+def family(fid, category, *type_ids):
+    fam = db.Family(fid, 'Family %d' % fid, FamilyCategory=bic(category),
+                    GetFamilySymbolIds=lambda: list(type_ids))
+    return [fam] + [db.FamilySymbol(t, 'Type %d' % t, Family=fam, Category=fam.FamilyCategory)
+                    for t in type_ids]
+
+
+def sheet(eid, number, placeholder=False):
+    return db.ViewSheet(eid, 'Sheet', IsTemplate=False, IsPlaceholder=placeholder,
+                        SheetNumber=number, ViewTemplateId=-1, ViewType='DrawingSheet')
+
+
+def schedule(eid, name, key=False):
+    return db.ViewSchedule(eid, name, IsTemplate=False, IsTitleblockRevisionSchedule=False,
+                           ViewTemplateId=-1, ViewType='Schedule',
+                           Definition=NS(IsKeySchedule=key, CategoryId=5))
+
+
+def on_sheet(eid, sheet_id, schedule_id, titleblock=False):
+    return db.ScheduleSheetInstance(eid, OwnerViewId=sheet_id, ScheduleId=schedule_id,
+                                    IsTitleblockRevisionSchedule=titleblock,
+                                    Category=bic('OST_Doors'))
+
+
 class Usage(unittest.TestCase):
+    def test_a_view_type_default_counts_as_template_use(self):
+        d = doc([view(90, is_template=True), db.ViewFamilyType(7, DefaultTemplateId=90),
+                 db.ViewFamilyType(8, DefaultTemplateId=-1)])
+        self.assertEqual([u.Id for u in usage.template_views(d)[90]], [7])
+
+    def test_types_named_by_wall_sweeps_and_railings_are_in_use(self):
+        structure = NS(GetLayers=lambda: [], GetWallSweepsInfo=lambda kind: [
+            NS(ProfileId={'sweep': 11, 'reveal': 12}[kind])])
+        wall = db.WallType(1, GetCompoundStructure=lambda: structure)
+        rails = NS(GetNonContinuousRailCount=lambda: 1,
+                   GetNonContinuousRail=lambda i: NS(ProfileId=13))
+        post = NS(BalusterFamilyId=15)
+        placement = NS(BalusterPattern=NS(GetBalusterCount=lambda: 1,
+                                          GetBaluster=lambda i: NS(BalusterFamilyId=14)),
+                       PostPattern=NS(StartPost=post, CornerPost=post, EndPost=NS(BalusterFamilyId=16)),
+                       BalusterPerTreadFamilyId=-1)
+        railing = db.RailingType(2, RailStructure=rails, BalusterPlacement=placement)
+        mullion = db.ElementType(3, params=[17, 3])
+        self.assertEqual(usage.types_in_use(doc([wall, railing, mullion])), set(range(11, 18)))
+
     def test_type_counts_ignore_elements_without_a_type(self):
         d = doc([db.TextNote(1, type_id=50), db.TextNote(2, type_id=50), db.TextNote(3)])
         self.assertEqual(usage.type_counts(d, db.TextNote), {50: 2})
@@ -193,6 +273,83 @@ class Scanners(unittest.TestCase):
         d = doc([db.CurveElement(1, LineStyle=used.GetGraphicsStyle('P'))],
                 [Category(7, subs=[used, free])])
         self.assertEqual(self.names(ps.LineStyleScanner(d)), ['Free'])
+
+    def scan(self, name, d):
+        return ps.create_scanner(name, d).scan()
+
+    def scan_ids(self, name, d):
+        return [i['id'] for i in self.scan(name, d)]
+
+    def test_a_schedule_on_a_sheet_is_not_offered(self):
+        d = doc([sheet(500, 'A1'), schedule(601, 'Doors'), schedule(602, 'Loose'),
+                 schedule(603, 'Keys', key=True), on_sheet(700, 500, 601)])
+        self.assertEqual(self.scan_ids('UnusedSchedulesScanner', d), [602])
+
+    def test_only_a_bare_sheet_is_empty(self):
+        d = doc([sheet(501, 'viewport'), sheet(502, 'schedule'), sheet(503, 'note'),
+                 sheet(504, 'placeholder', placeholder=True), sheet(505, 'bare'),
+                 db.Viewport(801, SheetId=501, ViewId=1), on_sheet(802, 502, 601),
+                 db.TextNote(803, OwnerViewId=503, Category=bic('OST_TextNotes')),
+                 db.FamilyInstance(804, OwnerViewId=505, Category=bic('OST_TitleBlocks')),
+                 on_sheet(805, 505, 602, titleblock=True), Element(806, OwnerViewId=505)])
+        self.assertEqual(self.scan_ids('EmptySheetsScanner', d), [505])
+
+    def test_a_separation_line_with_a_curve_is_not_offered(self):
+        room = bic('OST_RoomSeparationLines')
+
+        class Unreadable(db.ModelCurve):
+            @property
+            def GeometryCurve(self):
+                raise RuntimeError('not now')
+
+        d = doc([db.ModelCurve(901, Category=room, GeometryCurve='line',
+                               get_Geometry=lambda options: iter(())),
+                 db.ModelCurve(902, Category=room, GeometryCurve=None),
+                 Unreadable(903, Category=room)])
+        self.assertEqual(self.scan_ids('UnplacedSeparatorsScanner', d), [902])
+
+    def test_cad_links_are_left_out_and_imports_are_not_a_default(self):
+        d = doc([db.ImportInstance(911, 'link', IsLinked=True, OwnerViewId=-1),
+                 db.ImportInstance(912, 'import', IsLinked=False, OwnerViewId=-1)])
+        items = self.scan('ImportSymbolsScanner', d)
+        self.assertEqual([i['id'] for i in items], [912])
+        self.assertIn('may be in use', items[0]['warning'])
+        category = [c for c in create_purge_categories() if c.id == 'import_symbols'][0]
+        self.assertFalse(category.default_checked)
+
+    def test_placed_tags_and_named_profiles_keep_their_families(self):
+        d = doc(family(1000, 'OST_DoorTags', 1001, 1002) + family(1010, 'OST_WindowTags', 1011)
+                + family(1020, 'OST_ProfileFamilies', 1021) + family(1030, 'OST_ProfileFamilies', 1031)
+                + family(1040, 'OST_Doors', 1041)
+                + [db.IndependentTag(1, type_id=1001), db.ElementType(2, params=[1021])])
+        self.assertEqual(self.scan_ids('AnnotationFamiliesScanner', d), [1010])
+        self.assertEqual(self.scan_ids('ProfileFamiliesScanner', d), [1030])
+        self.assertEqual(self.scan_ids('UnusedFamiliesScanner', d), [1030, 1040])
+        self.assertEqual(self.scan_ids('UnusedFamilyTypesScanner', d), [1002, 1011, 1031, 1041])
+
+    def test_temporary_views_need_a_whole_word_and_no_sheet(self):
+        names = ('Threshold Plan', 'Old Wing', 'temp_L1', 'Level 1 Copy 1', 'Placed test', 'Bold')
+        views = []
+        for i, name in enumerate(names):
+            v = view(i + 101)
+            v.Name, v.GetDependentViewIds = name, lambda: []
+            views.append(v)
+        views[2].GetDependentViewIds = lambda: [77]
+        d = doc(views + [db.Viewport(50, SheetId=1, ViewId=105), db.Viewport(51, SheetId=1, ViewId=77)])
+        self.assertEqual(self.scan_ids('TempWorkingViewsScanner', d), [102, 104])
+
+    def test_attached_detail_groups_are_not_offered(self):
+        d = doc([db.GroupType(301, 'Attached', Category=bic('OST_IOSAttachedDetailGroups')),
+                 db.GroupType(302, 'Kit', Category=bic('OST_Doors'))])
+        self.assertEqual(self.scan_ids('UnusedGroupsScanner', d), [302])
+
+    def test_every_scanner_raises_when_it_cannot_read_the_model(self):
+        class Broken(object):
+            def __getattr__(self, name):
+                raise RuntimeError('unreadable')
+        for category in create_purge_categories():
+            with self.assertRaises(Exception, msg=category.id):
+                self.scan(category.scanner_class, Broken())
 
     def test_a_failed_scan_raises_instead_of_reporting_nothing(self):
         with self.assertRaises(Exception):

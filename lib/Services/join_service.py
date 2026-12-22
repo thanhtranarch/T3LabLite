@@ -37,12 +37,13 @@ try:
         GeometryElement,
         BooleanOperationsUtils,
         BooleanOperationsType,
+        SolidUtils,
     )
 except Exception:
     Transaction = TransactionStatus = FilteredElementCollector = BuiltInCategory = JoinGeometryUtils = None
     BoundingBoxIntersectsFilter = Outline = IFailuresPreprocessor = FailureProcessingResult = FailureSeverity = None
     Options = ViewDetailLevel = Solid = GeometryInstance = GeometryElement = None
-    BooleanOperationsUtils = BooleanOperationsType = None
+    BooleanOperationsUtils = BooleanOperationsType = SolidUtils = None
 
 logger = script.get_logger()
 JOIN_CANCELLED_MESSAGE = (
@@ -84,6 +85,7 @@ class JoinFailuresPreprocessor(IFailuresPreprocessor):
     __namespace__ = clr_namespace('JoinServiceFailures')
 
     def PreprocessFailures(self, failuresAccessor):
+        resolved = False
         for f in failuresAccessor.GetFailureMessages():
             sev = f.GetSeverity()
             if sev == FailureSeverity.Warning:
@@ -91,9 +93,12 @@ class JoinFailuresPreprocessor(IFailuresPreprocessor):
             elif sev == FailureSeverity.Error and f.HasResolutions():
                 try:
                     failuresAccessor.ResolveFailure(f)
+                    resolved = True
                 except Exception:
                     pass
-        return FailureProcessingResult.Continue
+        # Resolved errors only take effect with ProceedWithCommit.
+        return (FailureProcessingResult.ProceedWithCommit if resolved
+                else FailureProcessingResult.Continue)
 
 
 def _design_option_id(el):
@@ -281,6 +286,27 @@ def _inside_ratio(inner, outer):
     return min(shared / total, 1.0)
 
 
+def _solids_meet(a, b):
+    """True when two elements touch or overlap, not only their bounding boxes: Revit joins
+    a pair that is apart too, with a "joined but do not intersect" warning. Unknown = True."""
+    try:
+        solids_a, solids_b = _element_solids(a), _element_solids(b)
+        if not solids_a or not solids_b:
+            return True
+        for one in solids_a:
+            for two in solids_b:
+                both = BooleanOperationsUtils.ExecuteBooleanOperation(
+                    one, two, BooleanOperationsType.Union)
+                # Solids that meet melt into fewer pieces.
+                if (len(list(SolidUtils.SplitVolumes(both))) <
+                        len(list(SolidUtils.SplitVolumes(one))) +
+                        len(list(SolidUtils.SplitVolumes(two)))):
+                    return True
+        return False
+    except Exception:
+        return True
+
+
 class EmbedState(object):
     """Per-run memory: boxes and volumes as they were when first read, and one
     verdict per pair so a pair met again by a later rule keeps the same order."""
@@ -361,7 +387,8 @@ def _apply_join_order(document, el, cand, switch_order, inner):
     cutter = inner if inner is not None else (el if switch_order else None)
     if cutter is None:
         return False
-    other = cand if cutter is el else el
+    # By id: the verdict may hold another wrapper of the same element.
+    other = cand if eid_value(cutter.Id) == eid_value(el.Id) else el
     if JoinGeometryUtils.IsCuttingElementInJoin(document, cutter, other):
         return False
     JoinGeometryUtils.SwitchJoinOrder(document, cutter, other)
@@ -402,6 +429,18 @@ def _commit_join(transaction):
     if status != TransactionStatus.Committed:
         raise RuntimeError("Join transaction was not committed: {}. "
                            "Resolve any Revit failure dialog before running again.".format(status))
+
+
+def _count_lost(document, changed, mode):
+    """Pairs Revit undid while resolving failures at commit ("Unjoin Elements")."""
+    lost = 0
+    for el, cand in changed:
+        try:
+            if JoinGeometryUtils.AreElementsJoined(document, el, cand) != (mode == "Join"):
+                lost += 1
+        except Exception:
+            lost += 1
+    return lost
 
 
 def run_join(rules, scope="Active View", mode="Join", switch_order=False,
@@ -445,6 +484,7 @@ def run_join(rules, scope="Active View", mode="Join", switch_order=False,
     total_skipped = 0
     total_switched = 0
     total_errors  = 0
+    changed = []                # (el, cand) joined / unjoined, checked again after commit
     total_rules = len(rules)
     state = EmbedState() if (protect_embedded and mode == "Join") else None
 
@@ -477,23 +517,41 @@ def run_join(rules, scope="Active View", mode="Join", switch_order=False,
             priority_elements = _collect_elements(
                 document, priority_bic, scope, view_id, selected_ids
             )
-            n_elements = len(priority_elements)
+            # "Selected" means either side of the rule: selecting only the walls must
+            # still join them to the floors that cut them.
+            work = [(e, False) for e in priority_elements]
+            if scope == "Selected Elements" and priority_bic != joinwith_bic:
+                work += [(e, True) for e in _collect_elements(
+                    document, joinwith_bic, scope, view_id, selected_ids)]
+            in_view = None
+            if scope == "Active View" and view_id:
+                in_view = set(eid_value(e.Id) for e in _collect_elements(
+                    document, joinwith_bic, scope, view_id))
+            n_elements = len(work)
 
             processed_pairs = set()
 
-            for el_idx, el in enumerate(priority_elements):
+            for el_idx, (item, flipped) in enumerate(work):
                 if cancel_check and cancel_check():
                     _commit_join(t)
+                    lost = _count_lost(document, changed, mode)
+                    total_joined -= lost
+                    total_errors += lost
                     if stats is not None:
                         _fill_stats(stats, state, switched=total_switched)
                     return (total_joined, total_skipped, total_errors,
                             JOIN_CANCELLED_MESSAGE)
 
+                # One model-wide box query per element, then the view's ids: a view
+                # collector per element is far slower.
                 candidates = _get_intersecting_elements(
-                    document, el, joinwith_bic, scope, view_id
+                    document, item, priority_bic if flipped else joinwith_bic, None
                 )
 
-                for cand in candidates:
+                for other in candidates:
+                    if in_view is not None and eid_value(other.Id) not in in_view:
+                        continue
+                    el, cand = (other, item) if flipped else (item, other)
                     if not _same_design_option(el, cand):
                         total_skipped += 1
                         continue
@@ -510,6 +568,9 @@ def run_join(rules, scope="Active View", mode="Join", switch_order=False,
                         are_joined = JoinGeometryUtils.AreElementsJoined(document, el, cand)
 
                         if mode == "Join":
+                            if not are_joined and not _solids_meet(el, cand):
+                                total_skipped += 1
+                                continue
                             check = None
                             if state is not None:
                                 check = state.check(document, el, cand, are_joined, pair_key)
@@ -522,6 +583,7 @@ def run_join(rules, scope="Active View", mode="Join", switch_order=False,
                             if not are_joined:
                                 JoinGeometryUtils.JoinGeometry(document, el, cand)
                                 total_joined += 1
+                                changed.append((el, cand))
                             else:
                                 total_skipped += 1
 
@@ -543,6 +605,7 @@ def run_join(rules, scope="Active View", mode="Join", switch_order=False,
                             if are_joined:
                                 JoinGeometryUtils.UnjoinGeometry(document, el, cand)
                                 total_joined += 1
+                                changed.append((el, cand))
                             else:
                                 total_skipped += 1
 
@@ -556,6 +619,9 @@ def run_join(rules, scope="Active View", mode="Join", switch_order=False,
                         u"{} · {}/{}".format(rule_label, el_idx + 1, n_elements))
 
         _commit_join(t)
+        lost = _count_lost(document, changed, mode)
+        total_joined -= lost
+        total_errors += lost
         if stats is not None:
             _fill_stats(stats, state, switched=total_switched)
         return (total_joined, total_skipped, total_errors, None)
@@ -588,8 +654,13 @@ def count_pairs(rules, scope="Active View", mode="Join", doc=None, selected_ids=
         if not priority_bic or not joinwith_bic:
             continue
         seen = set()
-        for el in _collect_elements(document, priority_bic, scope, view_id, selected_ids):
-            for cand in _get_intersecting_elements(document, el, joinwith_bic, scope, view_id):
+        work = [(e, joinwith_bic) for e in
+                _collect_elements(document, priority_bic, scope, view_id, selected_ids)]
+        if scope == "Selected Elements" and priority_bic != joinwith_bic:
+            work += [(e, priority_bic) for e in
+                     _collect_elements(document, joinwith_bic, scope, view_id, selected_ids)]
+        for el, other_bic in work:
+            for cand in _get_intersecting_elements(document, el, other_bic, scope, view_id):
                 key = (min(eid_value(el.Id), eid_value(cand.Id)),
                        max(eid_value(el.Id), eid_value(cand.Id)))
                 if key in seen:
@@ -603,7 +674,8 @@ def count_pairs(rules, scope="Active View", mode="Join", doc=None, selected_ids=
                     joined = JoinGeometryUtils.AreElementsJoined(document, el, cand)
                 except Exception:
                     joined = None
-                if key not in planned and joined is not None and joined == (mode == "Unjoin"):
+                if (key not in planned and joined is not None and joined == (mode == "Unjoin")
+                        and (joined or _solids_meet(el, cand))):
                     planned.add(key)
                     row["to_change"] += 1
                 else:

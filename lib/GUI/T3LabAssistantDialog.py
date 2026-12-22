@@ -34,6 +34,7 @@ import clr
 import json
 import re
 import datetime
+import threading
 
 clr.AddReference('PresentationFramework')
 clr.AddReference('PresentationCore')
@@ -168,7 +169,7 @@ from GUI.assistant.launchers import (_get_tool_script_dir, _load_script,
 from GUI.assistant.history import (LEGACY_DOC_KEY, _LEGACY_CHAT_HISTORY_DIR,
                                    MAX_ARCHIVED_SESSIONS, _chat_history_dir,
                                    _prune_archived_sessions, _active_doc,
-                                   _get_doc_key, _history_file,
+                                   _get_doc_key, _get_doc_title, _history_file,
                                    save_chat_history, _is_stale_tool_call_blob,
                                    _history_path_for_read, load_chat_history,
                                    load_chat_summary, load_chat_session,
@@ -292,6 +293,12 @@ class T3LabAssistantWindow(T3WPFWindow):
         self._request_id  = 0
         self._replied     = False   # a terminal message was already posted
         self._tool_runs   = 0       # tools executed in the current turn
+        # Per worker thread: .rid / .policy of the turn it works for. A worker
+        # that outlives its turn (Stop watchdog) must not act in the next one.
+        self._turn        = threading.local()
+        self._ended_rid   = None    # turn already closed by _finish_cancelled
+        self._agent_moved = False   # the model itself changed documents
+        self._kept_doc_key = None   # ... to this one: the chat stays open
 
         # ── Easy-to-use input: multi-line with Shift+Enter ────────────────────
         try:
@@ -933,6 +940,7 @@ class T3LabAssistantWindow(T3WPFWindow):
         # provider (LLMs Setting) changes. Both no-op when unchanged.
         self._sync_theme()
         self._sync_model_chip_if_stale()
+        self._follow_active_document()
         if not self._update_revit_context():
             self._ctx_failures = getattr(self, '_ctx_failures', 0) + 1
             # Docked, no open document is normal; stopping would freeze later docs.
@@ -944,6 +952,49 @@ class T3LabAssistantWindow(T3WPFWindow):
         else:
             self._ctx_failures = 0
             self._warm_live_context()
+
+    def _follow_active_document(self):
+        """The pane outlives documents: open the active one's own chat, else its
+        messages are saved to the first document's file. UI THREAD."""
+        try:
+            if self._busy or self._queued_inputs:
+                return
+            from Intelligence.assistant_policy import chat_move
+            own, cur = self._doc_key, _get_doc_key()
+            if cur == own:
+                self._kept_doc_key = None
+                return
+            move = chat_move(own, cur, self._kept_doc_key, self._agent_moved)
+            if move == 'keep':
+                self._kept_doc_key, self._agent_moved = cur, False
+            if move != 'switch':
+                return
+            had_chat = bool(self._persisted_msgs)
+            if had_chat and not save_chat_history(
+                    own, self._persisted_msgs,
+                    summary=getattr(self, '_history_summary', u''),
+                    session=self._sessions._session_state()):
+                return
+            # Staged files and a half-typed message belong to the next request.
+            staged = list(self._attached_files)
+            self._reset_session_state(clear_transcript=True)
+            self._attached_files = staged
+            self._refresh_attachment_panel()
+            self._doc_key, self._kept_doc_key = cur, None
+            if had_chat:
+                self._append_bot_message(
+                    u"{} is active now. Each model keeps its own conversation; the "
+                    u"previous one returns when you go back to that model.".format(
+                        _get_doc_title() or cur),
+                    icon=_ICON_INFO, icon_color=_ICON_SLATE, actions=False)
+            # The shared pre-doc-key file is adopted only from a pane that had no
+            # document yet, not once per model visited.
+            if own == LEGACY_DOC_KEY or os.path.exists(_history_file(cur)):
+                self._sessions._restore_history()
+            self._update_welcome_greeting()
+            self._maybe_refresh_model_snapshot()
+        except Exception as ex:
+            logger.debug(u"_follow_active_document: {}".format(_exc_text(ex)))
 
     def _warm_live_context(self):
         """Keep ContextScout's levels/grids digest warm. UI THREAD (tick).
@@ -2015,9 +2066,58 @@ class T3LabAssistantWindow(T3WPFWindow):
         self._replied = True
         return True
 
+    def _enter_turn(self, rid, policy=None):
+        """Bind this WORKER thread to the turn it works for."""
+        self._turn.rid, self._turn.policy = rid, policy
+
+    def _turn_rid(self):
+        """The turn this thread works for (UI thread: the current one)."""
+        rid = getattr(getattr(self, '_turn', None), 'rid', None)
+        return getattr(self, '_request_id', 0) if rid is None else rid
+
+    def _turn_over(self, rid=None):
+        """True when the turn was closed (Stop watchdog) or replaced by a new
+        one: its late results are dropped and it may not touch the UI state."""
+        rid = self._turn_rid() if rid is None else rid
+        return (rid != getattr(self, '_request_id', 0)
+                or rid == getattr(self, '_ended_rid', None))
+
     def _cancelled(self):
-        """True once Stop has been pressed for the running turn."""
-        return bool(getattr(self, '_cancel_requested', False))
+        """True once Stop has been pressed for this thread's turn. The flag is
+        reset by the next request, so an old turn is also told by its id."""
+        return (bool(getattr(self, '_cancel_requested', False))
+                or self._turn_rid() != getattr(self, '_request_id', 0))
+
+    def _new_request_policy(self):
+        """Pin the document active NOW for the whole request, plan steps included.
+
+        Rules: Intelligence/assistant_policy.py.
+        """
+        from Intelligence.assistant_policy import RequestPolicy
+        return RequestPolicy(doc_key=_get_doc_key())
+
+    def _turn_policy(self):
+        """This turn's RequestPolicy (created on the first ask without one)."""
+        policy = getattr(self._turn, 'policy', None)
+        if policy is None:
+            policy = self._turn.policy = self._new_request_policy()
+        return policy
+
+    def _doc_changed(self):
+        """The user went to another document since this turn was sent."""
+        try:
+            return self._turn_policy().doc_changed(_get_doc_key())
+        except Exception:
+            return False
+
+    def _say_doc_changed(self, viet):
+        """UI THREAD. Once per request, however many plan steps stop."""
+        self._append_bot_message(
+            (u"You switched to another document — the request was "
+             u"cancelled to avoid editing the wrong model.") if viet else
+            (u"The active document changed — request cancelled "
+             u"to avoid editing the wrong model."),
+            icon=_ICON_WARNING, icon_color=_ICON_AMBER)
 
     def _finish_cancelled(self, rid=None, note=None):
         """End the turn because the user pressed Stop. Any thread.
@@ -2085,9 +2185,12 @@ class T3LabAssistantWindow(T3WPFWindow):
 
         def _ui():
             try:
-                msg = (u"Something went wrong while handling that request — "
-                       u"nothing else was changed in the model. Please try "
-                       u"again; the details are in the pyRevit console.")
+                ran = getattr(self, '_tool_runs', 0)
+                msg = u"Something went wrong while handling that request — "
+                msg += (u"{} step(s) had already run and were not undone. Check "
+                        u"the model before trying again".format(ran) if ran else
+                        u"no step had finished. Please try again")
+                msg += u"; the details are in the pyRevit console."
                 # Show the failure inline: in a docked pane the console is closed.
                 _detail = u""
                 try:
@@ -2326,6 +2429,7 @@ class T3LabAssistantWindow(T3WPFWindow):
             self._request_id = getattr(self, '_request_id', 0) + 1
             self._replied    = False
             self._tool_runs  = 0
+            self._agent_moved = False
             # Plan approval covers ONE plan's edits, never the next request.
             self._plan_preapproved = False
             self._begin_turn_timer()
@@ -2489,7 +2593,7 @@ class T3LabAssistantWindow(T3WPFWindow):
         try:
             from System.Windows.Threading import DispatcherTimer
             from System import TimeSpan
-            rid = getattr(self, '_request_id', 0)
+            rid = self._turn_rid()
             timer = DispatcherTimer()
             timer.Interval = TimeSpan.FromSeconds(seconds)
 
@@ -3578,6 +3682,7 @@ class T3LabAssistantWindow(T3WPFWindow):
                     self._queue_input(raw)
                 return
 
+            self._follow_active_document()   # the 2 s tick may not have run yet
             self._remove_quick_replies()
             # fresh tool group: this turn's cards never fold into the last one's
             self._tool_cards._reset_tool_group()
@@ -3698,10 +3803,12 @@ class T3LabAssistantWindow(T3WPFWindow):
             # Ollama probe, NLU scoring: ms to SECONDS) runs on a worker thread.
             self._set_busy(True)
 
-            _rid = getattr(self, '_request_id', 0)
+            _rid = self._turn_rid()
+            _policy = self._new_request_policy()
 
             def _route(_rt=route_text):
                 try:
+                    self._enter_turn(_rid, _policy)
                     # archive attachments + journal off the UI thread (big PDFs)
                     _files = attached
                     if _files:
@@ -3818,7 +3925,7 @@ class T3LabAssistantWindow(T3WPFWindow):
                     has_images=bool(images))
             if not decision:
                 return
-            self._turn_model_token = provider.set_turn_model(decision['model'])
+            self._turn.model_token = provider.set_turn_model(decision['model'])
             self._turn_triage = decision
             self._prev_turn_triage = decision
             name = model_tier.short_name(decision['model'])
@@ -3831,10 +3938,11 @@ class T3LabAssistantWindow(T3WPFWindow):
 
     def _clear_turn_model(self):
         """End of turn: drop the auto-picked model, put the chip back."""
-        token = getattr(self, '_turn_model_token', None)
+        # This worker's own token: a late one must not drop the next turn's model.
+        token = getattr(self._turn, 'model_token', None)
         if token is None:
             return
-        self._turn_model_token = None
+        self._turn.model_token = None
         try:
             from Intelligence.llm_router import LLMRouter
             provider = LLMRouter().get_provider('claude')
@@ -4039,6 +4147,10 @@ class T3LabAssistantWindow(T3WPFWindow):
                 logger.debug("carryover: continuing {} / {}".format(
                     _prev_dec.get('specialist'), _prev_dec.get('skill')))
 
+            if self._cancelled():
+                self._finish_cancelled(self._turn_rid())
+                return
+
             # ── 1/2. Deterministic: NLU, then learned patterns ──
             # Learned mappings go stale (renamed tools kept winning on a
             # Jaccard >= 0.8 match), so routing.learned_pattern_wins() arbitrates.
@@ -4160,6 +4272,10 @@ class T3LabAssistantWindow(T3WPFWindow):
                         self.Dispatcher.Invoke(Action(_need_pdf))
                         return
 
+            if self._cancelled():
+                self._finish_cancelled(self._turn_rid())
+                return
+
             # Also when the dispatcher never ran (kill switch, attachments,
             # no provider).
             self._apply_forced_skill()
@@ -4204,7 +4320,7 @@ class T3LabAssistantWindow(T3WPFWindow):
                 def do_nlp():
                     result = None
                     # A later turn bumps _request_id and invalidates stale finishers.
-                    rid = getattr(self, '_request_id', 0)
+                    rid = self._turn_rid()
                     # "model returned nothing" (timeout/empty) vs "unrecognised
                     # intent" — otherwise both showed the same offline fallback.
                     llm_call_failed = False
@@ -4433,6 +4549,12 @@ class T3LabAssistantWindow(T3WPFWindow):
                         except Exception as chat_ex:
                             logger.debug(u"Router chat error: {}".format(_exc_text(chat_ex)))
 
+                        # Stop pressed during the call: its answer may be a
+                        # model-changing tool call.
+                        if self._cancelled():
+                            self._finish_cancelled(rid)
+                            return
+
                         if not _resp or not _resp.strip():
                             llm_call_failed = True
                             break
@@ -4583,7 +4705,8 @@ class T3LabAssistantWindow(T3WPFWindow):
                                         _legacy_gate["g"] = self._tool_cards._new_tool_gate(srv)
                                     tool_result = self._tool_cards._run_gated_tool(
                                         srv, _legacy_gate["g"], intent,
-                                        params, _is_viet_text(captured))
+                                        params, _is_viet_text(captured),
+                                        self._turn_policy())
                                 except Exception as execute_err:
                                     # _exc_text, never str(): non-ASCII Revit
                                     # errors raised UnicodeEncodeError here.
@@ -5370,11 +5493,11 @@ class T3LabAssistantWindow(T3WPFWindow):
         except Exception:
             pass
 
-        # ── D1: cancel the loop when the USER switches documents mid-request ──
-        # Agent-initiated switch/open/close_document DISARMS the guard instead
-        # (deliberate multi-doc work). Must stay above _exec_tool, which
-        # closes over it (else NameError at the first tool call).
-        doc_guard = {"key": _get_doc_key(), "armed": True}
+        # The loop is cancelled when the USER switches documents mid-request; a
+        # switch / open / close by the agent itself disarms that check.
+        # One policy per REQUEST: every step of a plan stays on the document the
+        # user approved it for.
+        policy = self._turn_policy()
 
         _loop_box = {}
 
@@ -5488,16 +5611,17 @@ class T3LabAssistantWindow(T3WPFWindow):
                     return {"error": u"{}".format(_mem_ex)}
             # Destructiveness is declared with the tools (server._DESTRUCTIVE_TOOLS
             # / _DESTRUCTIVE_OPS), read via srv.is_destructive.
-            res = self._tool_cards._run_gated_tool(srv, gate, name, args, viet)
+            res = self._tool_cards._run_gated_tool(srv, gate, name, args, viet, policy)
             # Deliberate doc change: disarm (activation is async, so retargeting
             # the key could race).
             if name in ('switch_active_document', 'open_document',
                         'close_document'):
                 try:
                     if isinstance(res, dict) and 'error' not in res:
-                        doc_guard["armed"] = False
+                        policy.doc_key = None
+                        self._agent_moved = True    # the chat stays open there
                 except Exception:
-                    doc_guard["armed"] = False
+                    policy.doc_key = None
             return res
 
         def _exec_reads_batch(batch):
@@ -5517,16 +5641,6 @@ class T3LabAssistantWindow(T3WPFWindow):
             for _name, _args in batch:
                 out.append(srv._execute_tool(_name, _args))
             return out
-
-        def _guard_check():
-            try:
-                if not doc_guard["armed"]:
-                    return False
-                cur = _get_doc_key()
-                # "default" = read failed (unknown, not changed).
-                return cur != "default" and cur != doc_guard["key"]
-            except Exception:
-                return False
 
         import time as _time
         stream = {"text": u"", "last": 0.0, "open": False}
@@ -5563,11 +5677,15 @@ class T3LabAssistantWindow(T3WPFWindow):
                 pass
 
         def on_text_delta(chunk):
+            if self._turn_over():
+                return
             self._mark_first_token()
             stream["text"] += chunk
             _push_stream(False)
 
         def on_turn_text(text, is_final):
+            if self._turn_over():
+                return
             text = _hide_reasoning(text)
             stream["text"] = u""
             if not text:
@@ -5638,6 +5756,9 @@ class T3LabAssistantWindow(T3WPFWindow):
                 pass
 
         def on_tool_done(name, result, ok, seconds):
+            if ok and not self._turn_over() and not (
+                    isinstance(result, dict) and result.get('cancelled')):
+                self._tool_runs += 1
             try:
                 self._last_turn_calls.append((name, _pending_args.pop(name, {}), bool(ok)))
             except Exception:
@@ -5680,7 +5801,7 @@ class T3LabAssistantWindow(T3WPFWindow):
                 "on_turn_text":  on_turn_text,
                 "on_tool_start": on_tool_start,
                 "on_tool_done":  on_tool_done,
-                "guard_check":   _guard_check,
+                "guard_check":   self._doc_changed,
             },
             max_iterations=(spec.max_iterations if spec is not None else 10),
             # see specialists.CLOUD_MAX_TOKENS
@@ -5700,14 +5821,21 @@ class T3LabAssistantWindow(T3WPFWindow):
             is_write_tool=tool_schema.is_model_modifying)
         _loop_box['loop'] = loop
 
+        if self._turn_over():
+            return True
         self._agent_loop = loop
-        if self._cancel_requested:
+        if self._cancelled():
             loop.cancel()
         try:
             result = loop.run(history, system_prompt, user_content)
         finally:
-            self._agent_loop = None
+            if self._agent_loop is loop:
+                self._agent_loop = None
             self._commands._toolhub_upload_soon()
+
+        # The user was told "Stopped" and may be in a new turn already.
+        if self._turn_over():
+            return True
 
         # Provider never answered turn 1 and nothing reached the UI →
         # hand back to the legacy path (it has its own fallbacks).
@@ -5752,15 +5880,13 @@ class T3LabAssistantWindow(T3WPFWindow):
                 st = result.get("status")
                 if st == "cancelled":
                     self._append_bot_message(
-                        u"Stopped as requested." if viet else u"Stopped.",
+                        (u"Stopped. {} step(s) had already run and were not "
+                         u"undone.".format(self._tool_runs)
+                         if self._tool_runs else u"Stopped."),
                         icon=_ICON_STOP, icon_color=_ICON_SLATE)
                 elif st == "doc_changed":
-                    self._append_bot_message(
-                        (u"You switched to another document — the request was "
-                         u"cancelled to avoid editing the wrong model.") if viet else
-                        (u"The active document changed — request cancelled "
-                         u"to avoid editing the wrong model."),
-                        icon=_ICON_WARNING, icon_color=_ICON_AMBER)
+                    policy.told = True
+                    self._say_doc_changed(viet)
                 elif st in ("failed", "incomplete"):
                     label = get_provider_display_label()
                     detail = u""
@@ -6575,7 +6701,7 @@ class T3LabAssistantWindow(T3WPFWindow):
         state = {"raw": [], "started": False}
 
         def _on_delta(chunk):
-            if not chunk:
+            if not chunk or self._turn_over():
                 return
             state["raw"].append(chunk)
             disp = _hide_reasoning(extractor.display(u"".join(state["raw"])))

@@ -48,7 +48,7 @@ from GUI.ProgressPauseMixin import ProgressPauseMixin
 from GUI.T3Dialog import confirm, show_error, show_info, show_warning
 from GUI.ExcelColumnMapDialog import read_records
 from Snippets import requirement_table as rt
-from Snippets._compat import make_eid, eid_value
+from Snippets._compat import committed, make_eid, eid_value
 
 # Dynamically find the XAML layout
 _XAML = os.path.join(os.path.dirname(__file__), 'Tools', 'IFCSG.xaml')
@@ -62,6 +62,10 @@ output = None
 # ==============================================================================
 # Category Maps & Forge API Helpers
 # ==============================================================================
+
+# Toposolid replaced the topography surface in Revit 2024; older models keep both.
+_TOPO_CATS = [bic for bic in (getattr(BuiltInCategory, 'OST_Toposolid', None),
+                              BuiltInCategory.OST_Topography) if bic is not None]
 
 # Subtype Category Map
 REVIT_CAT_MAP = {
@@ -99,7 +103,7 @@ REVIT_CAT_MAP = {
     "Structural Columns": [BuiltInCategory.OST_StructuralColumns],
     "Structural Foundations": [BuiltInCategory.OST_StructuralFoundation],
     "Structural Framing": [BuiltInCategory.OST_StructuralFraming],
-    "Toposolid": [BuiltInCategory.OST_Topography],
+    "Toposolid": _TOPO_CATS,
     "Walls": [BuiltInCategory.OST_Walls],
     "Windows": [BuiltInCategory.OST_Windows],
 }
@@ -112,7 +116,7 @@ CATEGORY_MAP = {
     "Project Information": None,
     "Ceilings": BuiltInCategory.OST_Ceilings,
     "Doors": BuiltInCategory.OST_Doors,
-    "Toposolid": BuiltInCategory.OST_Topography,
+    "Toposolid": _TOPO_CATS,
     "Floors": BuiltInCategory.OST_Floors,
     "Shaft Openings": BuiltInCategory.OST_ShaftOpening,
     "Windows": BuiltInCategory.OST_Windows,
@@ -140,6 +144,9 @@ CATEGORY_MAP = {
     "Duct Fittings": BuiltInCategory.OST_DuctFitting,
     "Pipe Accessories": BuiltInCategory.OST_PipeAccessory,
 }
+# Every category the assigner knows can be checked too.
+for _name, _bics in REVIT_CAT_MAP.items():
+    CATEGORY_MAP.setdefault(_name, _bics)
 
 
 def _eid_int(eid):
@@ -315,6 +322,11 @@ def build_type_rows(elems):
                 "cur_subtype": cur_subtype,
                 "type_elem": type_elem, "items": [],
             }
+        # The row shows what EVERY instance has: one without it makes the row unset.
+        if not cur_entity:
+            type_groups[key]["cur_entity"] = ""
+        if not cur_subtype:
+            type_groups[key]["cur_subtype"] = ""
         type_groups[key]["count"] += 1
         type_groups[key]["items"].append({"elem": e, "type_elem": type_elem})
 
@@ -338,6 +350,62 @@ def build_type_rows(elems):
             items=g["items"],
         ))
     return rows
+
+
+def _write_ifc_target(target, entity, pdt_value, obj_value, keep_existing):
+    if entity and not (keep_existing and get_ifc_export_as(target)):
+        if not set_ifc_export_as(target, entity):
+            return False
+    if pdt_value and not (keep_existing and get_ifc_predefined_type(target)):
+        if not set_ifc_predefined_type(target, pdt_value):
+            return False
+        if obj_value:
+            set_ifc_object_type(target, obj_value)
+    return True
+
+
+def write_ifc_row(row, entity, pdt_value, obj_value, use_type, keep_existing=False):
+    """Write one type row: on its type when asked and possible, else on EVERY
+    instance. Returns (ok, where). `keep_existing` fills only empty fields."""
+    if use_type and row._type_elem and _write_ifc_target(
+            row._type_elem, entity, pdt_value, obj_value, keep_existing):
+        return True, "Type"
+    done = sum(1 for it in row._items if _write_ifc_target(
+        it["elem"], entity, pdt_value, obj_value, keep_existing))
+    return (bool(row._items) and done == len(row._items),
+            "{} of {} instance(s)".format(done, len(row._items)))
+
+
+def _same_entity(a, b):
+    """IfcWall == IfcWallType == ifcwall.SOLIDWALL (entity.predefined type)."""
+    def key(name):
+        name = name.strip().split(".")[0].lower()
+        return name[:-4] if name.endswith("type") else name
+    return key(a) == key(b)
+
+
+def plan_auto_rows(comp_rows):
+    """Which unset rows Auto-Assign may write. `comp_rows`: [(component, entity,
+    rows)]. Returns ({component: rows}, shared, other): `shared` rows belong to
+    several components (same Revit category, nothing tells which one is right),
+    `other` rows already carry a different entity than the component's."""
+    claims = {}
+    for comp, _entity, rows in comp_rows:
+        for row in rows:
+            for it in row._items:
+                claims.setdefault(_eid_int(it["elem"].Id), set()).add(comp)
+    plan, shared, other = {}, set(), 0
+    for comp, entity, rows in comp_rows:
+        for row in rows:
+            if row.Status == "OK" or not row._items:
+                continue
+            if any(len(claims[_eid_int(it["elem"].Id)]) > 1 for it in row._items):
+                shared.add((row.Family, row.TypeName))
+            elif row.Status == "No Sub" and not _same_entity(row.CurEntity, entity):
+                other += 1
+            else:
+                plan.setdefault(comp, []).append(row)
+    return plan, len(shared), other
 
 
 # ==============================================================================
@@ -421,7 +489,7 @@ class CheckResult:
         self.discipline = discipline
         self.category = category
         self.param_name = param_name
-        self.status = status  # "pass", "fail", "warning", "no_elements"
+        self.status = status  # "pass", "fail", "warning", "no_elements", "unsupported"
         self.total_elements = total_elements
         self.missing_count = missing_count
         self.element_ids = element_ids or []
@@ -432,6 +500,7 @@ class ParamChecker:
     def __init__(self, document):
         self.doc = document
         self._element_cache = {}
+        self._type_values = {}
 
     def _get_elements(self, category_name):
         if category_name in self._element_cache:
@@ -443,18 +512,35 @@ class ParamChecker:
         if category_name == "Project Information":
             elements = [self.doc.ProjectInformation]
         elif bic is not None:
-            try:
-                collector = FilteredElementCollector(self.doc)\
-                    .OfCategory(bic)\
-                    .WhereElementIsNotElementType()
-                elements = list(collector)
-            except:
-                elements = []
+            for one in (bic if isinstance(bic, list) else [bic]):
+                try:
+                    elements.extend(FilteredElementCollector(self.doc)
+                                    .OfCategory(one)
+                                    .WhereElementIsNotElementType())
+                except Exception:
+                    pass
         
         self._element_cache[category_name] = elements
         return elements
 
     def _check_param_has_value(self, element, param_name):
+        """Read on the element; a parameter bound to the type is read there."""
+        found = self._own_param_has_value(element, param_name)
+        if found is not None:
+            return found
+        type_id = element.GetTypeId()
+        if type_id is None or type_id == ElementId.InvalidElementId:
+            return False
+        key = (_eid_int(type_id), param_name)
+        if key not in self._type_values:
+            elem_type = self.doc.GetElement(type_id)
+            self._type_values[key] = bool(
+                elem_type is not None and self._own_param_has_value(elem_type, param_name))
+        return self._type_values[key]
+
+    @staticmethod
+    def _own_param_has_value(element, param_name):
+        """True / False, or None when the element has no such parameter."""
         for p in element.Parameters:
             if p.Definition.Name == param_name:
                 if not p.HasValue:
@@ -469,11 +555,12 @@ class ParamChecker:
                 elif p.StorageType == StorageType.ElementId:
                     return p.AsElementId() != ElementId.InvalidElementId
                 return True
-        return False
+        return None
 
     def run_check(self, config, progress_callback=None, cancel_check=None):
         results = []
         self._element_cache = {}
+        self._type_values = {}
 
         total_checks = 0
         for d_data in config.disciplines.values():
@@ -501,10 +588,11 @@ class ParamChecker:
                 elements = self._get_elements(cat_name)
                 
                 if not elements:
+                    empty_status = "no_elements" if cat_name in CATEGORY_MAP else "unsupported"
                     for param_name in cat_data.get("params", []):
                         results.append(CheckResult(
                             disc_name, cat_name, param_name,
-                            "no_elements", 0, 0))
+                            empty_status, 0, 0))
                         current += 1
                         if progress_callback:
                             progress_callback(current, total_checks)
@@ -516,10 +604,11 @@ class ParamChecker:
                     
                     for el in elements:
                         try:
-                            if not self._check_param_has_value(el, param_name):
-                                missing_ids.append(_eid_int(el.Id))
-                        except:
-                            pass
+                            has_value = self._check_param_has_value(el, param_name)
+                        except Exception:
+                            has_value = False       # unreadable is not a pass
+                        if not has_value:
+                            missing_ids.append(_eid_int(el.Id))
                     
                     missing = len(missing_ids)
                     
@@ -532,7 +621,7 @@ class ParamChecker:
                     
                     results.append(CheckResult(
                         disc_name, cat_name, param_name,
-                        status, total, missing, missing_ids[:100]))
+                        status, total, missing, missing_ids))
                     
                     current += 1
                     if progress_callback:
@@ -1315,47 +1404,22 @@ class IFCSGSuiteWindow(T3WPFWindow):
         t.Start()
         try:
             for row in rows:
-                targets_tried = []
-                if use_type and row._type_elem:
-                    te = row._type_elem
-                    targets_tried.append(("Type", te))
-
-                if row._items:
-                    inst = row._items[0]["elem"]
-                    targets_tried.append(("Instance", inst))
-
-                type_ok = False
-                for target_label, target in targets_tried:
-                    entity_ok = True
-                    pdt_ok = True
-
-                    if also_entity and primary_entity:
-                        entity_ok = set_ifc_export_as(target, primary_entity, use_type)
-
-                    pdt_ok = set_ifc_predefined_type(target, pdt_value, use_type)
-
-                    if is_ud and set_obj and obj_value:
-                        set_ifc_object_type(target, obj_value, use_type)
-
-                    if entity_ok and pdt_ok:
-                        type_ok = True
-                        debug_lines.append("[OK] {} '{}' -> {} on {} (id:{})".format(
-                            target_label, row.Family + ":" + row.TypeName,
-                            pdt_value, target_label, _eid_int(target.Id)))
-                        break
-                    else:
-                        debug_lines.append("[FAIL] {} '{}' entity={} pdt={} on {} (id:{})".format(
-                            target_label, row.Family + ":" + row.TypeName,
-                            entity_ok, pdt_ok, target_label, _eid_int(target.Id)))
-
-                if type_ok:
+                row_ok, where = write_ifc_row(
+                    row, primary_entity if also_entity else "", pdt_value,
+                    obj_value if is_ud and set_obj else "", use_type)
+                debug_lines.append("[{}] '{}' -> {} on {}".format(
+                    "OK" if row_ok else "FAIL", row.Family + ":" + row.TypeName,
+                    pdt_value, where))
+                if row_ok:
                     ok += 1
                 else:
                     fail += 1
 
-            t.Commit()
+            if not committed(t):
+                raise RuntimeError("Revit rolled the change back")
         except Exception as ex:
-            t.RollBack()
+            if t.HasStarted() and not t.HasEnded():
+                t.RollBack()
             show_error("Error: " + str(ex), title="Failed", owner=self)
             return
 
@@ -1364,7 +1428,7 @@ class IFCSGSuiteWindow(T3WPFWindow):
         msg = "Applied '{}' -> PredefinedType='{}'\n".format(subtype_str, pdt_value)
         if is_ud and obj_value:
             msg += "ObjectType = '{}'\n".format(obj_value)
-        msg += "\nSuccess: {}  |  Failed: {}\n".format(ok, fail)
+        msg += "\nTypes written: {}  |  Failed: {}\n".format(ok, fail)
 
         if debug_lines and output:
             output.print_md("### IFC-SG Subtype Apply Log")
@@ -1384,17 +1448,27 @@ class IFCSGSuiteWindow(T3WPFWindow):
 
         preview_lines = []
         auto_plan = []
+        comps = [(name, self.mapping[name]["ifc_entities"][0],
+                  build_type_rows(self.mapping[name]["_elements"]))
+                 for name in sorted(self.mapping.keys())
+                 if self.mapping[name].get("ifc_entities")
+                 and self.mapping[name].get("_elements")]
+        planned, shared, other = plan_auto_rows(comps)
+        skipped = ""
+        if shared:
+            skipped += ("\n{} type(s) skipped: their Revit category is used by several "
+                        "components. Pick the component and assign them there.".format(shared))
+        if other:
+            skipped += ("\n{} type(s) skipped: they already have a different "
+                        "IFC entity.".format(other))
 
         for comp_name in sorted(self.mapping.keys()):
             m = self.mapping[comp_name]
-            elems = m.get("_elements", [])
-            if not elems:
+            unset = planned.get(comp_name)
+            if not unset:
                 continue
 
-            entity = m["ifc_entities"][0] if m.get("ifc_entities") else ""
-            if not entity:
-                continue
-
+            entity = m["ifc_entities"][0]
             subtypes = m.get("subtypes", [])
             if not subtypes:
                 subtype_str = ""
@@ -1404,11 +1478,6 @@ class IFCSGSuiteWindow(T3WPFWindow):
                 std = sorted(s for s in subtypes if not s.startswith("*"))
                 subtype_str = (ud + std)[0] if (ud + std) else ""
                 is_ud = subtype_str.startswith("*")
-
-            rows = build_type_rows(elems)
-            unset = [r for r in rows if r.Status != "OK"]
-            if not unset:
-                continue
 
             total_instances = sum(r.Count for r in unset)
             pdt = "USERDEFINED" if is_ud else subtype_str
@@ -1422,14 +1491,16 @@ class IFCSGSuiteWindow(T3WPFWindow):
             auto_plan.append((comp_name, unset, entity, subtype_str, is_ud))
 
         if not auto_plan:
-            show_info("All elements already have IFC Entity + Subtype assigned!",
+            show_info("Nothing can be assigned automatically." + skipped if skipped else
+                      "All elements already have IFC Entity + Subtype assigned!",
                       title="Nothing to Auto-Assign", owner=self)
             return
 
         preview_text = "Auto-Assign will update {} components:\n\n".format(len(auto_plan))
         preview_text += "\n".join(preview_lines)
         preview_text += "\n\nOnly elements with Status != 'OK' will be updated."
-        preview_text += "\nExisting assignments will NOT be overwritten."
+        preview_text += "\nOnly empty fields are written; existing values stay."
+        preview_text += skipped
         preview_text += "\n\nProceed?"
 
         result = confirm(preview_text, title="Auto-Assign Preview", ok_text="Assign", owner=self)
@@ -1453,29 +1524,19 @@ class IFCSGSuiteWindow(T3WPFWindow):
                     obj_value = ""
 
                 for row in rows:
-                    if use_type and row._type_elem:
-                        targets = [row._type_elem]
+                    row_ok, _where = write_ifc_row(
+                        row, entity, pdt_value, obj_value if set_obj else "",
+                        use_type, keep_existing=True)
+                    if row_ok:
+                        total_ok += 1
                     else:
-                        targets = [it["elem"] for it in row._items]
+                        total_fail += 1
 
-                    for target in targets:
-                        s = True
-                        if entity:
-                            if not set_ifc_export_as(target, entity, use_type):
-                                s = False
-                        if pdt_value:
-                            if not set_ifc_predefined_type(target, pdt_value, use_type):
-                                s = False
-                        if is_ud and set_obj and obj_value:
-                            set_ifc_object_type(target, obj_value, use_type)
-                        if s:
-                            total_ok += 1
-                        else:
-                            total_fail += 1
-
-            t.Commit()
+            if not committed(t):
+                raise RuntimeError("Revit rolled the change back")
         except Exception as ex:
-            t.RollBack()
+            if t.HasStarted() and not t.HasEnded():
+                t.RollBack()
             show_error("Error: " + str(ex), title="Failed", owner=self)
             return
 
@@ -1484,6 +1545,7 @@ class IFCSGSuiteWindow(T3WPFWindow):
         msg = "Auto-Assign complete!\n{} types updated successfully.".format(total_ok)
         if total_fail:
             msg += "\n{} failed (read-only or missing parameter).".format(total_fail)
+        msg += skipped
         show_info(msg, title="Auto-Assign Done", owner=self)
 
     def _refresh(self):
@@ -1761,7 +1823,7 @@ class IFCSGSuiteWindow(T3WPFWindow):
             passed = len([r for r in self.results if r.status == "pass"])
             failed = len([r for r in self.results if r.status == "fail"])
             warning = len([r for r in self.results if r.status == "warning"])
-            no_elem = len([r for r in self.results if r.status == "no_elements"])
+            no_elem = len([r for r in self.results if r.status in ("no_elements", "unsupported")])
 
             self.txtPassed.Text = str(passed)
             self.txtFailed.Text = str(failed)
@@ -1832,8 +1894,7 @@ class IFCSGSuiteWindow(T3WPFWindow):
                 all_ids.extend(r.element_ids)
         unique_ids = list(set(all_ids))
         if unique_ids:
-            self._select_elements_in_revit(unique_ids[:2000])
-            self.txtStatus.Text = "Selected {} failed elements in Revit".format(len(unique_ids))
+            self._select_elements_in_revit(unique_ids)
         else:
             self.txtStatus.Text = "No failed elements to select"
 
@@ -1863,7 +1924,7 @@ class IFCSGSuiteWindow(T3WPFWindow):
             stats[key][r.status] = stats[key].get(r.status, 0) + 1
         
         for key, s in stats.items():
-            checkable = s["total"] - s.get("no_elements", 0)
+            checkable = s["total"] - s.get("no_elements", 0) - s.get("unsupported", 0)
             if checkable > 0:
                 s["pct"] = int(round(s["pass"] / float(checkable) * 100))
             else:
@@ -1877,6 +1938,7 @@ class IFCSGSuiteWindow(T3WPFWindow):
         "fail": ("Failed", "T3.Danger.Accent", "T3.Danger.Text"),
         "warning": ("Partial", "T3.Warning.Accent", "T3.Warning.Text"),
         "no_elements": ("No elements", "T3.TextDisabled", "T3.TextMuted"),
+        "unsupported": ("Not supported", "T3.TextDisabled", "T3.TextMuted"),
     }
 
     # Fixed widths of the results list (px). Only the name column is *, so the
@@ -2031,7 +2093,7 @@ class IFCSGSuiteWindow(T3WPFWindow):
 
         if (cat_fail > 0 or cat_warn > 0) and fail_ids:
             btn = self._res_select_button(
-                t, list(set(fail_ids))[:500],
+                t, list(set(fail_ids)),
                 "Select the failed and partial elements of this category in Revit")
             Grid.SetColumn(btn, 3)
             grid.Children.Add(btn)
@@ -2080,6 +2142,8 @@ class IFCSGSuiteWindow(T3WPFWindow):
 
         if r.status == "no_elements":
             count_text = "0 elements"
+        elif r.status == "unsupported":
+            count_text = "Unknown category"
         elif r.status == "pass":
             count_text = "{} OK".format(r.total_elements)
         else:
@@ -2092,7 +2156,7 @@ class IFCSGSuiteWindow(T3WPFWindow):
 
         if r.status in ("fail", "warning") and r.element_ids:
             btn = self._res_select_button(
-                t, list(r.element_ids)[:200],
+                t, list(r.element_ids),
                 "Select the elements missing this parameter in Revit")
             Grid.SetColumn(btn, 3)
             grid.Children.Add(btn)

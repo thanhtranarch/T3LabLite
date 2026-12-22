@@ -8,7 +8,8 @@ the server, so the server never lives in the CPython engine, where it stops
 answering as soon as no T3Lab window is open (see core/server.py,
 start_server).
 
-sys.argv: [this file, 'start' | 'stop', optional port].
+sys.argv: [this file, 'start' | 'stop' | 'start_watcher' | 'stop_watcher',
+optional port]. The file task watcher is hosted here for the same reason.
 The outcome goes to AppDomain data under RESULT_KEY as text — 'ok' or
 'error: <reason>' — because a Python object cannot cross engines but a
 string can. Never raises and never prints: an exception or a print would open
@@ -63,6 +64,10 @@ def _run():
         # the server.
         MCPService.ensure_external_event()
         ok, err = MCPService.start_server(port=port)
+    elif action == 'start_watcher':
+        ok, err = MCPService.start_watcher()
+    elif action == 'stop_watcher':
+        ok, err = MCPService.stop_watcher()
     else:
         ok, err = False, 'unknown action: {}'.format(action)
     _report('ok' if ok else 'error: {}'.format(err or 'unknown error'))

@@ -43,7 +43,7 @@ from System.Windows.Threading import Dispatcher, DispatcherPriority
 from pyrevit import revit, DB, forms, script
 from GUI.WPF_Base import T3WPFWindow
 from GUI.T3Dialog import show_error
-from Snippets._compat import disposing
+from Snippets._compat import committed, disposing
 from core.paths import user_data_path
 
 # Worldwide (keyless) boundary lookup — OpenStreetMap based
@@ -778,11 +778,22 @@ def get_project_base_point(doc):
         DB.BuiltInCategory.OST_ProjectBasePoint
     ).WhereElementIsNotElementType().ToElements()
     if collector:
-        bp = collector[0]
-        loc = bp.Location
-        if hasattr(loc, 'Point'):
-            return loc.Point
+        return collector[0].Position        # Location carries no Point on a BasePoint
     return DB.XYZ(0, 0, 0)
+
+
+def true_north_axes(doc):
+    """East and north as (x, y) in Revit's internal axes, read from two shared positions
+    so the sign of the True North angle never has to be assumed."""
+    location = doc.ActiveProjectLocation
+    if location is None:
+        return (1.0, 0.0), (0.0, 1.0)
+    run = 100.0
+    a = location.GetProjectPosition(DB.XYZ(0, 0, 0))
+    b = location.GetProjectPosition(DB.XYZ(run, 0, 0))
+    cos = (b.EastWest - a.EastWest) / run
+    sin = (b.NorthSouth - a.NorthSouth) / run
+    return (cos, -sin), (sin, cos)
 
 
 def set_project_geo_location(doc, lat, lon, place_name=None):
@@ -819,10 +830,7 @@ def get_survey_point(doc):
         DB.BuiltInCategory.OST_SharedBasePoint
     ).WhereElementIsNotElementType().ToElements()
     if collector:
-        sp = collector[0]
-        loc = sp.Location
-        if hasattr(loc, 'Point'):
-            return loc.Point
+        return collector[0].Position
     return DB.XYZ(0, 0, 0)
 
 
@@ -877,8 +885,11 @@ def create_property_lines_in_revit(doc, coordinates, elevation_ft=0.0,
     else:
         offset = DB.XYZ(0, 0, 0)
 
-    # Translate points to chosen origin
-    revit_pts = [DB.XYZ(pt.X + offset.X, pt.Y + offset.Y, pt.Z + offset.Z)
+    # The points are east / north; Revit's Y is Project North.
+    east, north = true_north_axes(doc)
+    revit_pts = [DB.XYZ(pt.X * east[0] + pt.Y * north[0] + offset.X,
+                        pt.X * east[1] + pt.Y * north[1] + offset.Y,
+                        pt.Z + offset.Z)
                  for pt in revit_pts]
 
     # Close the loop: first == last
@@ -899,7 +910,7 @@ def create_property_lines_in_revit(doc, coordinates, elevation_ft=0.0,
                 # boundary as model lines carrying the Property Line style.
                 style = get_or_create_line_style(doc)
                 lines_created = _create_model_lines_from_pts(
-                    doc, revit_pts, elevation_ft, line_style=style)
+                    doc, revit_pts, line_style=style)
                 kind = (u"model lines on the '{}' style".format(
                     PROPERTY_LINE_STYLE_NAME) if style is not None
                     else u"model lines")
@@ -908,11 +919,15 @@ def create_property_lines_in_revit(doc, coordinates, elevation_ft=0.0,
         elif line_category == "Detail Lines":
             lines_created = _create_detail_lines(doc, revit_pts)
             kind = u"detail lines"
+            if lines_created is None:
+                lines_created = _create_model_lines(doc, revit_pts)
+                kind = u"model lines (the active view is not a plan or drafting view)"
         else:
-            lines_created = _create_model_lines(doc, revit_pts, elevation_ft)
+            lines_created = _create_model_lines(doc, revit_pts)
             kind = u"model lines"
 
-        t.Commit()
+        if not committed(t):
+            raise RuntimeError("Revit rolled the lines back")
 
     return lines_created, kind
 
@@ -1014,12 +1029,12 @@ def get_or_create_line_style(doc, name=PROPERTY_LINE_STYLE_NAME,
         return None
 
 
-def _create_model_lines(doc, pts, elevation_ft):
+def _create_model_lines(doc, pts):
     """Create ModelLine elements on a horizontal sketch plane."""
-    return _create_model_lines_from_pts(doc, pts, elevation_ft)
+    return _create_model_lines_from_pts(doc, pts)
 
 
-def _create_model_lines_from_pts(doc, pts, elevation_ft, line_style=None):
+def _create_model_lines_from_pts(doc, pts, line_style=None):
     """
     Internal: create model lines from a list of XYZ points.
 
@@ -1029,9 +1044,9 @@ def _create_model_lines_from_pts(doc, pts, elevation_ft, line_style=None):
     """
     count = 0
     try:
-        # Build sketch plane at the given elevation
+        # The points' own Z: the base point may sit above or below internal zero.
         normal = DB.XYZ.BasisZ
-        origin = DB.XYZ(0, 0, elevation_ft)
+        origin = DB.XYZ(0, 0, pts[0].Z)
         plane = DB.Plane.CreateByNormalAndOrigin(normal, origin)
         sketch_plane = DB.SketchPlane.Create(doc, plane)
 
@@ -1055,19 +1070,18 @@ def _create_model_lines_from_pts(doc, pts, elevation_ft, line_style=None):
 
 
 def _create_detail_lines(doc, pts):
-    """Create DetailLine elements in the active view."""
+    """Create DetailLine elements in the active view; None when it cannot hold a flat
+    boundary (a section or elevation sees it edge-on)."""
     count = 0
     active_view = doc.ActiveView
 
-    # Detail lines only work in 2D views
-    if active_view.ViewType not in [DB.ViewType.FloorPlan,
-                                     DB.ViewType.CeilingPlan,
-                                     DB.ViewType.Section,
-                                     DB.ViewType.Elevation,
-                                     DB.ViewType.Detail]:
-        logger.warning("Active view is not a 2D view. Switching to Model Lines.")
-        return _create_model_lines_from_pts(doc, pts, pts[0].Z)
+    if active_view.ViewType not in (DB.ViewType.FloorPlan, DB.ViewType.CeilingPlan,
+                                    DB.ViewType.EngineeringPlan, DB.ViewType.AreaPlan,
+                                    DB.ViewType.DraftingView):
+        return None
 
+    z = active_view.Origin.Z            # a detail line lies in the plane of its view
+    pts = [DB.XYZ(p.X, p.Y, z) for p in pts]
     for i in range(len(pts) - 1):
         start = pts[i]
         end = pts[i + 1]
@@ -1906,6 +1920,9 @@ class PropertyLineDialog(T3WPFWindow):
 
         # Get options
         elevation_ft = self._elevation_in_feet()
+        if elevation_ft is None:
+            self._set_status("Elevation is not a number. Type a value such as 12.5.", error=True)
+            return
 
         # ComboBox selected item text
         line_cat_item = self.cmb_line_type.SelectedItem
@@ -1953,12 +1970,14 @@ class PropertyLineDialog(T3WPFWindow):
     def _elevation_in_feet(self):
         """
         Read the elevation box in the unit picked next to it and return feet
-        (Revit's internal unit).  Anything unparsable means 0.
+        (Revit's internal unit).  Empty means 0, anything unreadable None.
         """
         try:
-            value = float(self.txt_elevation.Text.strip() or "0")
-        except (ValueError, AttributeError):
-            return 0.0
+            value = float((self.txt_elevation.Text or "").strip().replace(",", ".") or "0")
+        except ValueError:
+            return None
+        if value != value or value in (float("inf"), float("-inf")):
+            return None
 
         unit = "ft"
         combo = getattr(self, "cmb_elev_unit", None)

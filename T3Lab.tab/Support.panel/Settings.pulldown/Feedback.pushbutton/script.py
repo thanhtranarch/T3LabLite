@@ -54,13 +54,10 @@ LIB_DIR = os.path.join(EXT_DIR, 'lib')
 if LIB_DIR not in sys.path:
     sys.path.insert(0, LIB_DIR)
 
-from pyrevit import revit, forms
 from GUI.FeedbackDialog import show_feedback_dialog
 
 
 def main():
-    if not revit.doc:
-        forms.alert("No open Revit document found.", exitscript=True)
     show_feedback_dialog()
 
 

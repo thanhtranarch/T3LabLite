@@ -151,10 +151,13 @@ def _say(name):
 
 
 def _datums(kind):
-    def write(doc, view, data, sync_extents=True, sync_bubbles=True, sync_leaders=True):
+    def write(doc, view, data, sync_extents=True, sync_bubbles=True, sync_leaders=True,
+              problems=None):
         if view.Name == 'Broken':
             raise RuntimeError('datum is locked')
         WRITTEN.append((kind, view.Name, sync_bubbles, sync_leaders))
+        if view.Name == 'Turned' and kind == 'levels':
+            problems.append('level L1: extents not copied')
         return len(data)
     return write
 
@@ -291,6 +294,14 @@ class ViewSync(unittest.TestCase):
         self.assertEqual(LOG[-1], ('assimilate', 'T3Lab: Sync Datums'))
         self.assertEqual(SAID[-1][0], 'show_warning')
         self.assertIn('- Broken: datum is locked', SAID[-1][2])
+        self.assertFalse(win.closed)
+
+    def test_extents_left_alone_are_reported(self):
+        self.views[4].Name = 'Turned'
+        win = self.window(active=3, tick=['Turned'])
+        win.sync_button_clicked(None, None)
+        self.assertEqual(SAID[-1][0], 'show_warning')
+        self.assertIn('- Turned: level L1: extents not copied', SAID[-1][2])
         self.assertFalse(win.closed)
 
     def test_nothing_written_rolls_the_group_back(self):

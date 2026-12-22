@@ -282,6 +282,7 @@ print('[link_models]')
 import test_batch_link as BL                    # noqa: E402
 
 L = BL._load_links_module()
+L.committed = lambda t: t.Commit() is not False
 check('placement enum = Snippets._links.PLACEMENTS', tuple(LK.PLACEMENTS) == L.PLACEMENTS)
 
 
@@ -599,6 +600,7 @@ cad_db.Transaction, cad_db.SubTransaction = CadTx, Sub
 cad_db.TransactionStatus = NS(Committed='Committed')
 cad_db.ElementId = NS(InvalidElementId=-1)
 cad_db.View = NS
+cad_db.ModelPathUtils = NS(ConvertModelPathToUserVisiblePath=lambda mp: mp.user_path)
 saved = dict(sys.modules)
 fresh_modules({'Autodesk': types.ModuleType('Autodesk'),
                'Autodesk.Revit': types.ModuleType('Autodesk.Revit'), 'Autodesk.Revit.DB': cad_db})
@@ -606,7 +608,8 @@ cdoc = CadDoc()
 cdoc.els.update({
     1: Inst(1, False, 10, 5, pinned=True), 2: Inst(2, True, 20, -1), 3: Inst(3, True, 20, 5),
     10: NS(Id=10, Name='Survey.dwg'),
-    20: NS(Id=20, Name='Site.dwg', GetExternalFileReference=lambda: None),
+    20: NS(Id=20, Name='Site.dwg', GetExternalFileReference=lambda: NS(
+        GetAbsolutePath=lambda: NS(user_path='P:\\CAD\\Site.dwg'))),
     5: NS(Name='Level 1'), 4: NS(Name='a wall')})
 r = TS.run('cad_imports', cdoc, {'operation': 'list'})
 rows = dict((x['id'], x) for x in r['items'])
@@ -614,6 +617,9 @@ check('list: import / link, owner view, pin', r['count'] == 3 and r['imports'] =
       and r['links'] == 2 and rows[1]['view'] == 'Level 1' and rows[1]['view_id'] == 5
       and rows[2]['view_id'] is None and rows[2]['view'] == 'All Views (3D)' and rows[1]['pinned'],
       r)
+from Snippets._cad_imports import collect_dwg_items      # noqa: E402
+check('File Path is the path the user sees, not the ModelPath type name',
+      sorted(i.FilePath for i in collect_dwg_items(cdoc)) == ['', 'P:\\CAD\\Site.dwg', 'P:\\CAD\\Site.dwg'])
 r = TS.run('cad_imports', cdoc, {'operation': 'delete', 'element_ids': [4]})
 check('delete: not a CAD item -> error, nothing deleted', 'Not a CAD import' in r['error']
       and len(cdoc.els) == 7, r)

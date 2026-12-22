@@ -188,6 +188,12 @@ class _RevitAdapter(object):
         except Exception:
             return None
 
+    def confirm_replace(self, path):
+        from GUI.T3Dialog import confirm
+        return confirm("'{}' already exists in this folder. Creating the family replaces that "
+                       "file.".format(os.path.basename(path)),
+                       title="Replace Family File", ok_text="Replace", danger=True, details=path)
+
     def copy_text(self, text):
         from System.Windows import Clipboard
         Clipboard.SetText(text)

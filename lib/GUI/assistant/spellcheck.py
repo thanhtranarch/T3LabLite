@@ -55,7 +55,10 @@ class AssistantSpellcheck(object):
             u"trong view", u"active view", u"current view", u"in view",
             u"in this view"))
 
+        rid = self.win._request_id
+
         def work():
+            self.win._enter_turn(rid)
             report = None
             ui_findings, ui_total, ui_uniq, ui_failed = [], 0, 0, 0
             try:
@@ -158,7 +161,7 @@ class AssistantSpellcheck(object):
                         sys_p  = SC.build_system_prompt(viet)
                         findings, failed = [], 0
                         for batch in batches:
-                            if self.win._cancel_requested:
+                            if self.win._cancelled():
                                 break
                             resp = None
                             try:
@@ -179,6 +182,8 @@ class AssistantSpellcheck(object):
                 logger.debug(u"spellcheck error: {}".format(_exc_text(ex)))
                 report = (u"Spell-check failed — see the console for details."
                           if viet else u"Spell-check failed — see console for details.")
+            if self.win._turn_over():
+                return
             if report:
                 # Findings → interactive card (fix + select/zoom id links);
                 # the text report goes to history for follow-up "fix ..."

@@ -299,6 +299,11 @@ def _run_transaction(label, action):
 # ============================================================
 # DIMENSION RENAME HELPERS
 # ============================================================
+def _discipline(origin):
+    """STR for a name with the word STR or Struct..., not for Strip / District."""
+    return "STR" if re.search(r"(?<![A-Z])(STR(?![A-Z])|STRUCT)", origin.upper()) else "ARC"
+
+
 def _dim_name(dt, origin, paper=None):
     """Standard name of a DimensionType; `paper` = the project's paper unit
     (the Size part: "2.50mm" metric, '3/32"' imperial)."""
@@ -306,7 +311,7 @@ def _dim_name(dt, origin, paper=None):
         try: return dt.get_Parameter(bip)
         except: return None
 
-    discipline = "STR" if "STR" in origin.upper() else "ARC"
+    discipline = _discipline(origin)
     p = gp(BuiltInParameter.TEXT_SIZE)
     size  = _size_name(p, paper) if p else "N/A"
     p = gp(BuiltInParameter.TEXT_FONT)
@@ -368,13 +373,31 @@ def _dim_name(dt, origin, paper=None):
 # ============================================================
 # TEXTNOTE RENAME HELPERS
 # ============================================================
+def _ai_fix_text(text, original, suggestion):
+    """The AI's fix for the note `text`, or None when it is not usable. Revit ends
+    a line (and the note) with CR; a model answers with LF and drops the last one."""
+    def plain(value):
+        return value.replace("\r\n", "\n").replace("\r", "\n").strip()
+
+    if not isinstance(suggestion, str) or not suggestion.strip():
+        return None
+    if original is not None and plain(str(original)) != plain(text):
+        return None
+    if plain(suggestion) == plain(text):
+        return None
+    fixed = plain(suggestion)
+    if "\r" in text:
+        fixed = fixed.replace("\n", "\r\n" if "\r\n" in text else "\r")
+    return fixed + text[len(text.rstrip()):]
+
+
 def _txt_name(tt, origin, paper=None):
     """Standard name of a TextNoteType; `paper` as in _dim_name."""
     def gp(bip):
         try: return tt.get_Parameter(bip)
         except: return None
 
-    discipline = "STR" if "STR" in origin.upper() else "ARC"
+    discipline = _discipline(origin)
     p = gp(BuiltInParameter.TEXT_SIZE)
     size   = _size_name(p, paper) if p else "N/A"
     p = gp(BuiltInParameter.TEXT_FONT)
@@ -753,13 +776,11 @@ class AnnotationManagerWindow(T3WPFWindow):
                 if not isinstance(correction, dict):
                     continue
                 elem_id = str(correction.get('id', ''))
-                suggestion = correction.get('suggested')
-                original = correction.get('original')
-                if (elem_id in requested_text
-                        and isinstance(suggestion, str)
-                        and suggestion.strip()
-                        and (original is None or str(original) == requested_text[elem_id])):
-                    fixes[elem_id] = suggestion
+                fixed = (_ai_fix_text(requested_text[elem_id], correction.get('original'),
+                                      correction.get('suggested'))
+                         if elem_id in requested_text else None)
+                if fixed is not None:
+                    fixes[elem_id] = fixed
             # A fix is staged like a typed edit (yellow cell, Apply writes it),
             # so a mode switch or Close asks before dropping it too.
             self._flush_edit(self.dg_txt)
@@ -2114,16 +2135,23 @@ class AnnotationManagerWindow(T3WPFWindow):
             return
 
         try:
-            DimTextDialog.apply_dim_text(dims, prefix, suffix, above, below, override,
-                                         leader_off, filter_fn)
+            changed, unmatched, leaders_left, refused = DimTextDialog.apply_dim_text(
+                dims, prefix, suffix, above, below, override, leader_off, filter_fn)
         except Exception as ex:
             self._status("Dimension text not changed: {}. Nothing was modified.".format(ex),
                          PAGE_DIMTEXT, "error")
             return
 
-        note = " (length filter active)" if filter_fn else ""
-        self._status("Applied text overrides to {} dimension(s) {}{}.".format(
-            len(dims), where, note), PAGE_DIMTEXT, "ok")
+        text = "Applied text overrides to {} of {} dimension(s) {}.".format(
+            changed, len(dims), where)
+        if unmatched:
+            text += " {} did not match the length filter.".format(unmatched)
+        if leaders_left:
+            text += " The leader could not be turned off on {}.".format(leaders_left)
+        if refused:
+            text += " Revit refused {}, first: {}.".format(len(refused), refused[0])
+        self._status(text, PAGE_DIMTEXT,
+                     "ok" if changed and not (leaders_left or refused) else "warning")
 
     # ── Left pick lists: type names fill the table filter ────────────────
 

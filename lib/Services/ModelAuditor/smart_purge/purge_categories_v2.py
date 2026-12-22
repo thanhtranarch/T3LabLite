@@ -206,7 +206,7 @@ VIEWS_SHEETS_CATEGORIES = [
         "icon": u"\U0001F4C4",  # 📄
         "scanner_class": "EmptySheetsScanner",
         "group_id": "views_sheets",
-        "description": "Sheets with no views placed on them",
+        "description": "Sheets with nothing on them but the title block",
         "default_checked": True,
         "safety_level": SAFETY_SAFE,
         "priority": PRIORITY_MEDIUM
@@ -239,7 +239,7 @@ VIEWS_SHEETS_CATEGORIES = [
         "icon": u"\U0001F527",  # 🔧
         "scanner_class": "TempWorkingViewsScanner",
         "group_id": "views_sheets",
-        "description": "Views with temporary naming patterns (test_, temp_, working_, _old)",
+        "description": "Views not on a sheet whose name says test, temp, working, old...",
         "default_checked": False,
         "safety_level": SAFETY_WARNING,
         "priority": PRIORITY_LOW
@@ -269,7 +269,7 @@ FAMILIES_CATEGORIES = [
         "icon": u"\U0001F465",  # 👥
         "scanner_class": "UnusedFamiliesScanner",
         "group_id": "families",
-        "description": "Families with no instances placed in the model",
+        "description": "Families no element and no other type uses",
         "default_checked": False,
         "safety_level": SAFETY_SAFE,
         "priority": PRIORITY_MEDIUM
@@ -280,7 +280,7 @@ FAMILIES_CATEGORIES = [
         "icon": u"\U0001F4D0",  # 📐
         "scanner_class": "UnusedFamilyTypesScanner",
         "group_id": "families",
-        "description": "Family types with no instances placed",
+        "description": "Family types no element and no other type uses",
         "default_checked": False,
         "safety_level": SAFETY_SAFE,
         "priority": PRIORITY_MEDIUM
@@ -291,7 +291,7 @@ FAMILIES_CATEGORIES = [
         "icon": u"\U0001F4DD",  # 📝
         "scanner_class": "AnnotationFamiliesScanner",
         "group_id": "families",
-        "description": "Annotation families (tags, symbols) not used in views",
+        "description": "Annotation families (tags, symbols, heads) nothing uses",
         "default_checked": False,
         "safety_level": SAFETY_WARNING,
         "priority": PRIORITY_LOW
@@ -302,7 +302,7 @@ FAMILIES_CATEGORIES = [
         "icon": u"\u3030",  # 〰
         "scanner_class": "ProfileFamiliesScanner",
         "group_id": "families",
-        "description": "Profile families not used by wall sweeps, railings, or cornices",
+        "description": "Profile families no sweep, railing, mullion or other type uses",
         "default_checked": False,
         "safety_level": SAFETY_SAFE,
         "priority": PRIORITY_LOW
@@ -317,13 +317,13 @@ FAMILIES_CATEGORIES = [
 SYSTEM_CLEANUP_CATEGORIES = [
     {
         "id": "import_symbols",
-        "name": "Import Symbols",
+        "name": "CAD Imports",
         "icon": u"\U0001F4E5",  # 📥
         "scanner_class": "ImportSymbolsScanner",
         "group_id": "system_cleanup",
-        "description": "CAD import symbol types not used in any views",
-        "default_checked": True,
-        "safety_level": SAFETY_SAFE,
+        "description": "Every imported (not linked) CAD file, in use or not",
+        "default_checked": False,
+        "safety_level": SAFETY_WARNING,
         "priority": PRIORITY_MEDIUM
     },
     {
@@ -365,7 +365,7 @@ SYSTEM_CLEANUP_CATEGORIES = [
         "icon": u"\U0001F6AA",  # 🚪
         "scanner_class": "UnplacedSeparatorsScanner",
         "group_id": "system_cleanup",
-        "description": "Room and space separation lines that are unplaced or invalid",
+        "description": "Room and space separation lines without a curve",
         "default_checked": True,
         "safety_level": SAFETY_SAFE,
         "priority": PRIORITY_MEDIUM

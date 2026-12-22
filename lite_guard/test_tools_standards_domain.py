@@ -241,6 +241,7 @@ class Rec(object):
         self.instance_count = len(self.instances)
         self.member_count = 3 if self.instances else 0
         self.workset_names = list(ws)
+        self.is_unused = not self.instances
 
     def audit_issues(self):
         return [] if self.instance_count else ['Unused']
@@ -399,7 +400,7 @@ def fake_ws_delete(doc, name, keep):
     return True, None
 
 
-def fake_views(doc):
+def fake_views(doc, errors=None):
     made = [w.Name for w in WORKSETS if w.Name not in VIEWS]
     VIEWS.update(made)
     return made, [w.Name for w in WORKSETS if w.Name not in made], None

@@ -29,8 +29,7 @@ from Autodesk.Revit.DB import (
     FilledRegionType,
     OverrideGraphicSettings,
     Color as RevitColor,
-    FillPatternTarget,
-    LinkElementId
+    FillPatternTarget
 )
 
 from pyrevit import forms, revit
@@ -46,9 +45,9 @@ from Snippets._units import project_paper_unit, MILLIMETERS
 from Services.style_naming import (
     LINE_STYLE, LINE_PATTERN, FILL_PATTERN,
     check_renamable, validate_style_rename, rename_tooltip, renamed_status,
-    sorted_position, kind_label)
+    sorted_position, kind_label, clean_name, free_name, parked_rows)
 from Services.style_rename import (
-    rename_line_style, rename_line_pattern, rename_fill_pattern)
+    rename_line_style, rename_line_pattern, rename_fill_pattern, duplicate_pattern)
 from System.Windows.Input import Key
 from System.Windows import (WindowState, Visibility, Thickness, CornerRadius, GridLength,
                             GridUnitType)
@@ -1022,12 +1021,12 @@ def _build_override(val, color_map, solid):
 
 
 def apply_overrides(elements_by_value, color_map):
+    """Number of elements painted. Raises when Revit refuses the whole change."""
     active_view = doc.ActiveView
-    t = Transaction(doc, "T3Lab - Color Splasher")
-    t.Start()
     count = 0
-    solid = get_solid_fill()
-    try:
+    with disposing(Transaction(doc, "T3Lab - Color Splasher")) as t:
+        t.Start()
+        solid = get_solid_fill()
         for val, elems in elements_by_value.items():
             ogs = _build_override(val, color_map, solid)
             if ogs is None: continue
@@ -1035,60 +1034,74 @@ def apply_overrides(elements_by_value, color_map):
                 try:
                     active_view.SetElementOverrides(elem.Id, ogs)
                     count += 1
-                except:
+                except Exception:
                     continue
-        t.Commit()
-    except Exception as ex:
-        if t.HasStarted(): t.RollBack()
-        print("Error applying overrides: {}".format(ex))
-    return count
-
-
-def apply_overrides_linked(elements_by_value, color_map, link_instance):
-    """Same as apply_overrides, but elems live in a linked document — overrides
-    on a linked element are set on the HOST view via a LinkElementId pairing
-    the host RevitLinkInstance with the element's id inside the linked doc."""
-    active_view = doc.ActiveView
-    t = Transaction(doc, "T3Lab - Color Splasher (Linked)")
-    t.Start()
-    count = 0
-    solid = get_solid_fill()
-    try:
-        for val, elems in elements_by_value.items():
-            ogs = _build_override(val, color_map, solid)
-            if ogs is None: continue
-            for elem in elems:
-                try:
-                    link_eid = LinkElementId(link_instance.Id, elem.Id)
-                    active_view.SetElementOverrides(link_eid, ogs)
-                    count += 1
-                except:
-                    continue
-        t.Commit()
-    except Exception as ex:
-        if t.HasStarted(): t.RollBack()
-        print("Error applying linked overrides: {}".format(ex))
+        if not committed(t):
+            raise RuntimeError("Revit rolled the change back.")
     return count
 
 
 def clear_overrides():
+    """Number of elements reset. Raises when Revit refuses the whole change."""
     active_view = doc.ActiveView
-    t = Transaction(doc, "T3Lab - Clear Color Overrides")
-    t.Start()
     count = 0
-    try:
+    with disposing(Transaction(doc, "T3Lab - Clear Color Overrides")) as t:
+        t.Start()
         blank = OverrideGraphicSettings()
         for elem in FilteredElementCollector(doc, active_view.Id).WhereElementIsNotElementType():
             try:
                 active_view.SetElementOverrides(elem.Id, blank)
                 count += 1
-            except:
+            except Exception:
                 continue
-        t.Commit()
-    except Exception as ex:
-        if t.HasStarted(): t.RollBack()
-        print("Error clearing overrides: {}".format(ex))
+        if not committed(t):
+            raise RuntimeError("Revit rolled the change back.")
     return count
+
+
+def _equals_rule(param):
+    """Filter rule "this parameter has the value `param` has", or None."""
+    factory, st = DB.ParameterFilterRuleFactory, param.StorageType
+    if st == DB.StorageType.String:
+        value = param.AsString() or ""
+        try:
+            return factory.CreateEqualsRule(param.Id, value, True)
+        except Exception:
+            return factory.CreateEqualsRule(param.Id, value)
+    if st == DB.StorageType.Integer:
+        return factory.CreateEqualsRule(param.Id, param.AsInteger())
+    if st == DB.StorageType.Double:
+        return factory.CreateEqualsRule(param.Id, param.AsDouble(), 0.001)
+    if st == DB.StorageType.ElementId:
+        return factory.CreateEqualsRule(param.Id, param.AsElementId())
+    return None
+
+
+def _rule_value(rule):
+    value = rule.RuleString if hasattr(rule, "RuleString") else rule.RuleValue
+    return round(value, 6) if isinstance(value, float) else str(value)
+
+
+def _is_same_filter(existing, category_id, rule):
+    """Is `existing` the filter this tool would make: the category and that one rule?"""
+    try:
+        if [_eid_int(i) for i in existing.GetCategories()] != [_eid_int(category_id)]:
+            return False
+        found = existing.GetElementFilter()
+        while hasattr(found, "GetFilters"):          # Revit wraps rules in And / Or
+            inner = list(found.GetFilters())
+            if len(inner) != 1:
+                return False
+            found = inner[0]
+        if found.Inverted:
+            return False
+        rules = list(found.GetRules())
+        return (len(rules) == 1 and type(rules[0]) == type(rule)
+                and type(rules[0].GetEvaluator()) == type(rule.GetEvaluator())
+                and _eid_int(rules[0].GetRuleParameter()) == _eid_int(rule.GetRuleParameter())
+                and _rule_value(rules[0]) == _rule_value(rule))
+    except Exception:
+        return False
 
 
 def generate_gradient(n):
@@ -1573,20 +1586,38 @@ class ManaStylesWindow(T3WPFWindow):
         if names is None:
             return
         todo = [(item, new) for item, new in zip(custom, names) if new != item.name]
-        renamed, problems = 0, []
+        parked = parked_rows(kind, [(item.name, new) for item, new in todo])
+        old_names = [item.name for item, _new in todo]
+        renamed, problems, stuck = 0, [], None
         with disposing(TransactionGroup(doc, "T3Lab: " + title)) as group:
             group.Start()
-            for item, new in todo:
-                old = item.name
+            # Names that change hands inside the batch are freed first.
+            for i in parked:
+                row = self._apply_rename(kind, todo[i][0], "T3TMP-{}-{}".format(i, old_names[i]))
+                if row is None:
+                    stuck = old_names[i]
+                    break
+                todo[i] = (row, todo[i][1])
+            for i, (item, new) in enumerate(todo if stuck is None else ()):
                 ok, clean, message = self._validate_rename(kind, item, new)
                 if ok and self._apply_rename(kind, item, clean) is not None:
                     renamed += 1
+                elif i in parked:              # never leave a T3TMP- name behind
+                    stuck = old_names[i]
+                    break
                 else:
-                    problems.append("- {}: {}".format(old, message or "not renamed"))
-            if renamed:
-                group.Assimilate()
-            else:
+                    problems.append("- {}: {}".format(old_names[i], message or "not renamed"))
+            if stuck is None and renamed and group.Assimilate() != DB.TransactionStatus.Committed:
+                stuck = old_names[0]
+            elif stuck is not None or not renamed:
                 group.RollBack()
+        if stuck is not None:
+            {LINE_STYLE: self._load_line_styles, LINE_PATTERN: self._load_line_patterns,
+             FILL_PATTERN: self._load_fill_patterns}[kind]()
+            self.status_text.Text = "Nothing was renamed."
+            show_warning("Nothing was renamed: '{}' could not take its new name, and other "
+                         "names in the batch depend on it.".format(stuck), title=title, owner=self)
+            return
         self.status_text.Text = "Renamed {} of {}.".format(renamed, len(todo))
         if problems:
             show_warning(self.status_text.Text, title=title, details="\n".join(problems[:10]),
@@ -1615,7 +1646,8 @@ class ManaStylesWindow(T3WPFWindow):
         show_info("{} of {} line styles are used by a line.".format(used, len(self.line_styles)),
                   title="Usage", owner=self)
 
-    def _delete_ticked(self, items, what, transaction_name, used, effect, target, reload_rows):
+    def _delete_ticked(self, items, what, transaction_name, used, effect, target, reload_rows,
+                       not_checked=""):
         """Delete the ticked custom rows in one undo step; says how many are in use.
 
         used() gives the ids in use, target(item) the id to delete. Revit deletes a
@@ -1635,6 +1667,8 @@ class ManaStylesWindow(T3WPFWindow):
                 len(busy), "is" if len(busy) == 1 else "are",
                 ", ".join(item.name for item in busy[:5]) + (", ..." if len(busy) > 5 else ""),
                 effect) if busy else "None of them is in use.")
+            if not_checked:
+                details += "\n" + not_checked + "."
         except Exception as ex:
             details = "Could not check whether they are in use: {}".format(short_error(ex))
         count = "{} {}{}".format(len(rows), what, "" if len(rows) == 1 else "s")
@@ -1661,6 +1695,36 @@ class ManaStylesWindow(T3WPFWindow):
         say("Deleted {} of {}.".format(deleted, count), title="Result",
             details="\n".join(failures[:10]) or None, owner=self)
 
+    def _duplicate_ticked(self, items, what, reload_rows):
+        """Copy the ticked patterns in one undo step, each under a free name."""
+        rows = [item for item in items if item.is_selected]
+        if not rows:
+            show_warning("No {0} is ticked. Tick at least one {0} in the list.".format(what),
+                         owner=self)
+            return
+        taken = [item.name for item in items]
+        made, failures = 0, []
+        try:
+            with disposing(Transaction(doc, "Duplicate " + what.title() + "s")) as t:
+                t.Start()
+                for item in rows:
+                    name = free_name("Copy of " + item.name, taken)
+                    try:
+                        duplicate_pattern(doc, item.element, name)
+                        taken.append(name)
+                        made += 1
+                    except Exception as ex:
+                        failures.append("- {}: {}".format(item.name, short_error(ex)))
+                if not committed(t):
+                    raise RuntimeError("Revit rolled the change back")
+        except Exception as ex:
+            show_error("Nothing was duplicated.", details=short_error(ex), owner=self)
+            return
+        reload_rows()
+        say = show_warning if failures else show_info
+        say("Duplicated {} of {} {}{}.".format(made, len(rows), what, "" if len(rows) == 1 else "s"),
+            title="Result", details="\n".join(failures[:10]) or None, owner=self)
+
     def _on_style_rename(self, s, e):
         self._rename_ticked(LINE_STYLE, "Rename Line Style")
 
@@ -1684,34 +1748,13 @@ class ManaStylesWindow(T3WPFWindow):
         self._rename_ticked(LINE_PATTERN, "Rename Line Pattern")
 
     def _on_pattern_duplicate(self, s, e):
-        selected = [item for item in self.line_patterns if item.is_selected]
-        if not selected:
-            show_warning("Please select at least one item to duplicate!", owner=self)
-            return
-            
-        t = Transaction(doc, "Duplicate Line Patterns")
-        t.Start()
-        try:
-            success = 0
-            for item in selected:
-                try:
-                    new_name = "Copy of " + item.name
-                    item.element.Duplicate(new_name)
-                    success += 1
-                except:
-                    pass
-            t.Commit()
-            self._load_line_patterns()
-            show_info("Duplicated {} line patterns!".format(success), title="Result", owner=self)
-        except Exception as ex:
-            t.RollBack()
-            show_error("Error: {}".format(str(ex)), owner=self)
+        self._duplicate_ticked(self.line_patterns, "line pattern", self._load_line_patterns)
 
     def _on_pattern_delete(self, s, e):
         self._delete_ticked(self.line_patterns, "line pattern", "Delete Line Patterns",
                             lambda: usage.line_patterns_in_use(doc),
                             "Those lines turn solid.", lambda item: item.element.Id,
-                            self._load_line_patterns)
+                            self._load_line_patterns, usage.NOT_CHECKED)
 
 
     # ========================================================================
@@ -1727,34 +1770,13 @@ class ManaStylesWindow(T3WPFWindow):
         self._rename_ticked(FILL_PATTERN, "Rename Fill Pattern")
 
     def _on_fill_duplicate(self, s, e):
-        selected = [item for item in self.fill_patterns if item.is_selected]
-        if not selected:
-            show_warning("Please select at least one item to duplicate!", owner=self)
-            return
-            
-        t = Transaction(doc, "Duplicate Fill Patterns")
-        t.Start()
-        try:
-            success = 0
-            for item in selected:
-                try:
-                    new_name = "Copy of " + item.name
-                    item.element.Duplicate(new_name)
-                    success += 1
-                except:
-                    pass
-            t.Commit()
-            self._load_fill_patterns()
-            show_info("Duplicated {} patterns!".format(success), title="Result", owner=self)
-        except Exception as ex:
-            t.RollBack()
-            show_error("Error: {}".format(str(ex)), owner=self)
+        self._duplicate_ticked(self.fill_patterns, "fill pattern", self._load_fill_patterns)
 
     def _on_fill_delete(self, s, e):
         self._delete_ticked(self.fill_patterns, "fill pattern", "Delete Fill Patterns",
                             lambda: usage.fill_patterns_in_use(doc),
                             "Those materials and types lose the pattern.", lambda item: item.element.Id,
-                            self._load_fill_patterns)
+                            self._load_fill_patterns, usage.NOT_CHECKED)
 
 
     # ========================================================================
@@ -2175,7 +2197,7 @@ class ManaStylesWindow(T3WPFWindow):
         active_view = doc.ActiveView
         t = Transaction(doc, "T3Lab - Create View Filters")
         t.Start()
-        created = 0
+        created, skipped = 0, []
         
         try:
             cat_id = cat.Id
@@ -2183,59 +2205,41 @@ class ManaStylesWindow(T3WPFWindow):
             cat_id_list.Add(cat_id)
             solid = get_solid_fill()
             
+            filters = list(FilteredElementCollector(doc).OfClass(DB.ParameterFilterElement))
+            taken = [f.Name for f in filters]
             for val in self.sorted_values:
                 r, g, b = self.color_map.get(val, (128, 128, 128))
-                filter_name = "{} - {}".format(pname, val)
-                if len(filter_name) > 200: filter_name = filter_name[:200]
-                
-                existing = None
                 try:
-                    for pfe in FilteredElementCollector(doc).OfClass(DB.ParameterFilterElement):
-                        if pfe.Name == filter_name:
-                            existing = pfe
-                            break
-                except:
-                    pass
-                    
-                pfilter = existing
-                if not pfilter:
-                    try:
-                        elems = self.elements_by_value.get(val, [])
-                        if not elems: continue
-                        sample = elems[0]
-                        param = sample.LookupParameter(pname)
-                        if param is None:
-                            tid = sample.GetTypeId()
-                            if tid:
-                                etype = doc.GetElement(tid)
-                                if etype: param = etype.LookupParameter(pname)
-                        if param is None: continue
-                        
-                        param_id = param.Id
-                        rule = None
-                        st = param.StorageType
-                        if st == DB.StorageType.String:
-                            str_val = param.AsString() or ""
-                            try:
-                                rule = DB.ParameterFilterRuleFactory.CreateEqualsRule(param_id, str_val, True)
-                            except:
-                                rule = DB.ParameterFilterRuleFactory.CreateEqualsRule(param_id, str_val)
-                        elif st == DB.StorageType.Integer:
-                            rule = DB.ParameterFilterRuleFactory.CreateEqualsRule(param_id, param.AsInteger())
-                        elif st == DB.StorageType.Double:
-                            rule = DB.ParameterFilterRuleFactory.CreateEqualsRule(param_id, param.AsDouble(), 0.001)
-                        elif st == DB.StorageType.ElementId:
-                            rule = DB.ParameterFilterRuleFactory.CreateEqualsRule(param_id, param.AsElementId())
-                            
-                        if rule is None: continue
-                        elem_filter = DB.ElementParameterFilter(rule)
-                        pfilter = DB.ParameterFilterElement.Create(doc, filter_name, cat_id_list, elem_filter)
-                    except:
-                        continue
-                        
+                    elems = self.elements_by_value.get(val, [])
+                    if not elems: continue
+                    sample = elems[0]
+                    param = sample.LookupParameter(pname)
+                    if param is None:
+                        etype = sample.Document.GetElement(sample.GetTypeId())
+                        if etype: param = etype.LookupParameter(pname)
+                    if param is None:
+                        raise RuntimeError("the parameter was not found")
+                    # Ids above zero belong to the linked model, not to this one.
+                    if self.selected_link and (_eid_int(param.Id) > 0
+                                               or param.StorageType == DB.StorageType.ElementId):
+                        raise RuntimeError("this parameter exists in the linked model only")
+                    rule = _equals_rule(param)
+                    if rule is None:
+                        raise RuntimeError("this kind of value cannot be filtered")
+                    pfilter = next((f for f in filters if _is_same_filter(f, cat_id, rule)), None)
+                    if pfilter is None:
+                        name = free_name(clean_name("{} - {}".format(pname, val), 190), taken)
+                        pfilter = DB.ParameterFilterElement.Create(
+                            doc, name, cat_id_list, DB.ElementParameterFilter(rule))
+                        taken.append(name)
+                except Exception as ex:
+                    skipped.append("- {}: {}".format(val, short_error(ex)))
+                    continue
+
                 if pfilter:
                     try:
-                        active_view.AddFilter(pfilter.Id)
+                        if not active_view.IsFilterApplied(pfilter.Id):
+                            active_view.AddFilter(pfilter.Id)
                         active_view.SetFilterVisibility(pfilter.Id, True)
                         
                         color = RevitColor(r, g, b)
@@ -2260,14 +2264,19 @@ class ManaStylesWindow(T3WPFWindow):
                             
                         active_view.SetFilterOverrides(pfilter.Id, ogs)
                         created += 1
-                    except:
-                        continue
-            t.Commit()
-            show_info("Created/Applied {} view filters in active view.".format(created),
-                      title="Color Splasher", owner=self)
+                    except Exception as ex:
+                        skipped.append("- {}: {}".format(val, short_error(ex)))
+            if t.Commit() != DB.TransactionStatus.Committed:
+                raise RuntimeError("Revit rolled the change back")
+            say = show_warning if skipped else show_info
+            say("{} view filter{} set in the active view.{}".format(
+                    created, "" if created == 1 else "s",
+                    " {} value{} skipped.".format(len(skipped), "" if len(skipped) == 1 else "s")
+                    if skipped else ""),
+                details="\n".join(skipped[:10]) or None, title="Color Splasher", owner=self)
         except Exception as ex:
-            if t.HasStarted(): t.RollBack()
-            show_error("Error creating filters: {}".format(str(ex)),
+            if t.HasStarted() and not t.HasEnded(): t.RollBack()
+            show_error("No view filter was created.", details=short_error(ex),
                        title="Color Splasher", owner=self)
 
     def _on_reset_clicked(self, s, e):
@@ -2278,7 +2287,12 @@ class ManaStylesWindow(T3WPFWindow):
             return
         if confirm("Clear ALL overrides in active view?",
                    title="Color Splasher", ok_text="Clear", owner=self):
-            count = clear_overrides()
+            try:
+                count = clear_overrides()
+            except Exception as ex:
+                show_error("Nothing was cleared.", details=short_error(ex),
+                           title="Color Splasher", owner=self)
+                return
             show_info("Cleared overrides for {} elements.".format(count),
                       title="Color Splasher", owner=self)
 
@@ -2295,19 +2309,25 @@ class ManaStylesWindow(T3WPFWindow):
             return
 
         if self.selected_link:
-            count = apply_overrides_linked(self.elements_by_value, self.color_map, self.selected_link)
-            src = "linked"
-            note = "\n(Applied via LinkElementId overrides on the host view)"
-        else:
+            show_warning("Revit cannot color single elements of a linked model.",
+                         title="Color Splasher", owner=self,
+                         details="Open the linked model and color it there. View Filters also "
+                                 "reach linked elements when the parameter is a built-in one.")
+            return
+        total = sum(len(elems) for val, elems in self.elements_by_value.items()
+                    if val in self.color_map)
+        try:
             count = apply_overrides(self.elements_by_value, self.color_map)
-            src = "model"
-            note = ""
-            
+        except Exception as ex:
+            show_error("Nothing was colored.", details=short_error(ex),
+                       title="Color Splasher", owner=self)
+            return
+
         sel = self.lbParams.SelectedItem
         pn = str(sel) if sel else ""
-        msg = "Applied overrides to {} {} elements".format(count, src)
+        msg = "Colored {} of {} elements".format(count, total)
         if pn: msg += " by '{}'".format(pn)
-        show_info(msg + "." + note, title="Color Splasher", owner=self)
+        show_info(msg + ".", title="Color Splasher", owner=self)
 
     # ── Select-all o header cot checkbox ────────────────────────────────
     # toggle_all_rows() nam trong T3WPFWindow: no chay tren grid.Items nen chi

@@ -1,7 +1,7 @@
 """BatchOut selection: the tally describes the entire batch, including filtered
 rows, the row checkboxes show that selection, the Views-mode type filter is
 built from the loaded views, and a PDF24 row ends in a queue state.
-Ported from t3lab_dev dev/test_batchout_selection.py.
+Ported from t3lab_dev lite_guard/test_batchout_selection.py.
 
 Run:  python3 lite_guard/test_batchout_selection.py      Exit 0 = all pass.
 """
@@ -103,7 +103,11 @@ def _window_methods(*names):
                and node.name == 'ExportManagerWindow')
     methods = [node for node in cls.body if isinstance(node, ast.FunctionDef)
                and node.name in names]
-    scope = {'logger': Mock()}
+    class Paper(object):
+        Default, ARCH_E, ARCH_E1 = None, 'E', 'E1'
+    from datetime import datetime
+    scope = {'logger': Mock(), 'datetime': datetime, 'eid_value': lambda i: i,
+             'DB': SimpleNamespace(ExportPaperFormat=Paper, BuiltInParameter=Mock())}
     exec(compile(ast.Module(body=methods, type_ignores=[]), str(source), 'exec'), scope)
     return scope
 
@@ -204,13 +208,85 @@ class Pdf24QueueStateTests(unittest.TestCase):
 
 
 class _Items(list):
-    """ComboBox.Items: a list with Clear() / Add()."""
+    """ComboBox.Items: a list with Count, Clear() and Add()."""
+
+    @property
+    def Count(self):
+        return len(self)
 
     def Clear(self):
         del self[:]
 
     def Add(self, item):
         self.append(item)
+
+
+class NamesSetupsAndRowsTests(unittest.TestCase):
+    """Filenames, DWG setup, sheet sets and queue rows of the shipped methods."""
+
+    NAMES = ('get_export_filename', '_export_name', '_typed_filename', '_safe_name',
+             '_select_cad_setup', '_queue_row', 'apply_filters', '_item_id',
+             'reverse_order_changed', 'get_paper_format_enum', '_restore_rows')
+
+    def setUp(self):
+        methods = _window_methods(*self.NAMES)
+        self.scope = methods
+        self.Window = type('Window', (), {n: methods[n] for n in self.NAMES})
+        self.w = self.Window()
+        self.w.naming_pattern = SimpleNamespace(Text='{SheetNumber}{Phase}')
+        self.w.doc = SimpleNamespace(ProjectInformation=None)
+
+    @staticmethod
+    def sheet(number, ident=1):
+        return SimpleNamespace(CustomFilename='', PatternFilename='', IsSelected=False,
+                               SheetNumber=number, SheetName='n',
+                               Sheet=SimpleNamespace(SheetNumber=number, Name='n', Id=ident,
+                                                     Parameters=[]))
+
+    def test_pattern_names_follow_the_pattern_and_typed_names_stay(self):
+        item = self.sheet('A1')
+        self.assertEqual(self.w._export_name(item), 'A1')      # no literal "{Phase}"
+        item.CustomFilename = item.PatternFilename = 'OLD'     # filled by Edit filename
+        self.assertEqual(self.w._export_name(item), 'A1')
+        item.CustomFilename = 'typed/name'
+        self.assertEqual(self.w._export_name(item), 'typed_name')
+
+    def test_refresh_keeps_ticks_and_typed_names(self):
+        rows = [self.sheet('A1', 1), self.sheet('A2', 2)]
+        self.w._restore_rows(rows, {2}, {2: 'typed'})
+        self.assertEqual([(r.IsSelected, r.CustomFilename) for r in rows],
+                         [(False, ''), (True, 'typed')])
+
+    def test_missing_dwg_setup_is_said_and_never_keeps_the_previous_one(self):
+        items = _Items([SimpleNamespace(Content=c) for c in
+                        ('Use setup from file (Default)', 'Office', 'Client')])
+        self.w.cad_export_setup = SimpleNamespace(Items=items, SelectedIndex=0)
+        self.w._select_cad_setup('Client')
+        self.assertEqual((self.w.cad_export_setup.SelectedIndex, self.w._cad_setup_note), (2, ''))
+        self.w._select_cad_setup('Gone')
+        self.assertEqual(self.w.cad_export_setup.SelectedIndex, 0)
+        self.assertIn("'Gone' is not in this model", self.w._cad_setup_note)
+
+    def test_rows_with_one_name_are_told_apart(self):
+        plan, ceiling = SimpleNamespace(SheetNumber='L1'), SimpleNamespace(SheetNumber='L1')
+        self.w.export_items = [SimpleNamespace(SheetNumber='L1', Format='PDF', Source=i)
+                               for i in (plan, ceiling)]
+        self.assertIs(self.w._queue_row(ceiling, 'PDF'), self.w.export_items[1])
+
+    def test_sheet_set_and_reverse_order_survive_a_search(self):
+        self.w.selection_mode = 'sheets'
+        self.w.all_sheets = [self.sheet('A1', 1), self.sheet('A2', 2), self.sheet('A3', 3)]
+        self.w._sheet_set_ids = {1, 2}
+        self.w.search_textbox = SimpleNamespace(Text='a')
+        self.w.reverse_order = SimpleNamespace(IsChecked=True)
+        self.w.update_items_list = Mock()
+        self.w.status_text = SimpleNamespace(Text='')
+        self.w.reverse_order_changed(None, None)
+        self.assertEqual([s.SheetNumber for s in self.w.filtered_sheets], ['A2', 'A1'])
+
+    def test_arch_e1_is_not_arch_e(self):
+        self.assertEqual(self.w.get_paper_format_enum('ARCH E1'), 'E1')
+        self.assertEqual(self.w.get_paper_format_enum('ARCH E'), 'E')
 
 
 if __name__ == '__main__':

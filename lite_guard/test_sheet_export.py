@@ -192,7 +192,7 @@ s = SE.settings_from()
 check('defaults = BatchOut', s['pattern'] == '{SheetNumber}-{SheetName}'
       and s['match_display'] and s['split_by_format'] and not s['combined'])
 prof = {'Name': 'Issue', 'NamingPattern': '{ProjectNumber}_{SheetNumber}', 'CombinePDF': True,
-        'CADExportSetup': 'Use setup from file', 'OutputFolder': 'D:/out', 'SplitByFormat': False,
+        'CADExportSetup': 'Use setup from file (Default)', 'OutputFolder': 'D:/out', 'SplitByFormat': False,
         'DWGVersion': 'AutoCAD 2018', 'WriteReport': True, 'ReportFormat': 'CSV'}
 s = SE.settings_from(prof, pattern=None, combined=False)
 check('profile mapped, overrides win, "Use setup from file" = none',

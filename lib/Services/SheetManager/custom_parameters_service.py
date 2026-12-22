@@ -5,7 +5,8 @@ Sheet Manager - Custom Parameters Service
 Copyright © T3Lab
 """
 
-from Autodesk.Revit.DB import (FilteredElementCollector, ViewSheet)
+from Autodesk.Revit.DB import (BuiltInParameter, FilteredElementCollector, ViewSheet)
+from core.mana_sheets import PARAMETERS
 from Snippets import param_values
 
 
@@ -67,31 +68,30 @@ class CustomParametersService(object):
             return []
     
     
-    def set_parameter_value(self, sheet, param_name, value):
-        """Write text (project units) into a sheet parameter. '' or the reason."""
-        return param_values.set_named(sheet, param_name, value)
-
     def bulk_update_parameter(self, sheets, param_name, value):
-        """Update parameter on multiple sheets"""
-        try:
-            success_count = 0
-            for sheet in sheets:
-                if not self.set_parameter_value(sheet, param_name, value):
-                    success_count += 1
-            return success_count
-        except Exception as e:
-            print("Error in bulk update: {}".format(str(e)))
-            return 0
-    
-    
+        """Write one value on every sheet: (number written, ["A101: reason"])."""
+        return self._write_all(sheets, value, lambda sheet: param_values.lookup(sheet, param_name))
+
     def apply_parameter_template(self, sheets, template):
-        """Apply a parameter template to sheets"""
-        try:
-            results = {}
-            for param_name, value in template['parameters'].items():
-                count = self.bulk_update_parameter(sheets, param_name, value)
-                results[param_name] = count
-            return results
-        except Exception as e:
-            print("Error applying template: {}".format(str(e)))
-            return None
+        """Write {field of mana_sheets.PARAMETERS: value}. Found by built-in id, because the
+        names ("Designed By") change with Revit's language. Returns like bulk_update_parameter."""
+        written, problems = 0, []
+        for field, value in template['parameters'].items():
+            built_in = getattr(BuiltInParameter, PARAMETERS[field])
+            count, reasons = self._write_all(
+                sheets, value, lambda sheet: sheet.get_Parameter(built_in))
+            written += count
+            problems += ["{} ({})".format(reason, field.replace("_", " "))
+                         for reason in reasons]
+        return written, problems
+
+    @staticmethod
+    def _write_all(sheets, value, find):
+        written, problems = 0, []
+        for sheet in sheets:
+            reason = param_values.write_text(find(sheet), value)
+            if reason:
+                problems.append("{}: {}".format(sheet.SheetNumber, reason))
+            else:
+                written += 1
+        return written, problems

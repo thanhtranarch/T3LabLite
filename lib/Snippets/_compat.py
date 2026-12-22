@@ -78,6 +78,18 @@ def elem_name(element):
         return Element.Name.GetValue(element)
 
 
+def level_z(level):
+    """Z of a level in model coordinates (feet), the Z an XYZ needs.
+
+    Level.Elevation is what the level tag shows: measured from the survey point
+    when the level type's Elevation Base says so, off by the survey offset.
+    """
+    try:
+        return level.ProjectElevation
+    except AttributeError:
+        return level.Elevation
+
+
 class disposing(object):
     """``with disposing(DB.Transaction(doc, "Name")) as t:`` — `with` cho object .NET.
 

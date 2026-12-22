@@ -7,8 +7,9 @@ Accepts images (JPG/PNG/BMP) OR PDF files.
 
 Pipeline
   1. Load source  : image → BMP  |  PDF page → BMP (via Ghostscript)
-  2. Preprocess   : threshold → safe interior erosion (thin lines preserved)
-  3. Potrace      : thinned BMP → SVG
+  2. Preprocess   : threshold → thinning (Centerline) or erosion (Outline),
+                   in pure Python: GUI/ImageVectorizer.py
+  3. Potrace      : Outline only, 1-bit PBM → SVG
   4. Parse SVG    : cursor-based parser — correctly handles implicit command
                    repetition without double-counting number tokens
   5. Coord map    : SVG (top-left / Y-down) → Revit (bottom-left / Y-up)
@@ -18,7 +19,6 @@ Pipeline
 PDF support (v4.0)
   - Requires Ghostscript installed (https://www.ghostscript.com/)
   - Auto-detected from common Windows install paths and PATH
-  - Page count read by scanning PDF binary for /Count
   - Preview rendered at 72 dpi; final export at 150 dpi
 
 Author: Tran Tien Thanh
@@ -64,7 +64,6 @@ clr.AddReference('PresentationFramework')
 clr.AddReference('WindowsBase')
 clr.AddReference('System')
 clr.AddReference('System.Drawing')
-clr.AddReference('Microsoft.CSharp')
 
 from System.Windows import Clipboard, WindowState, Visibility
 from System.Windows.Media.Imaging import BitmapImage, BmpBitmapEncoder, BitmapFrame
@@ -72,7 +71,7 @@ from System.IO import FileStream, FileMode
 from System import Uri
 import Microsoft.Win32
 
-from pyrevit import revit, DB, forms, script
+from pyrevit import revit, DB
 from GUI.WPF_Base import T3WPFWindow
 from core.extension_paths import bundle_path
 # Put the extension's lib/ on sys.path so GUI.ProgressPauseMixin imports
@@ -87,8 +86,12 @@ _lib_dir = os.path.join(_ext_dir, 'lib')
 if _lib_dir not in sys.path:
     sys.path.insert(0, _lib_dir)
 
+from GUI import ImageVectorizer
 from GUI.ProgressPauseMixin import ProgressPauseMixin
-from GUI.T3Dialog import show_error, show_warning
+from GUI.T3Dialog import show_error, show_info, show_warning
+from Intelligence.knowledge.pdf_text import page_count as pdf_page_count
+from Services.workset_naming import INVALID_NAME_CHARS
+from Snippets._compat import committed, disposing
 # Output width = model coordinates of the detail lines (the drafting view's
 # scale is not applied), so it is a project-unit length.
 from Snippets._units import project_length_unit
@@ -141,24 +144,6 @@ def find_ghostscript():
     return None
 
 
-def get_pdf_page_count(pdf_path):
-    """
-    Quick page count: scan the PDF binary for /Count N entries and
-    return the maximum value found (= total page count in document).
-    Returns 1 if nothing found.
-    """
-    try:
-        with open(pdf_path, 'rb') as f:
-            data = f.read()
-        text = data.decode('latin-1', errors='replace')
-        counts = [int(m.group(1)) for m in re.finditer(r'/Count\s+(\d+)', text)]
-        if counts:
-            return max(counts)
-    except Exception:
-        pass
-    return 1
-
-
 def pdf_to_bmp(pdf_path, page_num, dpi=150, gs_path=None):
     """
     Convert one PDF page to a grayscale BMP using Ghostscript.
@@ -185,11 +170,6 @@ def pdf_to_bmp(pdf_path, page_num, dpi=150, gs_path=None):
     if not os.path.exists(out_path):
         return None, "Ghostscript produced no output."
     return out_path, None
-
-
-# ══════════════════════════════════════════════════════════════════════════════
-# IMAGE PREPROCESSING
-# ══════════════════════════════════════════════════════════════════════════════
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -371,51 +351,33 @@ def parse_svg_path(d):
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-# SEGMENT DEDUPLICATION
-# ══════════════════════════════════════════════════════════════════════════════
-
-def dedup_segments(segs, merge_px):
-    """
-    Merge near-duplicate segment pairs (potrace double-outline artifacts).
-    Two segments are merged when BOTH endpoint pairs are within merge_px of
-    each other (forward or reverse orientation).
-    Returns a deduplicated list with averages replacing merged pairs.
-    """
-    merge_sq = float(merge_px) ** 2
-    n        = len(segs)
-    used     = bytearray(n)
-    out      = []
-
-    def d2(a, b):
-        return (a[0]-b[0])**2 + (a[1]-b[1])**2
-
-    for i in range(n):
-        if used[i]:
-            continue
-        (x1,y1),(x2,y2) = segs[i]
-        merged = False
-        for j in range(i+1, n):
-            if used[j]:
-                continue
-            (x3,y3),(x4,y4) = segs[j]
-            fwd = d2((x1,y1),(x3,y3)) < merge_sq and d2((x2,y2),(x4,y4)) < merge_sq
-            rev = d2((x1,y1),(x4,y4)) < merge_sq and d2((x2,y2),(x3,y3)) < merge_sq
-            if fwd:
-                out.append((((x1+x3)/2.,(y1+y3)/2.),((x2+x4)/2.,(y2+y4)/2.)))
-                used[i] = used[j] = 1; merged = True; break
-            elif rev:
-                out.append((((x1+x4)/2.,(y1+y4)/2.),((x2+x3)/2.,(y2+y3)/2.)))
-                used[i] = used[j] = 1; merged = True; break
-        if not merged:
-            out.append(segs[i]); used[i] = 1
-    return out
-
-
-# ══════════════════════════════════════════════════════════════════════════════
 # SVG FILE → REVIT SEGMENTS
 # ══════════════════════════════════════════════════════════════════════════════
 
-def svg_to_revit_segments(svg_path, target_width_mm, line_thickness_px):
+_TRANSFORM_RE = re.compile(r'(translate|scale)\s*\(([^)]*)\)')
+
+
+def _svg_paths(elem, matrix=(1.0, 1.0, 0.0, 0.0)):
+    """(path data, (sx, sy, tx, ty)) of every path below `elem`.
+
+    Potrace writes its coordinates ten times too large with Y up, and a group
+    transform that puts them back: "translate(0,H) scale(0.1,-0.1)".
+    """
+    sx, sy, tx, ty = matrix
+    for kind, args in _TRANSFORM_RE.findall(elem.get('transform') or ''):
+        v = [float(a) for a in re.split(r'[\s,]+', args.strip()) if a]
+        if kind == 'translate':
+            tx, ty = tx + sx * v[0], ty + sy * (v[1] if len(v) > 1 else 0.0)
+        else:
+            sx, sy = sx * v[0], sy * v[-1]
+    if elem.tag.split('}')[-1] == 'path' and (elem.get('d') or '').strip():
+        yield elem.get('d').strip(), (sx, sy, tx, ty)
+    for child in elem:
+        for found in _svg_paths(child, (sx, sy, tx, ty)):
+            yield found
+
+
+def svg_to_revit_segments(svg_path, target_width_mm, line_thickness_px, tol):
     """
     Parse potrace SVG → list of (DB.XYZ, DB.XYZ) in Revit feet.
 
@@ -431,7 +393,6 @@ def svg_to_revit_segments(svg_path, target_width_mm, line_thickness_px):
         return [], str(exc)
 
     root = tree.getroot()
-    ns   = root.tag[:root.tag.index('}')+1] if root.tag.startswith('{') else ''
 
     # ── canvas dimensions ─────────────────────────────────────────────────────
     svg_w = svg_h = 0.0
@@ -452,29 +413,22 @@ def svg_to_revit_segments(svg_path, target_width_mm, line_thickness_px):
 
     # ── parse all paths ───────────────────────────────────────────────────────
     raw_segs = []
-    for elem in root.iter():
-        local = elem.tag[len(ns):] if ns else elem.tag
-        if local != 'path':
-            continue
-        d = (elem.get('d') or '').strip()
-        if not d:
-            continue
+    for d, (sx, sy, tx, ty) in _svg_paths(root):
         try:
             polys = parse_svg_path(d)
         except Exception:
             continue
         for poly in polys:
-            for k in range(len(poly) - 1):
-                raw_segs.append((poly[k], poly[k+1]))
+            raw_segs.extend(ImageVectorizer.chain_segments(
+                [(x * sx + tx, y * sy + ty) for x, y in poly], tol / scale))
 
     if not raw_segs:
         return [], None
 
     # ── dedup double-outline pairs ────────────────────────────────────────────
-    deduped = dedup_segments(raw_segs, merge_px=max(2, line_thickness_px))
+    deduped = ImageVectorizer.dedup_segments(raw_segs, merge_px=max(2, line_thickness_px))
 
     # ── convert to Revit XYZ ─────────────────────────────────────────────────
-    tol    = doc.Application.ShortCurveTolerance
     result = []
     for (x1,y1),(x2,y2) in deduped:
         p1 = DB.XYZ(x1*scale, (svg_h-y1)*scale, 0.0)
@@ -483,626 +437,10 @@ def svg_to_revit_segments(svg_path, target_width_mm, line_thickness_px):
             result.append((p1, p2))
 
     return result, None
+
 # ══════════════════════════════════════════════════════════════════════════════
-# DYNAMIC C# VECTORIZER COMPILER & BITMAP HELPERS
+# BITMAP HELPERS
 # ══════════════════════════════════════════════════════════════════════════════
-
-def compile_csharp_vectorizer():
-    source_code = """
-using System;
-using System.Collections.Generic;
-
-public class Vectorizer {
-    public static int ComputeOtsuThreshold(byte[] pixelData, int w, int h, int stride) {
-        int[] hist = new int[256];
-        for (int y = 0; y < h; y++) {
-            int baseIdx = y * stride;
-            for (int x = 0; x < w; x++) {
-                int idx = baseIdx + x * 4;
-                byte b = pixelData[idx];
-                byte g = pixelData[idx + 1];
-                byte r = pixelData[idx + 2];
-                int gray = (r * 299 + g * 587 + b * 114) / 1000;
-                hist[gray]++;
-            }
-        }
-
-        int total = w * h;
-        double sum = 0;
-        for (int i = 0; i < 256; i++) sum += i * hist[i];
-
-        double sumB = 0;
-        int wB = 0;
-        int wF = 0;
-
-        double varMax = 0;
-        int threshold = 128;
-
-        for (int i = 0; i < 256; i++) {
-            wB += hist[i];
-            if (wB == 0) continue;
-            wF = total - wB;
-            if (wF == 0) break;
-
-            sumB += i * hist[i];
-            double mB = sumB / wB;
-            double mF = (sum - sumB) / wF;
-
-            double varBetween = (double)wB * (double)wF * (mB - mF) * (mB - mF);
-            if (varBetween > varMax) {
-                varMax = varBetween;
-                threshold = i;
-            }
-        }
-        return threshold;
-    }
-
-    public static byte[,] ZhangSuenThinning(byte[,] grid, int w, int h) {
-        byte[,] current = (byte[,])grid.Clone();
-        bool changed = true;
-        List<int> toDeleteX = new List<int>();
-        List<int> toDeleteY = new List<int>();
-
-        while (changed) {
-            changed = false;
-
-            // Sub-iteration 1
-            for (int y = 1; y < h - 1; y++) {
-                for (int x = 1; x < w - 1; x++) {
-                    if (current[y, x] == 0) continue;
-
-                    int p2 = current[y - 1, x];
-                    int p3 = current[y - 1, x + 1];
-                    int p4 = current[y, x + 1];
-                    int p5 = current[y + 1, x + 1];
-                    int p6 = current[y + 1, x];
-                    int p7 = current[y + 1, x - 1];
-                    int p8 = current[y, x - 1];
-                    int p9 = current[y - 1, x - 1];
-
-                    int count = p2 + p3 + p4 + p5 + p6 + p7 + p8 + p9;
-                    if (count < 2 || count > 6) continue;
-
-                    int transitions = 0;
-                    if (p2 == 0 && p3 == 1) transitions++;
-                    if (p3 == 0 && p4 == 1) transitions++;
-                    if (p4 == 0 && p5 == 1) transitions++;
-                    if (p5 == 0 && p6 == 1) transitions++;
-                    if (p6 == 0 && p7 == 1) transitions++;
-                    if (p7 == 0 && p8 == 1) transitions++;
-                    if (p8 == 0 && p9 == 1) transitions++;
-                    if (p9 == 0 && p2 == 1) transitions++;
-
-                    if (transitions != 1) continue;
-
-                    if (p2 * p4 * p6 != 0) continue;
-                    if (p4 * p6 * p8 != 0) continue;
-
-                    toDeleteX.Add(x);
-                    toDeleteY.Add(y);
-                }
-            }
-
-            if (toDeleteX.Count > 0) {
-                changed = true;
-                for (int i = 0; i < toDeleteX.Count; i++) {
-                    current[toDeleteY[i], toDeleteX[i]] = 0;
-                }
-                toDeleteX.Clear();
-                toDeleteY.Clear();
-            }
-
-            // Sub-iteration 2
-            for (int y = 1; y < h - 1; y++) {
-                for (int x = 1; x < w - 1; x++) {
-                    if (current[y, x] == 0) continue;
-
-                    int p2 = current[y - 1, x];
-                    int p3 = current[y - 1, x + 1];
-                    int p4 = current[y, x + 1];
-                    int p5 = current[y + 1, x + 1];
-                    int p6 = current[y + 1, x];
-                    int p7 = current[y + 1, x - 1];
-                    int p8 = current[y, x - 1];
-                    int p9 = current[y - 1, x - 1];
-
-                    int count = p2 + p3 + p4 + p5 + p6 + p7 + p8 + p9;
-                    if (count < 2 || count > 6) continue;
-
-                    int transitions = 0;
-                    if (p2 == 0 && p3 == 1) transitions++;
-                    if (p3 == 0 && p4 == 1) transitions++;
-                    if (p4 == 0 && p5 == 1) transitions++;
-                    if (p5 == 0 && p6 == 1) transitions++;
-                    if (p6 == 0 && p7 == 1) transitions++;
-                    if (p7 == 0 && p8 == 1) transitions++;
-                    if (p8 == 0 && p9 == 1) transitions++;
-                    if (p9 == 0 && p2 == 1) transitions++;
-
-                    if (transitions != 1) continue;
-
-                    if (p2 * p4 * p8 != 0) continue;
-                    if (p2 * p6 * p8 != 0) continue;
-
-                    toDeleteX.Add(x);
-                    toDeleteY.Add(y);
-                }
-            }
-
-            if (toDeleteX.Count > 0) {
-                changed = true;
-                for (int i = 0; i < toDeleteX.Count; i++) {
-                    current[toDeleteY[i], toDeleteX[i]] = 0;
-                }
-                toDeleteX.Clear();
-                toDeleteY.Clear();
-            }
-        }
-
-        return current;
-    }
-
-    public static void Prune(byte[,] grid, int w, int h, int pruningLength) {
-        if (pruningLength <= 0) return;
-
-        bool changed = true;
-        int runCount = 0;
-        while (changed && runCount < 10) {
-            changed = false;
-            List<KeyValuePair<int, int>> toDelete = new List<KeyValuePair<int, int>>();
-            bool[,] visited = new bool[h, w];
-
-            for (int y = 1; y < h - 1; y++) {
-                for (int x = 1; x < w - 1; x++) {
-                    if (grid[y, x] == 0) continue;
-
-                    int neighbors = 0;
-                    for (int dy = -1; dy <= 1; dy++) {
-                        for (int dx = -1; dx <= 1; dx++) {
-                            if (dx == 0 && dy == 0) continue;
-                            if (grid[y + dy, x + dx] == 1) neighbors++;
-                        }
-                    }
-
-                    if (neighbors == 1 && !visited[y, x]) {
-                        List<KeyValuePair<int, int>> path = new List<KeyValuePair<int, int>>();
-                        int cx = x;
-                        int cy = y;
-                        path.Add(new KeyValuePair<int, int>(cx, cy));
-                        visited[cy, cx] = true;
-
-                        bool walking = true;
-                        bool hitJunction = false;
-
-                        while (walking && path.Count <= pruningLength) {
-                            int nx = -1, ny = -1;
-                            int nNeighbors = 0;
-
-                            for (int dy = -1; dy <= 1; dy++) {
-                                for (int dx = -1; dx <= 1; dx++) {
-                                    if (dx == 0 && dy == 0) continue;
-                                    int tx = cx + dx;
-                                    int ty = cy + dy;
-                                    if (grid[ty, tx] == 1) {
-                                        nNeighbors++;
-                                        if (!visited[ty, tx]) {
-                                            nx = tx;
-                                            ny = ty;
-                                        }
-                                    }
-                                }
-                            }
-
-                            if (nx != -1) {
-                                int nxNeighbors = 0;
-                                for (int nyy = -1; nyy <= 1; nyy++) {
-                                    for (int nxx = -1; nxx <= 1; nxx++) {
-                                        if (nxx == 0 && nyy == 0) continue;
-                                        if (grid[ny + nyy, nx + nxx] == 1) nxNeighbors++;
-                                    }
-                                }
-
-                                if (nxNeighbors >= 3) {
-                                    hitJunction = true;
-                                    walking = false;
-                                } else {
-                                    cx = nx;
-                                    cy = ny;
-                                    path.Add(new KeyValuePair<int, int>(cx, cy));
-                                    visited[cy, cx] = true;
-                                }
-                            } else {
-                                walking = false;
-                            }
-                        }
-
-                        if (hitJunction && path.Count <= pruningLength) {
-                            toDelete.AddRange(path);
-                            changed = true;
-                        }
-                        else if (!hitJunction && path.Count <= Math.Max(2, pruningLength / 2)) {
-                            toDelete.AddRange(path);
-                            changed = true;
-                        }
-                    }
-                }
-            }
-
-            if (toDelete.Count > 0) {
-                foreach (var p in toDelete) {
-                    grid[p.Value, p.Key] = 0;
-                }
-            } else {
-                break;
-            }
-            runCount++;
-        }
-    }
-
-    private static List<KeyValuePair<int, int>> GetNeighbors(byte[,] grid, int w, int h, int x, int y) {
-        List<KeyValuePair<int, int>> list = new List<KeyValuePair<int, int>>();
-        for (int dy = -1; dy <= 1; dy++) {
-            for (int dx = -1; dx <= 1; dx++) {
-                if (dx == 0 && dy == 0) continue;
-                int nx = x + dx;
-                int ny = y + dy;
-                if (nx >= 0 && nx < w && ny >= 0 && ny < h) {
-                    if (grid[ny, nx] == 1) {
-                        list.Add(new KeyValuePair<int, int>(nx, ny));
-                    }
-                }
-            }
-        }
-        return list;
-    }
-
-    public static List<List<double[]>> TraceSkeleton(byte[,] grid, int w, int h) {
-        bool[,] visited = new bool[h, w];
-        List<List<double[]>> polylines = new List<List<double[]>>();
-
-        List<KeyValuePair<int, int>> endpoints = new List<KeyValuePair<int, int>>();
-        List<KeyValuePair<int, int>> junctions = new List<KeyValuePair<int, int>>();
-
-        for (int y = 1; y < h - 1; y++) {
-            for (int x = 1; x < w - 1; x++) {
-                if (grid[y, x] == 0) continue;
-                var neighbors = GetNeighbors(grid, w, h, x, y);
-                if (neighbors.Count == 1) {
-                    endpoints.Add(new KeyValuePair<int, int>(x, y));
-                } else if (neighbors.Count >= 3) {
-                    junctions.Add(new KeyValuePair<int, int>(x, y));
-                }
-            }
-        }
-
-        foreach (var ep in endpoints) {
-            int sx = ep.Key;
-            int sy = ep.Value;
-            if (visited[sy, sx]) continue;
-
-            List<double[]> path = new List<double[]>();
-            int cx = sx;
-            int cy = sy;
-            visited[cy, cx] = true;
-            path.Add(new double[] { cx - 1, cy - 1 });
-
-            bool walking = true;
-            while (walking) {
-                var neighbors = GetNeighbors(grid, w, h, cx, cy);
-                int nx = -1, ny = -1;
-                bool found = false;
-
-                foreach (var n in neighbors) {
-                    if (!visited[n.Value, n.Key]) {
-                        nx = n.Key;
-                        ny = n.Value;
-                        found = true;
-                        break;
-                    }
-                }
-
-                if (found) {
-                    cx = nx;
-                    cy = ny;
-                    visited[cy, cx] = true;
-                    path.Add(new double[] { cx - 1, cy - 1 });
-
-                    var nextNeighbors = GetNeighbors(grid, w, h, cx, cy);
-                    int activeNeighbors = 0;
-                    foreach (var n in nextNeighbors) {
-                        if (grid[n.Value, n.Key] == 1) activeNeighbors++;
-                    }
-                    if (activeNeighbors >= 3) {
-                        walking = false;
-                    }
-                } else {
-                    walking = false;
-                }
-            }
-
-            if (path.Count >= 2) {
-                polylines.Add(path);
-            }
-        }
-
-        foreach (var junc in junctions) {
-            int sx = junc.Key;
-            int sy = junc.Value;
-
-            var neighbors = GetNeighbors(grid, w, h, sx, sy);
-            foreach (var n in neighbors) {
-                int cx = n.Key;
-                int cy = n.Value;
-                if (visited[cy, cx]) continue;
-
-                List<double[]> path = new List<double[]>();
-                path.Add(new double[] { sx - 1, sy - 1 });
-                visited[cy, cx] = true;
-                path.Add(new double[] { cx - 1, cy - 1 });
-
-                bool walking = true;
-                while (walking) {
-                    var nextNeighbors = GetNeighbors(grid, w, h, cx, cy);
-                    int nx = -1, ny = -1;
-                    bool found = false;
-
-                    foreach (var nn in nextNeighbors) {
-                        if (!visited[nn.Value, nn.Key]) {
-                            nx = nn.Key;
-                            ny = nn.Value;
-                            found = true;
-                            break;
-                        }
-                    }
-
-                    if (found) {
-                        cx = nx;
-                        cy = ny;
-                        visited[cy, cx] = true;
-                        path.Add(new double[] { cx - 1, cy - 1 });
-
-                        int activeNeighbors = 0;
-                        foreach (var nn in GetNeighbors(grid, w, h, cx, cy)) {
-                            if (grid[nn.Value, nn.Key] == 1) activeNeighbors++;
-                        }
-                        if (activeNeighbors >= 3) {
-                            walking = false;
-                        }
-                    } else {
-                        walking = false;
-                    }
-                }
-
-                if (path.Count >= 2) {
-                    polylines.Add(path);
-                }
-            }
-        }
-
-        for (int y = 1; y < h - 1; y++) {
-            for (int x = 1; x < w - 1; x++) {
-                if (grid[y, x] == 1 && !visited[y, x]) {
-                    List<double[]> path = new List<double[]>();
-                    int cx = x;
-                    int cy = y;
-                    visited[cy, cx] = true;
-                    path.Add(new double[] { cx - 1, cy - 1 });
-
-                    bool walking = true;
-                    while (walking) {
-                        var neighbors = GetNeighbors(grid, w, h, cx, cy);
-                        int nx = -1, ny = -1;
-                        bool found = false;
-                        foreach (var n in neighbors) {
-                            if (!visited[n.Value, n.Key]) {
-                                nx = n.Key;
-                                ny = n.Value;
-                                found = true;
-                                break;
-                            }
-                        }
-                        if (found) {
-                            cx = nx;
-                            cy = ny;
-                            visited[cy, cx] = true;
-                            path.Add(new double[] { cx - 1, cy - 1 });
-                        } else {
-                            double dx = cx - x;
-                            double dy = cy - y;
-                            if (Math.Abs(dx) <= 1 && Math.Abs(dy) <= 1 && path.Count >= 3) {
-                                path.Add(new double[] { x - 1, y - 1 });
-                            }
-                            walking = false;
-                        }
-                    }
-                    if (path.Count >= 2) {
-                        polylines.Add(path);
-                    }
-                }
-            }
-        }
-
-        return polylines;
-    }
-
-    public static List<double[]> SimplifyRDP(List<double[]> points, double epsilon) {
-        if (points.Count < 3) return points;
-
-        int firstPoint = 0;
-        int lastPoint = points.Count - 1;
-        List<int> indexListToKeep = new List<int>();
-
-        indexListToKeep.Add(firstPoint);
-        indexListToKeep.Add(lastPoint);
-
-        while (points[firstPoint][0] == points[lastPoint][0] && points[firstPoint][1] == points[lastPoint][1]) {
-            lastPoint--;
-            if (lastPoint <= firstPoint) break;
-        }
-
-        if (lastPoint - firstPoint < 2) return points;
-
-        SimplifyRDPStep(points, firstPoint, lastPoint, epsilon, ref indexListToKeep);
-
-        indexListToKeep.Sort();
-
-        List<double[]> simplifiedPoints = new List<double[]>();
-        foreach (int idx in indexListToKeep) {
-            simplifiedPoints.Add(points[idx]);
-        }
-
-        if (points[points.Count - 1][0] == points[0][0] && points[points.Count - 1][1] == points[0][1]) {
-            simplifiedPoints.Add(points[points.Count - 1]);
-        }
-
-        return simplifiedPoints;
-    }
-
-    private static void SimplifyRDPStep(List<double[]> points, int firstPoint, int lastPoint, double epsilon, ref List<int> indexListToKeep) {
-        double maxDistance = 0;
-        int indexFarthest = 0;
-
-        for (int index = firstPoint + 1; index < lastPoint; index++) {
-            double distance = PerpendicularDistance(points[index], points[firstPoint], points[lastPoint]);
-            if (distance > maxDistance) {
-                maxDistance = distance;
-                indexFarthest = index;
-            }
-        }
-
-        if (maxDistance > epsilon && indexFarthest != 0) {
-            indexListToKeep.Add(indexFarthest);
-            SimplifyRDPStep(points, firstPoint, indexFarthest, epsilon, ref indexListToKeep);
-            SimplifyRDPStep(points, indexFarthest, lastPoint, epsilon, ref indexListToKeep);
-        }
-    }
-
-    private static double PerpendicularDistance(double[] Point, double[] LineStart, double[] LineEnd) {
-        double doubleArea = Math.Abs(LineStart[0] * (LineEnd[1] - Point[1]) + LineEnd[0] * (Point[1] - LineStart[1]) + Point[0] * (LineStart[1] - LineEnd[1]));
-        double bottom = Math.Sqrt(Math.Pow(LineStart[0] - LineEnd[0], 2) + Math.Pow(LineStart[1] - LineEnd[1], 2));
-        if (bottom == 0) return 0;
-        return doubleArea / bottom;
-    }
-
-    public static List<List<double[]>> Vectorize(byte[] pixelData, int w, int h, int stride, int threshold, bool autoThreshold, bool invert, int pruningLength, double rdpEpsilon) {
-        int gridW = w + 2;
-        int gridH = h + 2;
-        byte[,] grid = new byte[gridH, gridW];
-
-        int threshVal = threshold;
-        if (autoThreshold) {
-            threshVal = ComputeOtsuThreshold(pixelData, w, h, stride);
-        }
-
-        for (int y = 0; y < h; y++) {
-            int baseIdx = y * stride;
-            for (int x = 0; x < w; x++) {
-                int idx = baseIdx + x * 4;
-                byte b = pixelData[idx];
-                byte g = pixelData[idx + 1];
-                byte r = pixelData[idx + 2];
-                int gray = (r * 299 + g * 587 + b * 114) / 1000;
-                bool isDark = gray < threshVal;
-                if (invert) isDark = !isDark;
-                grid[y + 1, x + 1] = isDark ? (byte)1 : (byte)0;
-            }
-        }
-
-        byte[,] thinned = ZhangSuenThinning(grid, gridW, gridH);
-        Prune(thinned, gridW, gridH, pruningLength);
-        var rawPolylines = TraceSkeleton(thinned, gridW, gridH);
-
-        var result = new List<List<double[]>>();
-        foreach (var poly in rawPolylines) {
-            var simplified = SimplifyRDP(poly, rdpEpsilon);
-            if (simplified.Count >= 2) {
-                result.Add(simplified);
-            }
-        }
-
-        return result;
-    }
-
-    public static byte[] Binarize(byte[] pixelData, int w, int h, int stride, int threshold, bool autoThreshold, bool invert, int erodePasses) {
-        int threshVal = threshold;
-        if (autoThreshold) {
-            threshVal = ComputeOtsuThreshold(pixelData, w, h, stride);
-        }
-
-        byte[] output = new byte[h * stride];
-        byte[,] grid = new byte[h, w];
-
-        for (int y = 0; y < h; y++) {
-            int baseIdx = y * stride;
-            for (int x = 0; x < w; x++) {
-                int idx = baseIdx + x * 4;
-                byte b = pixelData[idx];
-                byte g = pixelData[idx + 1];
-                byte r = pixelData[idx + 2];
-                int gray = (r * 299 + g * 587 + b * 114) / 1000;
-                bool isDark = gray < threshVal;
-                if (invert) isDark = !isDark;
-                grid[y, x] = isDark ? (byte)1 : (byte)0;
-            }
-        }
-
-        for (int pass = 0; pass < erodePasses; pass++) {
-            byte[,] newGrid = (byte[,])grid.Clone();
-            for (int y = 1; y < h - 1; y++) {
-                for (int x = 1; x < w - 1; x++) {
-                    if (grid[y, x] == 1 &&
-                        grid[y - 1, x] == 1 && grid[y + 1, x] == 1 &&
-                        grid[y, x - 1] == 1 && grid[y, x + 1] == 1) {
-                        newGrid[y, x] = 0;
-                    }
-                }
-            }
-            grid = newGrid;
-        }
-
-        for (int y = 0; y < h; y++) {
-            int baseIdx = y * stride;
-            for (int x = 0; x < w; x++) {
-                int idx = baseIdx + x * 4;
-                byte v = (grid[y, x] == 0) ? (byte)255 : (byte)0;
-                output[idx] = v;
-                output[idx + 1] = v;
-                output[idx + 2] = v;
-                output[idx + 3] = 255;
-            }
-        }
-
-        return output;
-    }
-}
-"""
-    from Microsoft.CSharp import CSharpCodeProvider
-    from System.CodeDom.Compiler import CompilerParameters
-    import System
-
-    provider = CSharpCodeProvider()
-    params = CompilerParameters()
-    params.GenerateInMemory = True
-    sources = System.Array[System.String]([source_code])
-    results = provider.CompileAssemblyFromSource(params, sources)
-    if results.Errors.HasErrors:
-        errors = []
-        for err in results.Errors:
-            errors.append(err.ErrorText)
-        raise Exception("C# Compilation failed:\n" + "\n".join(errors))
-    import clr
-    clr.AddReference(results.CompiledAssembly)
-    import Vectorizer
-    return Vectorizer
-
-_VECTORIZER_CLASS = None
-
-def get_vectorizer_class():
-    global _VECTORIZER_CLASS
-    if _VECTORIZER_CLASS is None:
-        _VECTORIZER_CLASS = compile_csharp_vectorizer()
-    return _VECTORIZER_CLASS
-
 
 def get_bitmap_bytes(bmp_path):
     from System.Drawing import Bitmap, Rectangle
@@ -1126,19 +464,6 @@ def get_bitmap_bytes(bmp_path):
     return raw_array, w, h, stride
 
 
-def save_binary_bmp(bmp_path, binary_bytes, w, h, stride):
-    from System.Drawing import Bitmap, Rectangle
-    from System.Drawing.Imaging import PixelFormat, ImageLockMode
-    from System.Runtime.InteropServices import Marshal
-    
-    out_bmp = Bitmap(w, h)
-    bd = out_bmp.LockBits(Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb)
-    Marshal.Copy(binary_bytes, 0, bd.Scan0, len(binary_bytes))
-    out_bmp.UnlockBits(bd)
-    out_bmp.Save(bmp_path)
-    out_bmp.Dispose()
-
-
 # ══════════════════════════════════════════════════════════════════════════════
 # WPF WINDOW
 # ══════════════════════════════════════════════════════════════════════════════
@@ -1159,14 +484,20 @@ class ImageToDraftingWindow(T3WPFWindow):
         if xaml_file is None:
             xaml_file = os.path.join(os.path.dirname(__file__), 'Tools', 'ImageToDrafting.xaml')
         T3WPFWindow.__init__(self, xaml_file)
+        self._doc = doc_param or doc
         # Project length unit, read for the document this window works on.
-        self._unit = project_length_unit(doc_param or doc)
+        self._unit = project_length_unit(self._doc)
         self.lbl_output_width.Text = self._unit.label("OUTPUT WIDTH")
         self.WidthInput.Text = self._unit.default_text(DEFAULT_WIDTH_MM)
         self.image_path   = None   # path to BMP ready for potrace
         self.pdf_path     = None   # original PDF path (None for images)
         self.gs_path      = None   # cached Ghostscript path
         self.temp_files   = []
+        self._pdf_pages   = 0      # 0 = could not be read
+        self._shown_page  = None   # PDF page in the preview
+        self.txt_pdf_page.LostFocus += self.pdf_page_changed
+        self._working = False
+        self.Closing += self.window_closing
         pb_potrace = bundle_path('ImageToDrafting.pushbutton', 'potrace.exe')
         self.potrace_path = pb_potrace if os.path.isfile(pb_potrace) else os.path.join(os.path.dirname(__file__), 'potrace.exe')
 
@@ -1275,15 +606,29 @@ class ImageToDraftingWindow(T3WPFWindow):
             return
 
         # Page count
-        page_count = get_pdf_page_count(filepath)
+        self._pdf_pages = pdf_page_count(filepath)
         self.lbl_pdf_pages.Text = "of {} page{}".format(
-            page_count, 's' if page_count > 1 else '')
+            self._pdf_pages or "?", '' if self._pdf_pages == 1 else 's')
         self.txt_pdf_page.Text = "1"
         self.pdf_path = filepath
         self.sp_pdf_options.Visibility = Visibility.Visible
 
-        # Preview: render page 1 at 72 dpi (fast, preview quality)
-        prev_path, err = pdf_to_bmp(filepath, 1, dpi=72, gs_path=self.gs_path)
+        self._preview_page(1)
+
+    def pdf_page_changed(self, sender, e):
+        """Preview the page that will be traced."""
+        try:
+            page = int(self.txt_pdf_page.Text.strip())
+        except ValueError:
+            return                          # Create Drafting View says what is wrong
+        if self.pdf_path and page >= 1 and page != self._shown_page and \
+                (not self._pdf_pages or page <= self._pdf_pages):
+            self._preview_page(page)
+
+    def _preview_page(self, page):
+        # 72 dpi: fast, preview quality
+        self._shown_page = page
+        prev_path, err = pdf_to_bmp(self.pdf_path, page, dpi=72, gs_path=self.gs_path)
         if prev_path:
             self.temp_files.append(prev_path)
             self._display_bmp_file(prev_path)
@@ -1316,6 +661,12 @@ class ImageToDraftingWindow(T3WPFWindow):
             self.ManualThresholdInput.IsEnabled = True
             self.lbl_manual_threshold.Opacity = 1.0
 
+    def window_closing(self, sender, e):
+        """X / Esc / Alt+F4 during a run means Stop: the run still uses this window."""
+        if self._working:
+            e.Cancel = True
+            self.stop_clicked()
+
     # ── create ─────────────────────────────────────────────────────────────────
     def Create_Click(self, sender, args):
         view_name = self.ViewNameInput.Text.strip()
@@ -1335,6 +686,11 @@ class ImageToDraftingWindow(T3WPFWindow):
             thickness = max(1, int(float(self.ThicknessInput.Text.strip() or '2')))
         except ValueError:
             show_warning("Thickness/Pruning must be a positive integer.", owner=self); return
+
+        bad = [c for c in INVALID_NAME_CHARS if c in view_name]
+        if bad:
+            show_warning("Revit does not allow {} in a view name. Change the name and try again."
+                         .format("  ".join(bad)), owner=self); return
 
         # Read settings
         tracing_mode = self.TracingModeInput.SelectedIndex  # 0: Centerline, 1: Outline
@@ -1372,6 +728,9 @@ class ImageToDraftingWindow(T3WPFWindow):
                 page_num = max(1, int(self.txt_pdf_page.Text.strip() or '1'))
             except ValueError:
                 show_warning("Page number must be a positive integer.", owner=self); return
+            if self._pdf_pages and page_num > self._pdf_pages:
+                show_warning("This PDF has {} page(s). Enter a page from 1 to {}.".format(
+                    self._pdf_pages, self._pdf_pages), owner=self); return
 
             bmp_path, err = pdf_to_bmp(
                 self.pdf_path, page_num, dpi=150, gs_path=self.gs_path)
@@ -1384,100 +743,68 @@ class ImageToDraftingWindow(T3WPFWindow):
                 show_warning("Load or paste an image first.", owner=self); return
             img_path = self.image_path
 
-        self.Close()
-        self._run(view_name, img_path, width_mm, thickness, tracing_mode, auto_threshold, threshold_val, rdp_tolerance, invert_colors)
+        # The window stays open while it works: it owns the progress bar, Stop and
+        # the messages. It closes once the view exists.
+        self._working = True
+        self.begin_progress(100, disable=[self.CreateBtn])
+        try:
+            message = self._run(view_name, img_path, width_mm, thickness, tracing_mode,
+                                auto_threshold, threshold_val, rdp_tolerance, invert_colors)
+        except Exception as exc:
+            show_error("The drafting view was not created:\n{}".format(exc), owner=self)
+            message = None
+        finally:
+            self._working = False
+            self.end_progress()
+        if message:
+            show_info(message, title="Image to Drafting", owner=self)
+            self.Close()
+        else:
+            self.status_text.Text = "Nothing was created."
 
     # ── core pipeline ──────────────────────────────────────────────────────────
     def _run(self, view_name, img_path, width_mm, thickness_px, tracing_mode, auto_threshold, threshold_val, rdp_tolerance, invert_colors):
-        segments = []
+        """Trace the image and create the view. The result message, or None when
+        nothing was created (the reason has been shown)."""
+        doc = self._doc
         tol = doc.Application.ShortCurveTolerance
 
+        self.step_progress(5, "Reading the image...")
+        try:
+            raw_array, w, h, _stride = get_bitmap_bytes(img_path)
+        except Exception as exc:
+            show_error("Failed to read image pixels:\n" + str(exc), owner=self)
+            return None
+        gray = ImageVectorizer.gray_bytes(bytes(raw_array))
+        if auto_threshold:
+            threshold_val = ImageVectorizer.otsu_threshold(gray)
+        bitmap = ImageVectorizer.Bitmap.from_gray(gray, w, h, threshold_val, invert_colors)
+        if not self.step_progress(20, "Tracing lines..."):
+            return None
+
         if tracing_mode == 0:
-            # 1 ── Centerline Mode (C# dynamic vectorizer)
-            try:
-                Vectorizer = get_vectorizer_class()
-            except Exception as exc:
-                show_error("Failed to compile C# vectorizer:\n" + str(exc), owner=self)
-                return
-
-            try:
-                raw_array, w, h, stride = get_bitmap_bytes(img_path)
-            except Exception as exc:
-                show_error("Failed to read image pixels:\n" + str(exc), owner=self)
-                return
-
-            try:
-                # Vectorize in C#
-                lines = Vectorizer.Vectorize(
-                    raw_array, w, h, stride, 
-                    threshold_val, auto_threshold, invert_colors, 
-                    thickness_px, rdp_tolerance
-                )
-            except Exception as exc:
-                show_error("Centerline vectorization error:\n" + str(exc), owner=self)
-                return
-
-            if not lines or len(lines) == 0:
-                show_warning("No line paths detected.", owner=self)
-                return
-
-            # Map coordinates to Revit feet
+            # 1 ── Centerline Mode
+            lines = ImageVectorizer.centerlines(
+                bitmap, thickness_px, rdp_tolerance,
+                step=lambda: self.step_progress(40, "Tracing lines..."))
+            if lines is None:
+                return None                 # stopped
             scale = (width_mm / (25.4 * 12.0)) / w   # px → Revit feet
-            for polyline in lines:
-                if len(polyline) < 2:
-                    continue
-                pts = []
-                for pt in polyline:
-                    x_r = pt[0] * scale
-                    y_r = (h - pt[1]) * scale  # Y-up flip
-                    pts.append(DB.XYZ(x_r, y_r, 0.0))
-                
-                # Accumulate short segments to prevent Revit from discarding them
-                p_start = pts[0]
-                for i in range(1, len(pts)):
-                    p_end = pts[i]
-                    if p_start.DistanceTo(p_end) > tol:
-                        segments.append((p_start, p_end))
-                        p_start = p_end
-
+            segments = []
+            for line in lines:
+                for p1, p2 in ImageVectorizer.chain_segments(line, tol / scale):
+                    segments.append((DB.XYZ(p1[0] * scale, (h - p1[1]) * scale, 0.0),
+                                     DB.XYZ(p2[0] * scale, (h - p2[1]) * scale, 0.0)))
         else:
-            # 2 ── Outline Mode (Binarize in C# → Potrace → SVG)
-            try:
-                Vectorizer = get_vectorizer_class()
-            except Exception as exc:
-                show_error("Failed to compile C# vectorizer:\n" + str(exc), owner=self)
-                return
-
-            try:
-                raw_array, w, h, stride = get_bitmap_bytes(img_path)
-            except Exception as exc:
-                show_error("Failed to read image pixels:\n" + str(exc), owner=self)
-                return
-
-            # Use C# to binarize/invert/erode the image
-            try:
-                binary_bytes = Vectorizer.Binarize(
-                    raw_array, w, h, stride,
-                    threshold_val, auto_threshold, invert_colors,
-                    max(0, thickness_px // 3)
-                )
-            except Exception as exc:
-                show_error("Failed to binarize image:\n" + str(exc), owner=self)
-                return
-
-            # Save the preprocessed binary image to a temp file
-            pre_path = img_path.replace('.bmp', '_pre.bmp')
+            # 2 ── Outline Mode (1-bit image → Potrace → SVG)
+            bitmap.erode(max(0, thickness_px // 3))
+            pre_path = os.path.splitext(img_path)[0] + '_pre.pbm'
             self.temp_files.append(pre_path)
-            try:
-                save_binary_bmp(pre_path, binary_bytes, w, h, stride)
-            except Exception as exc:
-                show_error("Failed to save binary preview image:\n" + str(exc), owner=self)
-                return
-
-            # Run Potrace on the C#-preprocessed binary image
             svg_path = img_path + ".svg"
             self.temp_files.append(svg_path)
             try:
+                with open(pre_path, 'wb') as handle:
+                    handle.write(bitmap.pbm())
                 subprocess.call(
                     [self.potrace_path, "-b", "svg",
                      "-O", "0.2",
@@ -1487,23 +814,23 @@ class ImageToDraftingWindow(T3WPFWindow):
                 )
             except Exception as exc:
                 show_error("Potrace error:\n" + str(exc), owner=self)
-                return
+                return None
 
             if not os.path.exists(svg_path) or os.path.getsize(svg_path) < 50:
                 show_warning("Potrace produced no output.\n"
                             "Use an image with dark lines on a white background.",
                              owner=self)
-                return
+                return None
 
-            # Parse SVG → Revit segments (uses existing parsing + dedup logic)
-            segments, err = svg_to_revit_segments(svg_path, width_mm, thickness_px)
+            # Parse SVG → Revit segments
+            segments, err = svg_to_revit_segments(svg_path, width_mm, thickness_px, tol)
             if err:
                 show_error("SVG parse error:\n" + err, owner=self)
-                return
+                return None
 
         if not segments:
             show_warning("No line paths detected.", owner=self)
-            return
+            return None
 
         # 3 ── Find Drafting view type
         vft = next(
@@ -1511,7 +838,7 @@ class ImageToDraftingWindow(T3WPFWindow):
              if t.ViewFamily == DB.ViewFamily.Drafting), None
         )
         if not vft:
-            show_warning("No Drafting view family type found.", owner=self); return
+            show_warning("No Drafting view family type found.", owner=self); return None
 
         existing   = {v.Name for v in DB.FilteredElementCollector(doc).OfClass(DB.View)}
         final_name = view_name
@@ -1522,8 +849,11 @@ class ImageToDraftingWindow(T3WPFWindow):
         created = 0
         failed  = 0
         total_seg = len(segments)
-        self.begin_progress(total_seg, disable=[self.CreateBtn])
-        with revit.Transaction("Image to Drafting View"):
+        if self.is_cancelled:
+            return None
+        self._update_progress(0, total_seg)
+        with disposing(DB.Transaction(doc, "Image to Drafting View")) as t:
+            t.Start()
             dview = DB.ViewDrafting.Create(doc, vft.Id)
             dview.Name = final_name
             for _i2d_idx, (p1, p2) in enumerate(segments):
@@ -1538,19 +868,21 @@ class ImageToDraftingWindow(T3WPFWindow):
                     created += 1
                 except Exception:
                     failed += 1
+            if not committed(t):
+                show_error("Revit rolled the drafting view back; nothing was created.", owner=self)
+                return None
 
-        cancelled = self.is_cancelled
-        self.end_progress()
-
-        revit.uidoc.ActiveView = dview
-        if cancelled:
-            msg = "Cancelled — {} detail line(s) created in '{}'.".format(created, final_name)
+        try:
+            revit.uidoc.ActiveView = dview
+        except Exception:
+            pass                            # the view exists; the message names it
+        if self.is_cancelled:
+            msg = "Stopped — {} detail line(s) created in '{}'.".format(created, final_name)
         else:
             msg = "Done — {} detail lines in '{}'.".format(created, final_name)
         if failed:
             msg += " ({} segment(s) could not be created and were skipped.)".format(failed)
-        self.status_text.Text = msg
-        print(msg)
+        return msg
 
     # ── cleanup ────────────────────────────────────────────────────────────────
     def cleanup(self):

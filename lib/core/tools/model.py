@@ -3,7 +3,7 @@
 rehost_to_level (Wall Adjust Base), cut_wall_openings (Wall Cut Profile),
 create_door_thresholds (Door Threshold). Each wraps the logic its window runs
 (Services/join_service.py, Snippets/finish_floors.py, Snippets/wall_tools.py).
-Test: dev/test_tools_model_domain.py.
+Test: lite_guard/test_tools_model_domain.py.
 """
 from __future__ import unicode_literals
 
@@ -212,7 +212,7 @@ def _param(el, name):
 def rehost_to_level(doc, args):
     from Autodesk.Revit.DB import FilteredElementCollector, Level
     from Snippets import wall_tools as wt
-    from Snippets._compat import eid_value, short_error
+    from Snippets._compat import committed, eid_value, short_error
 
     ids, bad = int_ids(args.get('element_ids'))
     if bad or not ids:
@@ -257,7 +257,8 @@ def rehost_to_level(doc, args):
                 wt.silence_warnings(t)
                 for i, el, plan in planned:
                     (done if wt.adjust_element(doc, el, level, adjust_base) else failed).append(i)
-                t.Commit()
+                if not committed(t):
+                    raise RuntimeError('Revit rolled the change back')
             if done:
                 group.Assimilate()
             else:
@@ -371,11 +372,11 @@ def cut_wall_openings(doc, args):
         return out
 
     method_name = wt.METHOD_FAMILY if method == 'opening_family' else wt.METHOD_OPENING
-    created_ids = []
+    created_ids, unsized = [], []
     with _group(doc, 'T3Lab: Wall Cut Profile') as group:
         group.Start()
         created, errors = wt.execute_openings(doc, walls, sources, cats, method_name, offset_ft,
-                                              symbol, created_ids)
+                                              symbol, created_ids, unsized_ids=unsized)
         if created:
             group.Assimilate()
         else:
@@ -384,6 +385,8 @@ def cut_wall_openings(doc, args):
                opening_ids=created_ids[:MAX_ROWS])
     if errors:
         out['failed_count'] = errors
+    if unsized:
+        out['unsized_ids'] = unsized[:MAX_ROWS]     # no writable Width / Height in the family
     if not created:
         out['error'] = ('No opening was created: {}.'.format(
             '{} failure(s), the run was undone'.format(errors) if errors

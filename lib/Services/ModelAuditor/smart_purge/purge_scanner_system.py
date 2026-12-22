@@ -7,10 +7,6 @@ Compatible with Revit 2024, 2025, 2026, 2027
 
 Copyright (c) 2025 T3Lab
 
-FIXED in this version:
-- ImportSymbolsScanner now returns ALL import instances (not just unused)
-- User can see and decide which imports to delete
-- Added Revit 2026+ compatibility for ElementId.Value
 """
 
 __author__ = "T3Lab"
@@ -68,184 +64,35 @@ except:
 
 
 class ImportSymbolsScanner(BasePurgeScanner):
-    """Scanner for import symbols (DWG, DXF, etc.)
-    
-    FIXED: Now returns ALL import instances, not just "unused" ones.
-    This allows users to see and manage all CAD imports in the model.
-    """
-    
+    """Every imported CAD file, in use or not: Revit cannot tell, so each row says so.
+    Linked CAD is left out - Manage Links is where a link is removed."""
+
     def scan(self):
-        """Scan for ALL import instances"""
-        print("DEBUG: ImportSymbolsScanner.scan() called")
-        all_items = []
-        
-        try:
-            print("DEBUG: Getting import instances...")
-            # Get all import instances
-            collector = FilteredElementCollector(self.doc)
-            imports = list(collector.OfClass(ImportInstance).ToElements())
-            
-            print("DEBUG: Found {} imports".format(len(imports)))
-            
-            for imp in imports:
-                try:
-                    # Skip if null
-                    if not imp or not imp.IsValidObject:
-                        continue
-                    
-                    # Get import info
-                    import_name = self._get_import_name(imp)
-                    view_info = self._get_view_info(imp)
-                    import_type = self._get_import_type(imp)
-                    
-                    # Create item - include ALL imports
-                    item = self.create_item_dict(imp, {
-                        'type': import_type,
-                        'import_type': 'DWG/DXF Import',
-                        'view_info': view_info
-                    })
-                    
-                    # Override name with file name if available
-                    if import_name:
-                        item['name'] = import_name
-                    
-                    all_items.append(item)
-                    print("DEBUG: Added import: {} ({})".format(import_name, view_info))
-                
-                except Exception as e:
-                    print("DEBUG: Error processing import: {}".format(str(e)))
-                    continue
-            
-            print("DEBUG: Scan complete. Returning {} items".format(len(all_items)))
-        
-        except Exception as e:
-            print("Error scanning import symbols: {}".format(str(e)))
-            import traceback
-            try:                     # ScriptIO has no write() under CPython
-                traceback.print_exc()
-            except Exception:
-                pass
-        
-        return all_items
-    
+        return self.collect_unused(
+            [i for i in self.elements_of(ImportInstance) if not i.IsLinked], (),
+            lambda i: {'type': 'Import Instance', 'import_type': 'DWG/DXF Import',
+                       'name': self._get_import_name(i), 'view_info': self._get_view_info(i),
+                       'warning': 'Placed in the model ({}); may be in use'.format(
+                           self._get_view_info(i))},
+            "CAD imports")
+
     def _get_import_name(self, imp):
-        """Get the file name of the import"""
-        try:
-            # Try to get from the CADLinkType/ImportInstance type
-            type_id = imp.GetTypeId()
-            if type_id and type_id != ElementId.InvalidElementId:
-                import_type = self.doc.GetElement(type_id)
-                if import_type:
-                    # Try different parameter names for file path
-                    param_names = ["RPC File Name", "External File Path", "Source"]
-                    for param_name in param_names:
-                        param = import_type.LookupParameter(param_name)
-                        if param and param.HasValue:
-                            path = param.AsString()
-                            if path:
-                                # Extract just the filename
-                                import os
-                                return os.path.basename(path)
-                    
-                    # Fallback to type name
-                    type_name = _elem_name(import_type)
-                    if type_name:
-                        return type_name
-            
-            # Try getting from element name
-            if hasattr(imp, 'Name') and imp.Name:
-                return imp.Name
-            
-            # Last resort - use _eid_int for Revit 2024-2027 compatibility
-            return "Import #{}".format(_eid_int(imp.Id))
-            
-        except Exception as ex:
-            print("DEBUG: Error getting import name: {}".format(str(ex)))
-            return "Import #{}".format(_eid_int(imp.Id))
-    
+        import_type = self.doc.GetElement(imp.GetTypeId())
+        return (_elem_name(import_type) if import_type else '') \
+            or "Import #{}".format(_eid_int(imp.Id))
+
     def _get_view_info(self, imp):
-        """Get view placement info for the import"""
-        try:
-            owner_view_id = imp.OwnerViewId
-            
-            if owner_view_id and owner_view_id != ElementId.InvalidElementId:
-                view = self.doc.GetElement(owner_view_id)
-                if view:
-                    view_name = view.Name if hasattr(view, 'Name') else str(_eid_int(owner_view_id))
-                    return "In view: {}".format(view_name)
-            
-            # If no owner view, it's a 3D import (model space)
-            return "3D (Model Space)"
-            
-        except Exception as ex:
-            print("DEBUG: Error getting view info: {}".format(str(ex)))
-            return "Unknown placement"
-    
-    def _get_import_type(self, imp):
-        """Get the import type description"""
-        try:
-            # Check if it's linked or imported
-            is_linked = False
-            try:
-                if hasattr(imp, 'IsLinked'):
-                    is_linked = imp.IsLinked
-            except:
-                pass
-            
-            if is_linked:
-                return "CAD Link"
-            else:
-                return "Import Instance"
-        except:
-            return "Import Instance"
+        view = self.doc.GetElement(imp.OwnerViewId)
+        return "in view {}".format(view.Name) if view else "in every view"
 
 
 class CADLinksScanner(BasePurgeScanner):
-    """Scanner for unused CAD links"""
-    
+    """CAD types (link or import) without a placed instance."""
+
     def scan(self):
-        """Scan for unused CAD link instances"""
-        unused_items = []
-        
-        try:
-            # Get all CAD link types
-            collector = FilteredElementCollector(self.doc)
-            cad_link_types = collector.OfClass(DB.CADLinkType).ToElements()
-            
-            for link_type in cad_link_types:
-                try:
-                    # Skip if null
-                    if not link_type or not link_type.IsValidObject:
-                        continue
-                    
-                    # Get all instances of this type
-                    instances = FilteredElementCollector(self.doc)\
-                        .OfClass(ImportInstance)\
-                        .WhereElementIsNotElementType()\
-                        .ToElements()
-                    
-                    # Count instances using this type
-                    instance_count = 0
-                    for inst in instances:
-                        if inst.GetTypeId() == link_type.Id:
-                            instance_count += 1
-                    
-                    # If no instances, type is unused
-                    if instance_count == 0:
-                        item = self.create_item_dict(link_type, {
-                            'type': 'CAD Link Type',
-                            'file_type': 'DWG/DXF/DGN'
-                        })
-                        unused_items.append(item)
-                
-                except Exception as e:
-                    # Skip problematic links
-                    continue
-        
-        except Exception as e:
-            print("Error scanning CAD links: {}".format(str(e)))
-        
-        return unused_items
+        return self.collect_unused(
+            self.elements_of(DB.CADLinkType), usage.type_counts(self.doc, ImportInstance),
+            lambda t: {'type': 'CAD Link Type', 'file_type': 'DWG/DXF/DGN'}, "CAD links")
 
 
 class UnusedGroupsScanner(BasePurgeScanner):
@@ -256,7 +103,11 @@ class UnusedGroupsScanner(BasePurgeScanner):
             name = group_type.Category.Name if group_type.Category else ''
             return {'type': 'Detail Group' if 'Detail' in name else 'Model Group', 'instances': 0}
 
-        return self.collect_unused(self.elements_of(DB.GroupType),
+        # An attached detail group is offered by its model group, placed or not.
+        attached = int(BuiltInCategory.OST_IOSAttachedDetailGroups)
+        group_types = [g for g in self.elements_of(DB.GroupType)
+                       if not (g.Category and _eid_int(g.Category.Id) == attached)]
+        return self.collect_unused(group_types,
                                    usage.type_counts(self.doc, Group), info, "group types")
 
 
@@ -267,163 +118,84 @@ class DesignOptionsScanner(BasePurgeScanner):
         """Scan for design options with no elements"""
         unused_items = []
         
-        try:
-            # Get all design options
-            collector = FilteredElementCollector(self.doc)
-            design_options = collector.OfClass(DesignOption).ToElements()
-            
-            for option in design_options:
-                try:
-                    # Skip if null
-                    if not option or not option.IsValidObject:
-                        continue
-                    
-                    # Skip primary option
-                    if option.IsPrimary:
-                        continue
-                    
-                    # Get elements in this design option
-                    opt_filter = DB.ElementDesignOptionFilter(option.Id)
-                    elements_in_option = FilteredElementCollector(self.doc)\
-                        .WherePasses(opt_filter)\
-                        .ToElements()
-                    
-                    # Count real elements (exclude design option itself)
-                    element_count = 0
-                    for elem in elements_in_option:
-                        if elem.Id != option.Id:
-                            element_count += 1
-                    
-                    # If no elements, option is unused
-                    if element_count == 0:
-                        # Get option set name
-                        opt_set_name = "Unknown Set"
-                        try:
-                            opt_set = self.doc.GetElement(option.get_Parameter(
-                                DB.BuiltInParameter.OPTION_SET_ID).AsElementId())
-                            if opt_set:
-                                opt_set_name = opt_set.Name
-                        except:
-                            pass
-                        
-                        item = self.create_item_dict(option, {
-                            'type': 'Design Option',
-                            'option_set': opt_set_name,
-                            'elements': 0
-                        })
-                        unused_items.append(item)
-                
-                except Exception as e:
-                    # Skip problematic options
-                    continue
+        # Get all design options
+        collector = FilteredElementCollector(self.doc)
+        design_options = collector.OfClass(DesignOption).ToElements()
         
-        except Exception as e:
-            print("Error scanning design options: {}".format(str(e)))
+        for option in design_options:
+            try:
+                # Skip if null
+                if not option or not option.IsValidObject:
+                    continue
+                
+                # Skip primary option
+                if option.IsPrimary:
+                    continue
+                
+                # Get elements in this design option
+                opt_filter = DB.ElementDesignOptionFilter(option.Id)
+                elements_in_option = FilteredElementCollector(self.doc)\
+                    .WherePasses(opt_filter)\
+                    .ToElements()
+                
+                # Count real elements (exclude design option itself)
+                element_count = 0
+                for elem in elements_in_option:
+                    if elem.Id != option.Id:
+                        element_count += 1
+                
+                # If no elements, option is unused
+                if element_count == 0:
+                    # Get option set name
+                    opt_set_name = "Unknown Set"
+                    try:
+                        opt_set = self.doc.GetElement(option.get_Parameter(
+                            DB.BuiltInParameter.OPTION_SET_ID).AsElementId())
+                        if opt_set:
+                            opt_set_name = opt_set.Name
+                    except:
+                        pass
+                    
+                    item = self.create_item_dict(option, {
+                        'type': 'Design Option',
+                        'option_set': opt_set_name,
+                        'elements': 0
+                    })
+                    unused_items.append(item)
+            
+            except Exception as e:
+                # Skip problematic options
+                continue
         
         return unused_items
 
 
 class UnplacedSeparatorsScanner(BasePurgeScanner):
-    """Scanner for unplaced room and area separators"""
-    
+    """Room and space separation lines without a curve."""
+
+    CATEGORIES = (('OST_RoomSeparationLines', 'Room Separator'),
+                  ('OST_MEPSpaceSeparationLines', 'Space Separator'))
+
     def scan(self):
-        """Scan for room/area separation lines that are not properly placed"""
-        unused_items = []
-        
-        try:
-            # Get all room separation lines
-            room_seps = FilteredElementCollector(self.doc)\
-                .OfCategory(BuiltInCategory.OST_RoomSeparationLines)\
+        items = []
+        for name, label in self.CATEGORIES:
+            lines = FilteredElementCollector(self.doc)\
+                .OfCategory(getattr(BuiltInCategory, name))\
                 .WhereElementIsNotElementType()\
                 .ToElements()
-            
-            for sep in room_seps:
-                try:
-                    # Skip if null
-                    if not sep or not sep.IsValidObject:
-                        continue
-                    
-                    # Check if separator is valid and placed
-                    is_valid = True
-                    
-                    # Check if has geometry
-                    try:
-                        geom_elem = sep.get_Geometry(DB.Options())
-                        if geom_elem is None or geom_elem.IsEmpty():
-                            is_valid = False
-                    except:
-                        is_valid = False
-                    
-                    # Check if has location
-                    if is_valid:
-                        try:
-                            location = sep.Location
-                            if location is None:
-                                is_valid = False
-                        except:
-                            is_valid = False
-                    
-                    # If not valid/placed, add to unused
-                    if not is_valid:
-                        item = self.create_item_dict(sep, {
-                            'type': 'Room Separator',
-                            'status': 'Unplaced'
-                        })
-                        unused_items.append(item)
-                
-                except Exception as e:
-                    # Skip problematic separators
-                    continue
-            
-            # Get all space separation lines (MEP)
-            try:
-                space_seps = FilteredElementCollector(self.doc)\
-                    .OfCategory(BuiltInCategory.OST_MEPSpaceSeparationLines)\
-                    .WhereElementIsNotElementType()\
-                    .ToElements()
-                
-                for sep in space_seps:
-                    try:
-                        # Skip if null
-                        if not sep or not sep.IsValidObject:
-                            continue
-                        
-                        # Same checks as room separators
-                        is_valid = True
-                        
-                        try:
-                            geom_elem = sep.get_Geometry(DB.Options())
-                            if geom_elem is None or geom_elem.IsEmpty():
-                                is_valid = False
-                        except:
-                            is_valid = False
-                        
-                        if is_valid:
-                            try:
-                                location = sep.Location
-                                if location is None:
-                                    is_valid = False
-                            except:
-                                is_valid = False
-                        
-                        if not is_valid:
-                            item = self.create_item_dict(sep, {
-                                'type': 'Space Separator',
-                                'status': 'Unplaced'
-                            })
-                            unused_items.append(item)
-                    
-                    except Exception as e:
-                        continue
-            
-            except Exception as e:
-                # MEP categories might not exist in non-MEP documents
-                pass
-        
-        except Exception as e:
-            print("Error scanning separators: {}".format(str(e)))
-        
-        return unused_items
+            items.extend(self.collect_unused(
+                [line for line in lines if self._has_no_curve(line)], (),
+                lambda line, label=label: {'type': label, 'status': 'Unplaced'}, "separators"))
+        return items
+
+    @staticmethod
+    def _has_no_curve(line):
+        """Only when Revit answers "no curve"; a line it cannot read is left alone.
+        (get_Geometry is no test: it is empty for a line hidden in the default options.)"""
+        try:
+            return line.GeometryCurve is None
+        except Exception:
+            return False
 
 
 class OrphanedRoomsScanner(BasePurgeScanner):
@@ -433,120 +205,107 @@ class OrphanedRoomsScanner(BasePurgeScanner):
         """Scan for rooms and areas that are not enclosed or placed"""
         unused_items = []
         
-        try:
-            # Scan rooms
-            rooms = FilteredElementCollector(self.doc)\
-                .OfCategory(BuiltInCategory.OST_Rooms)\
-                .WhereElementIsNotElementType()\
-                .ToElements()
-            
-            for room in rooms:
-                try:
-                    # Skip if null
-                    if not room or not room.IsValidObject:
-                        continue
-                    
-                    is_orphaned = False
-                    reason = ""
-                    
-                    # Check if room is not placed
-                    try:
-                        location = room.Location
-                        if location is None:
-                            is_orphaned = True
-                            reason = "Not placed"
-                    except:
-                        is_orphaned = True
-                        reason = "Invalid location"
-                    
-                    # Check if room has no area (not enclosed)
-                    if not is_orphaned:
-                        try:
-                            area = room.Area
-                            if area is None or area <= 0:
-                                is_orphaned = True
-                                reason = "Not enclosed (no area)"
-                        except:
-                            is_orphaned = True
-                            reason = "Cannot read area"
-                    
-                    # Check unbounded height
-                    if not is_orphaned:
-                        try:
-                            height = room.UnboundedHeight
-                            if height is None or height <= 0:
-                                is_orphaned = True
-                                reason = "Invalid height"
-                        except:
-                            pass
-                    
-                    # If orphaned, add to list
-                    if is_orphaned:
-                        item = self.create_item_dict(room, {
-                            'type': 'Room',
-                            'status': reason,
-                            'number': room.Number if hasattr(room, 'Number') else 'N/A'
-                        })
-                        unused_items.append(item)
-                
-                except Exception as e:
-                    # Skip problematic rooms
-                    continue
-            
-            # Scan areas
+        # Scan rooms
+        rooms = FilteredElementCollector(self.doc)\
+            .OfCategory(BuiltInCategory.OST_Rooms)\
+            .WhereElementIsNotElementType()\
+            .ToElements()
+        
+        for room in rooms:
             try:
-                areas = FilteredElementCollector(self.doc)\
-                    .OfCategory(BuiltInCategory.OST_Areas)\
-                    .WhereElementIsNotElementType()\
-                    .ToElements()
+                # Skip if null
+                if not room or not room.IsValidObject:
+                    continue
                 
-                for area in areas:
+                is_orphaned = False
+                reason = ""
+                
+                # Check if room is not placed
+                try:
+                    location = room.Location
+                    if location is None:
+                        is_orphaned = True
+                        reason = "Not placed"
+                except Exception:
+                    pass                # unreadable is not unplaced
+                
+                # Check if room has no area (not enclosed)
+                if not is_orphaned:
                     try:
-                        # Skip if null
-                        if not area or not area.IsValidObject:
-                            continue
-                        
-                        is_orphaned = False
-                        reason = ""
-                        
-                        # Check if area is not placed
-                        try:
-                            location = area.Location
-                            if location is None:
-                                is_orphaned = True
-                                reason = "Not placed"
-                        except:
+                        area = room.Area
+                        if area is None or area <= 0:
                             is_orphaned = True
-                            reason = "Invalid location"
-                        
-                        # Check if area has no area value (not enclosed)
-                        if not is_orphaned:
-                            try:
-                                area_value = area.Area
-                                if area_value is None or area_value <= 0:
-                                    is_orphaned = True
-                                    reason = "Not enclosed (no area)"
-                            except:
-                                is_orphaned = True
-                                reason = "Cannot read area"
-                        
-                        # If orphaned, add to list
-                        if is_orphaned:
-                            item = self.create_item_dict(area, {
-                                'type': 'Area',
-                                'status': reason,
-                                'number': area.Number if hasattr(area, 'Number') else 'N/A'
-                            })
-                            unused_items.append(item)
-                    
-                    except Exception as e:
-                        continue
+                            reason = "Not enclosed (no area)"
+                    except Exception:
+                        pass                # unreadable is not unplaced
+                
+                # Check unbounded height
+                if not is_orphaned:
+                    try:
+                        height = room.UnboundedHeight
+                        if height is None or height <= 0:
+                            is_orphaned = True
+                            reason = "Invalid height"
+                    except:
+                        pass
+                
+                # If orphaned, add to list
+                if is_orphaned:
+                    item = self.create_item_dict(room, {
+                        'type': 'Room',
+                        'status': reason,
+                        'number': room.Number if hasattr(room, 'Number') else 'N/A'
+                    })
+                    unused_items.append(item)
             
             except Exception as e:
-                # Areas might not exist in all documents
-                pass
+                # Skip problematic rooms
+                continue
         
-        except Exception as e:
-            print("Error scanning orphaned rooms/areas: {}".format(str(e)))
+        # Scan areas
+        areas = FilteredElementCollector(self.doc)\
+            .OfCategory(BuiltInCategory.OST_Areas)\
+            .WhereElementIsNotElementType()\
+            .ToElements()
+        
+        for area in areas:
+            try:
+                # Skip if null
+                if not area or not area.IsValidObject:
+                    continue
+                
+                is_orphaned = False
+                reason = ""
+                
+                # Check if area is not placed
+                try:
+                    location = area.Location
+                    if location is None:
+                        is_orphaned = True
+                        reason = "Not placed"
+                except Exception:
+                    pass                # unreadable is not unplaced
+                
+                # Check if area has no area value (not enclosed)
+                if not is_orphaned:
+                    try:
+                        area_value = area.Area
+                        if area_value is None or area_value <= 0:
+                            is_orphaned = True
+                            reason = "Not enclosed (no area)"
+                    except Exception:
+                        pass                # unreadable is not unplaced
+                
+                # If orphaned, add to list
+                if is_orphaned:
+                    item = self.create_item_dict(area, {
+                        'type': 'Area',
+                        'status': reason,
+                        'number': area.Number if hasattr(area, 'Number') else 'N/A'
+                    })
+                    unused_items.append(item)
+            
+            except Exception as e:
+                continue
         
         return unused_items

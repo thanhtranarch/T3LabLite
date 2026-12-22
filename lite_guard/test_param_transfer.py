@@ -178,8 +178,7 @@ check('loader: an existing parameter is skipped, not failed',
 check('loader: errors are counted', summary([{'status': 'ERROR'}]) == 'Done: 0 added, 1 failed.')
 check('loader: already_exists is set from the project', 'r.already_exists = r.name in names' in code)
 check('loader: user shared parameter file is put back in finally',
-      'finally:\n            self._restore_shared_param_file()' in code
-      and 'self._original_sp_path or ""' in code)
+      'with pt._TempSharedFile(self.app) as temp:' in code)
 check('browse: shared/project decided by the element, not by name',
       '_get_shared_parameter_guids' not in code
       and 'isinstance(doc.GetElement(definition.Id), DB.SharedParameterElement)' in code)

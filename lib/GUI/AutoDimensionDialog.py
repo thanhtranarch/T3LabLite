@@ -33,6 +33,7 @@ from System.Windows.Media.Imaging import BitmapImage
 from System import Uri, UriKind
 
 from Autodesk.Revit.DB import (
+    TransactionGroup,
     FilteredElementCollector,
     BuiltInParameter,
     DimensionType,
@@ -121,6 +122,37 @@ from Snippets._auto_dimension import (    # noqa: E402
     _is_valid_view, element_id_int, dim_one_view, dim_section_view)
 
 
+_VIEW_KINDS = {'FloorPlan': 'Floor Plan', 'EngineeringPlan': 'Structural Plan',
+               'AreaPlan': 'Area Plan', 'CeilingPlan': 'Ceiling Plan'}
+
+
+def _view_labels(views):
+    """{unique list label: view}. A floor, ceiling and structural plan of one
+    level share a name, so the label carries the type, and the id when that is
+    still not unique (area plans of two area schemes)."""
+    out = {}
+    for view in views:
+        kind = str(view.ViewType)
+        label = u"{}  ({})".format(view.Name, _VIEW_KINDS.get(kind, kind))
+        if label in out:
+            label = u"{}  [{}]".format(label, element_id_int(view.Id))
+        out[label] = view
+    return out
+
+
+def _short_segments(dim, minimum):
+    """How many segments of a dimension are shorter than `minimum` (feet). A
+    two-reference dimension has no Segments: its own Value is the segment."""
+    short = 0
+    try:
+        for part in (list(dim.Segments) or [dim]):
+            if part.Value is not None and part.Value < minimum:
+                short += 1
+    except Exception as ex:
+        logger.warning("Segment length not read: {}".format(ex))
+    return short
+
+
 # WINDOW CLASS
 # ==================================================
 
@@ -135,7 +167,7 @@ class AutoDimensionWindow(T3WPFWindow):
         self.uidoc = uidoc_ref
         self.doc   = doc_ref
         self._dim_types = []  # list of DimensionType elements
-        self._views = []      # list of plan View elements
+        self._views = {}      # list label -> plan View element
         # Read per window: the module stays loaded across projects.
         self._unit = project_length_unit(self.doc)
 
@@ -299,14 +331,15 @@ class AutoDimensionWindow(T3WPFWindow):
                 .OfClass(View)
                 .ToElements()
             )
-            self._views = sorted(
+            views = sorted(
                 [v for v in all_views
                  if not v.IsTemplate and v.ViewType in plan_types],
-                key=lambda v: v.Name
+                key=lambda v: (v.Name, str(v.ViewType))
             )
+            self._views = _view_labels(views)
             self.lst_views.Items.Clear()
-            for v in self._views:
-                self.lst_views.Items.Add(v.Name)
+            for label in self._views:
+                self.lst_views.Items.Add(label)
         except Exception as ex:
             logger.warning("Could not load plan views: {}".format(ex))
 
@@ -489,14 +522,12 @@ class AutoDimensionWindow(T3WPFWindow):
         # ── Collect views to process ───────────────────────────────────────
         views_to_dim = []
         try:
-            idx_list = list(self.lst_views.SelectedItems)
-            for name in idx_list:
-                for v in self._views:
-                    if v.Name == name:
-                        views_to_dim.append(v)
-                        break
-        except Exception:
-            pass
+            views_to_dim = [self._views[str(label)]
+                            for label in self.lst_views.SelectedItems]
+        except Exception as ex:
+            show_error("Could not read the selected views: {}".format(ex),
+                       title="Auto Dimension", owner=self)
+            return
 
         if not views_to_dim:
             active = self.uidoc.ActiveView
@@ -522,39 +553,46 @@ class AutoDimensionWindow(T3WPFWindow):
         total_failures = []
         all_created_dims = []
 
-        for view in views_to_dim:
-            n, att, fails, cdims = self._dim_one_view(
-                view, do_walls, do_struct_cols, do_arch_cols, do_grids,
-                do_windows, do_doors, do_lifts, do_facade,
-                wall_mode, dim_type, check_mode, ck_off, is_3level,
-                l1_feet, l2_feet, l3_feet, margin,
-                run_x, run_y, both_sides, check_min, min_seg_feet,
-                facade_off, facade_tol
-            )
-            total_dims_created += n
-            total_attempts[0] += att
-            total_failures.extend(fails)
-            all_created_dims.extend(cdims)
+        # Several views = one undo step.
+        group = None
+        if len(views_to_dim) > 1:
+            group = TransactionGroup(self.doc, "T3Lab: Auto Dimension")
+            group.Start()
+        try:
+            for view in views_to_dim:
+                n, att, fails, cdims = self._dim_one_view(
+                    view, do_walls, do_struct_cols, do_arch_cols, do_grids,
+                    do_windows, do_doors, do_lifts, do_facade,
+                    wall_mode, dim_type, check_mode, ck_off, is_3level,
+                    l1_feet, l2_feet, l3_feet, margin,
+                    run_x, run_y, both_sides, check_min, min_seg_feet,
+                    facade_off, facade_tol
+                )
+                total_dims_created += n
+                total_attempts[0] += att
+                total_failures.extend(fails)
+                all_created_dims.extend(cdims)
+            if group is not None:
+                group.Assimilate()
+        finally:
+            if group is not None:
+                if group.HasStarted() and not group.HasEnded():
+                    group.RollBack()
+                group.Dispose()
 
         dims_created = total_dims_created
         dim_attempts = total_attempts
-        dim_failures = total_failures[:5]
+        dim_failures = total_failures
+        failed_note = ""
+        if dim_failures:
+            failed_note = "\n\n{} string(s) or view(s) could not be dimensioned. First: {}".format(
+                len(dim_failures), dim_failures[0])
         created_dims = all_created_dims
 
         # ── Post-dim conflict detection ────────────────────────────────────
         small_count = 0
         if check_min and created_dims:
-            for dim_elem in created_dims:
-                try:
-                    for seg in dim_elem.Segments:
-                        try:
-                            val = seg.Value
-                            if val is not None and val < min_seg_feet:
-                                small_count += 1
-                        except Exception:
-                            pass
-                except Exception:
-                    pass
+            small_count = sum(_short_segments(d, min_seg_feet) for d in created_dims)
 
         # Build element summary for diagnostic message
         elem_summary = (
@@ -586,13 +624,19 @@ class AutoDimensionWindow(T3WPFWindow):
             warn = u"  {} segment(s) < {} — text may overlap.".format(
                 small_count, self._unit.show(min_seg_feet))
             self._set_status("Done ({} dims). {}".format(dims_created, warn))
-            show_warning("Created {} dimension string(s) across {} view(s).\n\n"
+            show_warning(("Created {} dimension string(s) across {} view(s).\n\n"
                 "{} segment(s) are shorter than {}.\n"
                 "Consider increasing the offset or adjusting element positions "
                 "to prevent text overlap.".format(
                     dims_created, len(views_to_dim),
-                    small_count, self._unit.show(min_seg_feet)),
+                    small_count, self._unit.show(min_seg_feet))) + failed_note,
                          title="Auto Dimension — Conflict Warning", owner=self)
+        elif dim_failures:
+            self._set_status("Done — {} dimension string(s) created, {} failed.".format(
+                dims_created, len(dim_failures)))
+            show_warning("Created {} dimension string(s) across {} view(s).{}".format(
+                    dims_created, len(views_to_dim), failed_note),
+                         title="Auto Dimension", owner=self)
         else:
             self._set_status("Done — {} dimension string(s) created.".format(dims_created))
             show_info("Done.\nCreated {} dimension string(s) across {} view(s).".format(

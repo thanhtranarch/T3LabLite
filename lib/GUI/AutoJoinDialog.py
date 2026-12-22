@@ -92,12 +92,15 @@ class RuleItem(object):
 
 
 def save_rules_to_file(rules, filepath=None):
+    """None when saved, else the exception."""
     filepath = filepath or _rules_file()
     try:
         with open(filepath, "w") as f:
             json.dump(rules, f, indent=2)
+        return None
     except Exception as ex:
         logger.warning("Could not save rules to file: {}".format(ex))
+        return ex
 
 
 def load_rules_from_file(filepath=None):
@@ -285,7 +288,12 @@ class AutoJoinWindow(T3WPFWindow):
             return
         filepath = _file_dialog(save=True, owner=self)
         if filepath:
-            save_rules_to_file(self._rules, filepath)
+            problem = save_rules_to_file(self._rules, filepath)
+            if problem:
+                show_error("The rules were not saved to {}. Choose another folder, or close the "
+                           "file if it is open.".format(os.path.basename(filepath)),
+                           title="Save Rules", details=str(problem), owner=self)
+                return
             self._set_status("Saved {} rule(s) to {}.".format(
                 len(self._rules), os.path.basename(filepath)))
 

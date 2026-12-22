@@ -24,6 +24,7 @@ from System.Windows.Media import VisualTreeHelper
 from Autodesk.Revit.DB import Transaction
 
 from Snippets import _cad_imports
+from Snippets._compat import committed
 from Snippets._cad_imports import (DWGItem, collect_dwg_items, delete_cad_items,
                                    resolve_dwg_view)
 
@@ -239,9 +240,11 @@ class DWGManagementWindow(T3WPFWindow):
         t.Start()
         try:
             selected.LinkType.Name = new_name
-            t.Commit()
+            if not committed(t):
+                raise RuntimeError("Revit rolled the rename back")
         except Exception as ex:
-            t.RollBack()
+            if t.HasStarted() and not t.HasEnded():
+                t.RollBack()
             show_error("Failed to rename CAD link:\n{}".format(ex),
                        title="Rename Error", owner=self)
             return
@@ -272,7 +275,7 @@ class DWGManagementWindow(T3WPFWindow):
 
         confirmed = confirm("Delete {} CAD item(s)?\n\n{}\n\n{}"
             "For CAD Links, the link type will also be removed if no other views reference it.\n\n"
-            "This action cannot be undone.".format(count, names, pinned_note),
+            "Undo (Ctrl+Z) restores all of them in one step.".format(count, names, pinned_note),
                             title="Confirm Delete", ok_text="Delete", danger=True, owner=self)
 
         if not confirmed:

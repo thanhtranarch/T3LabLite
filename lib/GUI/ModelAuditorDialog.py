@@ -60,7 +60,7 @@ if _lib_dir not in sys.path:
 # ============================================================================
 # REVIT VERSION COMPATIBILITY (2020 - 2027+)
 # ============================================================================
-from Snippets._compat import make_eid, eid_value
+from Snippets._compat import committed, make_eid, eid_value
 
 def _eid_int(eid):
     """Get integer value from ElementId - compatible with Revit 2020-2027+"""
@@ -321,6 +321,7 @@ _STATUS_TOKENS = OrderedDict([
 ])
 # Ordered from best to worst; index N is the status for value <= thresholds[N].
 _STATUS_ORDER = list(_STATUS_TOKENS)
+_NOT_MEASURED = "Not measured"
 _STATUS_ATTENTION = ("Warning", "Concerning", "Critical", "Severe")
 
 # Tên họ màu cho DataTrigger trong XAML. Pill của bảng và của danh sách
@@ -361,7 +362,7 @@ def _status_for(value, thresholds):
 # dải N chứa mọi giá trị <= thresholds[N] và > thresholds[N-1]. Trước đây cột
 # chỉ in "100 | 250 | 500 | 750 | 1000" — người dùng không biết số nào là ranh
 # giới của dải nào, cũng không biết giá trị hiện tại nằm đâu. Hàm dưới đây là
-# logic thuần (không Revit, không WPF) để dev/test_model_auditor.py kiểm được.
+# logic thuần (không Revit, không WPF) để lite_guard/test_model_auditor.py kiểm được.
 
 def _fmt_number(value):
     """Full-precision number for sentences: 1000 -> '1,000', 312.5 -> '312.5'."""
@@ -526,6 +527,38 @@ def _append_history(doc, record):
 # ============================================================================
 # MODEL HEALTH ANALYZER
 # ============================================================================
+def _duplicates_to_delete(warnings_ids):
+    """(ids to delete, number of places) for overlap warnings given as id lists.
+
+    Warnings that share an element are one stack: keeping the first of each pair on
+    its own would delete all of A, B, C for the pairs AB, BC, CA.
+    """
+    parent, order = {}, OrderedDict()
+
+    def root(key):
+        while parent[key] != key:
+            parent[key] = parent[parent[key]]
+            key = parent[key]
+        return key
+
+    for ids in warnings_ids:
+        keys = [_eid_int(eid) for eid in ids]
+        for key, eid in zip(keys, ids):
+            parent.setdefault(key, key)
+            order.setdefault(key, eid)
+        for key in keys[1:]:
+            parent[root(key)] = root(keys[0])
+    kept, doomed = {}, []
+    for key, eid in order.items():
+        stack = root(key)
+        if stack in kept:
+            kept[stack] += 1
+            doomed.append(eid)
+        else:
+            kept[stack] = 1
+    return doomed, sum(1 for size in kept.values() if size > 1)
+
+
 class ModelHealthAnalyzer(object):
     """Collects the 17 health metrics with one pass per Revit class.
 
@@ -551,12 +584,9 @@ class ModelHealthAnalyzer(object):
         """
         key = cls.__name__
         if key not in self._cache:
-            try:
-                self._cache[key] = list(
-                    FilteredElementCollector(self.doc)
-                    .OfClass(cls).WhereElementIsNotElementType())
-            except Exception:
-                self._cache[key] = []
+            self._cache[key] = list(
+                FilteredElementCollector(self.doc)
+                .OfClass(cls).WhereElementIsNotElementType())
         return self._cache[key]
 
     def _ids_of_class(self, cls, category=None):
@@ -564,22 +594,15 @@ class ModelHealthAnalyzer(object):
         marshals Element objects into Python. This is the cheap path and most
         metrics are on it: they need a number and a list to select, nothing
         that has to be read off the element itself."""
-        try:
-            col = FilteredElementCollector(self.doc)
-            if category is not None:
-                col = col.OfCategory(category)
-            return list(col.OfClass(cls).WhereElementIsNotElementType().ToElementIds())
-        except Exception as ex:
-            logger.debug("Id collect for %s failed: %s", cls.__name__, ex)
-            return []
+        col = FilteredElementCollector(self.doc)
+        if category is not None:
+            col = col.OfCategory(category)
+        return list(col.OfClass(cls).WhereElementIsNotElementType().ToElementIds())
 
     def _warning_list(self):
         if "warnings" not in self._cache:
-            try:
-                found = self.doc.GetWarnings()
-                self._cache["warnings"] = list(found) if found else []
-            except Exception:
-                self._cache["warnings"] = []
+            found = self.doc.GetWarnings()
+            self._cache["warnings"] = list(found) if found else []
         return self._cache["warnings"]
 
     def _record(self, key, elements):
@@ -611,6 +634,8 @@ class ModelHealthAnalyzer(object):
     # ── driver ───────────────────────────────────────────────────────────
     def analyze(self, progress_callback=None, cancel_check=None):
         self._cache = {}
+        self.metrics = OrderedDict()
+        self.element_ids = {}
         steps = [
             (self._file_size, "Calculating file size"),
             (self._warnings, "Collecting warnings"),
@@ -639,10 +664,10 @@ class ModelHealthAnalyzer(object):
             except Exception as ex:
                 logger.debug("Health metric '%s' failed: %s", name, ex)
 
-        # A metric that never ran - cancelled, or raised - still needs a value,
-        # otherwise the weighted score is computed from a partial set.
+        # None = not measured (cancelled, or the step raised). A 0 here would score
+        # as a perfect result.
         for key in METRIC_THRESHOLDS:
-            self.metrics.setdefault(key, 0)
+            self.metrics.setdefault(key, None)
 
         # Drop the shared collections. Only the ElementIds are worth keeping
         # between runs; holding the Element objects would pin every wrapper the
@@ -658,7 +683,7 @@ class ModelHealthAnalyzer(object):
         path = self.doc.PathName
         self.metrics["file_size_mb"] = (
             round(os.path.getsize(path) / (1024.0 * 1024.0), 1)
-            if path and os.path.exists(path) else 0)
+            if path and os.path.exists(path) else None)     # unsaved or cloud model
 
     def _warnings(self):
         self.metrics["warnings"] = len(self._warning_list())
@@ -786,13 +811,10 @@ class ModelHealthAnalyzer(object):
         self._record_ids("filled_regions", self._ids_of_class(FilledRegion))
 
     def _unplaced_rooms(self):
-        try:
-            col = (FilteredElementCollector(self.doc)
-                   .OfCategory(BuiltInCategory.OST_Rooms)
-                   .WhereElementIsNotElementType())
-            self._record("rooms_unplaced", [rm for rm in col if rm.Location is None])
-        except Exception:
-            self._record("rooms_unplaced", [])
+        col = (FilteredElementCollector(self.doc)
+               .OfCategory(BuiltInCategory.OST_Rooms)
+               .WhereElementIsNotElementType())
+        self._record("rooms_unplaced", [rm for rm in col if rm.Location is None])
 
     def _duplicate_elements(self):
         dupe_ids = set()
@@ -1211,7 +1233,7 @@ class ModelAuditorWindow(T3WPFWindow):
         weighted_total = 0
         weight_sum = 0
         for key, value in self.health_results.items():
-            if key in METRIC_THRESHOLDS:
+            if key in METRIC_THRESHOLDS and value is not None:
                 t = METRIC_THRESHOLDS[key]["thresholds"]
                 w = METRIC_THRESHOLDS[key].get("weight", 1)
                 if value <= t[0]: s = 100
@@ -1294,12 +1316,17 @@ class ModelAuditorWindow(T3WPFWindow):
         grid_data = []
         counts = OrderedDict((name, 0) for name in _STATUS_ORDER)
         recs_data = []
+        not_measured = []
 
         for key, value in self.health_results.items():
             m_info = METRIC_THRESHOLDS.get(key)
             if not m_info:
                 continue
             thresholds = m_info["thresholds"]
+            if value is None:
+                not_measured.append(m_info["label"])
+                grid_data.append(self._unmeasured_row(key, m_info))
+                continue
             status = _status_for(value, thresholds)
             counts[status] += 1
 
@@ -1368,7 +1395,10 @@ class ModelAuditorWindow(T3WPFWindow):
 
         # The per-status numbers live in the coloured tally strip now; this
         # line only carries the total.
-        self.txt_health_summary_metrics.Text = "{} metrics analysed".format(len(grid_data))
+        self.txt_health_summary_metrics.Text = "{} metrics analysed{}".format(
+            len(grid_data) - len(not_measured),
+            ", not measured (left out of the score): {}".format(", ".join(not_measured))
+            if not_measured else "")
         self.txt_tally_good.Text = str(counts["Good"] + counts["Acceptable"])
         self.txt_tally_warning.Text = str(warn_concern)
         self.txt_tally_critical.Text = str(crit_severe)
@@ -1378,7 +1408,8 @@ class ModelAuditorWindow(T3WPFWindow):
         recs_data.sort(key=lambda row: row.impact, reverse=True)
         # The table too — problems on top, Severe first. sort() is stable, so
         # rows of equal status keep METRIC_THRESHOLDS order.
-        grid_data.sort(key=lambda row: _STATUS_ORDER.index(row.status), reverse=True)
+        grid_data.sort(key=lambda row: _STATUS_ORDER.index(row.status)
+                       if row.status in _STATUS_ORDER else -1, reverse=True)
 
         self._set_rows(self.dg_health_metrics, 'empty_health_metrics', grid_data)
         self._set_rows(self.lst_health_recommendations,
@@ -1386,6 +1417,22 @@ class ModelAuditorWindow(T3WPFWindow):
         self.txt_health_rec_count.Text = str(len(recs_data))
 
         self.status_text.Text = "Health analysis complete. Score: {}".format(score)
+
+    @staticmethod
+    def _unmeasured_row(key, m_info):
+        """Row of a metric without a value; no severity, so the pill stays neutral."""
+        ticks = _threshold_bands(0, m_info["thresholds"], m_info["unit"])["ticks"]
+        note = ("The model has no file on this computer to measure (unsaved or cloud model)."
+                if key == "file_size_mb" else "Revit could not read this metric.")
+        note += " It is left out of the score."
+        return GridRow(
+            key=key, label=m_info["label"], tooltip=m_info["tooltip"],
+            value_display="n/a", status=_NOT_MEASURED, severity="",
+            weight_stars="{}/5".format(m_info["weight"]), band_index="none",
+            band_tick_0=ticks[0], band_tick_1=ticks[1], band_tick_2=ticks[2],
+            band_tick_3=ticks[3], band_tick_4=ticks[4], band_unit=m_info["unit"],
+            thresholds_tooltip=note, over_display="—", over_tooltip=note,
+            select_visibility="Collapsed", recommendation=note)
 
     # ── metric detail ────────────────────────────────────────────────────
     def on_health_metric_detail(self, sender, e):
@@ -1591,12 +1638,7 @@ class ModelAuditorWindow(T3WPFWindow):
                           title="Warning Manager", owner=self)
                 return
             
-            to_delete = set()
-            for pair in overlapping_pairs:
-                if len(pair) >= 2:
-                    # Keep the first, delete the rest
-                    for i in range(1, len(pair)):
-                        to_delete.add(pair[i])
+            to_delete, stacks = _duplicates_to_delete(overlapping_pairs)
             
             if not to_delete:
                 show_warning("No duplicate elements could be collected for deletion.",
@@ -1606,9 +1648,10 @@ class ModelAuditorWindow(T3WPFWindow):
             # Destructive, so it asks first: the previous build deleted straight
             # off the button click with no way back except Ctrl+Z.
             if not confirm("Delete {} duplicated elements from {} overlap warnings?\n\n"
-                    "One element of each overlapping pair is kept, the rest are "
-                    "deleted. Undo restores the whole operation in one step.".format(
-                        len(to_delete), len(overlapping_pairs)),
+                    "One element is kept in each of {} places, the rest are deleted with "
+                    "whatever is hosted on or tagged to them. "
+                    "Undo restores the whole operation in one step.".format(
+                        len(to_delete), len(overlapping_pairs), stacks),
                            title="Warning Manager", ok_text="Delete", danger=True, owner=self):
                 self.status_text.Text = "Duplicate resolution cancelled — model unchanged."
                 return
@@ -1623,7 +1666,8 @@ class ModelAuditorWindow(T3WPFWindow):
                         count += 1
                     except Exception:
                         pass
-                t.Commit()
+                if not committed(t):
+                    raise RuntimeError("Revit rolled the deletion back; the model is unchanged.")
             except Exception:
                 if t.HasStarted() and not t.HasEnded():
                     t.RollBack()
@@ -1694,6 +1738,7 @@ class ModelAuditorWindow(T3WPFWindow):
                         if result:
                             for item in result:
                                 item_row = GridRow(**item)
+                                item_row.note = item.get('warning') or ""
                                 item_row.is_selected = False
                                 item_row.count = 1
                                 # Which purge category found it, so the purge run
@@ -1710,6 +1755,11 @@ class ModelAuditorWindow(T3WPFWindow):
             if cancelled:
                 # An incomplete scan should not count as this tab's first visit.
                 self._purge_scanned = False
+            if not self.purge_items:
+                self.empty_smart_purge.Text = (
+                    "Nothing found, but the scan is not complete.\nSee the status line below."
+                    if failed_scanners or cancelled else
+                    "Nothing unused found.\nThe model is already clean.")
             self._set_rows(self.dg_smart_purge, 'empty_smart_purge', self.purge_items)
             msg = "Smart Purge scan {}. Unused items found: {}".format(
                 "cancelled" if cancelled else "complete", len(self.purge_items))
@@ -1754,8 +1804,14 @@ class ModelAuditorWindow(T3WPFWindow):
                          title="Smart Purge", owner=self)
             return
 
-        if not confirm("Purge {} items across {} categories?\n\n"
-                "Undo restores the whole operation in one step.".format(total, len(buckets)),
+        noted = sum(1 for rows in buckets.values() for row in rows if row.get("note"))
+        if not confirm("Purge {} items across {} categories?\n\n{}"
+                "Undo restores the whole operation in one step.".format(
+                    total, len(buckets),
+                    "{} of them carry a note in the NOTE column: they may still be needed.\n\n"
+                    .format(noted) if noted else ""),
+                       details="\n".join("{}: {}".format(name, len(rows))
+                                         for name, rows in buckets.items()),
                        title="Smart Purge", ok_text="Purge", danger=True, owner=self):
             self.status_text.Text = "Purge cancelled — model unchanged."
             return
@@ -1780,6 +1836,8 @@ class ModelAuditorWindow(T3WPFWindow):
             if failed_count:
                 reasons = "; ".join(str(f.get("reason", "unknown")) for f in failed_items[:3])
                 msg += " {} could not be deleted ({}).".format(failed_count, reasons)
+            if executor.stopped:
+                msg += " Stopped: the remaining categories were not purged."
         except Exception as ex:
             self.end_progress()
             self.status_text.Text = "Purge failed — model unchanged."

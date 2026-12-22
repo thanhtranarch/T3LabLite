@@ -3089,12 +3089,6 @@
                                                          Style="{StaticResource T3.TextBox}" Margin="0,0,4,0" VerticalContentAlignment="Center"/>
                                                 <TextBlock Text="% of actual size" VerticalAlignment="Center" Foreground="{StaticResource T3.TextSecondary}"/>
                                             </StackPanel>
-
-                                            <TextBlock Style="{StaticResource T3.BodyStrong}" Text="File Options" Foreground="{StaticResource T3.Ink}" Margin="0,0,0,12"/>
-                                            <RadioButton x:Name="img_separate_files" Content="Create separate images" GroupName="imgFile"
-                                                         IsChecked="True" Margin="0,4"/>
-                                            <RadioButton x:Name="img_combined_html" Content="Combine into single HTML file" GroupName="imgFile"
-                                                         Margin="0,4"/>
                                         </StackPanel>
 
                                         <!-- Vertical Separator -->

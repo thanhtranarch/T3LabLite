@@ -4,7 +4,7 @@
 Shared by GUI/BVBSExportDialog.py (preview grid) and the export_bvbs tool
 (core/tools/rebar_assembly.py). The writer is Snippets/_bvbs.py. Read-only:
 no transaction. Revit is reached only through `doc` / elements passed in, so it
-loads outside Revit and under IronPython 2.7. Test: dev/test_bvbs_writer.py.
+loads outside Revit and under IronPython 2.7. Test: lite_guard/test_bvbs_writer.py.
 """
 
 import re
@@ -124,6 +124,8 @@ def bar_sets(rows_in_scope, only_shape_driven):
     """(Rebar sets to read, notes on what was left out)."""
     sets = [r for r in rows_in_scope if r.kind == "Rebar"]
     others = len(rows_in_scope) - len(sets)
+    options = sum(1 for r in sets if getattr(r, "design_option", u""))
+    sets = [r for r in sets if not getattr(r, "design_option", u"")]
     hidden = 0
     if only_shape_driven:
         hidden = sum(1 for r in sets if not r.is_shape_driven)
@@ -133,6 +135,9 @@ def bar_sets(rows_in_scope, only_shape_driven):
         notes.append(
             u"%s (area, path, fabric, coupler or in-system rebar) are outside BVBS BF2D and "
             u"are not read." % _plural(others, u"element"))
+    if options:
+        notes.append(u"%s in a secondary design option left out — only the main model and the "
+                     u"primary options are fabricated." % _plural(options, u"rebar set"))
     if hidden:
         notes.append(
             u"%s hidden by “Shape-driven rebar only”." % _plural(hidden, u"free-form set"))
@@ -316,7 +321,8 @@ def entry_item(entry, reused, weight_table, weight_counts):
     if lengths and max(lengths) - min(lengths) <= LENGTH_TOLERANCE_MM:
         revit_length = sum(lengths) / len(lengths)
     length_ok, length_note = _bvbs.length_check(
-        revit_length, shape.outer_sum, shape.bends, diameter, entry["roll"])
+        revit_length, shape.outer_sum, shape.bends, diameter, entry["roll"],
+        angles=[segment[1] for segment in shape.segments[:-1]])
     if revit_length and length_ok:
         length_mm, length_source = revit_length, u"Revit bar length"
     else:

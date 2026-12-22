@@ -45,7 +45,7 @@ from Autodesk.Revit.DB import (
 )
 from Autodesk.Revit.UI import IExternalEventHandler, ExternalEvent
 from Autodesk.Revit.UI.Selection import ObjectType
-from Snippets._compat import disposing
+from Snippets._compat import committed, disposing, short_error
 # Coordinates are shown and typed in the project's length unit; the rows
 # keep mm internally (odd / round / edit checks). Read per load, not at import.
 from Snippets._units import project_length_unit, paper_unit, MILLIMETERS
@@ -81,7 +81,7 @@ logger = script.get_logger()
 # chữ đỏ trong bảng, dải đếm và nút Override Odd.
 ODD_TOL_MM = 0.01
 # Một trục lệch hơn ngưỡng này so với vị trí gốc thì ô tô vàng (chờ Apply).
-# Bằng đúng ngưỡng has_changed (0.0001 ft) để ô vàng nào Apply cũng di chuyển.
+# Bằng đúng ngưỡng di chuyển (0.0001 ft) để ô vàng nào Apply cũng di chuyển.
 EDIT_TOL_MM = MILLIMETERS.from_feet(0.0001)
 
 # "Odd" step and "Round to" step, in mm, per unit system: a metric model is
@@ -89,6 +89,8 @@ EDIT_TOL_MM = MILLIMETERS.from_feet(0.0001)
 # 1/8" (the finest step its feet-inch text shows) and rounded to 1/2".
 METRIC_STEPS_MM = (1.0, 5.0)
 IMPERIAL_STEPS_MM = (25.4 / 8.0, 25.4 / 2.0)
+
+ODD_RED = (255, 0, 0)            # the fill Override Odd paints and Clear looks for
 
 
 def unit_steps(unit):
@@ -172,10 +174,12 @@ class ElementData(object):
         self.level_name, self.level_elev = self._get_level_info(element, doc)
 
         pos = self._get_position(element)
+        self.has_position = pos is not None
+        if pos is None:
+            return
         self.x = MILLIMETERS.from_feet(pos.X)
         self.y = MILLIMETERS.from_feet(pos.Y)
         self.z = MILLIMETERS.from_feet(pos.Z)
-        self._original_pos = pos
         self._orig_mm = (self.x, self.y, self.z)
 
     def _get_type_name(self, element):
@@ -204,18 +208,19 @@ class ElementData(object):
         return "N/A", -1e9
 
     def _get_position(self, element):
-        try:
-            loc = element.Location
-            if hasattr(loc, "Point"):
-                return loc.Point
-            if hasattr(loc, "Curve"):
-                return loc.Curve.Evaluate(0.5, True)
+        """Point, curve middle or box centre; None when the element has none."""
+        def box_centre():
             bb = element.get_BoundingBox(None)
-            if bb:
-                return (bb.Min + bb.Max) * 0.5
-        except Exception:
-            pass
-        return self._t.XYZ.Zero
+            return (bb.Min + bb.Max) * 0.5
+        for read in (lambda: element.Location.Point,
+                     lambda: element.Location.Curve.Evaluate(0.5, True), box_centre):
+            try:
+                pos = read()
+            except Exception:
+                continue
+            if pos is not None:
+                return pos
+        return None
 
     @property
     def Id(self):       return self.id_val
@@ -297,13 +302,21 @@ class ElementData(object):
         return self._t.XYZ(MILLIMETERS.to_feet(self.x), MILLIMETERS.to_feet(self.y),
                            MILLIMETERS.to_feet(self.z))
 
-    def has_changed(self):
-        return self.get_new_xyz().DistanceTo(self._original_pos) > 0.0001
+    def target_from(self, current):
+        """Where to move an element that is at `current` now: the edited axes from the
+        row, the others left as they are (it may have moved since the row was read)."""
+        want = self.get_new_xyz()
+        return self._t.XYZ(want.X if self.dirty_x_mm else current.X,
+                           want.Y if self.dirty_y_mm else current.Y,
+                           want.Z if self.dirty_z_mm else current.Z)
 
-    def mark_applied(self, new_pos):
-        """Element đã được di chuyển tới toạ độ đang hiển thị — vị trí mới là gốc."""
-        self._original_pos = new_pos
-        self._orig_mm = (self.x, self.y, self.z)
+    def sync(self, current, keep_typed=False):
+        """`current` is where the element is now. keep_typed: the typed value stays,
+        and stays yellow, because the element did not get there."""
+        self._orig_mm = tuple(MILLIMETERS.from_feet(v)
+                              for v in (current.X, current.Y, current.Z))
+        if not keep_typed:
+            self.x, self.y, self.z = self._orig_mm
 
 
 # ==================================================
@@ -380,10 +393,31 @@ class LocationManagerHandler(IExternalEventHandler):
         self.action             = None
         self.level_id_to_load   = None
         self.element_id_to_show = None
-        self._cached_uidoc      = None
         self._t                 = _T
+        self.queue              = []     # Raise() merges, so every action is kept here
+        self.selected_ids       = []
+        self._rows_doc          = None   # the project the rows' ElementIds belong to
+        self._rows_title        = ""
+        self._levels_doc        = None
+
+    # Actions that use the ElementIds of the rows: valid in the rows' project only,
+    # another one has other elements under the same ids.
+    ROW_ACTIONS = ("ApplyChanges", "ShowElement", "SelectRows", "OverrideOdd",
+                   "ClearOverrides")
+
+    def _is_doc(self, doc, other):
+        try:
+            return other is not None and other.IsValidObject and bool(doc.Equals(other))
+        except Exception:
+            return False                 # closed
 
     def Execute(self, app):
+        queue, self.queue = self.queue, []
+        for action in queue:
+            self.action = action
+            self._run(app)
+
+    def _run(self, app):
         try:
             uidoc = revit.uidoc
             doc = revit.doc
@@ -398,7 +432,14 @@ class LocationManagerHandler(IExternalEventHandler):
                 self._report_error("no active document.")
                 return
 
-            self._cached_uidoc = uidoc
+            if self.action in self.ROW_ACTIONS and not self._is_doc(doc, self._rows_doc):
+                msg = ("These rows were read from \"{}\" but \"{}\" is active now. Nothing was "
+                       "changed. Switch back to that project, or press Refresh to read this one."
+                       .format(self._rows_title, doc.Title))
+                self._invoke(lambda: self.window._set_status(msg))
+                return
+            if self.action == "RefreshByLevel" and not self._is_doc(doc, self._levels_doc):
+                self.action = "PopulateLevels"      # a level id of the other project
 
             fn = {
                 "RefreshView":    lambda: self._refresh_view(uidoc, doc),
@@ -408,6 +449,7 @@ class LocationManagerHandler(IExternalEventHandler):
                 "ApplyChanges":   lambda: self._apply_changes(doc),
                 "PickElements":   lambda: self._pick_elements(uidoc, doc),
                 "ShowElement":    lambda: self._show_element(uidoc),
+                "SelectRows":     lambda: self._select_rows(uidoc),
                 "OverrideOdd":    lambda: self._override_odd(uidoc, doc),
                 "ClearOverrides": lambda: self._clear_overrides(uidoc, doc),
             }.get(self.action)
@@ -476,7 +518,11 @@ class LocationManagerHandler(IExternalEventHandler):
                 skip_cat_count += 1
                 continue
             try:
-                data_list.append(t.ElementData(e, doc, t, unit))
+                data = t.ElementData(e, doc, t, unit)
+                if data.has_position:
+                    data_list.append(data)
+                else:
+                    no_loc_count += 1       # not at 0,0,0: it has no coordinates
             except Exception as ex:
                 error_count += 1
                 if not first_error:
@@ -497,6 +543,8 @@ class LocationManagerHandler(IExternalEventHandler):
 
     def _send_data(self, data_list, doc=None):
         unit = project_length_unit(doc) if doc is not None else None
+        self._rows_doc = doc
+        self._rows_title = doc.Title if doc is not None else ""
         self._invoke(lambda: self.window._set_data(data_list, unit))
 
     def _refresh_view(self, uidoc, doc):
@@ -534,6 +582,7 @@ class LocationManagerHandler(IExternalEventHandler):
 
     def _populate_levels(self, doc):
         t      = self._t
+        self._levels_doc = doc
         raw    = t.FEC(doc).OfClass(t.Level).WhereElementIsNotElementType()
         levels = sorted([t.LevelItem(l) for l in raw], key=lambda l: l.Elevation)
         self._invoke(lambda: self.window._set_level_items(levels))
@@ -551,42 +600,86 @@ class LocationManagerHandler(IExternalEventHandler):
         except Exception:
             pass
 
+    def _select_rows(self, uidoc):
+        ids = self._t.List[self._t.EId]()
+        for eid in self.selected_ids:
+            ids.Add(eid)
+        uidoc.Selection.SetElementIds(ids)
+
     def _apply_changes(self, doc):
         t       = self._t
-        changed = [item for item in self.window.all_elements if item.has_changed()]
+        changed = [item for item in self.window.all_elements if item.is_edited()]
         if not changed:
             self._invoke(
                 lambda: self.window._set_status("No coordinate changes detected."))
             return
 
-        count = 0
-        last_error = ""
-
+        moved, failed = {}, []
         try:
             with disposing(t.Tx(doc, "Move Elements")) as tx:
                 tx.Start()
+                # Hosts first: a door follows its wall, so it is measured and moved
+                # after the wall is where it should be.
+                free, hosted = [], []
                 for item in changed:
-                    try:
-                        new_pos     = item.get_new_xyz()
-                        translation = new_pos.Subtract(item._original_pos)
-                        if translation.GetLength() > 0.0001:
-                            t.ETU.MoveElement(doc, item.elem_id, translation)
-                            item.mark_applied(new_pos)
-                            count += 1
-                    except Exception as ex:
-                        last_error = str(ex)
-                        continue
-                tx.Commit()
-
-            if count > 0:
-                msg = "Moved {} element(s).".format(count)
-            else:
-                msg = "Failed to move. Error: {}".format(last_error) if last_error else "No elements moved."
-
+                    (hosted if self._has_host(doc, item) else free).append(item)
+                for batch in (free, hosted):
+                    for item in batch:
+                        try:
+                            current = self._position_now(doc, item)
+                            target  = item.target_from(current)
+                            step    = target.Subtract(current)
+                            if step.GetLength() > 0.0001:
+                                t.ETU.MoveElement(doc, item.elem_id, step)
+                            moved[item.id_val] = target
+                        except Exception as ex:
+                            failed.append("{}: {}".format(item.id_val, short_error(ex)))
+                    doc.Regenerate()
+                if not committed(tx):
+                    raise RuntimeError("Revit rolled the move back; nothing was moved.")
         except Exception as tx_ex:
-            msg = "Revit API Error: " + str(tx_ex)
+            msg = "Not moved. {}".format(short_error(tx_ex))
+            self._invoke(lambda: self.window._on_applied(msg))
+            return
 
+        # Read every row back: joined walls and hosted elements move along.
+        off = 0
+        changed_ids = set(item.id_val for item in changed)
+        for item in self.window.all_elements:
+            try:
+                current = self._position_now(doc, item)
+            except Exception:
+                continue
+            target = moved.get(item.id_val)
+            missed = target is not None and current.DistanceTo(target) > MILLIMETERS.to_feet(
+                EDIT_TOL_MM)
+            off += missed
+            item.sync(current, keep_typed=missed or (
+                item.id_val in changed_ids and target is None))
+
+        msg = "Moved {} element(s).".format(len(moved) - off)
+        if off:
+            msg += (" {} did not reach the typed position (joined, hosted or constrained) "
+                    "and stay yellow.".format(off))
+        if failed:
+            msg += " {} failed ({}).".format(len(failed), "; ".join(failed[:3]))
         self._invoke(lambda: self.window._on_applied(msg))
+
+    def _position_now(self, doc, item):
+        element = doc.GetElement(item.elem_id)
+        if element is None:
+            raise RuntimeError("no longer in the model")
+        pos = item._get_position(element)
+        if pos is None:
+            raise RuntimeError("its position cannot be read")
+        return pos
+
+    @staticmethod
+    def _has_host(doc, item):
+        try:
+            return getattr(doc.GetElement(item.elem_id), "Host", None) is not None
+        except Exception:
+            return False
 
     def _pick_elements(self, uidoc, doc):
         t = self._t
@@ -599,7 +692,8 @@ class LocationManagerHandler(IExternalEventHandler):
         except Exception:
             pass
         finally:
-            self._invoke(lambda: self.window.Show())
+            if not self.window._modal:      # modal: show_dialog_with_picks reopens it
+                self._invoke(lambda: self.window.Show())
 
     @staticmethod
     def _is_odd(item):
@@ -627,56 +721,60 @@ class LocationManagerHandler(IExternalEventHandler):
             return
 
         solid_id = self._get_solid_fill_id(doc)
-        red      = t.Color(255, 0, 0)
-
-        ogs = t.OGS()
-        try:
-            ogs.SetCutForegroundPatternColor(red)
-            ogs.SetCutForegroundPatternVisible(True)
-            if solid_id:
-                ogs.SetCutForegroundPatternId(solid_id)
-            ogs.SetSurfaceForegroundPatternColor(red)
-            ogs.SetSurfaceForegroundPatternVisible(True)
-            if solid_id:
-                ogs.SetSurfaceForegroundPatternId(solid_id)
-        except Exception:
-            try:
-                ogs.SetCutFillColor(red)
-                if solid_id:
-                    ogs.SetCutFillPatternId(solid_id)
-            except Exception:
-                pass
-
+        count = 0
         with disposing(t.Tx(doc, "Override Odd-Coordinate Elements")) as tx:
             tx.Start()
-            count = 0
             for item in odd:
                 try:
+                    # On top of what the element has: its halftone, lines... stay.
+                    ogs = view.GetElementOverrides(item.elem_id)
+                    self._paint(ogs, t.Color(*ODD_RED), solid_id or t.EId.InvalidElementId)
                     view.SetElementOverrides(item.elem_id, ogs)
                     count += 1
                 except Exception:
                     continue
-            tx.Commit()
+            if not committed(tx):
+                count = 0
 
         msg = "Overridden {}/{} elements with fractional coordinates (red).".format(
             count, len(odd))
         self._invoke(lambda: self.window._set_status(msg))
 
+    @staticmethod
+    def _paint(ogs, color, pattern_id):
+        ogs.SetCutForegroundPatternColor(color)
+        ogs.SetCutForegroundPatternId(pattern_id)
+        ogs.SetSurfaceForegroundPatternColor(color)
+        ogs.SetSurfaceForegroundPatternId(pattern_id)
+
+    @staticmethod
+    def _is_painted(ogs):
+        """The red of Override Odd, from this session or an earlier one."""
+        for color in (ogs.SurfaceForegroundPatternColor, ogs.CutForegroundPatternColor):
+            if not (color.IsValid and (color.Red, color.Green, color.Blue) == ODD_RED):
+                return False
+        return True
+
     def _clear_overrides(self, uidoc, doc):
-        t         = self._t
-        view      = uidoc.ActiveView
-        empty_ogs = t.OGS()
-        with disposing(t.Tx(doc, "Clear Element Overrides")) as tx:
+        t     = self._t
+        view  = uidoc.ActiveView
+        count = 0
+        with disposing(t.Tx(doc, "Clear Odd Overrides")) as tx:
             tx.Start()
-            count = 0
             for item in self.window.all_elements:
                 try:
-                    view.SetElementOverrides(item.elem_id, empty_ogs)
+                    ogs = view.GetElementOverrides(item.elem_id)
+                    if not self._is_painted(ogs):
+                        continue
+                    self._paint(ogs, t.Color.InvalidColorValue, t.EId.InvalidElementId)
+                    view.SetElementOverrides(item.elem_id, ogs)
                     count += 1
                 except Exception:
                     continue
-            tx.Commit()
-        msg = "Cleared overrides for {} elements.".format(count)
+            if not committed(tx):
+                count = 0
+        msg = ("Removed the red from {} elements. Other overrides were kept.".format(count)
+               if count else "No loaded element is painted by Override Odd in this view.")
         self._invoke(lambda: self.window._set_status(msg))
 
 
@@ -689,8 +787,11 @@ class LocationManagerWindow(T3WPFWindow):
     # không bật cờ này handler của checkbox/nút từng dòng không bao giờ chạy.
     WIRE_TEMPLATED_CLICKS = True
 
-    def __init__(self, xaml_file_path=None):
+    def __init__(self, xaml_file_path=None, modal=False):
         xaml_path = xaml_file_path or XAML_FILE
+        # Revit runs no ExternalEvent under ShowDialog; the command that opened the
+        # window is still running then, so actions run directly.
+        self._modal          = modal
         self.all_elements    = []
         self._category_items = []
         self._shown_count    = 0
@@ -702,17 +803,21 @@ class LocationManagerWindow(T3WPFWindow):
         self._apply_units()
 
         self.handler   = LocationManagerHandler(self)
-        self.ext_event = ExternalEvent.Create(self.handler)
+        self.ext_event = None if modal else ExternalEvent.Create(self.handler)
         self._ready    = True
         self._trigger("RefreshView")
 
     # ── ExternalEvent helper ──────────────────────────────────────────────────
 
     def _trigger(self, action, **kwargs):
-        self.handler.action = action
         for k, v in kwargs.items():
             setattr(self.handler, k, v)
-        self.ext_event.Raise()
+        if action not in self.handler.queue:
+            self.handler.queue.append(action)
+        if self._modal:
+            self.handler.Execute(None)
+        else:
+            self.ext_event.Raise()
 
     # ── Data entry points (Dispatcher.Invoke targets) ─────────────────────────
 
@@ -939,6 +1044,9 @@ class LocationManagerWindow(T3WPFWindow):
         self._trigger("GetSelection")
 
     def pick_elements_clicked(self, sender, e):
+        if self._modal:
+            self.request_pick(lambda: self._trigger("PickElements"))
+            return
         self.Hide()
         self._trigger("PickElements")
 
@@ -1003,27 +1111,12 @@ class LocationManagerWindow(T3WPFWindow):
     def datagrid_selection_changed(self, sender, e):
         if self._updating:
             return
-        uidoc = self.handler._cached_uidoc
-        if uidoc is None:
-            try:
-                uidoc = revit.uidoc
-            except Exception:
-                pass
-        if uidoc is None:
-            return
         if not hasattr(self, 'elem_datagrid') or not self.elem_datagrid:
             return
         rows = self.elem_datagrid.SelectedItems
         if not rows:
             return
-        t = self.handler._t
-        try:
-            ids = t.List[t.EId]()
-            for item in rows:
-                ids.Add(item.elem_id)
-            uidoc.Selection.SetElementIds(ids)
-        except Exception:
-            pass
+        self._trigger("SelectRows", selected_ids=[item.elem_id for item in rows])
 
     def cell_edit_ending(self, sender, e):
         # Lúc event này chạy binding CHƯA ghi giá trị mới vào dòng, và Refresh
@@ -1095,9 +1188,9 @@ from Snippets._host import detect_persistent_engine
 
 def show_location_manager_dialog(modal=False):
     """Launch the Location Manager window."""
-    win = LocationManagerWindow(XAML_FILE)
+    win = LocationManagerWindow(XAML_FILE, modal=modal)
     if modal:
-        win.show(modal=True)
+        win.show_dialog_with_picks()
     else:
         win.show(modal=False)
     return win

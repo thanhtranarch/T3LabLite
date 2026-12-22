@@ -39,6 +39,7 @@ from Snippets._compat import (
     _partition_parameter_raw,
     _revit_type,
     bar_nominal_diameter_mm,
+    committed,
     disposing,
     eid_value,
     elem_name,
@@ -576,6 +577,12 @@ def _rebar_record(doc, element, kind, type_cache, shape_cache):
         record.in_group = eid_value(element.GroupId) >= 0
     except Exception:
         pass
+    try:
+        option = element.DesignOption
+        if option is not None and not option.IsPrimary:
+            record.design_option = elem_name(option) or u"design option"
+    except Exception:
+        pass
     record.partition = _text_of(_partition_parameter_raw(element))
     record.number = rebar_number_text(element)
     record.mark = _schedule_mark(element)
@@ -799,7 +806,8 @@ def assign_partition(doc, element_ids, rule, context_fn, progress=None):
                                    for rest in ids[index:])
                     break
                 results.append(_assign_one(doc, element_id, rule, context_fn))
-            t.Commit()
+            if not committed(t):
+                raise RuntimeError(u"Revit rolled the change back while checking the model")
         except Exception:
             _rollback(t)
             raise

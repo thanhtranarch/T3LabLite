@@ -10,6 +10,18 @@ from System.Windows.Controls import (Grid, Label, Button, TextBox, ListBox, Chec
                                       StackPanel, RowDefinition, ColumnDefinition)
 import System
 from GUI.T3Dialog import confirm, show_error, show_info, show_warning
+from Snippets._compat import committed, fold
+
+
+def _commit(transaction):
+    if not committed(transaction):
+        raise RuntimeError("Revit rolled the change back. The sheet set was not changed.")
+
+
+def _undo(transaction):
+    from Autodesk.Revit.DB import TransactionStatus
+    if transaction.GetStatus() == TransactionStatus.Started:
+        transaction.RollBack()
 
 
 class ViewSheetSetsDialog(Window):
@@ -187,6 +199,7 @@ class ViewSheetSetsDialog(Window):
                     'name': sheet.Name,
                     'id': sheet.Id
                 })
+        self.load_sheets_in_set()
     
     def refresh_sets(self):
         """Refresh sets list"""
@@ -214,11 +227,9 @@ class ViewSheetSetsDialog(Window):
         self.load_sheets_in_set()
     
     def load_sheets_in_set(self):
-        """Load sheets in current set"""
-        if not self.current_set:
-            return
-        
-        sheets_in_set = self.sets_service.get_sheets_in_set(self.current_set)
+        """List every sheet; those of the current set are ticked (none without a set)."""
+        sheets_in_set = (self.sets_service.get_sheets_in_set(self.current_set)
+                         if self.current_set else [])
         
         # Clear and rebuild checkboxes
         self.sheets_panel.Children.Clear()
@@ -231,19 +242,32 @@ class ViewSheetSetsDialog(Window):
             cb.Margin = Thickness(5, 2, 5, 2)
             self.sheets_panel.Children.Add(cb)
     
+    def _ticked_ids(self):
+        return [child.Tag for child in self.sheets_panel.Children
+                if isinstance(child, CheckBox) and child.IsChecked]
+
     def on_new_set_click(self, sender, args):
-        """Create new set"""
-        
+        """Create a set from the ticked sheets: Revit cannot save an empty one."""
+        ticked = self._ticked_ids()
+        if not ticked:
+            show_warning("Tick the sheets on the right first, then press New.",
+                         title="No Sheets Ticked", owner=self)
+            return
+
         # Simple auto-generated name (InputBox not available in IronPython)
-        set_name = "New Set {}".format(self.sets_listbox.Items.Count + 1)
+        index = self.sets_listbox.Items.Count + 1
+        taken = set(fold(info['name']) for info in self.sets_service.get_all_sheet_sets())
+        while fold("New Set {}".format(index)) in taken:
+            index += 1
+        set_name = "New Set {}".format(index)
         
         from Autodesk.Revit.DB import Transaction
         t = Transaction(self.doc, "Create Sheet Set")
         t.Start()
         
         try:
-            new_set = self.sets_service.create_sheet_set(set_name)
-            t.Commit()
+            new_set = self.sets_service.create_sheet_set(set_name, ticked)
+            _commit(t)
             
             # Refresh and select the new set
             self.refresh_sets()
@@ -254,9 +278,9 @@ class ViewSheetSetsDialog(Window):
                     self.sets_listbox.SelectedIndex = i
                     break
             
-            show_info("Sheet set created: {}".format(set_name), title="Success", owner=self)
+            show_info("Sheet set created: {} ({} sheets)".format(set_name, len(ticked)), title="Success", owner=self)
         except Exception as e:
-            t.RollBack()
+            _undo(t)
             show_error("Error creating sheet set:\n\n{}".format(str(e)), owner=self)
             import traceback
             try:                     # ScriptIO has no write() under CPython
@@ -356,7 +380,7 @@ class ViewSheetSetsDialog(Window):
             success = self.sets_service.rename_sheet_set(self.current_set, new_name)
             
             if success:
-                t.Commit()
+                _commit(t)
                 
                 # Refresh list and reselect
                 self.refresh_sets()
@@ -369,10 +393,10 @@ class ViewSheetSetsDialog(Window):
                 
                 show_info("Sheet set renamed to: {}".format(new_name), title="Success", owner=self)
             else:
-                t.RollBack()
+                _undo(t)
                 show_error("Failed to rename sheet set", owner=self)
         except Exception as e:
-            t.RollBack()
+            _undo(t)
             show_error("Error renaming sheet set:\n\n{}".format(str(e)), owner=self)
             import traceback
             try:                     # ScriptIO has no write() under CPython
@@ -399,16 +423,16 @@ class ViewSheetSetsDialog(Window):
         
         try:
             self.sets_service.delete_sheet_set(set_name)  # Pass name, not ID
-            t.Commit()
+            _commit(t)
             
             self.current_set = None
             self.refresh_sets()
-            self.sheets_panel.Children.Clear()
+            self.load_sheets_in_set()
             
             show_info("Sheet set deleted: {}".format(set_name), title="Success", owner=self)
             
         except Exception as e:
-            t.RollBack()
+            _undo(t)
             show_error("Error: {}".format(str(e)), owner=self)
             import traceback
             try:                     # ScriptIO has no write() under CPython
@@ -434,10 +458,7 @@ class ViewSheetSetsDialog(Window):
             return
         
         # Get selected sheets
-        selected_ids = []
-        for child in self.sheets_panel.Children:
-            if isinstance(child, CheckBox) and child.IsChecked:
-                selected_ids.append(child.Tag)
+        selected_ids = self._ticked_ids()
         
         from Autodesk.Revit.DB import Transaction
         t = Transaction(self.doc, "Update Sheet Set")
@@ -453,7 +474,7 @@ class ViewSheetSetsDialog(Window):
             if selected_ids:
                 self.sets_service.add_sheets_to_set(self.current_set, selected_ids)
             
-            t.Commit()
+            _commit(t)
             
             # REFRESH the sheets list to show updated state
             self.load_sheets_in_set()
@@ -462,7 +483,7 @@ class ViewSheetSetsDialog(Window):
                       title="Success", owner=self)
             
         except Exception as e:
-            t.RollBack()
+            _undo(t)
             show_error("Error: {}".format(str(e)), owner=self)
             import traceback
             try:                     # ScriptIO has no write() under CPython

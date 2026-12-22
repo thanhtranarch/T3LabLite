@@ -2550,7 +2550,7 @@
                         <TextBlock x:Name="txt_empty" Text="No target views or sheets found." Style="{StaticResource T3.Empty}" Visibility="Collapsed"/>
                         <DataGrid x:Name="grid_views"
                                   Style="{StaticResource T3.DataGrid}"
-                                  BorderThickness="0"
+                                  BorderThickness="0" IsReadOnly="False"
                                   CellEditEnding="cell_edit_ending">
                             <DataGrid.Columns>
                                 <!-- Checkbox Column -->
@@ -2591,7 +2591,7 @@
                                 </DataGridTemplateColumn>
 
                                 <!-- View Name -->
-                                <DataGridTextColumn Header="VIEW / SHEET NAME" Binding="{Binding Name}" Width="*" MinWidth="240"
+                                <DataGridTextColumn Header="VIEW / SHEET NAME" Binding="{Binding Name}" IsReadOnly="True" Width="*" MinWidth="240"
                                                     HeaderStyle="{StaticResource T3.DataGridColumnHeader.Center}"/>
 
                                 <!-- View Type -->

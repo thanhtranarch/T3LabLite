@@ -138,8 +138,8 @@ def apply(user_config=None, path=None):
         text, old = ini_fix(raw.replace('\r\n', '\n'))
         if text is None:
             return ''
-        with io.open(path, 'w', encoding='utf-8', newline='') as f:
-            f.write(text.replace('\n', newline))
+        from core.paths import atomic_write
+        atomic_write(path, text.replace('\n', newline).encode('utf-8'))
         return ('pyRevit Routes port {} moved to {} in {} (it collided with the T3Lab MCP '
                 'ports); takes effect at the next Revit start.'.format(old, ROUTES_PORT, path))
     except Exception as ex:

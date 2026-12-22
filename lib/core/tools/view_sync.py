@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """View sync as a spec: sync_views (View Sync window, headless;
-Snippets/crop_sync.py, Snippets/datum_sync.py). Test: dev/test_tools_views_domain.py."""
+Snippets/crop_sync.py, Snippets/datum_sync.py). Test: lite_guard/test_tools_views_domain.py."""
 from __future__ import unicode_literals
 
 from core.tool_specs import ToolSpec
@@ -38,7 +38,7 @@ def _crop_readback(view, data, f):
     if f['crop_visible'] and bool(view.CropBoxVisible) != bool(data.is_visible):
         lost.append('crop region visibility')
     if f['shape'] and data.is_shaped and data.curve_loops:
-        # sync_crop_to_view skips a shape Revit calls invalid for this view.
+        # A shape Revit refuses raises; this catches one it dropped silently.
         try:
             shaped = view.GetCropRegionShapeManager().ShapeSet
         except Exception:
@@ -69,7 +69,7 @@ def _bubble_readback(doc, view, src, ds):
 
 
 def sync_views(doc, args):
-    from Snippets._compat import disposing, eid_value, make_eid, short_error
+    from Snippets._compat import committed, disposing, eid_value, make_eid, short_error
 
     op = '{}'.format(args.get('operation') or '').strip().lower()
     if op not in OPERATIONS:
@@ -166,7 +166,8 @@ def sync_views(doc, args):
                             counts['grid_updates'] += g
                             counts['level_updates'] += n
                             changed = bool(g or n)
-                        t.Commit()
+                        if not committed(t):
+                            raise RuntimeError('Revit rolled the change back')
                 except Exception as exc:
                     failed.append({'view': label, 'reason': short_error(exc)})
                     continue

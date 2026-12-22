@@ -10,7 +10,7 @@ Two halves, kept apart on purpose:
 * PURE PYTHON  - sections, wizard inputs, every piece of layout math (bar
   counts, spacings, stirrup zones, cover offsets), the English summary line and
   the preset file. No Revit import at module level, so
-  ``dev/test_rebar_wizard_layout.py`` exercises the shipped source without Revit.
+  ``lite_guard/test_rebar_wizard_layout.py`` exercises the shipped source without Revit.
 * REVIT        - ``read_section`` (geometry -> Section + local frame),
   ``resolve_types`` and ``create_plans`` (one Transaction per host, inside the
   caller's TransactionGroup). ``Autodesk.Revit.DB`` is imported inside each
@@ -46,6 +46,7 @@ import math
 from Snippets._compat import (
     create_rebar_from_curves,
     add_to_assembly_of,
+    committed,
     disposing,
     eid_value,
     elem_name,
@@ -56,7 +57,8 @@ from Snippets._compat import (
     write_json,
     _revit_type,
 )
-from Snippets._assembly import Result, STATUS_OK, STATUS_SKIPPED, STATUS_FAILED
+from Snippets._assembly import (
+    ROLLED_BACK, Result, STATUS_OK, STATUS_SKIPPED, STATUS_FAILED)
 
 
 # ── CONSTANTS ────────────────────────────────────────────────────────────────
@@ -434,8 +436,10 @@ def _check_gap(count, span, dia, where, section_label):
 
 
 def _tie_sets(prefix, role, length, cover, d_tie, l_end, s_end, s_mid, points,
-              hook, dense_word):
+              hook, dense_word, shift=0.0):
     """Stirrup / tie sets along X over [cover, length - cover] in up to 3 zones.
+
+    ``shift`` (mm) moves every bar off the ring of the same position, towards mid-length.
 
     End zones keep both end bars; the middle zone drops both so no bar is
     placed twice where two zones meet.
@@ -458,14 +462,28 @@ def _tie_sets(prefix, role, length, cover, d_tie, l_end, s_end, s_mid, points,
         zones.append((x, end2, s_end, True, True, u"%s 2" % dense_word))
     hook_name = hook if hook and hook != NO_HOOK else None
     plans = []
-    for start, zlen, spacing, inc_first, inc_last, zone in zones:
-        moved = [(start + p[0], p[1], p[2]) for p in points]
-        plans.append(BarPlan(
-            u"%s %s" % (prefix, zone), STYLE_STIRRUP, d_tie, moved, (1.0, 0.0, 0.0),
-            ("max_spacing", float(spacing), float(zlen)), role, zone=zone,
-            hook_start=hook_name, hook_end=hook_name,
+
+    def add(x_pos, layout, inc_first, inc_last, zone):
+        plan = BarPlan(
+            u"%s %s" % (prefix, zone), STYLE_STIRRUP, d_tie,
+            [(x_pos + p[0], p[1], p[2]) for p in points], (1.0, 0.0, 0.0), layout, role,
+            zone=zone, hook_start=hook_name, hook_end=hook_name,
             orient_start=STIRRUP_HOOK_ORIENTATION, orient_end=STIRRUP_HOOK_ORIENTATION,
-            include_first=inc_first, include_last=inc_last, group=prefix))
+            include_first=inc_first, include_last=inc_last, group=prefix)
+        if plan.bar_count:      # a short middle zone can have both its bars in the end zones
+            plans.append(plan)
+
+    for start, zlen, spacing, inc_first, inc_last, zone in zones:
+        layout = ("max_spacing", float(spacing), float(zlen))
+        if not shift:
+            add(start, layout, inc_first, inc_last, zone)
+        elif len(zones) == 1:
+            # Moved off the rings, the last bar would leave the cover: it goes inwards.
+            add(start + shift, layout, True, False, zone)
+            add(start + zlen - shift, ("single",), True, True, u"last")
+        else:
+            add(start - shift if zone.endswith(u" 2") else start + shift, layout,
+                inc_first, inc_last, zone)
     return plans
 
 
@@ -542,15 +560,20 @@ def column_plan(section, inp):
         yc = b / 2.0 - cover - d_t / 2.0
         zc = h / 2.0 - cover - d_t / 2.0
         crossing = []
-        # Ties along Z through the inner bars of the front/back faces, and along Y
-        # through the inner bars of the left/right faces.
+        # Ties along Z at the inner bars of the front/back faces, and along Y at the
+        # inner bars of the left/right faces: beside the vertical, on the side that puts
+        # it inside the hook (hooks turn right, STIRRUP_HOOK_ORIENTATION). Rings, Z ties
+        # and Y ties lie one tie diameter apart along the column, so none cross.
+        beside = (d_v + d_t) / 2.0
         for y in spread(positions, span_y)[1:-1]:
-            crossing.append((u"Cross tie Y=%s" % fmt_mm(round(y)), [(0.0, y, -zc), (0.0, y, zc)]))
+            crossing.append((u"Cross tie Y=%s" % fmt_mm(round(y)), d_t,
+                             [(0.0, y - beside, -zc), (0.0, y - beside, zc)]))
         for z in spread(positions, span_z)[1:-1]:
-            crossing.append((u"Cross tie Z=%s" % fmt_mm(round(z)), [(0.0, -yc, z), (0.0, yc, z)]))
-        for name, pts in crossing:
+            crossing.append((u"Cross tie Z=%s" % fmt_mm(round(z)), 2.0 * d_t,
+                             [(0.0, -yc, z + beside), (0.0, yc, z + beside)]))
+        for name, shift, pts in crossing:
             plans.extend(_tie_sets(name, "cross_tie", height, cover, d_t, inp.l_dense,
-                                   inp.s_dense, inp.s_mid, pts, inp.hook, u"dense"))
+                                   inp.s_dense, inp.s_mid, pts, inp.hook, u"dense", shift))
     return plans
 
 
@@ -764,8 +787,10 @@ def _xyz(v):
     return (float(v.X), float(v.Y), float(v.Z))
 
 
-def _solids(element):
-    """Every solid with volume of an element (instance geometry, Fine)."""
+def _solids(element, original=False):
+    """Every solid with volume of an element (instance geometry, Fine).
+
+    ``original``: a family instance before joins and cuts, moved into the model."""
     from Autodesk.Revit.DB import Options, ViewDetailLevel, Solid, GeometryInstance
     options = Options()
     options.DetailLevel = ViewDetailLevel.Fine
@@ -785,8 +810,39 @@ def _solids(element):
             elif isinstance(obj, GeometryInstance):
                 walk(obj.GetInstanceGeometry())
 
-    walk(element.get_Geometry(options))
+    if original:
+        walk(element.GetOriginalGeometry(options).GetTransformed(element.GetTransform()))
+    else:
+        walk(element.get_Geometry(options))
     return out
+
+
+def _is_box(solids, size_ft):
+    volume = size_ft[0] * size_ft[1] * size_ft[2]
+    return volume > 0 and abs(sum(s.Volume for s in solids) - volume) <= RECT_TOLERANCE * volume
+
+
+def full_section(lo, hi, full_lo, full_hi, tol):
+    """(lo, hi) with the section axes (1, 2) of the uncut member.
+
+    A slab joined to a beam takes the top of its solid; the stirrups still belong in
+    the full section. The length stays the joined one. The full box is used only when
+    it holds the joined one, else the joined box is returned as it is.
+    """
+    if any(full_lo[i] > lo[i] + tol or full_hi[i] < hi[i] - tol for i in (1, 2)):
+        return lo, hi
+    return ([lo[0], full_lo[1], full_lo[2]], [hi[0], full_hi[1], full_hi[2]])
+
+
+def _uncut_extents(element, base, axes, lo, hi):
+    try:
+        solids = _solids(element, original=True)
+        ext = _extents(solids, base, axes)
+        if ext is None or not _is_box(solids, [ext[1][i] - ext[0][i] for i in range(3)]):
+            return lo, hi
+        return full_section(lo, hi, ext[0], ext[1], to_feet(1.0))
+    except Exception:
+        return lo, hi
 
 
 def _extents(solids, base, axes):
@@ -821,14 +877,14 @@ def _measure(element, base, axes, kind, origin_rule):
     if ext is None:
         return out_of_scope(OOS_NO_GEOMETRY, kind)
     lo, hi = ext
-    size = [to_mm(hi[i] - lo[i]) for i in range(3)]
-    volume_mm3 = sum(s.Volume for s in solids) * (304.8 ** 3)
-    box = size[0] * size[1] * size[2]
-    if box <= 0 or abs(volume_mm3 - box) > RECT_TOLERANCE * box:
+    if not _is_box(solids, [hi[i] - lo[i] for i in range(3)]):
         reason = OOS_NOT_RECT
         if kind == KIND_COLUMN:
             reason = u"section is not rectangular (round or tapered column)"
         return out_of_scope(reason, kind)
+    if kind != KIND_FOOTING:
+        lo, hi = _uncut_extents(element, base, axes, lo, hi)
+    size = [to_mm(hi[i] - lo[i]) for i in range(3)]
     if origin_rule == "plan_centre_bottom":
         local = ((lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0, lo[2])
     else:
@@ -983,6 +1039,15 @@ def hosts_from_ids(doc, element_ids):
         except Exception:
             ignored[0] += 1
     return out, ignored[0]
+
+
+def rebar_count(element):
+    """Rebar sets already hosted by `element` (0 when it cannot be read)."""
+    try:
+        data = _revit_type("RebarHostData").GetRebarHostData(element)
+        return len(list(data.GetRebarsInHost()))
+    except Exception:
+        return 0
 
 
 def assembly_mark(doc, element):
@@ -1168,7 +1233,8 @@ def create_plans(doc, host, section, plans, types, add_to_assembly=True,
                     results.append(Result(u"Assembly", STATUS_OK, added,
                                           u"%d rebar sets added to assembly %s"
                                           % (added, assembly_mark(doc, host) or assembly_id)))
-            t.Commit()
+            if not committed(t):
+                raise RuntimeError(ROLLED_BACK)
             if swallow is not None and swallow.dismissed:
                 results.append(Result(u"Warnings", STATUS_SKIPPED, swallow.dismissed,
                                       u"%d Revit warning(s) dismissed" % swallow.dismissed))

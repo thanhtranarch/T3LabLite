@@ -43,31 +43,18 @@ from GUI.T3Dialog import confirm, show_error, show_info, show_warning
 from GUI.WPF_Base import T3WPFWindow, to_items_source
 from Snippets.rename_rules import (CASE_LOWER, CASE_SENTENCE, CASE_TITLE, CASE_UPPER,
                                    build_new_name)
-from Snippets._compat import elem_name
+from Snippets._compat import committed, disposing, eid_value, elem_name, short_error
 from Snippets.revit_handlers import load_family
 from core.paths import user_data_path
 
 from Autodesk.Revit.DB import (
     FilteredElementCollector,
     Family, FamilySymbol, ElementType, GroupType, AssemblyType,
-    Transaction
+    BuiltInCategory, ElementId, Transaction, TransactionGroup
 )
 
 # Global logging variables
 logger = script.get_logger()
-# `revit.doc` / `revit.uidoc` RAISE AttributeError (not return None) when no
-# UIDocument is active. At module scope that kills the import outright, so the
-# tool dies before it can explain itself. Resolve defensively and let the entry
-# point report the real problem.
-try:
-    doc = revit.doc
-except Exception:
-    doc = None
-try:
-    uidoc = revit.uidoc
-except Exception:
-    uidoc = None
-
 _XAML = os.path.join(os.path.dirname(__file__), 'Tools', 'ManaFami.xaml')
 
 # Config/Cloud Constants
@@ -359,16 +346,35 @@ class FamilyItem(_Reactive):
             pass
 
 
+def _group_label(group_type):
+    for bic, label in ((BuiltInCategory.OST_IOSDetailGroups, "Detail Group"),
+                       (BuiltInCategory.OST_IOSAttachedDetailGroups, "Attached Detail Group")):
+        if group_type.Category and eid_value(group_type.Category.Id) == eid_value(ElementId(bic)):
+            return label
+    return "Model Group"
+
+
 class FamilyRow(object):
     def __init__(self, element, family_name, type_name, category_name, is_loadable=True):
         self.IsSelected = False
-        self.FamilyName = family_name
+        self.is_loadable = is_loadable
+        self._family_name = family_name
         self.TypeName = type_name
         self.CategoryName = category_name or "Unknown"
         self.element = element
-        self.is_loadable = is_loadable
         self.OriginalFamilyName = family_name
         self.OriginalTypeName = type_name
+
+    @property
+    def FamilyName(self):
+        return self._family_name
+
+    @FamilyName.setter
+    def FamilyName(self, value):
+        # A system family, group or assembly has no family name to write: staging one
+        # would be counted as a rename that never happens.
+        if self.is_loadable:
+            self._family_name = value
 
     @property
     def IsModified(self):
@@ -1087,16 +1093,20 @@ class ManaFamiWindow(T3WPFWindow):
                 show_warning("Please select at least one family to load.", owner=self)
                 return
 
-            if doc.IsReadOnly:
+            d = self.doc            # not a module global: lib modules outlive the project
+            if d is None:
+                show_warning("Open a project first, then load families into it.", owner=self)
+                return
+            if d.IsReadOnly:
                 show_warning("Cannot load families: Document is read-only.", owner=self)
                 return
 
-            if doc.IsModifiable:
+            if d.IsModifiable:
                 show_warning("Cannot load families: Document is currently being modified.",
                              owner=self)
                 return
 
-            if doc.IsWorkshared and not doc.IsDetached:
+            if d.IsWorkshared and not d.IsDetached:
                 result = confirm("Document is workshared. Families will be loaded to central model.\n\nDo you want to continue?",
                                  ok_text="Load Families", owner=self)
                 if not result:
@@ -1106,50 +1116,68 @@ class ManaFamiWindow(T3WPFWindow):
             self.btn_load.IsEnabled = False
             self.btn_cancel_loader.IsEnabled = False
 
-            success_count = 0
-            fail_count = 0
-            failed_families = []
-
-            for i, family in enumerate(selected_families):
-                try:
-                    if not os.path.exists(family.FullPath) or not is_valid_rfa_file(family.FullPath):
-                        fail_count += 1
-                        failed_families.append((family.Name, "File missing or corrupt"))
-                        continue
-
-                    try:
-                        with revit.Transaction("Load Family: {}".format(family.Name)):
-                            loaded = load_family(doc, family.FullPath)
-                            if loaded:
-                                success_count += 1
-                                self.loaded_families.append(family.FullPath)
-                            else:
-                                fail_count += 1
-                                failed_families.append((family.Name, "Already loaded and unchanged"))
-                    except Exception as load_ex:
-                        fail_count += 1
-                        failed_families.append((family.Name, str(load_ex)[:50]))
-                except Exception as outer_ex:
-                    fail_count += 1
-                    failed_families.append((family.Name, "Outer error"))
+            try:
+                loaded, unchanged, failed = self._load_families(d, selected_families)
+            except Exception as ex:
+                loaded, unchanged = [], []
+                failed = [(f.Name, short_error(ex)) for f in selected_families]
+            self.loaded_families.extend(f.FullPath for f in loaded)
 
             duration = time.time() - start_time
             self.btn_load.IsEnabled = True
             self.btn_cancel_loader.IsEnabled = True
 
-            message = "Successfully loaded {} families in {:.1f} seconds.".format(success_count, duration)
-            if fail_count > 0:
-                message += "\n\n{} families failed to load. Check log details.".format(fail_count)
-            show_info(message, owner=self)
+            message = "Loaded {} of {} families in {:.1f} seconds.".format(
+                len(loaded), len(selected_families), duration)
+            if unchanged:
+                message += " {} already in the project, unchanged.".format(len(unchanged))
+            if failed:
+                message += " {} failed.".format(len(failed))
+            lines = ["{}: {}".format(n, reason) for n, reason in failed]
+            lines += ["{}: already in the project, unchanged".format(n) for n in unchanged]
+            details = "\n".join(lines[:20]) + (
+                "\n... and {} more".format(len(lines) - 20) if len(lines) > 20 else "")
+            (show_warning if failed else show_info)(message, details=details or None, owner=self)
 
-            if success_count > 0:
+            if loaded and not failed:       # stay open: the failed ones are still ticked
                 self.DialogResult = True
                 self.Close()
 
         except Exception as ex:
             logger.error("Error in load_clicked: {}".format(ex))
+            show_error("The families could not be loaded.", details=short_error(ex), owner=self)
             self.btn_load.IsEnabled = True
             self.btn_cancel_loader.IsEnabled = True
+
+    @staticmethod
+    def _load_families(d, families):
+        """Load every file in one undo step. ([loaded rows], [unchanged names],
+        [(failed name, reason)])."""
+        loaded, unchanged, failed = [], [], []
+        with disposing(TransactionGroup(d, "T3Lab: Load Families")) as group:
+            group.Start()
+            for family in families:
+                if not os.path.exists(family.FullPath) or not is_valid_rfa_file(family.FullPath):
+                    failed.append((family.Name, "file missing or corrupt"))
+                    continue
+                try:
+                    with disposing(Transaction(d, "Load Family: {}".format(family.Name))) as t:
+                        t.Start()
+                        changed = load_family(d, family.FullPath)
+                        if not committed(t):
+                            raise RuntimeError("Revit rolled the load back")
+                except Exception as ex:
+                    failed.append((family.Name, short_error(ex)))
+                    continue
+                if changed:
+                    loaded.append(family)
+                else:
+                    unchanged.append(family.Name)
+            if loaded:
+                group.Assimilate()
+            else:
+                group.RollBack()
+        return loaded, unchanged, failed
 
     def _start_thumbnail_worker(self):
         self._thumb_cancel = False
@@ -1329,7 +1357,7 @@ class ManaFamiWindow(T3WPFWindow):
                 try:
                     rows.append(FamilyRow(
                         element=gt,
-                        family_name="Model Group",
+                        family_name=_group_label(gt),
                         type_name=elem_name(gt),
                         category_name="Groups",
                         is_loadable=False
@@ -1520,9 +1548,9 @@ class ManaFamiWindow(T3WPFWindow):
             return
 
         success_count = 0
-        error_count = 0
+        problems = []
 
-        t = Transaction(doc, "T3Lab - Family Management Apply")
+        t = Transaction(self.doc, "T3Lab - Family Management Apply")
         t.Start()
         try:
             for r in modified_rows:
@@ -1536,14 +1564,19 @@ class ManaFamiWindow(T3WPFWindow):
                         sanitized_type = sanitize_name(r.TypeName)
                         r.element.Name = sanitized_type
                     success_count += 1
-                except Exception:
-                    error_count += 1
+                except Exception as ex:
+                    problems.append("{} : {} - {}".format(
+                        r.OriginalFamilyName, r.OriginalTypeName, short_error(ex)))
 
-            t.Commit()
-            if error_count:
-                show_warning("Renamed {} of {}. {} failed.".format(success_count, count, error_count),
-                             title="Family Manager",
-                             details="Revit refuses a name that is already in use.", owner=self)
+            if not committed(t):
+                raise RuntimeError("Revit rolled the renames back. No name was changed.")
+            if problems:
+                show_warning("Renamed {} of {}. {} failed.".format(
+                                 success_count, count, len(problems)),
+                             title="Family Manager", owner=self,
+                             details="\n".join(problems[:15]) + (
+                                 "\n... and {} more".format(len(problems) - 15)
+                                 if len(problems) > 15 else ""))
             else:
                 show_info("Renamed {}.".format(count), title="Family Manager", owner=self)
             self._refresh_data()

@@ -69,6 +69,7 @@ from GUI.WPF_Base import T3WPFWindow, to_items_source
 # Crop offset = model length (project unit); header strip = paper size (mm
 # in a metric project, inches in an imperial one). Read per window.
 from Snippets._units import project_length_unit, paper_unit, MILLIMETERS
+from Snippets._compat import short_error
 from Snippets import sheetgen as sg     # the Revit side, shared with generate_room_views
 
 # ╦  ╦╔═╗╦═╗╦╔═╗╔╗ ╦  ╔═╗╔═╗
@@ -125,16 +126,16 @@ DEFAULT_STRIP_MM  = 70.0
 
 class RoomItem(object):
     """Represents a room item in the DataGrid."""
-    def __init__(self, room_element, existing_plan_names=None):
+    def __init__(self, room_element, plan_counts=None):
         self.Element = room_element
         self.IsSelected = False
         p_num = room_element.get_Parameter(DB.BuiltInParameter.ROOM_NUMBER)
-        self.Number = p_num.AsString() if p_num else ""
+        self.Number = (p_num.AsString() or "") if p_num else ""
         p_name = room_element.get_Parameter(DB.BuiltInParameter.ROOM_NAME)
-        self.Name = p_name.AsString() if p_name else ""
+        self.Name = (p_name.AsString() or "") if p_name else ""
 
         type_param = room_element.LookupParameter("Room Type")
-        self.RoomType = type_param.AsString() if type_param else ""
+        self.RoomType = (type_param.AsString() or "") if type_param else ""
 
         try:
             level = doc.GetElement(room_element.LevelId)
@@ -142,12 +143,7 @@ class RoomItem(object):
         except Exception:
             self.Level = ""
 
-        # Count floor plans matching this room number suffix (#Number)
-        search_suffix = "(#{})".format(self.Number)
-        if existing_plan_names:
-            self.FloorPlanCount = sum(1 for name in existing_plan_names if search_suffix in name)
-        else:
-            self.FloorPlanCount = 0
+        self.FloorPlanCount = (plan_counts or {}).get(sg.revit_name(self.Number), 0)
 
         # Quantity to generate
         self.GenQty = 1
@@ -211,20 +207,23 @@ class CreateRoomPlanWindow(T3WPFWindow):
             .WhereElementIsNotElementType() \
             .ToElements()
         
-        existing_plan_names = [
+        plan_counts = sg.plan_counts(
             v.Name for v in view_elements
-            if not v.IsTemplate and v.ViewType == ViewType.FloorPlan
-        ]
+            if not v.IsTemplate and v.ViewType == ViewType.FloorPlan)
 
         self._all_rooms = []
+        self._rooms_without_area = 0
         for r in room_elements:
-            # Skip unplaced rooms (area == 0 or no location)
+            # Skip rooms that are unplaced (no location) or not enclosed / redundant (area 0)
             try:
                 if r.Location is None:
                     continue
+                if r.Area <= 0:
+                    self._rooms_without_area += 1
+                    continue
             except Exception:
                 continue
-            self._all_rooms.append(RoomItem(r, existing_plan_names))
+            self._all_rooms.append(RoomItem(r, plan_counts))
 
         # Sort by number
         self._all_rooms.sort(key=lambda x: x.Number)
@@ -273,6 +272,9 @@ class CreateRoomPlanWindow(T3WPFWindow):
         selected = len(self._get_selected_rooms())
         total = len(self._all_rooms)
         self.status_count.Text = "{} rooms".format(total)
+        if self._rooms_without_area:
+            self.status_count.Text += " ({} not enclosed, not listed)".format(
+                self._rooms_without_area)
         if selected > 0:
             self.status_text.Text = "{} room(s) selected".format(selected)
         else:
@@ -859,6 +861,13 @@ class CreateRoomPlanWindow(T3WPFWindow):
                 raise ValueError("Crop offset: {}".format(ex))
             if not math.isfinite(offset_ft) or offset_ft < 0:
                 raise ValueError("Crop offset must be zero or more.")
+            if do_layout and self.cmb_strip_side.SelectedIndex != 2:      # 2 = no header
+                try:
+                    strip = self._paper.parse(self.txt_strip_mm.Text)
+                except ValueError as ex:
+                    raise ValueError("Header size: {}".format(ex))
+                if not math.isfinite(strip) or strip < 0:
+                    raise ValueError("Header size must be zero or more.")
             if do_floor:
                 for item in selected_rooms:
                     qty = int(item.GenQty)
@@ -898,6 +907,7 @@ class CreateRoomPlanWindow(T3WPFWindow):
                 room_results.append(result)
         created_count = gen.created
         error_count = gen.errors
+        layout_problems = []
 
         # ── Sheet Layout ────────────────────────────────
         sheets_created = 0
@@ -916,6 +926,8 @@ class CreateRoomPlanWindow(T3WPFWindow):
                     self._generated_sheets.extend(sheets)
                 except Exception as ex:
                     error_count += 1
+                    layout_problems.append("Sheet for room {}: {}".format(
+                        result['room_item'].Number, short_error(ex)))
                     logger.error("Sheet layout error for {}: {}".format(
                         result['room_item'].Name, ex))
 
@@ -937,10 +949,15 @@ class CreateRoomPlanWindow(T3WPFWindow):
         if sheets_created:
             msg += "\n{} sheet(s) created.".format(sheets_created)
         if error_count > 0:
-            msg += "\n{} error(s) — see output for details.".format(error_count)
+            msg += "\n{} error(s).".format(error_count)
 
         self.status_text.Text = msg
-        show_info(msg, title="Create Room Plan", owner=self)
+        problems = gen.problems + layout_problems
+        if problems:
+            msg += "\n\n" + "\n".join(problems[:8])
+            if len(problems) > 8:
+                msg += "\n... and {} more".format(len(problems) - 8)
+        (show_warning if problems else show_info)(msg, title="Create Room Plan", owner=self)
         if not do_layout:
             self.Close()          # with a layout the window stays for Open Selected Sheet
 
@@ -984,6 +1001,7 @@ def show_sheet_gen_dialog(doc=None, uidoc=None):
         logger.error("SheetGen error: {}".format(ex))
         import traceback
         logger.error(traceback.format_exc())
+        show_error("SheetGen could not open: {}".format(short_error(ex)), title="SheetGen")
 
 if __name__ == '__main__':
     show_sheet_gen_dialog()

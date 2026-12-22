@@ -572,7 +572,7 @@ class PointCloudModelWindow(T3WPFWindow):
             self.results_grid_card.Visibility = Visibility.Visible
             self.pnl_no_results.Visibility    = Visibility.Collapsed
             self.btn_generate.IsEnabled       = True
-            self.btn_generate.Content         = u"Generate {} Selected".format(total)
+            self.btn_generate.Content         = u"Generate Selected"
         else:
             self.results_grid_card.Visibility = Visibility.Collapsed
             self.pnl_no_results.Visibility    = Visibility.Visible
@@ -591,7 +591,8 @@ class PointCloudModelWindow(T3WPFWindow):
         self.btn_generate.IsEnabled = False
         self._set_status(u"Creating {} elements…".format(len(selected)))
         try:
-            summary = self._builder.build_all(selected, self._wall_height_ft)
+            summary = self._builder.build_all(selected, self._wall_height_ft,
+                                              walls_to_next_level=True)
             counts  = summary['counts']
             errors  = summary['errors']
             skipped = summary.get('skipped') or {}
@@ -603,6 +604,12 @@ class PointCloudModelWindow(T3WPFWindow):
                 msg += (u"\n{} stair(s) detected but NOT created — stair "
                         u"creation is not supported yet; model them "
                         u"manually.".format(n_stair))
+            if skipped.get('NoHost'):
+                msg += (u"\n{} door(s) / window(s) skipped: the wall they are in was not "
+                        u"created. Tick that wall too, or place them by hand."
+                        .format(skipped['NoHost']))
+            for note in summary.get('notes') or []:
+                msg += u"\n" + note
             if errors:
                 msg += u"\n{} element(s) failed — see pyRevit log.".format(errors)
             show_info(msg, title="Point Cloud to Model", owner=self)

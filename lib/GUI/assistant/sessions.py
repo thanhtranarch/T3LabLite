@@ -262,7 +262,9 @@ class AssistantSessions(object):
                 return
 
             if getattr(self.win, '_persisted_msgs', None):
-                self._archive_current_session()
+                if not self._archive_current_session():
+                    self._say_not_archived()
+                    return
 
             self.win._reset_session_state(clear_transcript=True)
             clear_chat_history(self.win._doc_key)
@@ -272,6 +274,15 @@ class AssistantSessions(object):
             self.tab_chat_clicked()
         except Exception as ex:
             logger.debug(u"new_chat_clicked error: {}".format(_exc_text(ex)))
+
+    def _say_not_archived(self):
+        """The open chat could not be saved to History: keep it on screen."""
+        self.tab_chat_clicked()
+        self.win._append_bot_message(
+            u"This conversation could not be saved to History, so it was kept "
+            u"open. Check free disk space and access to your AppData folder, "
+            u"then try again.",
+            icon=_ICON_WARNING, icon_color=_ICON_AMBER, actions=False)
 
     def _archive_current_session(self):
         """Archive the conversation to the active project's sessions folder.
@@ -355,9 +366,8 @@ class AssistantSessions(object):
             if fpath is None:
                 fname = "{}_{}.json".format(self.win._doc_key, session_data["id"])
                 fpath = os.path.join(sessions_dir, fname)
-            data = jsonsafe.dumps(session_data, indent=2)
-            with io.open(fpath, 'w', encoding='utf-8') as f:
-                f.write(data)
+            from core.paths import atomic_write
+            atomic_write(fpath, jsonsafe.dumps(session_data, indent=2).encode('utf-8'))
             _prune_archived_sessions(sessions_dir)
             return fpath
         except Exception as ex:
@@ -727,9 +737,18 @@ class AssistantSessions(object):
         try:
             if not path or not os.path.exists(path):
                 return
+            if getattr(self.win, '_busy', False):
+                self.tab_chat_clicked()
+                self.win._append_bot_message(
+                    u"Still working on the current request — press Stop first, "
+                    u"then open the other conversation.",
+                    icon=_ICON_WARNING, icon_color=_ICON_AMBER)
+                return
 
             if getattr(self.win, '_persisted_msgs', None):
-                self._archive_current_session()
+                if not self._archive_current_session():
+                    self._say_not_archived()
+                    return
 
             with io.open(path, 'r', encoding='utf-8') as f:
                 sess_data = json.load(f)

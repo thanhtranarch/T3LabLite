@@ -158,6 +158,7 @@ class RebarWizardDialog(T3WPFWindow):
         self._bars, self._hooks = types if types is not None else wiz.resolve_types(doc)
         self._dia_values = []           # nominal Ø (mm) behind every diameter combo
         self._hook_names = []           # names behind every hook combo
+        self._dia_changes = []          # preset diameters this model has no bar type for
         path = wiz.preset_path()
         load, save = wiz.preset_io(path)
         self.presets = PresetBar(
@@ -174,6 +175,7 @@ class RebarWizardDialog(T3WPFWindow):
         self._recompute()
         if note and self._rows:
             self._set_status(*note)
+        self._warn_diameters()
 
     # ── SETUP ────────────────────────────────────────────────────────────────
 
@@ -270,7 +272,13 @@ class RebarWizardDialog(T3WPFWindow):
                 continue
             value = getattr(inp, field)
             if field.endswith("_dia"):
-                control.SelectedIndex = self._nearest_dia_index(value)
+                index = self._nearest_dia_index(value)
+                control.SelectedIndex = index
+                if index >= 0 and abs(self._dia_values[index] - value) > 0.05:
+                    change = u"Ø%s → Ø%s" % (wiz.fmt_mm(value),
+                                             wiz.fmt_mm(self._dia_values[index]))
+                    if change not in self._dia_changes:
+                        self._dia_changes.append(change)
             elif field == "hook":
                 control.SelectedIndex = self._hook_index(value)
             elif name.startswith("chk_"):
@@ -281,11 +289,20 @@ class RebarWizardDialog(T3WPFWindow):
     def _write_all(self, preset):
         was = self._loading
         self._loading = True
+        self._dia_changes = []
         try:
             for kind in TAB_KINDS:
                 self._write_form(kind, (preset or {}).get(kind, {}))
         finally:
             self._loading = was
+
+    def _warn_diameters(self):
+        """Say which preset diameters were replaced; True when there were any."""
+        if self._dia_changes:
+            self._set_status(u"This model has no Rebar Bar Type for some preset diameters, the "
+                             u"nearest is used: %s. Check them before creating."
+                             % u", ".join(self._dia_changes), "Warning")
+        return bool(self._dia_changes)
 
     def _read_all(self):
         """({kind: field dict}, None), or (None, the first problem) for a preset."""
@@ -494,11 +511,15 @@ class RebarWizardDialog(T3WPFWindow):
             return u"Failed: %s" % (cause or failed)[0].detail, "Danger", 0
         sets = sum(1 for r in plan_rows if r.status == STATUS_OK)
         assembly = [r for r in results if r.name == u"Assembly"]
+        text, severity = u"Created %d sets" % sets, "Success"
         if assembly and assembly[0].status == STATUS_FAILED:
-            return u"Created %d sets · not in assembly" % sets, "Warning", sets
-        if assembly:
-            return u"Created %d sets · in assembly" % sets, "Success", sets
-        return u"Created %d sets" % sets, "Success", sets
+            text, severity = text + u" · not in assembly", "Warning"
+        elif assembly:
+            text += u" · in assembly"
+        warned = [r for r in results if r.name == u"Warnings"]
+        if warned:
+            text, severity = u"%s · %s" % (text, warned[0].detail), "Warning"
+        return text, severity, sets
 
     def _run_create(self, rows, inp):
         from Autodesk.Revit.DB import TransactionGroup
@@ -544,6 +565,8 @@ class RebarWizardDialog(T3WPFWindow):
                 else:
                     group.RollBack()
         except Exception as exc:
+            for row in rows:
+                row.done = False        # the group took their bars back
             self.end_progress()
             self._busy = False
             self._set_status(u"Rebar Wizard stopped: %s. Nothing was kept - check the model "
@@ -622,7 +645,8 @@ class RebarWizardDialog(T3WPFWindow):
         if getattr(self, '_loading', True) or not self.presets.changed():
             return
         self._recompute()
-        self._set_status(u"Preset \"%s\" loaded." % self.presets.current)
+        if not self._warn_diameters():
+            self._set_status(u"Preset \"%s\" loaded." % self.presets.current)
 
     def preset_save_clicked(self, sender, e):
         if not self._busy:
@@ -665,6 +689,12 @@ class RebarWizardDialog(T3WPFWindow):
         joins = inp.add_assembly and any(r.in_assembly for r in rows)
         note = (u"Bars are added to each %s's assembly." % wiz.KIND_LABELS[kind][0]
                 if joins else u"Bars are not added to any assembly.")
+        taken = [n for n in (wiz.rebar_count(self.doc.GetElement(make_eid(r.element_id)))
+                             for r in rows) if n]
+        if taken:
+            note += (u" %s already %s rebar (%d sets): it is kept and the new bars are added "
+                     u"on top of it." % (_plural(len(taken), kind),
+                                         u"has" if len(taken) == 1 else u"have", sum(taken)))
         if not t3_confirm(u"Create %d rebar sets in %s? %s" % (n_sets, hosts, note),
                           title=TITLE, ok_text=u"Create rebar for %s" % hosts,
                           details=u"One Ctrl+Z undoes the whole run. A host that fails is "

@@ -3,7 +3,7 @@
 Tests for BatchLink logic: file scanning, backup detection, item formatting,
 and the Revit-free helpers in Snippets/_links.py (workset name matching,
 display-mode mapping).
-Run: python dev/test_batch_link.py
+Run: python lite_guard/test_batch_link.py
 """
 import os
 import sys
@@ -192,6 +192,10 @@ class _NetListOf(list):
     def Add(self, item):
         self.append(item)
 
+    @property
+    def Count(self):
+        return len(self)
+
 
 class _NetListFactory(object):
     def __getitem__(self, _item_type):
@@ -350,6 +354,78 @@ class TestTemplateLinkDisplay(unittest.TestCase):
             self.assertFalse(self.links.template_controls_links(self._template(10)))
         finally:
             self.links.rvt_links_param_id = saved
+
+
+class TestLinkState(unittest.TestCase):
+    """Nested links, hidden instances and display settings against fakes."""
+
+    def setUp(self):
+        self.links = _load_links_module()
+        self.links.NetList = _NetListFactory()
+        self.links.eid_int = lambda i: i.Value
+
+    def test_a_nested_link_can_still_be_linked(self):
+        def link(name, nested):
+            return type('T', (), {'Name': name, 'IsNestedLink': nested, 'Id': _Id(1)})()
+        found = [link('A.rvt', False), link('B.rvt', True)]
+        self.links.FilteredElementCollector = lambda doc: type('C', (), {
+            'OfClass': lambda s, cls: found})()
+        self.links.element_name = lambda e: e.Name
+        self.links._link_source_path = lambda lt: ''
+        self.assertEqual(self.links.existing_link_keys(object())[1], {'a.rvt'})
+
+    def _view(self, hidden):
+        """Revit's strict side: hiding a hidden element (or the reverse) throws."""
+        state = dict(hidden)
+        doc = type('D', (), {'GetElement': lambda s, i: type('E', (), {
+            'IsHidden': lambda e, v: state[i.Value]})()})()
+
+        def flip(to):
+            def run(view, ids):
+                for i in ids:
+                    if state[i.Value] == to:
+                        raise RuntimeError('already')
+                    state[i.Value] = to
+            return run
+        view = type('V', (), {'HideElements': flip(True), 'UnhideElements': flip(False)})()
+        view.Document = doc
+        return view, state
+
+    def test_hiding_skips_the_instances_already_hidden(self):
+        record = type('R', (), {'instance_ids': [_Id(1), _Id(2)]})()
+        for visible in (False, True):
+            view, state = self._view({1: True, 2: False})
+            self.assertTrue(self.links.set_link_visibility(view, record, visible)[0])
+            self.assertEqual(state, {1: not visible, 2: not visible})
+            self.assertTrue(self.links.set_link_visibility(view, record, visible)[0])
+
+    def test_by_host_view_clears_the_type_override_too(self):
+        removed = []
+        view = type('V', (), {
+            'GetLinkOverrides': lambda s, i: object(),
+            'RemoveLinkOverrides': lambda s, i: removed.append(i.Value)})()
+        record = type('R', (), {'instance_ids': [_Id(1)], 'type_id': _Id(9)})()
+        self.links.display_api_available = lambda: True
+        self.assertTrue(self.links.set_link_display(view, record, 0)[0])
+        self.assertEqual(removed, [1, 9])
+
+    def test_a_refused_aspect_is_named(self):
+        class Settings(object):
+            def SetDiscipline(self, vis, discipline):
+                raise RuntimeError('no')
+        self.links.DB = type('DB', (), {'RevitLinkGraphicsSettings': Settings,
+                                        'ViewDiscipline': type('X', (), {'Architectural': 1})})
+        self.links._link_visibility = lambda i: i
+        self.links.display_api_available = lambda: True
+        self.links.new_element_id = _Id
+        written = []
+        view = type('V', (), {'SetLinkOverrides': lambda s, i, x: written.append(i.Value)})()
+        record = type('R', (), {'instance_ids': [_Id(1)], 'type_id': _Id(9)})()
+        key = [k for k, _l, kind, _c in self.links.CUSTOM_ASPECTS if kind == 'discipline'][0]
+        ok, message = self.links.set_link_display(view, record, 2, 5, {key: 1})
+        self.assertFalse(ok)
+        self.assertIn('Revit refused', message)
+        self.assertEqual(written, [1])
 
 
 class TestDisplayTabContract(unittest.TestCase):

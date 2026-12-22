@@ -19,30 +19,41 @@ Releasing a new version:
 
 ## [Unreleased]
 
-### Changed
+## [2.12.0] - 2026-12-22
 
+### Changed
 - **New ribbon icons:** one flat object per tool in a slate and coral palette, easier to tell apart at small size.
-- **Fewer buttons, same functions.** **View Sync** = Datum Sync + Crop Sync. **Finish Floors** = Room To Floor + Door Threshold. **Ribbon Tabs** = ManaTabs + Ribbon Names. Tab names and hidden tabs go back to Revit's own when Revit restarts.
-- **Batch rename is one window** in Mana Views, Mana Styles and Mana Family: find / replace, prefix, suffix, numbering and case, with every new name and every clash shown before you apply.
-- **Mana Sheets: Import Excel fills the grid first.** Check the yellow cells, then press Apply. Excel does not have to be installed for .xlsx here or in IFC-SG.
+- **View Sync** replaces Datum Sync and Crop Sync, as one large button on the Model & Datum panel. Several target views in one undo step; a view that fails is undone alone.
+- **Finish Floors** replaces Room To Floor and Door Threshold (Tools > Finishes).
+- **Ribbon Tabs** replaces ManaTabs and Ribbon Names (Settings). Tab names and hidden tabs go back to Revit's own when Revit restarts.
+- **Batch rename is one window** in Mana Views, Mana Styles and Mana Family: every new name and every clash is shown before you apply.
+- **Mana Sheets: Import Excel fills the grid first.** Check the yellow cells, then press Apply Changes.
 - **Family Transfer copies into several open projects at once** (tick them under TO PROJECTS).
-- Rebar Wizard and Clone Drawing share one preset row; Save asks before it replaces a preset.
-- Mana Styles says how many items are in use before it deletes them. Tools that change many elements ask first.
-- AI tool `set_element_workset` says who holds the elements it could not move.
-- FamiGen Studio follows the T3 Design System v2, like the other tools: T3Lab wordmark in the title bar, pill buttons, grey input fields, new checkboxes and view switch, panels as cards.
+- **Excel is no longer needed for .xlsx files** in Mana Sheets, IFC-SG and Parameter Manager. Only old .xls files still need it.
+- **Stop button** in PDF Import, Batch Link and Parameter Manager; what is already done is kept.
 - **Sharp ribbon icons on laptops:** at 125 % or 150 % Windows display scale the T3Lab icons were soft, because pyRevit stretches a 32 px image. Each button now gets an icon drawn at the exact size for your screen, in the light or dark Revit theme. To go back to pyRevit's icons, create the file `%APPDATA%\T3LabAI\ribbon_icons.disabled`.
-- **Datum Sync is now a large button** on the Model & Datum panel; **Point Cloud to Model** moved into Tools > Modify.
+- Tools that change many elements ask first and say how many. Mana Styles says which styles are in use before it deletes them.
+- Messages, progress and select-all look and work the same in every tool.
+- Rebar Wizard and Clone Drawing share one preset row; Save asks before it replaces a preset.
+- **Point Cloud to Model** moved into Tools > Modify.
+- FamiGen Studio follows the T3 Design System v2, like the other tools: T3Lab wordmark in the title bar, pill buttons, grey input fields, new checkboxes and view switch, panels as cards.
 - Tool window titles sit on the same line as the T3Lab logo (they were about 1.5 px higher).
 
-### Removed
-
-- **Split Elements**: the button opened a window whose three tools were no longer part of T3Lab, so it never worked.
-
 ### Fixed
-
 - **Smart Purge listed line patterns, fill patterns and materials that were in use** and ticked them for deletion. Overrides set on a single element and phase filters are still not checked; the row says so.
-- Mana Sheets wrote a .csv file when it said Excel, and an import counted rejected rows as updated.
 - **BatchOut did not open** ("Failed to parse XAML ... 'Style' property has already been set"). The same error is fixed in the Family Manager thumbnail view.
+- **Mana Views: Excel export and import never worked.** Both work now; an import fills the grid and Apply writes it.
+- **Mana Sheets** wrote a .csv file when it said Excel, and an import counted rejected rows as updated.
+- **Parameter Manager (Copy Values) and Contains Manager** gave lengths and areas in feet in some cases. They now use the project's units and list the reason for each value that could not be written.
+- **Wall Cut Profile, Wall Adjust Base, Rebar Wizard and Text to Element:** picking in the model could leave the window in a state where the next click failed.
+- **Family Manager:** a family that Revit did not load was counted as loaded. Reloading a family keeps the type values edited in the project.
+- **BatchOut:** the question about sheets that crashed Revit before offers **Skip Them** again.
+- **Property Line:** drawing a parcel and setting the location is one undo, not two.
+- AI apps: `set_element_workset` says who holds the elements it could not move, and creating a wall, floor, ceiling or roof no longer reports success after Revit rolled it back.
+
+### Removed
+- **Split Elements**: the button opened a window whose three tools were no longer part of T3Lab, so it never worked.
+- **Wall Cut Profile:** the method "Edit Wall Profile", which did nothing.
 
 ## [2.11.0] - 2026-12-18
 

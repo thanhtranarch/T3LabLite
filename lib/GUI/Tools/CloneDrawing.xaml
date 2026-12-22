@@ -2646,8 +2646,6 @@
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*"/>
                                             <ColumnDefinition Width="8"/>
-                                            <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="8"/>
                                             <ColumnDefinition Width="Auto"/>
                                             <ColumnDefinition Width="8"/>
                                             <ColumnDefinition Width="Auto"/>
@@ -2656,19 +2654,17 @@
                                                   ItemContainerStyle="{StaticResource T3.ComboBoxItem}"
                                                   SelectionChanged="preset_changed"
                                                   ToolTip="Saved clone settings; built-in presets cannot be deleted"/>
-                                        <TextBox x:Name="tb_preset_name" Grid.Column="2" Style="{StaticResource T3.TextBox}"
-                                                 ToolTip="Name for Save: a new preset, or an existing user preset to overwrite"/>
-                                        <Button x:Name="btn_preset_save" Grid.Column="4" Style="{StaticResource T3.Button.Secondary}"
+                                        <Button x:Name="btn_preset_save" Grid.Column="2" Style="{StaticResource T3.Button.Secondary}"
                                                 Click="preset_save_clicked"
-                                                ToolTip="Save the rows below under the name on the left">
+                                                ToolTip="Save the rows below as a preset">
                                             <StackPanel Orientation="Horizontal">
                                                 <Path Data="{StaticResource T3.Glyph.save}" Style="{StaticResource T3.Glyph.Lead}"/>
-                                                <TextBlock Text="Save" VerticalAlignment="Center"/>
+                                                <TextBlock Text="Save preset" VerticalAlignment="Center"/>
                                             </StackPanel>
                                         </Button>
-                                        <Button x:Name="btn_preset_delete" Grid.Column="6" Style="{StaticResource T3.Button.Ghost}"
+                                        <Button x:Name="btn_preset_delete" Grid.Column="4" Style="{StaticResource T3.Button.Secondary}"
                                                 Click="preset_delete_clicked"
-                                                ToolTip="Delete the selected user preset">
+                                                ToolTip="Delete the selected preset (built-in presets cannot be deleted)">
                                             <StackPanel Orientation="Horizontal">
                                                 <Path Data="{StaticResource T3.Glyph.delete}" Style="{StaticResource T3.Glyph.Lead}"/>
                                                 <TextBlock Text="Delete" VerticalAlignment="Center"/>

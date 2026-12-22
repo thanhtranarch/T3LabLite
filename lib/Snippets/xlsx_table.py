@@ -761,6 +761,34 @@ class Workbook(object):
         return _read_sheet(self, root, name, bounds, include_hidden,
                            cell_range or USED_RANGE)
 
+    def text_rows(self, sheet_name=None):
+        """Every row of a sheet as plain text from A1, hidden rows and columns
+        included: [] for an empty sheet. No styles, so no size limit."""
+        name, part = self._sheet_part(sheet_name)
+        try:
+            root = self._xml(part)
+        except KeyError:
+            raise XlsxError("Sheet '{}' is missing from the workbook file.".format(name))
+        out = []
+        for cel in root.findall('{%s}sheetData/{%s}row/{%s}c' % (NS, NS, NS)):
+            try:
+                r, c = parse_ref(cel.get('r', ''))
+            except XlsxError:
+                continue
+            kind, val = _cell_value(self, cel)
+            if kind == 'blank' or not val:
+                continue
+            if kind == 'n':
+                try:
+                    val = _general(float(val))
+                except ValueError:
+                    pass
+            out.extend([] for _ in range(r - len(out)))
+            line = out[r - 1]
+            line.extend('' for _ in range(c - len(line)))
+            line[c - 1] = val
+        return out
+
     def read_view(self, sheet_name=None, include_hidden=False, max_rows=400, max_cols=50):
         """The sheet as Excel shows it, from A1, for picking cells by eye.
 
@@ -879,6 +907,25 @@ def _col_px(width):
     return int(((256.0 * width + int(128.0 / 7)) / 256.0) * 7)
 
 
+def _cell_value(wb, cel):
+    """(kind, stored text) of one <c> element."""
+    t = cel.get('t', 'n')
+    v = cel.find('{%s}v' % NS)
+    if t == 'inlineStr':
+        node = cel.find('{%s}is' % NS)
+        return 's', (_rich_text(node) if node is not None else '')
+    if v is None or v.text is None:
+        return 'blank', ''
+    if t == 's':
+        idx = _int(v.text, -1)
+        return 's', (wb.shared[idx] if 0 <= idx < len(wb.shared) else '')
+    if t == 'str':
+        return 's', v.text
+    if t == 'b':
+        return 'b', ('TRUE' if v.text.strip() == '1' else 'FALSE')
+    return {'e': 'e', 'd': 'd'}.get(t, 'n'), v.text
+
+
 def _read_sheet(wb, root, sheet_name, bounds, include_hidden, range_name,
                 view_limits=None):
     fmt = root.find('{%s}sheetFormatPr' % NS)
@@ -919,27 +966,8 @@ def _read_sheet(wb, root, sheet_name, bounds, include_hidden, range_name,
                 r, c = parse_ref(cel.get('r', ''))
             except XlsxError:
                 continue
-            t = cel.get('t', 'n')
             s = _int(cel.get('s'), 0)
-            v = cel.find('{%s}v' % NS)
-            if t == 'inlineStr':
-                node = cel.find('{%s}is' % NS)
-                val, kind = (_rich_text(node) if node is not None else ''), 's'
-            elif v is None or v.text is None:
-                val, kind = '', 'blank'
-            elif t == 's':
-                idx = _int(v.text, -1)
-                val, kind = (wb.shared[idx] if 0 <= idx < len(wb.shared) else ''), 's'
-            elif t == 'str':
-                val, kind = v.text, 's'
-            elif t == 'b':
-                val, kind = ('TRUE' if v.text.strip() == '1' else 'FALSE'), 'b'
-            elif t == 'e':
-                val, kind = v.text, 'e'
-            elif t == 'd':
-                val, kind = v.text, 'd'
-            else:
-                val, kind = v.text, 'n'
+            kind, val = _cell_value(wb, cel)
             raw[(r, c)] = (kind, val, s)
             styled = s and (s < len(wb.xfs)) and (
                 wb.xfs[s]['fill'] or wb.xfs[s]['border'])

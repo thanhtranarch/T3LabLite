@@ -2529,19 +2529,6 @@
                                                 <ComboBoxItem Content="Detail"/>
                                             </ComboBox>
 
-                                            <TextBlock Text="QUICK SELECT" Style="{StaticResource T3.Label}" Margin="0,0,0,8"/>
-                                            <Grid Margin="0,0,0,16">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*"/>
-                                                    <ColumnDefinition Width="8"/>
-                                                    <ColumnDefinition Width="*"/>
-                                                </Grid.ColumnDefinitions>
-                                                <Button x:Name="views_select_all_btn" Grid.Column="0" Content="All"
-                                                        Style="{StaticResource T3.Button.Ghost}"/>
-                                                <Button x:Name="views_clear_btn" Grid.Column="2" Content="Clear"
-                                                        Style="{StaticResource T3.Button.Ghost}"/>
-                                            </Grid>
-
                                             <TextBlock Text="ADDITIONAL FILTERS" Style="{StaticResource T3.Label}" Margin="0,0,0,8"/>
                                             <TextBlock Text="HAS TEMPLATE" Style="{StaticResource T3.Label}" Margin="0,0,0,4"/>
                                             <ComboBox x:Name="views_template_combo" Style="{StaticResource T3.ComboBox}"
@@ -2819,18 +2806,6 @@ Binding="{Binding sheet_number}" Width="90" IsReadOnly="True"
                                                 <ComboBoxItem Content="All View Types"/>
                                             </ComboBox>
 
-                                            <TextBlock Text="QUICK SELECT" Style="{StaticResource T3.Label}" Margin="0,0,0,8"/>
-                                            <Grid Margin="0,0,0,8">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*"/>
-                                                    <ColumnDefinition Width="8"/>
-                                                    <ColumnDefinition Width="*"/>
-                                                </Grid.ColumnDefinitions>
-                                                <Button x:Name="tmpl_select_all_btn" Grid.Column="0" Content="All"
-                                                        Style="{StaticResource T3.Button.Ghost}"/>
-                                                <Button x:Name="tmpl_clear_btn" Grid.Column="2" Content="Clear"
-                                                        Style="{StaticResource T3.Button.Ghost}"/>
-                                            </Grid>
                                             <Button x:Name="tmpl_select_unused_btn" Content="Select Unused"
                                                     Style="{StaticResource T3.Button.Secondary}" Margin="0,0,0,16"/>
 

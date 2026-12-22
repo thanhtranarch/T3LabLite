@@ -284,6 +284,10 @@ def _show_dialog_owned(window, dlg):
 
 class BatchLinkDialog(T3WPFWindow):
     """Main Window class for Batch Link Revit Models."""
+
+    PP_PANEL = "pnl_progress"
+    PP_BAR = "progress_bar"
+    PP_STATUS = "lbl_phase"
     # Click= trong DataTemplate không nằm trong namescope của window, nếu
     # không bật cờ này handler của checkbox/nút từng dòng không bao giờ chạy.
     WIRE_TEMPLATED_CLICKS = True
@@ -474,25 +478,23 @@ class BatchLinkDialog(T3WPFWindow):
         except Exception:
             return None
 
-    def _begin_busy(self, phase):
+    def _begin_busy(self, phase, can_stop=False):
+        """can_stop: the run loop checks is_cancelled between two links."""
         self._is_busy = True
         self.lbl_phase.Text = phase
         self.lbl_current_file.Text = ""
-        self.progress_bar.Value = 0
-        self.pnl_progress.Visibility = Visibility.Visible
+        self.btn_stop.Visibility = Visibility.Visible if can_stop else Visibility.Collapsed
         self.btn_primary.IsEnabled = False
-        self._do_events()
+        self.begin_progress(100)
 
     def _step_busy(self, phase, current, index, total):
         self.lbl_phase.Text = "{} — {} / {}".format(phase, index, total)
         self.lbl_current_file.Text = current
-        self.progress_bar.Value = int((float(index - 1) / max(1, total)) * 100)
-        self._do_events()
+        self.step_progress(int((float(index - 1) / max(1, total)) * 100))
 
     def _end_busy(self, summary):
         self._is_busy = False
-        self.progress_bar.Value = 100
-        self.pnl_progress.Visibility = Visibility.Collapsed
+        self.end_progress()
         self.btn_primary.IsEnabled = True
         self._set_status(summary)
         self._sync_primary()
@@ -1438,6 +1440,8 @@ class BatchLinkDialog(T3WPFWindow):
             count_ok = count_bad = 0
             for index, row in enumerate(rows, 1):
                 self._step_busy(label, row.LinkName, index, total)
+                if self.is_cancelled:
+                    break
                 try:
                     ok, message = action(row)
                 except Exception as ex:
@@ -1450,7 +1454,7 @@ class BatchLinkDialog(T3WPFWindow):
                     count_bad += 1
             return count_ok, count_bad
 
-        self._begin_busy(label)
+        self._begin_busy(label, can_stop=not transaction_name)
         try:
             if transaction_name:
                 with disposing(Transaction(self.doc, transaction_name)) as transaction:
@@ -1470,7 +1474,8 @@ class BatchLinkDialog(T3WPFWindow):
             self._end_busy("{} stopped — {}".format(label, reason))
             return
         self._load_manage_rows(results)
-        summary = "{}: {} link{} done".format(label, done, "" if done == 1 else "s")
+        summary = "{}{}: {} of {} link{} done".format(
+            label, " stopped" if self.is_cancelled else "", done, total, "" if total == 1 else "s")
         if failed:
             summary += ", {} failed — the STATUS column says why".format(failed)
         self._end_busy(summary + ".")
@@ -1506,7 +1511,7 @@ class BatchLinkDialog(T3WPFWindow):
         overlay = self.cb_attachment.SelectedIndex != 1
         is_relative = (self.cb_path_type.SelectedIndex == 1)
 
-        self._begin_busy("Linking models")
+        self._begin_busy("Linking models", can_stop=True)
         total = len(selected_items)
         success_count = 0
         skipped_count = 0
@@ -1520,6 +1525,8 @@ class BatchLinkDialog(T3WPFWindow):
 
             for idx, item in enumerate(selected_items, 1):
                 self._step_busy("Linking models", item.FileName, idx, total)
+                if self.is_cancelled:
+                    break
 
                 norm_path = os.path.normpath(item.full_path).lower()
                 clean_name = item.FileName.lower()
@@ -1581,8 +1588,8 @@ class BatchLinkDialog(T3WPFWindow):
             self._end_busy("Batch link failed: {}".format(str(ex)[:60]))
             return
 
-        self._end_busy("Completed: {} linked, {} skipped, {} failed".format(
-            success_count, skipped_count, failed_count))
+        self._end_busy("{}: {} linked, {} skipped, {} failed".format(
+            "Stopped" if self.is_cancelled else "Completed", success_count, skipped_count, failed_count))
         self._refresh_grid()
 
     # ── EVENT HANDLERS: WINDOW ───────────────────────────────────────────────

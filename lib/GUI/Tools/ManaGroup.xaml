@@ -3101,7 +3101,7 @@
                                    HorizontalAlignment="Right"/>
                     </Grid>
                     <ProgressBar x:Name="progress_bar" Style="{StaticResource T3.ProgressBar}"
-                                 Height="4" Minimum="0" Maximum="100" Value="0"/>
+                                 Minimum="0" Maximum="100" Value="0"/>
                 </StackPanel>
             </Border>
 

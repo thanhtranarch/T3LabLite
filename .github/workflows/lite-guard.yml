@@ -131,6 +131,24 @@ jobs:
         run: python3 lite_guard/test_batch_link.py
       - name: Test Parameter Manager file-to-file parameter transfer
         run: python3 lite_guard/test_param_transfer.py
+      - name: Test the helpers and windows shared by several tools (from t3lab_dev)
+        run: |
+          python3 lite_guard/test_workset_ops.py
+          python3 lite_guard/test_builders.py
+          python3 lite_guard/test_module_names.py
+          python3 lite_guard/test_usage.py
+          python3 lite_guard/test_rename_dialog.py
+          python3 lite_guard/test_preset_bar.py
+          python3 lite_guard/test_ifcsg_report.py
+          python3 lite_guard/test_requirement_table.py
+          python3 lite_guard/test_param_values.py
+          python3 lite_guard/test_view_sync.py
+          python3 lite_guard/test_revit_handlers.py
+          python3 lite_guard/test_progress_panel.py
+          python3 lite_guard/test_t3dialog.py
+          python3 lite_guard/test_family_transfer.py
+          python3 lite_guard/test_mana_sheets.py
+          python3 lite_guard/test_mana_views.py
       - name: Test the AI tools per domain (standards, rebar, views, data, model, create, launch)
         run: |
           python3 lite_guard/test_tools_standards_domain.py

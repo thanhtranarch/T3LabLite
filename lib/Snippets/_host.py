@@ -260,3 +260,26 @@ def resolve_uidoc(candidate=None):
             pass
 
     return None
+
+
+def detect_persistent_engine():
+    """True when this command runs on a persistent engine.
+
+    A modeless window needs one: otherwise pyRevit drops the interpreter when
+    the script ends and the window dies with it, so callers fall back to modal.
+    `__persistentengine__` is baked in at ribbon build, i.e. after a reload.
+    """
+    try:
+        from pyrevit import EXEC_PARAMS
+    except Exception:
+        return False
+    try:
+        return bool(EXEC_PARAMS.needs_persistent_engine)
+    except Exception:
+        pass            # older runtimes only have the JSON config (2026-07-15)
+    try:
+        import json
+        cfg_json = EXEC_PARAMS.script_runtime.ScriptRuntimeConfigs.EngineConfigs
+        return bool(cfg_json and json.loads(cfg_json).get('persistent', False))
+    except Exception:
+        return False

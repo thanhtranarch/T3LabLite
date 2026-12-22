@@ -32,6 +32,7 @@ from Autodesk.Revit.DB import (
 )
 from Autodesk.Revit.DB.Architecture import Room
 from Autodesk.Revit import DB
+from Snippets import usage
 from Snippets._compat import elem_name as _elem_name   # IronPython hides ElementType.Name
 
 # Import compatibility helper
@@ -248,61 +249,15 @@ class CADLinksScanner(BasePurgeScanner):
 
 
 class UnusedGroupsScanner(BasePurgeScanner):
-    """Scanner for unused groups"""
-    
+    """Model and detail group types without an instance."""
+
     def scan(self):
-        """Scan for unused model and detail groups"""
-        unused_items = []
-        
-        try:
-            # Get all group types
-            collector = FilteredElementCollector(self.doc)
-            group_types = collector.OfClass(DB.GroupType).ToElements()
-            
-            for group_type in group_types:
-                try:
-                    # Skip if null
-                    if not group_type or not group_type.IsValidObject:
-                        continue
-                    
-                    # Get all group instances of this type
-                    group_instances = FilteredElementCollector(self.doc)\
-                        .OfClass(Group)\
-                        .WhereElementIsNotElementType()\
-                        .ToElements()
-                    
-                    # Count instances using this type
-                    instance_count = 0
-                    for inst in group_instances:
-                        if inst.GetTypeId() == group_type.Id:
-                            instance_count += 1
-                    
-                    # If no instances, type is unused
-                    if instance_count == 0:
-                        # Determine group category
-                        group_category = "Model Group"
-                        try:
-                            if hasattr(group_type, 'Category') and group_type.Category:
-                                cat_name = group_type.Category.Name
-                                if "Detail" in cat_name:
-                                    group_category = "Detail Group"
-                        except:
-                            pass
-                        
-                        item = self.create_item_dict(group_type, {
-                            'type': group_category,
-                            'instances': 0
-                        })
-                        unused_items.append(item)
-                
-                except Exception as e:
-                    # Skip problematic groups
-                    continue
-        
-        except Exception as e:
-            print("Error scanning groups: {}".format(str(e)))
-        
-        return unused_items
+        def info(group_type):
+            name = group_type.Category.Name if group_type.Category else ''
+            return {'type': 'Detail Group' if 'Detail' in name else 'Model Group', 'instances': 0}
+
+        return self.collect_unused(self.elements_of(DB.GroupType),
+                                   usage.type_counts(self.doc, Group), info, "group types")
 
 
 class DesignOptionsScanner(BasePurgeScanner):

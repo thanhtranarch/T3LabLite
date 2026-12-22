@@ -16,6 +16,7 @@ from System.Windows.Forms import OpenFileDialog, DialogResult
 
 from pyrevit import forms, DB, revit
 from GUI.WPF_Base import T3WPFWindow
+from GUI.T3Dialog import show_info, show_warning
 from Snippets._host import resolve_doc, get_revit_version
 
 
@@ -171,6 +172,8 @@ class ViewItem(_Reactive):
 
 
 class PDFImportDialog(T3WPFWindow):
+
+    PP_STATUS = "txt_status"
 
     def __init__(self):
         self._pdf_path  = None
@@ -402,23 +405,12 @@ class PDFImportDialog(T3WPFWindow):
             self.cmb_filter.IsEnabled    = enabled
         self.cmb_sort.IsEnabled          = enabled
         self.txt_search.IsEnabled        = enabled
-        self.btn_select_all.IsEnabled    = enabled and self._mode == _MODE_SEQUENTIAL
-        self.btn_select_none.IsEnabled   = enabled
+        self.chk_all_grid_views.IsEnabled = enabled and self._mode == _MODE_SEQUENTIAL
         if enabled:
             self.btn_import.IsEnabled = bool(
                 self._pdf_path and any(i.IsSelected for i in self._items))
         else:
             self.btn_import.IsEnabled = False
-
-    def _update_progress(self, done, total):
-        if total <= 0:
-            return
-        try:
-            track_w = self.pnl_progress_track.ActualWidth
-            self.bar_progress.Width = (done / float(total)) * max(track_w, 0)
-        except Exception:
-            pass
-        self.txt_progress_pct.Text = u"{}%".format(done * 100 // total)
 
     # ── Events ────────────────────────────────────────────────────────────────
 
@@ -439,8 +431,8 @@ class PDFImportDialog(T3WPFWindow):
                                if self._mode == _MODE_SEQUENTIAL
                                else Visibility.Collapsed)
 
-        # Disable "All" button in all-in-one mode (single-select doesn't allow it)
-        self.btn_select_all.IsEnabled = (self._mode == _MODE_SEQUENTIAL)
+        # One page takes one view, so there is nothing to select all of.
+        self.chk_all_grid_views.IsEnabled = (self._mode == _MODE_SEQUENTIAL)
 
         if self._mode == _MODE_ALL_IN_ONE:
             # Enforce single-select: keep only the first currently-selected view.
@@ -488,30 +480,6 @@ class PDFImportDialog(T3WPFWindow):
     # Selection changes are handled by _on_item_toggle (routed from the
     # ViewItem.IsSelected setter), not a XAML CheckBox event — see ViewItem.
 
-    def select_all_clicked(self, sender, args):
-        if self._mode == _MODE_ALL_IN_ONE:
-            return
-        self._loading = True
-        for item in self._items:
-            item.IsSelected = True
-        self._loading = False
-        self._assign_pages()
-        self._update_status()
-        # Giu checkbox select-all o header khop voi nut nay.
-        self.sync_header_checkbox(
-            self.FindName("chk_all_grid_views"), self.grid_views, "IsSelected")
-
-    def select_none_clicked(self, sender, args):
-        self._loading = True
-        for item in self._items:
-            item.IsSelected = False
-        self._loading = False
-        self._assign_pages()
-        self._update_status()
-        # Giu checkbox select-all o header khop voi nut nay.
-        self.sync_header_checkbox(
-            self.FindName("chk_all_grid_views"), self.grid_views, "IsSelected")
-
     def cell_edit_ending(self, sender, args):
         """Validate a manual page-number edit in the PAGE column (index 1)."""
         # Identify which column was edited
@@ -549,7 +517,7 @@ class PDFImportDialog(T3WPFWindow):
     def import_clicked(self, sender, args):
         selected = [i for i in self._items if i.IsSelected]
         if not selected:
-            forms.alert(u"No views or sheets selected.", title="PDF Import")
+            show_warning(u"No views or sheets selected.", title="PDF Import", owner=self)
             return
 
         # Re-resolve in case the user switched project tabs while the dialog
@@ -558,22 +526,22 @@ class PDFImportDialog(T3WPFWindow):
         if doc is None:
             doc = self._doc
         if doc is None:
-            forms.alert(doc_err or self._doc_err or u"No active Revit document.",
-                        title="PDF Import")
+            show_warning(doc_err or self._doc_err or u"No active Revit document.",
+                         title="PDF Import", owner=self)
             return
 
         if self._version and self._version < _MIN_VERSION_PDF:
-            forms.alert(
-                u"PDF import requires Revit {} or newer.\n"
+            show_warning(u"PDF import requires Revit {} or newer.\n"
                 u"This session is running Revit {}.".format(
                     _MIN_VERSION_PDF, self._version),
-                title="PDF Import")
+                         title="PDF Import", owner=self)
             return
 
         resolution = RESOLUTION_MAP.get(self.cmb_resolution.SelectedIndex, 300)
 
         self._set_ui_busy(True)
-        self.pnl_progress.Visibility = Visibility.Visible
+        # The page count of an "all pages" import is unknown until it ends.
+        self.begin_progress(len(selected) if self._mode == _MODE_SEQUENTIAL else 1)
 
         if self._mode == _MODE_ALL_IN_ONE:
             imported, errors = self._do_import_all_in_one(
@@ -583,18 +551,20 @@ class PDFImportDialog(T3WPFWindow):
             imported, errors, total = self._do_import_sequential(
                 selected, resolution, doc)
 
-        self.pnl_progress.Visibility = Visibility.Collapsed
+        stopped = self.is_cancelled
+        self.end_progress()
         self._set_ui_busy(False)
 
-        if errors:
-            forms.alert(
-                u"Imported {} of {} page(s).\n\nErrors:\n{}".format(
+        if stopped:
+            show_warning(u"Stopped. {} page(s) imported; they stay in the model.".format(imported),
+                         title=u"PDF Import", details=u"\n".join(errors) or None, owner=self)
+        elif errors:
+            show_warning(u"Imported {} of {} page(s).\n\nErrors:\n{}".format(
                     imported, total, u"\n".join(errors)),
-                title=u"PDF Import — Partial")
+                         title=u"PDF Import — Partial", owner=self)
         else:
-            forms.alert(
-                u"Done! {} page(s) imported successfully.".format(imported),
-                title="PDF Import")
+            show_info(u"Done! {} page(s) imported successfully.".format(imported),
+                      title="PDF Import", owner=self)
         self.Close()
 
     def _do_import_sequential(self, selected, resolution, doc):
@@ -602,10 +572,10 @@ class PDFImportDialog(T3WPFWindow):
         imported = 0
         errors   = []
         total    = len(selected)
-        self._update_progress(0, total)
-
-        for item in selected:
+        for index, item in enumerate(selected):
             page_num = item.PageNumber if item.PageNumber > 0 else 1
+            if not self.step_progress(index, u"Page {} → {}".format(page_num, item.Name)):
+                break
             try:
                 with revit.Transaction("PDF Import", doc=doc):
                     view      = doc.GetElement(item.view_id)
@@ -619,7 +589,6 @@ class PDFImportDialog(T3WPFWindow):
             except Exception as ex:
                 errors.append(
                     u"Page {} → '{}': {}".format(page_num, item.Name, str(ex)))
-            self._update_progress(imported, total)
 
         return imported, errors, total
 
@@ -638,6 +607,8 @@ class PDFImportDialog(T3WPFWindow):
 
         while page_num <= _MAX_PAGES:
             past_end = False
+            if not self.step_progress(0, u"Importing page {}".format(page_num)):
+                break
             try:
                 with revit.Transaction(
                         u"PDF Import — page {}".format(page_num), doc=doc):
@@ -700,7 +671,13 @@ class PDFImportDialog(T3WPFWindow):
 
     def select_all_grid_views_clicked(self, sender, e):
         """Header checkbox: chon/bo chon moi dong dang hien thi cua grid_views."""
-        self.toggle_all_rows(self.grid_views, "IsSelected", sender.IsChecked)
+        self._loading = True            # one recount at the end, not one per row
+        try:
+            self.toggle_all_rows(self.grid_views, "IsSelected", sender.IsChecked)
+        finally:
+            self._loading = False
+        self._assign_pages()
+        self._update_status()
 
 
 def show_pdf_import():

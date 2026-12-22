@@ -2460,10 +2460,6 @@
                     </StackPanel>
 
                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                        <Button x:Name="btn_detail_check_all" Style="{StaticResource T3.Button.Secondary}"
-                                Content="Select All" Margin="0,0,8,0"/>
-                        <Button x:Name="btn_detail_uncheck_all" Style="{StaticResource T3.Button.Secondary}"
-                                Content="Deselect All" Margin="0,0,8,0"/>
                         <Button x:Name="btn_detail_export" Style="{StaticResource T3.Button.Secondary}"
                                 Content="Export CSV" Margin="0,0,8,0"/>
                         <Button x:Name="btn_detail_select" Style="{StaticResource T3.Button.Primary}"

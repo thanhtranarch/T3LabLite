@@ -5,11 +5,12 @@ Sheet Manager - Custom Parameters Dialog
 Copyright (c) T3Lab
 """
 
-from System.Windows import Window, MessageBox, MessageBoxButton, MessageBoxImage, Thickness, GridLength
+from System.Windows import Window, Thickness, GridLength
 from System.Windows.Controls import (Grid, Label, Button, TextBox, ListBox, ComboBox,
                                       StackPanel, RowDefinition, ColumnDefinition, GroupBox, ScrollViewer)
 import System
 from GUI import t3_code_ui
+from GUI.T3Dialog import confirm, show_error, show_info, show_warning
 
 
 class CustomParametersDialog(Window):
@@ -219,35 +220,27 @@ class CustomParametersDialog(Window):
     def on_apply_parameter_click(self, sender, args):
         """Apply parameter value to selected sheets"""
         if self.params_listbox.SelectedIndex < 0:
-            MessageBox.Show("Please select a parameter first", "Info",
-                          MessageBoxButton.OK, MessageBoxImage.Information)
+            show_warning("Please select a parameter first", title="Nothing Selected", owner=self)
             return
         
         param = self.all_parameters[self.params_listbox.SelectedIndex]
         value = self.value_textbox.Text
         
         if not value:
-            MessageBox.Show("Please enter a value", "Info",
-                          MessageBoxButton.OK, MessageBoxImage.Information)
+            show_warning("Please enter a value", title="No Value", owner=self)
             return
         
         # Check if parameter is read-only
         if param['is_read_only']:
-            MessageBox.Show(
-                "Parameter '{}' is read-only and cannot be modified.".format(param['name']),
-                "Cannot Modify",
-                MessageBoxButton.OK,
-                MessageBoxImage.Warning)
+            show_warning("Parameter '{}' is read-only and cannot be modified.".format(param['name']),
+                         title="Cannot Modify", owner=self)
             return
         
-        result = MessageBox.Show(
-            "Set '{}' = '{}' for {} sheet(s)?".format(
+        result = confirm("Set '{}' = '{}' for {} sheet(s)?".format(
                 param['name'], value, len(self.selected_sheets)),
-            "Confirm",
-            MessageBoxButton.YesNo,
-            MessageBoxImage.Question)
+                         title="Confirm", ok_text="Apply", owner=self)
         
-        if result != System.Windows.MessageBoxResult.Yes:
+        if not result:
             return
         
         # Apply parameter
@@ -264,29 +257,19 @@ class CustomParametersDialog(Window):
             t.Commit()
             
             if success_count == len(self.selected_sheets):
-                MessageBox.Show(
-                    "Updated {} sheet(s) successfully!".format(success_count),
-                    "Success",
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Information)
+                show_info("Updated {} sheet(s) successfully!".format(success_count),
+                          title="Success", owner=self)
             elif success_count > 0:
-                MessageBox.Show(
-                    "Updated {} of {} sheet(s).\n\nSome sheets could not be updated. Check console for details.".format(
+                show_warning("Updated {} of {} sheet(s).\n\nSome sheets could not be updated. Check console for details.".format(
                         success_count, len(self.selected_sheets)),
-                    "Partial Success",
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Warning)
+                             title="Partial Success", owner=self)
             else:
-                MessageBox.Show(
-                    "Failed to update any sheets.\n\nCheck console for error details.",
-                    "Failed",
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Error)
+                show_error("Failed to update any sheets.\n\nCheck console for error details.",
+                           title="Failed", owner=self)
             
         except Exception as e:
             t.RollBack()
-            MessageBox.Show("Error: {}\n\nCheck console for details.".format(str(e)), "Error",
-                          MessageBoxButton.OK, MessageBoxImage.Error)
+            show_error("Error: {}\n\nCheck console for details.".format(str(e)), owner=self)
             import traceback
             try:                     # ScriptIO has no write() under CPython
                 traceback.print_exc()
@@ -320,14 +303,11 @@ class CustomParametersDialog(Window):
         else:
             return
         
-        result = MessageBox.Show(
-            "Apply '{}' template to {} sheet(s)?".format(
+        result = confirm("Apply '{}' template to {} sheet(s)?".format(
                 template['name'], len(self.selected_sheets)),
-            "Confirm",
-            MessageBoxButton.YesNo,
-            MessageBoxImage.Question)
+                         title="Confirm", ok_text="Apply", owner=self)
         
-        if result != System.Windows.MessageBoxResult.Yes:
+        if not result:
             return
         
         # Apply template
@@ -343,13 +323,9 @@ class CustomParametersDialog(Window):
             t.Commit()
             
             total = sum(results.values())
-            MessageBox.Show(
-                "Applied template successfully!\n\nTotal updates: {}".format(total),
-                "Success",
-                MessageBoxButton.OK,
-                MessageBoxImage.Information)
+            show_info("Applied template successfully!\n\nTotal updates: {}".format(total),
+                      title="Success", owner=self)
             
         except Exception as e:
             t.RollBack()
-            MessageBox.Show("Error: {}".format(str(e)), "Error",
-                          MessageBoxButton.OK, MessageBoxImage.Error)
+            show_error("Error: {}".format(str(e)), owner=self)

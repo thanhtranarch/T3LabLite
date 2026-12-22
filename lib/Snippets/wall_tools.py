@@ -7,31 +7,8 @@ rehost_to_level / cut_wall_openings tools (core/tools/model.py). Revit is
 imported inside functions (IronPython 2.7 server, tests without Revit).
 Test: dev/test_tools_model_domain.py.
 """
-from Snippets._compat import clr_namespace, eid_value
-
-_SWALLOWER = None
-
-
-def silence_warnings(transaction):
-    """Dismiss warnings in `transaction` (preprocessor class built once, lazily)."""
-    global _SWALLOWER
-    if _SWALLOWER is None:
-        from Autodesk.Revit.DB import (IFailuresPreprocessor, FailureProcessingResult,
-                                       FailureSeverity)
-
-        class WallToolWarnings(IFailuresPreprocessor):
-            __namespace__ = clr_namespace('WallTools')
-
-            def PreprocessFailures(self, fa):
-                for f in fa.GetFailureMessages():
-                    if f.GetSeverity() == FailureSeverity.Warning:
-                        fa.DeleteWarning(f)
-                return FailureProcessingResult.Continue
-
-        _SWALLOWER = WallToolWarnings
-    opts = transaction.GetFailureHandlingOptions()
-    opts.SetFailuresPreprocessor(_SWALLOWER())
-    transaction.SetFailureHandlingOptions(opts)
+from Snippets._compat import eid_value
+from Snippets.revit_handlers import silence_warnings      # also used as wall_tools.silence_warnings
 
 
 def bic_int(name):
@@ -260,14 +237,17 @@ def find_hits(walls, cutters, offset_ft):
     return hits
 
 
-def execute_openings(doc, walls, sources, categories, method, offset_ft, symbol, created_ids=None):
+def execute_openings(doc, walls, sources, categories, method, offset_ft, symbol,
+                     created_ids=None, hits=None):
     """Cut walls where cutting elements cross them; one Transaction.
-    Returns (created, errors); created_ids (list) receives the new element ids."""
+    Returns (created, errors); created_ids (list) receives the new element ids;
+    hits = find_hits() result already computed for a preview."""
     from Autodesk.Revit.DB import Transaction, XYZ
     from Autodesk.Revit.DB.Structure import StructuralType
     created = 0
     errors = 0
-    hits = find_hits(walls, collect_cutters(sources, categories), offset_ft)
+    if hits is None:
+        hits = find_hits(walls, collect_cutters(sources, categories), offset_ft)
     new_ids = []
 
     t = Transaction(doc, "T3Lab: Wall Cut Profile")

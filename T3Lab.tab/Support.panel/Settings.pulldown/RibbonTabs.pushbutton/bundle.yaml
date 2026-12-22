@@ -1,0 +1,9 @@
+title: "Ribbon\nTabs"
+tooltip: "Show, hide and shorten Revit ribbon tabs."
+description: |
+  Tick the tabs to keep on the ribbon; Revit's own tabs always stay.
+  Give each tab a short name, then switch between full and short names.
+  Short names are kept; the ribbon itself goes back to normal when Revit restarts.
+  Replaces Mana Tabs and Ribbon Names.
+author: "T3Lab"
+version: "1.0.0"

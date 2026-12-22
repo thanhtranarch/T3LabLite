@@ -2604,9 +2604,7 @@
                                                 </Grid.ColumnDefinitions>
 
                                                 <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                                                    <Button x:Name="btn_style_select_all" Style="{StaticResource T3.Button.Secondary}" Content="All" Height="{StaticResource T3.H.ControlSm}" Margin="0,0,4,0"/>
-                                                    <Button x:Name="btn_style_select_custom" Style="{StaticResource T3.Button.Secondary}" Content="Custom" Height="{StaticResource T3.H.ControlSm}" Margin="0,0,4,0"/>
-                                                    <Button x:Name="btn_style_clear_all" Style="{StaticResource T3.Button.Secondary}" Content="Clear" Height="{StaticResource T3.H.ControlSm}"/>
+                                                    <Button x:Name="btn_style_select_custom" Style="{StaticResource T3.Button.Secondary}" Content="Select Custom" Height="{StaticResource T3.H.ControlSm}"/>
                                                 </StackPanel>
 
                                                 <TextBlock x:Name="txt_stats_style" Grid.Column="1" Text="Showing 0 / 0 items"
@@ -2737,9 +2735,7 @@
                                                 </Grid.ColumnDefinitions>
 
                                                 <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                                                    <Button x:Name="btn_pattern_select_all" Style="{StaticResource T3.Button.Secondary}" Content="All" Height="{StaticResource T3.H.ControlSm}" Margin="0,0,4,0"/>
-                                                    <Button x:Name="btn_pattern_select_custom" Style="{StaticResource T3.Button.Secondary}" Content="Custom" Height="{StaticResource T3.H.ControlSm}" Margin="0,0,4,0"/>
-                                                    <Button x:Name="btn_pattern_clear_all" Style="{StaticResource T3.Button.Secondary}" Content="Clear" Height="{StaticResource T3.H.ControlSm}"/>
+                                                    <Button x:Name="btn_pattern_select_custom" Style="{StaticResource T3.Button.Secondary}" Content="Select Custom" Height="{StaticResource T3.H.ControlSm}"/>
                                                 </StackPanel>
 
                                                 <TextBlock x:Name="txt_stats_pattern" Grid.Column="1" Text="Showing 0 / 0 items"
@@ -2875,9 +2871,7 @@
                                                 </Grid.ColumnDefinitions>
 
                                                 <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                                                    <Button x:Name="btn_fill_select_all" Style="{StaticResource T3.Button.Secondary}" Content="All" Height="{StaticResource T3.H.ControlSm}" Margin="0,0,4,0"/>
-                                                    <Button x:Name="btn_fill_select_custom" Style="{StaticResource T3.Button.Secondary}" Content="Custom" Height="{StaticResource T3.H.ControlSm}" Margin="0,0,4,0"/>
-                                                    <Button x:Name="btn_fill_clear_all" Style="{StaticResource T3.Button.Secondary}" Content="Clear" Height="{StaticResource T3.H.ControlSm}"/>
+                                                    <Button x:Name="btn_fill_select_custom" Style="{StaticResource T3.Button.Secondary}" Content="Select Custom" Height="{StaticResource T3.H.ControlSm}"/>
                                                 </StackPanel>
 
                                                 <TextBlock x:Name="txt_stats_fill" Grid.Column="1" Text="Showing 0 / 0 items"

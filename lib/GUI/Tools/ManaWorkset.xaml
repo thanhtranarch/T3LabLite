@@ -2681,7 +2681,7 @@
                                         </Grid>
                                     </Border>
 
-                                    <!-- Remove Unused -->
+                                    <!-- Remove worksets that are not in the source list -->
                                     <Border Style="{StaticResource T3.Card}" Padding="16,12">
                                         <Grid>
                                             <Grid.ColumnDefinitions>
@@ -2689,11 +2689,11 @@
                                                 <ColumnDefinition Width="Auto"/>
                                             </Grid.ColumnDefinitions>
                                             <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
-                                                <TextBlock Text="Remove Unused" Style="{StaticResource T3.BodyStrong}"/>
+                                                <TextBlock Text="Remove Unlisted" Style="{StaticResource T3.BodyStrong}"/>
                                                 <TextBlock Text="Removes worksets that are not listed in the source list above. Elements are moved to the closest matching workset before deletion."
                                                            Style="{StaticResource T3.Caption}" TextWrapping="Wrap" Margin="0,4,0,0"/>
                                             </StackPanel>
-                                            <Button Grid.Column="1" x:Name="btn_remove_unused" Content="Remove Unused"
+                                            <Button Grid.Column="1" x:Name="btn_remove_unused" Content="Remove Unlisted"
                                                     Style="{StaticResource T3.Button.Danger}"
                                                     VerticalAlignment="Center" Click="btn_remove_unused_click"
                                                     ToolTip="Remove worksets not in the source list"/>

@@ -4,18 +4,19 @@
 import os
 import sys
 
-from pyrevit import forms
-
-
 import System
 
+from GUI.T3Dialog import confirm, show_error, show_info, show_warning
 from GUI.WPF_Base import T3WPFWindow, set_items_source
 from Snippets._compat import eid_value
+from Snippets._picking import pick_element_ids
 from Snippets._units import project_length_unit, MILLIMETERS
 # Revit side shared with the rehost_to_level tool (core/tools/model.py).
+from Snippets.revit_handlers import silence_warnings
 from Snippets.wall_tools import adjust_element
 
 _XAML = os.path.join(os.path.dirname(__file__), 'Tools', 'WallAdjustBase.xaml')
+_TITLE = "Wall Adjust Base"
 
 try:
     import Autodesk.Revit.DB as DB
@@ -29,11 +30,8 @@ try:
         Floor,
         FamilyInstance,
         Level,
-        IFailuresPreprocessor,
-        FailureProcessingResult,
-        FailureSeverity,
     )
-    from Autodesk.Revit.UI.Selection import ObjectType, ISelectionFilter
+    from Autodesk.Revit.UI.Selection import ISelectionFilter
 except Exception:
     DB = None
 
@@ -43,16 +41,6 @@ import uuid
 # fixed __namespace__ would define the same .NET type twice and raise
 # "Duplicate type name within an assembly" (rule S15).
 _NS_SUFFIX = uuid.uuid4().hex[:8]
-
-
-class WarningSwallower(IFailuresPreprocessor if DB else object):
-    __namespace__ = "T3Lab.WallAdjustBase_Failures_" + _NS_SUFFIX
-
-    def PreprocessFailures(self, fa):
-        for f in fa.GetFailureMessages():
-            if f.GetSeverity() == FailureSeverity.Warning:
-                fa.DeleteWarning(f)
-        return FailureProcessingResult.Continue
 
 
 class ElementSelectionFilter(ISelectionFilter if DB else object):
@@ -137,25 +125,18 @@ class WallAdjustBaseWindow(T3WPFWindow):
     def btn_pick_clicked(self, sender, e):
         if not self._uidoc:
             return
-        self.Hide()
-        try:
-            refs = self._uidoc.Selection.PickObjects(
-                ObjectType.Element,
-                ElementSelectionFilter(),
-                "Select elements (Walls, Floors, Columns, Beams), then click Finish"
-            )
-            elems = []
-            if refs:
-                for r in refs:
-                    el = self._doc.GetElement(r.ElementId)
-                    if el:
-                        elems.append(el)
-            self._elements = elems
-        except Exception:
-            pass
-        finally:
-            self.Show()
-            self._update_selection_ui()
+        self.request_pick(self._pick_elements)
+
+    def _pick_elements(self):
+        ids, error = pick_element_ids(
+            self._uidoc, "Select elements (Walls, Floors, Columns, Beams), then click Finish",
+            ElementSelectionFilter())
+        if ids is not None:
+            elems = [self._doc.GetElement(i) for i in ids]
+            self._elements = [el for el in elems if el]
+        self._update_selection_ui()
+        if error:
+            self.txt_selection_status.Text = "Pick failed: {}".format(error)
 
     def win_minimize_clicked(self, sender, e):
         self.WindowState = System.Windows.WindowState.Minimized
@@ -165,12 +146,13 @@ class WallAdjustBaseWindow(T3WPFWindow):
 
     def btn_apply_clicked(self, sender, e):
         if not self._elements:
-            forms.alert("Please select at least one valid element!", title="Wall Adjust Base")
+            show_warning("No elements to adjust. Pick walls, floors, columns or beams first.",
+                         title=_TITLE, owner=self)
             return
 
         sel_idx = self.cmb_levels.SelectedIndex
         if sel_idx < 0 or sel_idx >= len(self._levels):
-            forms.alert("Please select a target level!", title="Wall Adjust Base")
+            show_warning("Choose a target level first.", title=_TITLE, owner=self)
             return
 
         target_level = self._levels[sel_idx].level
@@ -178,13 +160,19 @@ class WallAdjustBaseWindow(T3WPFWindow):
         if hasattr(self, 'rb_top') and self.rb_top and self.rb_top.IsChecked:
             adjust_base = False
 
+        count = "{} element{}".format(len(self._elements), "" if len(self._elements) == 1 else "s")
+        if not confirm("Move the {} of {} to level '{}'?".format(
+                           "base" if adjust_base else "top", count, target_level.Name),
+                       title=_TITLE, ok_text="Adjust " + count,
+                       details="Offsets are recalculated, so elements keep their 3D position. "
+                               "One Ctrl+Z undoes the whole run.", owner=self):
+            return
+
         adjusted = 0
         failed = 0
 
         t = Transaction(self._doc, "T3Lab: Auto Adjust Offset")
-        opts = t.GetFailureHandlingOptions()
-        opts.SetFailuresPreprocessor(WarningSwallower())
-        t.SetFailureHandlingOptions(opts)
+        silence_warnings(t)
 
         t.Start()
         try:
@@ -197,17 +185,19 @@ class WallAdjustBaseWindow(T3WPFWindow):
             t.Commit()
         except Exception as ex:
             t.RollBack()
-            forms.alert("Error adjusting offsets:\n{}".format(str(ex)), title="Wall Adjust Base")
+            show_error("Nothing was changed: Revit refused the new offsets.", title=_TITLE,
+                       details=str(ex), owner=self)
             return
 
-        msg = "Adjusted {} element(s) to level '{}' preserving 3D position.".format(
-            adjusted, target_level.Name
-        )
+        msg = "Adjusted {} of {} to level '{}', 3D position kept.".format(
+            adjusted, count, target_level.Name)
+        details = None
         if failed > 0:
-            msg += "\n{} element(s) could not be updated.".format(failed)
+            details = ("{} could not be updated: the level or offset is read-only, or the top "
+                       "is unconnected.".format(failed))
 
         self.Close()
-        forms.alert(msg, title="Auto Adjust Base Offset")
+        (show_warning if failed else show_info)(msg, title=_TITLE, details=details)
 
     def _adjust_element(self, elem, new_level, adjust_base=True):
         return adjust_element(self._doc, elem, new_level, adjust_base)
@@ -215,7 +205,7 @@ class WallAdjustBaseWindow(T3WPFWindow):
 
 def show_wall_adjust_base(doc, uidoc):
     if not doc or not uidoc:
-        forms.alert("No active Revit document found.", title="Wall Adjust Base")
+        show_warning("No active Revit document found. Open a project first.", title=_TITLE)
         return
     win = WallAdjustBaseWindow(doc, uidoc)
-    win.ShowDialog()
+    win.show_dialog_with_picks()

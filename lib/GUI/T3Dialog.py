@@ -10,6 +10,7 @@ import os
 # Visibility assignment must use the real System.Windows.Visibility member --
 # `x.Visibility = 2` raises "int can not be converted to Enum implicitly".
 from System.Windows import Visibility as _Visibility
+from System.Windows import WindowStartupLocation as _StartupLocation
 
 try:
     from GUI.WPF_Base import T3WPFWindow as _WPFWindow
@@ -37,10 +38,11 @@ class T3Dialog(_WPFWindow):
     MODE_ERROR = "error"
     MODE_CONFIRM = "confirm"
     MODE_PROMPT = "prompt"      # confirm + one-line text answer (ask_for_string)
+    MODE_CHOICE = "choice"      # one button per choice, X / Esc = no answer (choose)
 
     def __init__(self, message, title="Notification", details=None,
                  mode="info", ok_text="OK", cancel_text="Cancel", danger=False, owner=None,
-                 default_text=u"", options=None):
+                 default_text=u"", options=None, choices=None):
         _WPFWindow.__init__(self, _XAML)
         self.result = False
         self.value = None
@@ -52,9 +54,9 @@ class T3Dialog(_WPFWindow):
         if owner:
             try:
                 self.Owner = owner
+                self.WindowStartupLocation = _StartupLocation.CenterOwner
             except Exception:
                 pass
-
 
         # Wire Title and Texts
         if hasattr(self, 'dlg_title') and self.dlg_title:
@@ -82,6 +84,12 @@ class T3Dialog(_WPFWindow):
 
         if options:
             self._add_options(options)
+
+        if choices:
+            self._add_choices(choices)
+            if getattr(self, 'btn_close_chrome', None) is not None:
+                self.btn_close_chrome.Click += self._on_cancel
+            return
 
         # Wire Events
         if hasattr(self, 'btn_ok') and self.btn_ok:
@@ -159,9 +167,30 @@ class T3Dialog(_WPFWindow):
             panel.Children.Add(box)
             self._option_boxes.append((key, box))
         panel.Visibility = _Visibility.Visible
-        # Room for the checkboxes; the details still scroll below them.
         self.Width = max(self.Width, 520)
-        self.Height = max(self.Height, 440)
+
+    def _add_choices(self, choices):
+        """First choice = Primary (right-most), the others Secondary to its left."""
+        from System.Windows import Thickness
+        from System.Windows.Controls import Button
+        self.btn_cancel.Visibility = _Visibility.Collapsed
+        self.btn_ok.Content = choices[0]
+        self.btn_ok.Click += self._picker(choices[0])
+        for label in choices[1:]:
+            button = Button()
+            button.Style = self.TryFindResource("T3.Button.Secondary")
+            button.Content = label
+            button.Margin = Thickness(0, 0, 8, 0)
+            button.Click += self._picker(label)
+            self.pnl_buttons.Children.Insert(0, button)
+        self.Width = max(self.Width, 240 + 130 * len(choices))
+
+    def _picker(self, label):
+        def pick(sender, e):
+            self.result = True
+            self.value = label
+            self.Close()
+        return pick
 
     def _on_ok(self, sender, e):
         self.result = True
@@ -267,6 +296,18 @@ def confirm_options(message, options, title="Confirm Action", ok_text="OK",
                 return dict((o[0], bool(o[3])) for o in options)
         except Exception:
             pass
+        return None
+
+
+def choose(message, choices, title="Choose", details=None, owner=None):
+    """The label of the button picked (first = Primary), or None when the dialog
+    is closed or cannot open: the caller must treat None as "do nothing risky"."""
+    try:
+        dlg = T3Dialog(message, title=title, details=details, mode=T3Dialog.MODE_CHOICE,
+                       owner=owner, choices=choices)
+        dlg.ShowDialog()
+        return dlg.value if dlg.result else None
+    except Exception:
         return None
 
 

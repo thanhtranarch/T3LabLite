@@ -432,12 +432,8 @@ def level_name_of(doc, element):
 
 def workset_name_of(doc, element):
     """Workset name of an element, '' in a non-workshared model."""
-    try:
-        if not doc.IsWorkshared:
-            return u""
-        return doc.GetWorksetTable().GetWorkset(element.WorksetId).Name
-    except Exception:
-        return u""
+    from Snippets._workset import workset_name
+    return workset_name(doc, element)
 
 
 def _workset_int(workset_id):

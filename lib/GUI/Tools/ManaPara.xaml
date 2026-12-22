@@ -3029,12 +3029,9 @@
                                     <TextBlock Text="Parameters to Load" Style="{StaticResource T3.Heading}"
                                                VerticalAlignment="Center"/>
                                     <StackPanel Grid.Column="1" Orientation="Horizontal">
-                                        <Button x:Name="btn_loader_select_new" Content="New Only"
-                                                Style="{StaticResource T3.Button.Secondary}" Margin="0,0,4,0"/>
-                                        <Button x:Name="btn_loader_select_all" Content="All"
-                                                Style="{StaticResource T3.Button.Secondary}" Margin="0,0,4,0"/>
-                                        <Button x:Name="btn_loader_select_none" Content="None"
-                                                Style="{StaticResource T3.Button.Secondary}"/>
+                                        <Button x:Name="btn_loader_select_new" Content="Select New"
+                                                Style="{StaticResource T3.Button.Secondary}"
+                                                ToolTip="Tick only the parameters the project does not have yet"/>
                                     </StackPanel>
                                 </Grid>
                             </Border>
@@ -3081,25 +3078,16 @@
                                     BorderBrush="{StaticResource T3.Border}" BorderThickness="0,1,0,0"
                                     Padding="16,8">
                                 <Grid>
-                                    <Grid.RowDefinitions>
-                                        <RowDefinition Height="Auto"/>
-                                        <RowDefinition Height="Auto"/>
-                                    </Grid.RowDefinitions>
-                                    <ProgressBar x:Name="prg_loader" Grid.Row="0"
-                                                 Style="{StaticResource T3.ProgressBar}"
-                                                 Visibility="Collapsed" Margin="0,0,0,8"/>
-                                    <Grid Grid.Row="1">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="Auto"/>
-                                        </Grid.ColumnDefinitions>
-                                        <TextBlock x:Name="txt_loader_status" Text="Import a config to begin."
-                                                   Style="{StaticResource T3.Caption}" VerticalAlignment="Center"/>
-                                        <Button x:Name="btn_loader_add" Grid.Column="1"
-                                                Content="Add Parameters to Project"
-                                                Style="{StaticResource T3.Button.Primary}"
-                                                IsDefault="True" IsEnabled="False"/>
-                                    </Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="txt_loader_status" Text="Import a config to begin."
+                                               Style="{StaticResource T3.Caption}" VerticalAlignment="Center"/>
+                                    <Button x:Name="btn_loader_add" Grid.Column="1"
+                                            Content="Add Parameters to Project"
+                                            Style="{StaticResource T3.Button.Primary}"
+                                            IsDefault="True" IsEnabled="False"/>
                                 </Grid>
                             </Border>
                         </Grid>
@@ -3107,7 +3095,6 @@
                 </TabControl>
                 </Border>
 
-                <!-- ══════════════════ ROW 2: UNIFIED FOOTER BAR ══════════════════ -->
             </Grid>
 
             <!-- ══════════════════ ROW 2: UNIFIED FOOTER BAR ══════════════════ -->
@@ -3123,6 +3110,17 @@
                                 Background="{StaticResource T3.Border}" VerticalAlignment="Center"/>
                         <TextBlock x:Name="txt_param_status_bar" Text="Ready"
                                    Style="{StaticResource T3.FooterStatus}" VerticalAlignment="Center"/>
+                    </StackPanel>
+                    <StackPanel x:Name="progress_panel" Grid.Column="1" Orientation="Horizontal"
+                                VerticalAlignment="Center" Margin="16,0,0,0" Visibility="Collapsed">
+                        <ProgressBar x:Name="pb_run" Style="{StaticResource T3.ProgressBar}" Width="160"
+                                     VerticalAlignment="Center" Margin="0,0,8,0"/>
+                        <Button x:Name="btn_stop" Style="{StaticResource T3.Button.Secondary}" Click="stop_clicked" ToolTip="Stop after the current parameter; what is done is kept">
+                            <StackPanel Orientation="Horizontal">
+                                <Path Data="{StaticResource T3.Glyph.stop}" Style="{StaticResource T3.Glyph.Lead}"/>
+                                <TextBlock Text="Stop" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
                     </StackPanel>
                 </Grid>
             </Border>

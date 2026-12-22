@@ -89,11 +89,11 @@ except ImportError:
     from Autodesk.Revit.DB.Structure import StructuralType
 
 from Autodesk.Revit.DB.PointClouds import PointCloudFilterFactory
-from Autodesk.Revit.UI import TaskDialog
 from Autodesk.Revit.UI.Selection import ObjectType, ISelectionFilter, PickBoxStyle
 from Autodesk.Revit.Exceptions import OperationCanceledException
 from pyrevit import forms, script
 from GUI.WPF_Base import T3WPFWindow, to_items_source
+from GUI.T3Dialog import confirm, show_error, show_info, show_warning
 
 # Path setup
 # ==============================================================================
@@ -367,11 +367,10 @@ class PointCloudModelWindow(T3WPFWindow):
             if view is None:
                 view = doc.ActiveView
             if not view.CropBoxActive:
-                TaskDialog.Show(
-                    "Point Cloud to Model",
-                    "The active view has no crop region enabled.\n"
+                show_warning("The active view has no crop region enabled.\n"
                     "Turn on the crop region, size it around the scan area, "
-                    "then click 'Use View Crop' again.")
+                    "then click 'Use View Crop' again.",
+                             title="Point Cloud to Model", owner=self)
                 return
             cb = view.CropBox
             tf = cb.Transform
@@ -407,30 +406,25 @@ class PointCloudModelWindow(T3WPFWindow):
 
     def btn_analyze_clicked(self, sender, e):
         if self._pc_instance is None:
-            TaskDialog.Show("Point Cloud to Model",
-                            "Please select a Point Cloud Instance first.")
+            show_warning("Please select a Point Cloud Instance first.",
+                         title="Point Cloud to Model", owner=self)
             return
         if self.rb_custom_region.IsChecked and self._custom_min_pt is None:
-            TaskDialog.Show("Point Cloud to Model",
-                            "Custom Region selected but no region defined.\n"
+            show_warning("Custom Region selected but no region defined.\n"
                             "Use 'Drag Region Box' or 'Use View Crop' first, "
-                            "or switch to Full Cloud Extent.")
+                            "or switch to Full Cloud Extent.",
+                         title="Point Cloud to Model", owner=self)
             return
         if REVIT_VERSION <= 2023:
             # Reading big clouds through the 2023 API can crash Revit itself
             # (ReCap engine AV — uncatchable). Warn and let the user back out.
-            from Autodesk.Revit.UI import TaskDialogCommonButtons, TaskDialogResult
-            td = TaskDialog("Point Cloud to Model")
-            td.MainInstruction = "Continue on Revit {}?".format(REVIT_VERSION)
-            td.MainContent = (
-                "Reading large point clouds through the Revit 2023 API can "
+            if not confirm(
+                "Continue on Revit {}?".format(REVIT_VERSION),
+                title="Point Cloud to Model", ok_text="Run Analysis", owner=self,
+                details="Reading large point clouds through the Revit 2023 API can "
                 "crash Revit itself (a point cloud engine bug outside this "
                 "tool). Save your work before continuing.\n\n"
-                "Revit 2026 reads the same clouds reliably.\n\n"
-                "Run the analysis now?")
-            td.CommonButtons = (TaskDialogCommonButtons.Yes
-                                | TaskDialogCommonButtons.No)
-            if td.Show() != TaskDialogResult.Yes:
+                "Revit 2026 reads the same clouds reliably."):
                 self.status_text.Text = u"Analysis cancelled."
                 return
         self.btn_analyze.IsEnabled = False
@@ -445,8 +439,7 @@ class PointCloudModelWindow(T3WPFWindow):
             import traceback
             logger.error("Analysis error: {}\n{}".format(ex, traceback.format_exc()))
             self._set_status(u"Analysis failed — see pyRevit log.")
-            TaskDialog.Show("Point Cloud to Model",
-                            u"Analysis error: {}".format(ex))
+            show_error(u"Analysis error: {}".format(ex), title="Point Cloud to Model", owner=self)
         finally:
             self.btn_analyze.IsEnabled = True
             try:
@@ -521,13 +514,12 @@ class PointCloudModelWindow(T3WPFWindow):
 
         if len(pts) < 50:
             self._set_status(u"Extraction returned {} points.".format(len(pts)))
-            TaskDialog.Show(
-                "Point Cloud to Model",
-                "Only {} points extracted. "
+            show_warning("Only {} points extracted. "
                 "The cloud may be out of range, unloaded or empty.\n"
                 "Check that the point cloud file (.rcp/.rcs) is loaded and "
                 "available offline (OneDrive cloud-only placeholders can't "
-                "be read), then try again.".format(len(pts)))
+                "be read), then try again.".format(len(pts)),
+                         title="Point Cloud to Model", owner=self)
             return
 
         self._set_status(u"Analyzing {} points…".format(len(pts)))
@@ -592,9 +584,8 @@ class PointCloudModelWindow(T3WPFWindow):
     def btn_generate_clicked(self, sender, e):
         selected = [el for el in self._detected_elements if el.Include]
         if not selected:
-            TaskDialog.Show(
-                "Point Cloud to Model",
-                "No elements selected. Check the Include checkboxes.")
+            show_warning("No elements selected. Check the Include checkboxes.",
+                         title="Point Cloud to Model", owner=self)
             return
 
         self.btn_generate.IsEnabled = False
@@ -614,15 +605,14 @@ class PointCloudModelWindow(T3WPFWindow):
                         u"manually.".format(n_stair))
             if errors:
                 msg += u"\n{} element(s) failed — see pyRevit log.".format(errors)
-            TaskDialog.Show("Point Cloud to Model", msg)
+            show_info(msg, title="Point Cloud to Model", owner=self)
             self.result = summary
             self.Close()
         except Exception as ex:
             import traceback
             logger.error("Generate error: {}\n{}".format(ex, traceback.format_exc()))
             self._set_status(u"Generation failed — see pyRevit log.")
-            TaskDialog.Show("Point Cloud to Model",
-                            u"Generation error: {}".format(ex))
+            show_error(u"Generation error: {}".format(ex), title="Point Cloud to Model", owner=self)
         finally:
             self.btn_generate.IsEnabled = True
 
@@ -703,17 +693,15 @@ def show_point_cloud_dialog(doc_param=None, uidoc_param=None):
 
     try:
         if not doc or not uidoc:
-            TaskDialog.Show(
-                "Point Cloud to Model",
-                u"No active document found.\nOpen a project and try again.")
+            show_warning(u"No active document found.\nOpen a project and try again.",
+                         title="Point Cloud to Model")
             return
 
         if not doc.ActiveView:
-            TaskDialog.Show(
-                "Point Cloud to Model",
-                u"This tool needs an active Revit view to select a point "
+            show_warning(u"This tool needs an active Revit view to select a point "
                 u"cloud in.\nOpen the model's plan or 3D view and run it "
-                u"from the T3Lab ribbon button.")
+                u"from the T3Lab ribbon button.",
+                         title="Point Cloud to Model")
             return
 
         state = {}
@@ -741,8 +729,7 @@ def show_point_cloud_dialog(doc_param=None, uidoc_param=None):
         logger.error("Point Cloud to Model error: {}".format(ex))
         import traceback
         logger.error(traceback.format_exc())
-        TaskDialog.Show("Point Cloud to Model",
-                        u"Unexpected error: {}".format(ex))
+        show_error(u"Unexpected error: {}".format(ex), title="Point Cloud to Model")
 
 
 if __name__ == '__main__':

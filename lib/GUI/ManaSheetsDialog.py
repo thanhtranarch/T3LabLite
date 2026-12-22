@@ -14,7 +14,7 @@ clr.AddReference('WindowsBase')
 
 import System
 from System.Windows import (Thickness, GridLength, GridUnitType,
-                             MessageBox, MessageBoxButton, MessageBoxImage, MessageBoxResult, WindowState)
+                             WindowState)
 from System.Windows.Controls import (RowDefinition, ColumnDefinition, Border,
                                       StackPanel, TextBlock, TextBox, Button,
                                       ComboBox, ComboBoxItem, DataGrid, Orientation,
@@ -32,6 +32,8 @@ from GUI.WPF_Base import T3WPFWindow
 from Autodesk.Revit.DB import FilteredElementCollector, ViewSheet, Transaction
 
 from Snippets._compat import eid_value
+from Snippets.schedule_data import write_xlsx
+from Snippets.xlsx_table import Workbook
 
 # Add Services/SheetManager directory to sys.path so we can import modules
 GUI_DIR = os.path.dirname(__file__)
@@ -44,7 +46,6 @@ if SERVICES_DIR not in sys.path:
 try:
     from Services.SheetManager.sheet_core.revit_service import RevitService
     from Services.SheetManager.sheet_core.data_models import ChangeTracker, SheetModel
-    from Services.SheetManager.excel_service import ExcelService
     from Services.SheetManager.viewsheet_sets_service import ViewSheetSetsService
     from Services.SheetManager.place_views_service import PlaceViewsService
     from Services.SheetManager.custom_parameters_service import CustomParametersService
@@ -66,6 +67,7 @@ XAML_FILE = os.path.join(GUI_DIR, 'Tools', 'ManaSheets.xaml')
 from GUI.ProgressPauseMixin import ProgressPauseMixin
 from GUI.DataGridColumnFilter import ColumnFilterController
 from GUI import GridPendingEdits as _pend
+from GUI.T3Dialog import choose, confirm, show_error, show_info, show_warning
 from core import mana_sheets as _sheets
 
 # Row fields the grid lets the user edit. Each needs a matching `dirty_<field>`
@@ -164,11 +166,6 @@ class SheetManagerWindow(T3WPFWindow):
         self.change_tracker = ChangeTracker()
         
         try:
-            self.excel_service = ExcelService()
-        except:
-            self.excel_service = None
-            
-        try:
             self.sheet_sets_service = ViewSheetSetsService(self.doc)
         except:
             self.sheet_sets_service = None
@@ -201,8 +198,6 @@ class SheetManagerWindow(T3WPFWindow):
         # Bind events: SHEETS Tab
         self.sheets_search_box.TextChanged += self._on_sheets_search_changed
         self.sheets_filter_combo.SelectionChanged += self._on_sheets_filter_changed
-        self.sheets_select_all_btn.Click += self._on_sheets_select_all
-        self.sheets_clear_btn.Click += self._on_sheets_clear_all
 
         # Progress Pause/Stop (ProgressPauseMixin)
         if getattr(self, "ms_btn_pause", None) is not None:
@@ -277,10 +272,8 @@ class SheetManagerWindow(T3WPFWindow):
             return
         count = sum(_pend.pending_count(getattr(self, name, [])) for name in ['all_sheets'])
         if count:
-            args.Cancel = MessageBox.Show(
-                "Discard {} unapplied changes and close?".format(count),
-                "Unapplied changes", MessageBoxButton.YesNo,
-                MessageBoxImage.Question) != MessageBoxResult.Yes
+            args.Cancel = not confirm("Discard {} unapplied changes and close?".format(count),
+                                  title="Unapplied changes", ok_text="Discard", cancel_text="Keep Editing", danger=True, owner=self)
 
     def begin_progress(self, maximum=100, disable=None):
         self._mana_busy = True
@@ -411,18 +404,6 @@ class SheetManagerWindow(T3WPFWindow):
     def _on_sheets_filter_changed(self, sender, args):
         self._apply_sheets_filters()
 
-    def _on_sheets_select_all(self, sender, args):
-        for s in self.filtered_sheets:
-            s.is_selected = True
-        self.sheets_grid.Items.Refresh()
-        self._update_sheets_summary()
-
-    def _on_sheets_clear_all(self, sender, args):
-        for s in self.filtered_sheets:
-            s.is_selected = False
-        self.sheets_grid.Items.Refresh()
-        self._update_sheets_summary()
-
     def _on_sheets_selection_changed(self, sender, args):
         self._update_sheets_summary()
 
@@ -525,7 +506,7 @@ class SheetManagerWindow(T3WPFWindow):
                 self._load_sheets_data()
                 self._apply_sheets_filters()
             except Exception as e:
-                MessageBox.Show("Error showing ViewSheet Sets dialog:\n{}".format(str(e)), "Error")
+                show_error("Error showing ViewSheet Sets dialog:\n{}".format(str(e)), owner=self)
 
     def _selected_sheet_elements(self):
         """Prefer visible checked rows, falling back to current grid selection."""
@@ -539,7 +520,8 @@ class SheetManagerWindow(T3WPFWindow):
             return
         selected = self._selected_sheet_elements()
         if not selected:
-            MessageBox.Show("Please select sheets to place views on.", "No Selection")
+            show_warning("Please select sheets to place views on.",
+                         title="No Selection", owner=self)
             return
         if self.place_views_service:
             try:
@@ -549,14 +531,15 @@ class SheetManagerWindow(T3WPFWindow):
                 self._load_sheets_data()
                 self._apply_sheets_filters()
             except Exception as e:
-                MessageBox.Show("Error showing Place Views dialog:\n{}".format(str(e)), "Error")
+                show_error("Error showing Place Views dialog:\n{}".format(str(e)), owner=self)
 
     def _on_sheets_custom_params(self, sender, args):
         if not self._flush_edits():
             return
         selected = self._selected_sheet_elements()
         if not selected:
-            MessageBox.Show("Please select sheets to edit parameters.", "No Selection")
+            show_warning("Please select sheets to edit parameters.",
+                         title="No Selection", owner=self)
             return
         if self.params_service:
             try:
@@ -566,118 +549,74 @@ class SheetManagerWindow(T3WPFWindow):
                 self._load_sheets_data()
                 self._apply_sheets_filters()
             except Exception as e:
-                MessageBox.Show("Error showing Custom Parameters dialog:\n{}".format(str(e)), "Error")
+                show_error("Error showing Custom Parameters dialog:\n{}".format(str(e)), owner=self)
 
     def _on_sheets_excel(self, sender, args):
         if not self._flush_edits():
             return
-        if not self.excel_service:
-            MessageBox.Show("Excel Service is not initialized.", "Error")
-            return
-            
         from System.Windows.Forms import SaveFileDialog, OpenFileDialog, DialogResult
-        result = MessageBox.Show(
-            "Do you want to EXPORT the current list to Excel?\n(Select No if you want to IMPORT from Excel)",
-            "Excel Import/Export", MessageBoxButton.YesNoCancel, MessageBoxImage.Question
-        )
-        
-        if result == MessageBoxResult.Yes:
-            # EXPORT
+        result = choose("Export the listed sheets to Excel, or import changes from an Excel file?",
+                        ["Export", "Import"], title="Excel", owner=self)
+        if result == "Export":
             sfd = SaveFileDialog()
             sfd.Filter = "Excel Files (*.xlsx)|*.xlsx"
             sfd.FileName = "T3Lab_SheetManager_Export.xlsx"
             if sfd.ShowDialog() == DialogResult.OK:
-                try:
-                    sheets_list = list(self.filtered_sheets)
-                    # Convert model properties to dictionary format for excel_service
-                    data_to_export = []
-                    for s in sheets_list:
-                        data_to_export.append({
-                            "sheet_number": s.sheet_number,
-                            "sheet_name": s.sheet_name,
-                            "designed_by": s.designed_by,
-                            "checked_by": s.checked_by,
-                            "drawn_by": s.drawn_by,
-                            "approved_by": s.approved_by,
-                            "id": eid_value(s.id)
-                        })
-                    self.excel_service.export_sheets(sfd.FileName, data_to_export)
-                    MessageBox.Show("Successfully exported sheets to Excel.", "Export Successful")
-                except Exception as ex:
-                    MessageBox.Show("Error exporting Excel: {}".format(str(ex)), "Error")
-                    
-        elif result == MessageBoxResult.No:
-            # IMPORT
+                self._export_excel(sfd.FileName)
+        elif result == "Import":
             ofd = OpenFileDialog()
             ofd.Filter = "Excel Files (*.xlsx)|*.xlsx"
             if ofd.ShowDialog() == DialogResult.OK:
-                try:
-                    imported_data = self.excel_service.import_sheets(ofd.FileName)
-                    if not imported_data:
-                        MessageBox.Show("No valid sheet updates found in Excel file.", "Excel Import")
-                        return
-                        
-                    t = Transaction(self.doc, "Excel Sync Sheet Parameters")
-                    t.Start()
-                    
-                    sheets_by_id = {eid_value(s.id): s for s in self.all_sheets}
-                    sheets_by_number = {}
-                    for s in self.all_sheets:
-                        sheets_by_number.setdefault(str(s.sheet_number), s)
-                    success = 0
-                    failed = 0
+                self._import_excel(ofd.FileName)
 
-                    self.begin_progress(len(imported_data))
-                    for _idx, row in enumerate(imported_data):
-                        if self.is_cancelled:
-                            break
-                        self.step_progress(_idx, "Syncing sheet {}/{}...".format(_idx + 1, len(imported_data)))
-                        # Match by ElementId first (exported files carry it, so
-                        # number/name can be freely edited); fall back to the
-                        # original sheet number for hand-made files without an ID.
-                        item = sheets_by_id.get(row.get("id"))
-                        if item is None:
-                            item = sheets_by_number.get(str(row.get("sheet_number", "")))
-                        if item is not None:
-                            try:
-                                if "sheet_number" in row:
-                                    item.sheet_number = str(row["sheet_number"])
-                                if "sheet_name" in row:
-                                    item.sheet_name = str(row["sheet_name"])
-                                
-                                # Assign standard parameters
-                                for param_name in ["designed_by", "checked_by", "drawn_by", "approved_by"]:
-                                    if param_name in row:
-                                        setattr(item, param_name, str(row[param_name]))
-                                        
-                                # Lookup and update Revit parameters
-                                element = item.element
-                                for map_name, rev_name in [("designed_by", "Designed By"), 
-                                                           ("checked_by", "Checked By"), 
-                                                           ("drawn_by", "Drawn By"), 
-                                                           ("approved_by", "Approved By")]:
-                                    val = row.get(map_name)
-                                    if val:
-                                        param = element.LookupParameter(rev_name)
-                                        if param and not param.IsReadOnly:
-                                            param.Set(str(val))
-                                            
-                                # Apply sheet number & name update in transaction
-                                self.revit_service.update_sheet(item)
-                                item.commit_changes()
-                                success += 1
-                            except:
-                                failed += 1
-                                
-                    t.Commit()
-                    _cancelled = self.is_cancelled
-                    self.end_progress()
-                    _pfx = "Excel Sync Cancelled" if _cancelled else "Excel Sync Completed"
-                    MessageBox.Show("{}.\nUpdated: {}\nFailed: {}".format(_pfx, success, failed), "Excel Import")
-                    self._on_sheets_refresh(None, None)
-                except Exception as ex:
-                    self.end_progress()
-                    MessageBox.Show("Error importing Excel: {}".format(str(ex)), "Error")
+    def _export_excel(self, path):
+        items = list(self.filtered_sheets)
+        try:
+            write_xlsx(path, [_sheets.excel_sheet(items, eid_value)])
+        except Exception as ex:
+            show_error("The sheets were not exported: {}\n\nClose the file if it is open in "
+                       "Excel, then try again.".format(ex), owner=self)
+            return
+        show_info("Exported {} sheet{} to:\n{}\n\nEdit the file and import it here; keep the "
+                  "ID column.".format(len(items), "" if len(items) == 1 else "s", path),
+                  title="Export Successful", owner=self)
+
+    def _import_excel(self, path):
+        """Stage the edited cells like typed ones; Apply Changes writes them."""
+        try:
+            with Workbook(path) as book:
+                updates = _sheets.excel_updates(book.text_rows())
+        except Exception as ex:
+            show_error("The Excel file could not be read: {}".format(ex), owner=self)
+            return
+        by_id = {eid_value(s.id): s for s in self.all_sheets}
+        by_number = {s._mana_original["sheet_number"]: s for s in self.all_sheets}
+        staged = unmatched = 0
+        for data in updates:
+            # ID first, so the number can be edited; the number for files made by hand.
+            item = by_id.get(data.get("id")) or by_number.get(data.get("sheet_number"))
+            if item is None:
+                unmatched += 1
+                continue
+            for field in SHEET_EDIT_FIELDS:
+                if field not in data:
+                    continue
+                setattr(item, field, data[field])
+                if _pend.same_text(data[field], item._mana_original[field]):
+                    _pend.unstage(item, field)
+                else:
+                    _pend.stage(item, field, data[field])
+                    staged += 1
+            if _pend.has_pending(item):
+                self.change_tracker.track_modification(item)
+            else:
+                self._untrack(item)
+        self._apply_sheets_filters()
+        self.sheets_grid.Items.Refresh()
+        text = "{} edited cell{} waiting for Apply Changes.".format(staged, "" if staged == 1 else "s")
+        if unmatched:
+            text += " {} row{} matched no sheet.".format(unmatched, "" if unmatched == 1 else "s")
+        (show_info if staged else show_warning)(text, title="Excel Import", owner=self)
 
     def _on_sheets_refresh(self, sender, args):
         if not self._flush_edits():
@@ -695,8 +634,7 @@ class SheetManagerWindow(T3WPFWindow):
         for item in staged:
             self.change_tracker.track_modification(item)
         if not staged:
-            MessageBox.Show("No pending changes to apply.", "Info",
-                            MessageBoxButton.OK, MessageBoxImage.Information)
+            show_info("No pending changes to apply.", title="Apply Changes", owner=self)
             return
 
         modified = len(staged)
@@ -705,8 +643,8 @@ class SheetManagerWindow(T3WPFWindow):
             cells, "" if cells == 1 else "s",
             modified, "" if modified == 1 else "s")
 
-        result = MessageBox.Show(msg, "Confirm Changes", MessageBoxButton.YesNo, MessageBoxImage.Question)
-        if result != MessageBoxResult.Yes:
+        result = confirm(msg, title="Confirm Changes", ok_text="Apply", owner=self)
+        if not result:
             return
         self.begin_progress(len(staged), disable=[sender])
         try:
@@ -736,10 +674,9 @@ class SheetManagerWindow(T3WPFWindow):
                 len(_pend.pending_rows(self.all_sheets)))
             if errors:
                 msg += "\nFailed (edits retained):\n" + "\n".join(errors)
-            MessageBox.Show(msg, "Apply Complete", MessageBoxButton.OK,
-                            MessageBoxImage.Information)
+            show_info(msg, title="Apply Complete", owner=self)
         except Exception as ex:
-            MessageBox.Show("Error applying changes: {}".format(ex), "Error")
+            show_error("Error applying changes: {}".format(ex), owner=self)
         finally:
             self.end_progress()
 
@@ -784,7 +721,8 @@ class SheetManagerWindow(T3WPFWindow):
             return False
         selected = [item for item in self.renumber_items if item.IsSelected]
         if not selected:
-            MessageBox.Show("Please select sheets in the preview grid first.", "Info")
+            show_warning("Please select sheets in the preview grid first.",
+                         title="Nothing Selected", owner=self)
             return False
         try:
             start = int(self.renum_start_box.Text)
@@ -795,7 +733,7 @@ class SheetManagerWindow(T3WPFWindow):
                 (item.sheet_model.element, "{}{}{}".format(prefix, start + index * step, suffix))
                 for index, item in enumerate(selected)])
         except (ValueError, TypeError) as ex:
-            MessageBox.Show("Invalid renumber preview: {}".format(ex), "Error")
+            show_error("Invalid renumber preview: {}".format(ex), owner=self)
             return False
         # Publish only a completely validated plan; Run never uses stale values.
         for item, (_, number) in zip(selected, pairs):
@@ -809,10 +747,9 @@ class SheetManagerWindow(T3WPFWindow):
             return
         selected = [item for item in self.renumber_items if item.IsSelected]
         pairs = [(item.sheet_model.element, item.preview_number) for item in selected]
-        result = MessageBox.Show(
-            "Renumber {} selected sheet(s)?".format(len(selected)),
-            "Confirm Renumber", MessageBoxButton.YesNo, MessageBoxImage.Question)
-        if result != MessageBoxResult.Yes:
+        result = confirm("Renumber {} selected sheet(s)?".format(len(selected)),
+                         title="Confirm Renumber", ok_text="Renumber", owner=self)
+        if not result:
             return
         self.begin_progress(len(pairs) * 2, disable=[sender])
         try:
@@ -820,11 +757,12 @@ class SheetManagerWindow(T3WPFWindow):
                 return self.step_progress(index, "Renumbering {}/{}...".format(index, total))
             count = _sheets.renumber_sheets(self.doc, pairs, progress=progress)
         except Exception as ex:
-            MessageBox.Show("Renumber did not complete: {}".format(ex), "Error")
+            show_error("Renumber did not complete: {}".format(ex), owner=self)
         else:
             # Reload committed values, retaining all independent staged edits.
             self._on_renum_refresh(None, None)
-            MessageBox.Show("Renumbered successfully: {}".format(count), "Renumber Complete")
+            show_info("Renumbered successfully: {}".format(count),
+                      title="Renumber Complete", owner=self)
         finally:
             self.end_progress()
 
@@ -835,6 +773,7 @@ class SheetManagerWindow(T3WPFWindow):
     def select_all_sheets_grid_clicked(self, sender, e):
         """Header checkbox: chon/bo chon moi dong dang hien thi cua sheets_grid."""
         self.toggle_all_rows(self.sheets_grid, "is_selected", sender.IsChecked)
+        self._update_sheets_summary()
 
     def select_all_renum_grid_clicked(self, sender, e):
         """Header checkbox: chon/bo chon moi dong dang hien thi cua renum_grid."""
@@ -858,7 +797,4 @@ def show_sheet_manager():
             traceback.print_exc()
         except Exception:
             pass
-        MessageBox.Show(
-            "Error starting Sheet Manager:\n\n{}".format(str(e)),
-            "Error", MessageBoxButton.OK, MessageBoxImage.Error
-        )
+        show_error("Error starting Sheet Manager:\n\n{}".format(str(e)))

@@ -42,7 +42,9 @@ from System.Windows.Threading import Dispatcher, DispatcherPriority
 
 from pyrevit import revit, DB, forms, script
 from GUI.WPF_Base import T3WPFWindow
+from GUI.T3Dialog import show_error
 from Snippets._compat import disposing
+from core.paths import user_data_path
 
 # Worldwide (keyless) boundary lookup — OpenStreetMap based
 try:
@@ -74,9 +76,9 @@ except ImportError:
 # ==================================================
 logger = script.get_logger()
 
-# Config file
-CONFIG_DIR = os.path.join(os.path.expanduser("~"), ".t3lab")
-CONFIG_FILE = os.path.join(CONFIG_DIR, "property_line_config.json")
+# Copied once from ~/.t3lab, where it lived before 2026-12-22.
+CONFIG_FILE = user_data_path("property_line_config.json", legacy=[
+    os.path.join(os.path.expanduser("~"), ".t3lab", "property_line_config.json")])
 
 # Lightbox API  (base URL includes version prefix per the OpenAPI spec)
 LIGHTBOX_BASE              = "https://api.lightboxre.com"
@@ -122,11 +124,6 @@ if HAS_PARCEL_MAP:
 # ╚═╝╚═╝╝╚╝╚  ╩╚═╝ CONFIG HELPERS
 # ==================================================
 
-def ensure_config_dir():
-    if not os.path.exists(CONFIG_DIR):
-        os.makedirs(CONFIG_DIR)
-
-
 def load_config():
     try:
         if os.path.exists(CONFIG_FILE):
@@ -139,7 +136,6 @@ def load_config():
 
 def save_config(data):
     try:
-        ensure_config_dir()
         existing = load_config()
         existing.update(data)
         with open(CONFIG_FILE, 'w') as f:
@@ -792,7 +788,8 @@ def get_project_base_point(doc):
 def set_project_geo_location(doc, lat, lon, place_name=None):
     """
     Point the project's site location at the parcel (Revit stores latitude and
-    longitude in radians).  Runs in its own transaction.
+    longitude in radians).  Runs in its own transaction; create_boundary()
+    groups it with the lines so one Ctrl+Z undoes both.
 
     Returns True on success; logs and returns False if the API refuses.
     """
@@ -918,6 +915,24 @@ def create_property_lines_in_revit(doc, coordinates, elevation_ft=0.0,
         t.Commit()
 
     return lines_created, kind
+
+
+def create_boundary(doc, parcel, coords, elevation_ft, line_cat, origin_mode, set_geo):
+    """Draw the parcel and, with `set_geo`, set the project location: one undo step.
+
+    Returns (count, kind, geo_ok); geo_ok is None when the location was not asked for.
+    """
+    with disposing(DB.TransactionGroup(doc, "T3Lab: Property Line")) as group:
+        group.Start()
+        count, kind = create_property_lines_in_revit(
+            doc, coords, elevation_ft, line_cat, origin_mode,
+            vn2000_points=getattr(parcel, "vn2000_points", None))
+        geo_ok = None
+        if set_geo:
+            geo_ok = set_project_geo_location(doc, parcel.lat, parcel.lon,
+                                              parcel.display_address)
+        group.Assimilate()
+    return count, kind, geo_ok
 
 
 def native_property_line_available():
@@ -1908,20 +1923,18 @@ class PropertyLineDialog(T3WPFWindow):
         self._set_status("Creating property lines in Revit...", busy=True)
         self.btn_create.IsEnabled = False
 
-        vn_pts = getattr(self._selected_parcel, "vn2000_points", None)
+        parcel = self._selected_parcel
         try:
-            count, kind = create_property_lines_in_revit(
-                doc, coords, elevation_ft, line_cat, origin_mode, vn2000_points=vn_pts
-            )
+            count, kind, geo_ok = create_boundary(
+                doc, parcel, coords, elevation_ft, line_cat, origin_mode,
+                self._wants_geo_location())
             logger.info("Boundary created: {} segments as {}".format(count, kind))
 
             msg = u"Done! Created {} segment(s) as {} for: {}".format(
-                count, kind, self._selected_parcel.display_address)
+                count, kind, parcel.display_address)
 
-            if self._wants_geo_location():
-                parcel = self._selected_parcel
-                if set_project_geo_location(doc, parcel.lat, parcel.lon,
-                                            parcel.display_address):
+            if geo_ok is not None:
+                if geo_ok:
                     msg += u"  ·  Project location set to {:.5f}, {:.5f}.".format(
                         parcel.lat or 0.0, parcel.lon or 0.0)
                 else:
@@ -2006,7 +2019,4 @@ def show_property_line_dialog():
     except Exception as ex:
         logger.error("Failed to open Property Line dialog: {}".format(ex))
         logger.error(traceback.format_exc())
-        forms.alert(
-            "Property Line Tool error:\n{}".format(ex),
-            title="Property Line Tool"
-        )
+        show_error("Property Line Tool error:\n{}".format(ex), title="Property Line Tool")

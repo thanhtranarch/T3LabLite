@@ -77,7 +77,7 @@ ELEMENT_TYPES_CATEGORIES = [
         "icon": u"\U0001F3A8",  # 🎨
         "scanner_class": "MaterialScanner",
         "group_id": "element_types",
-        "description": "Materials not used by any elements or views",
+        "description": "Materials no type, element or painted face uses",
         "default_checked": True,
         "safety_level": SAFETY_SAFE,
         "priority": PRIORITY_HIGH
@@ -88,7 +88,7 @@ ELEMENT_TYPES_CATEGORIES = [
         "icon": u"\u2501\u2501",  # ━━
         "scanner_class": "LinePatternScanner",
         "group_id": "element_types",
-        "description": "Line patterns not used by any lines or model edges",
+        "description": "Line patterns no object style, type or view override uses",
         "default_checked": True,
         "safety_level": SAFETY_SAFE,
         "priority": PRIORITY_HIGH
@@ -99,7 +99,7 @@ ELEMENT_TYPES_CATEGORIES = [
         "icon": u"\u2593\u2593",  # ▓▓
         "scanner_class": "FillPatternScanner",
         "group_id": "element_types",
-        "description": "Fill patterns not used by materials or filled regions",
+        "description": "Fill patterns no material, type or view override uses",
         "default_checked": True,
         "safety_level": SAFETY_SAFE,
         "priority": PRIORITY_HIGH

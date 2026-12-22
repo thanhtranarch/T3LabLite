@@ -1,19 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" data-icon-style="t3clay">
-  <!-- hai tuong noi chu L; o noi coral -->
-<!-- T3 CLAY DEFS - sinh boi dev/build_icons.py tu dev/icons/tokens.json, khong sua tay -->
-<defs>
-<linearGradient id="g-coral" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#DE7D78"/><stop offset="1" stop-color="#D1645F"/></linearGradient>
-<linearGradient id="g-ink" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#34484C"/><stop offset="1" stop-color="#1F3135"/></linearGradient>
-<linearGradient id="g-mist" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#D5DADB"/><stop offset="1" stop-color="#B3BCBE"/></linearGradient>
-<linearGradient id="g-paper" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#ECEFEF"/></linearGradient>
-<linearGradient id="g-slate" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7B878A"/><stop offset="1" stop-color="#5C686B"/></linearGradient>
-<filter id="sh" x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="1.5" stdDeviation="1.2" flood-color="#0B1214" flood-opacity="0.28"/></filter>
-</defs>
-<!-- /T3 CLAY DEFS -->
-  <g filter="url(#sh)">
-    <rect x="8" y="8" width="14" height="34" rx="3" fill="url(#g-ink)"/>
-    <rect x="30" y="42" width="26" height="14" rx="3" fill="url(#g-ink)"/>
-    <rect x="8" y="42" width="22" height="14" rx="3" fill="url(#g-coral)"/>
-    <rect x="12" y="46" width="6" height="2.5" rx="1.25" fill="#DE7D78"/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" data-icon-style="t3gon">
+  <polygon points="4,3 12,3 12,20 4,28" fill="#B4C6CC" stroke="#B4C6CC" stroke-width="1.40" stroke-linejoin="round"/>
+  <polygon points="4,28 12,20 28,20 28,28" fill="#14363E" stroke="#14363E" stroke-width="1.40" stroke-linejoin="round"/>
+  <path d="M4,28 L12,20" fill="none" stroke="#EE5A51" stroke-width="2.00" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

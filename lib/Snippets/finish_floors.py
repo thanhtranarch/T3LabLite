@@ -1,48 +1,18 @@
 # -*- coding: utf-8 -*-
-"""Floors under rooms (Room to Floor) and under doors (Door Threshold).
+"""Floors under rooms and threshold floors under doors (Finish Floors).
 
-Revit side of GUI/RoomToFloorDialog.py, GUI/DoorThresholdDialog.py and the
+Revit side of GUI/FinishFloorsDialog.py and the
 room_to_floor / create_door_thresholds tools (core/tools/model.py). Revit is
 imported inside functions: the MCP server (IronPython 2.7) and the tests load
 this module without it. Test: dev/test_tools_model_domain.py.
 """
 import logging
 
+from Snippets._builders import create_floor, make_loops
+from Snippets.revit_handlers import silence_warnings
+
 MM_TO_FT = 1.0 / 304.8
 _log = logging.getLogger('T3Lab.finish_floors')   # dialogs point it at pyRevit's logger
-_SWALLOWER = None
-
-
-def _warning_swallower():
-    """IFailuresPreprocessor that dismisses warnings (class built once, lazily)."""
-    global _SWALLOWER
-    if _SWALLOWER is None:
-        from Autodesk.Revit.DB import (IFailuresPreprocessor, FailureProcessingResult,
-                                       FailureSeverity)
-        from Snippets._compat import clr_namespace
-
-        class FinishFloorWarnings(IFailuresPreprocessor):
-            __namespace__ = clr_namespace('FinishFloors')
-
-            def PreprocessFailures(self, accessor):
-                for failure in accessor.GetFailureMessages():
-                    if failure.GetSeverity() == FailureSeverity.Warning:
-                        accessor.DeleteWarning(failure)
-                return FailureProcessingResult.Continue
-
-        _SWALLOWER = FinishFloorWarnings
-    return _SWALLOWER()
-
-
-def _silence(transaction):
-    opts = transaction.GetFailureHandlingOptions()
-    opts.SetFailuresPreprocessor(_warning_swallower())
-    transaction.SetFailureHandlingOptions(opts)
-
-
-def _revit_version(doc):
-    from Snippets._compat import revit_year
-    return revit_year(doc)
 
 
 # ── floor types ─────────────────────────────────────────────────────────────
@@ -90,7 +60,7 @@ def pick_floor_type(types, wanted=None):
     return None, None
 
 
-# ── Room to Floor ───────────────────────────────────────────────────────────
+# ── Rooms ───────────────────────────────────────────────────────────
 
 def room_problem(room):
     """Why no floor can be built under `room`, or None."""
@@ -109,7 +79,7 @@ def room_problem(room):
 
 
 class FloorGenerator(object):
-    """Creates one floor per room from its boundary (Room to Floor).
+    """Creates one floor per room from its boundary.
 
     failures: [(room, reason)] of the last generate_floors run.
     """
@@ -155,8 +125,7 @@ class FloorGenerator(object):
 
     def _create_one_floor(self, room, floor_type, offset_ft, is_structural_bool, use_finish):
         """Create a floor for a single room in its own Transaction. Returns floor or None."""
-        from Autodesk.Revit.DB import (BuiltInParameter, CurveArray, CurveLoop, Floor,
-                                       SpatialElementBoundaryLocation,
+        from Autodesk.Revit.DB import (BuiltInParameter, SpatialElementBoundaryLocation,
                                        SpatialElementBoundaryOptions, Transaction)
         from Snippets._compat import committed, disposing
         self.last_error = None
@@ -180,78 +149,16 @@ class FloorGenerator(object):
             if not room_boundaries:
                 return self._fail("no boundary")
 
-            new_floor = None
-
-            if _revit_version(self.doc) >= 2022:
-                from System.Collections.Generic import List
-                with disposing(Transaction(self.doc, "T3Lab: Create Floor")) as t:
-                    t.Start()
-                    profile = List[CurveLoop]()
-                    for loop in room_boundaries:
-                        curve_loop = CurveLoop()
-                        for seg in loop:
-                            curve = seg.GetCurve()
-                            if curve:
-                                curve_loop.Append(curve)
-                        if not curve_loop.IsOpen():
-                            profile.Add(curve_loop)
-
-                    if not profile.Count:
-                        return self._fail("boundary is not closed")
-
-                    new_floor = Floor.Create(self.doc, profile, floor_type.Id, level_id)
-
-                    if new_floor:
-                        if abs(offset_ft) > 0.0001:
-                            param = new_floor.get_Parameter(BuiltInParameter.FLOOR_HEIGHTABOVELEVEL_PARAM)
-                            if param:
-                                param.Set(offset_ft)
-                        if is_structural_bool:
-                            struct_param = new_floor.get_Parameter(BuiltInParameter.FLOOR_PARAM_IS_STRUCTURAL)
-                            if struct_param:
-                                struct_param.Set(1)
-
-                    _silence(t)
-                    if not committed(t):
-                        return self._fail("Revit rolled the floor back")
-
-            else:
-                floor_shape = room_boundaries[0]
-                openings = list(room_boundaries)[1:] if len(room_boundaries) > 1 else []
-
-                with disposing(Transaction(self.doc, "T3Lab: Create Floor")) as t:
-                    t.Start()
-                    curve_array = CurveArray()
-                    for seg in floor_shape:
-                        curve = seg.GetCurve()
-                        if curve:
-                            curve_array.Append(curve)
-
-                    new_floor = self.doc.Create.NewFloor(curve_array, floor_type, level, is_structural_bool)
-
-                    if new_floor and abs(offset_ft) > 0.0001:
-                        param = new_floor.get_Parameter(BuiltInParameter.FLOOR_HEIGHTABOVELEVEL_PARAM)
-                        if param:
-                            param.Set(offset_ft)
-
-                    _silence(t)
-                    if not committed(t):
-                        return self._fail("Revit rolled the floor back")
-
-                if new_floor and openings:
-                    with disposing(Transaction(self.doc, "T3Lab: Create Floor Openings")) as t2:
-                        t2.Start()
-                        for opening in openings:
-                            try:
-                                opening_curve = CurveArray()
-                                for seg in opening:
-                                    curve = seg.GetCurve()
-                                    if curve:
-                                        opening_curve.Append(curve)
-                                self.doc.Create.NewOpening(new_floor, opening_curve, True)
-                            except Exception:
-                                pass
-                        t2.Commit()
+            loops = make_loops([seg.GetCurve() for seg in loop] for loop in room_boundaries)
+            if not loops.Count:
+                return self._fail("boundary is not closed")
+            with disposing(Transaction(self.doc, "T3Lab: Create Floor")) as t:
+                t.Start()
+                silence_warnings(t)
+                new_floor = create_floor(self.doc, loops, floor_type.Id, level_id,
+                                         offset_ft, is_structural_bool)
+                if not committed(t):
+                    return self._fail("Revit rolled the floor back")
 
             return new_floor if new_floor else self._fail("Revit created no floor")
 
@@ -261,7 +168,7 @@ class FloorGenerator(object):
             return self._fail(short_error(ex))
 
 
-# ── Door Threshold ──────────────────────────────────────────────────────────
+# ── Doors ──────────────────────────────────────────────────────────
 
 def _get_wall_thickness_at_point(wall, point):
     """Measure the actual wall thickness at a given point by projecting it
@@ -341,7 +248,7 @@ def door_label(door):
 
 
 class ThresholdGenerator(object):
-    """Creates one threshold floor per door, wall-thick and door-wide (Door Threshold)."""
+    """Creates one threshold floor per door, wall-thick and door-wide."""
 
     def __init__(self, doc, unit=None):
         from Snippets._units import project_length_unit
@@ -349,13 +256,14 @@ class ThresholdGenerator(object):
         # Unit the error list is written in (the project's length unit).
         self.unit = unit or project_length_unit(doc)
 
-    def generate_thresholds(self, doors, floor_type, offset_mm):
-        """(new floors, created, errors, error messages); one Transaction."""
-        from Autodesk.Revit.DB import (BuiltInParameter, CurveLoop, Floor, Line, Transaction,
-                                       XYZ)
+    def generate_thresholds(self, doors, floor_type, offset_mm, progress_callback=None,
+                            cancel_check=None):
+        """(new floors, created, errors, error messages); one Transaction.
+
+        cancel_check() returning True keeps the thresholds made so far."""
+        from Autodesk.Revit.DB import Line, Transaction, XYZ
         from Snippets._compat import committed, disposing
         offset_ft = offset_mm * MM_TO_FT
-        modern = _revit_version(self.doc) >= 2022
 
         created_count = 0
         error_count = 0
@@ -364,9 +272,13 @@ class ThresholdGenerator(object):
 
         with disposing(Transaction(self.doc, "T3Lab: Door Threshold")) as t:
             t.Start()
-            _silence(t)
+            silence_warnings(t)
 
-            for door in doors:
+            for idx, door in enumerate(doors):
+                if cancel_check and cancel_check():
+                    break
+                if progress_callback:
+                    progress_callback(idx, len(doors))
                 label = door_label(door)
                 try:
                     level_id = door.LevelId
@@ -414,39 +326,11 @@ class ThresholdGenerator(object):
                     p3 = p + v * half_w + u * half_d
                     p4 = p - v * half_w + u * half_d
 
-                    c1 = Line.CreateBound(p1, p2)
-                    c2 = Line.CreateBound(p2, p3)
-                    c3 = Line.CreateBound(p3, p4)
-                    c4 = Line.CreateBound(p4, p1)
-
-                    loop = CurveLoop()
-                    loop.Append(c1)
-                    loop.Append(c2)
-                    loop.Append(c3)
-                    loop.Append(c4)
-
-                    new_floor = None
-
-                    if modern:
-                        from System.Collections.Generic import List
-                        profile = List[CurveLoop]()
-                        profile.Add(loop)
-                        new_floor = Floor.Create(self.doc, profile, floor_type.Id, level_id)
-                    else:
-                        from Autodesk.Revit.DB import CurveArray
-                        curve_array = CurveArray()
-                        curve_array.Append(c1)
-                        curve_array.Append(c2)
-                        curve_array.Append(c3)
-                        curve_array.Append(c4)
-                        new_floor = self.doc.Create.NewFloor(curve_array, floor_type, level, False)
-
+                    corners = (p1, p2, p3, p4)
+                    loops = make_loops([[Line.CreateBound(a, b) for a, b in
+                                         zip(corners, corners[1:] + corners[:1])]])
+                    new_floor = create_floor(self.doc, loops, floor_type.Id, level_id, offset_ft)
                     if new_floor:
-                        if abs(offset_ft) > 0.0001:
-                            param = new_floor.get_Parameter(BuiltInParameter.FLOOR_HEIGHTABOVELEVEL_PARAM)
-                            if param:
-                                param.Set(offset_ft)
-
                         new_floors.append(new_floor)
                         created_count += 1
 

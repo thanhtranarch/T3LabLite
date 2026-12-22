@@ -3,5 +3,5 @@ background:
   title: "#1A1F3135"
 layout:
   - CADToElements
-  - DatumSync
+  - ViewSync
   - Tools

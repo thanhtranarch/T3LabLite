@@ -27,10 +27,10 @@ the read-only list, the Assistant subsets and prompt (`lib/Intelligence/`), the 
 |---|---|---|
 | `export_sheets` | BatchOut | PDF / DWG / DXF / DGN by Revit sheet set, numbers, prefix; BatchOut profiles and naming; every file checked |
 | `rebar_wizard`, `inspect_rebar`, `rebar_tools`, `export_bvbs` | Rebar Wizard, Rebar Check, Cast Unit, Clone Drawing, BVBS Export | |
-| `sync_views`, `generate_room_views` | Crop Sync, Datum Sync, SheetGen | |
-| `auto_join`, `room_to_floor`, `rehost_to_level`, `cut_wall_openings`, `create_door_thresholds` | Auto Join, Room to Floor, Wall Adjust Base, Wall Cut Profile, Door Threshold | `room_to_floor` was hand-written in `server.py`; it is a spec now (same argument names, plus offset / structural / boundary) |
+| `sync_views`, `generate_room_views` | View Sync, SheetGen | |
+| `auto_join`, `room_to_floor`, `rehost_to_level`, `cut_wall_openings`, `create_door_thresholds` | Auto Join, Finish Floors, Wall Adjust Base, Wall Cut Profile | `room_to_floor` was hand-written in `server.py`; it is a spec now (same argument names, plus offset / structural / boundary) |
 | `build_from_point_cloud`, `cad_to_elements`, `auto_dimension` | Point Cloud, CAD to Elements, AutoDimension | Lite's server has no `detect_point_cloud_elements`: call `build_from_point_cloud` without `detections` and it detects itself |
-| `transfer_families`, `manage_groups`, `manage_worksets`, `smart_purge` | FamiTransfer, ManaGroup, ManaWorkset, Model Auditor | `transfer_families` runs on Lite's `family_transfer` (one target per call) |
+| `transfer_families`, `manage_groups`, `manage_worksets`, `smart_purge` | FamiTransfer, ManaGroup, ManaWorkset, Model Auditor | `transfer_families` can copy into several open projects in one call |
 | `schedule_roundtrip`, `link_models`, `cad_imports` | ManaSched, BatchLink, ManaDWG | |
 | `open_tool_window` | — | MCP clients only: opens a T3Lab window for the person (`PostCommand`) |
 
@@ -58,7 +58,7 @@ does not use. The bridge CLI and `t3lab_recipe` are ported on Lite's path (`docs
 ## Verify in Revit (restart Revit, do not Reload)
 
 1. These windows had their logic moved to `lib/Snippets` / `lib/Services` and must work as before:
-   BVBS Export, SheetGen, Room to Floor, Door Threshold, Wall Adjust Base, Wall Cut Profile,
+   BVBS Export, SheetGen, Finish Floors, Wall Adjust Base, Wall Cut Profile,
    Point Cloud, CAD to Elements, AutoDimension, Batch Link, ManaDWG (also gets dev's fix for
    deleting pinned CAD imports), BatchOut ("Match Revit display" moved to `Services/sheet_export.py`).
 2. One tool per row above from Claude Desktop (IronPython) and from the Assistant (CPython), with

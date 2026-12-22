@@ -67,7 +67,6 @@ from Autodesk.Revit.DB import (
     FillPatternElement,
     HorizontalTextAlignment,
 )
-from Autodesk.Revit.UI import TaskDialog
 from Autodesk.Revit.UI.Selection import ObjectType, ISelectionFilter
 from System.Windows import WindowState
 
@@ -113,6 +112,7 @@ from Snippets._units import project_length_unit, MILLIMETERS
 XAML_FILE  = os.path.join(os.path.dirname(__file__), 'Tools', 'TileLayout.xaml')
 
 from GUI.ProgressPauseMixin import ProgressPauseMixin
+from GUI.T3Dialog import show_error, show_warning
 
 # DEFINE VARIABLES
 # ==============================================================================
@@ -1139,7 +1139,7 @@ class TileLayoutWindow(T3WPFWindow):
         try:
             params = self._read_params()
         except ValueError as exc:
-            TaskDialog.Show("Input Error", str(exc))
+            show_error(str(exc), title="Input Error", owner=self)
             return False
         self._params = params
 
@@ -1842,7 +1842,7 @@ class TileLayoutWindow(T3WPFWindow):
             chosen.append((fi, match[0], getattr(fi, '_pattern', 'grid')))
 
         if not chosen:
-            TaskDialog.Show("Tile Layout", "No selections to apply.")
+            show_warning("No selections to apply.", title="Tile Layout", owner=self)
             return
 
         self.begin_progress(len(chosen))
@@ -1872,8 +1872,7 @@ class TileLayoutWindow(T3WPFWindow):
             uidoc.ActiveView = view
         except Exception as exc:
             self.end_progress()
-            TaskDialog.Show("Apply Error",
-                "{}\n\n{}".format(exc, traceback.format_exc()))
+            show_error(str(exc), title="Apply Error", details=traceback.format_exc(), owner=self)
             return
 
         cancelled = self.is_cancelled
@@ -1899,7 +1898,7 @@ class TileLayoutWindow(T3WPFWindow):
     def next_clicked(self, sender, args):
         if self._step == STEP_BOUNDARIES:
             if not self._floors:
-                TaskDialog.Show("Tile Layout", "Select floors first.")
+                show_warning("Select floors first.", title="Tile Layout", owner=self)
                 return
             self._step = STEP_PATTERN
             self._refresh_step_ui()
@@ -1919,7 +1918,7 @@ class TileLayoutWindow(T3WPFWindow):
         """Build a ReportGenerator on demand from the current selections.
         No report work is done until the user clicks an Export button."""
         if not getattr(self, '_applied', False) or not self._params:
-            TaskDialog.Show("Export", "Apply the layout first.")
+            show_warning("Apply the layout first.", title="Export", owner=self)
             return None
         chosen = []
         for fi in self._floors:
@@ -1928,7 +1927,7 @@ class TileLayoutWindow(T3WPFWindow):
             if not match: continue
             chosen.append((fi, match[0], getattr(fi, '_pattern', 'grid')))
         if not chosen:
-            TaskDialog.Show("Export", "No selections to export.")
+            show_warning("No selections to export.", title="Export", owner=self)
             return None
         return ReportGenerator(chosen, dict(self._params), self._floors,
                                unit=self._unit)
@@ -1947,7 +1946,7 @@ class TileLayoutWindow(T3WPFWindow):
             self.status_text.Text = "CSV saved: {}".format(
                 os.path.basename(dlg.FileName))
         except Exception as exc:
-            TaskDialog.Show("CSV Export Error", str(exc))
+            show_error(str(exc), title="CSV Export Error", owner=self)
 
     def export_report_clicked(self, sender, args):
         """Export a PDF report of ALL options for every floor.
@@ -1971,8 +1970,8 @@ class TileLayoutWindow(T3WPFWindow):
             else:
                 self.status_text.Text = "Report export cancelled."
         except Exception as exc:
-            TaskDialog.Show("Report Export Error",
-                "{}\n\n{}".format(exc, traceback.format_exc()))
+            show_error(str(exc),
+                       title="Report Export Error", details=traceback.format_exc(), owner=self)
 
     # ═════════════════════════════════════════════════════════════════════════
     # Input parsing
@@ -2057,7 +2056,7 @@ def show_tile_layout_dialog(doc_param=None, uidoc_param=None):
         except Exception:
             pass
     if not doc:
-        forms.alert("No active Revit document found.", title="Tile Layout")
+        show_warning("No active Revit document found.", title="Tile Layout")
         return
 
     floors = _initial_floors()

@@ -33,6 +33,8 @@ except ImportError:                 # stub test ngoài Revit không có class n�
 from System import Int64
 from System.Collections.Generic import List
 
+from Snippets._workset import workset_name
+
 # -- Scope (ô "Display" trên UI) -------------------------------------------
 SCOPE_VIEW = 'Active View'
 SCOPE_MODEL = 'Entire Model'
@@ -241,12 +243,7 @@ class ElementRecord(object):
         return 'Id %d' % self.id_int
 
     def _read_workset(self):
-        try:
-            table = self.doc.GetWorksetTable()
-            workset = table.GetWorkset(self.element.WorksetId)
-            return workset.Name if workset is not None else None
-        except Exception:
-            return None
+        return workset_name(self.doc, self.element) or None
 
     def _read_level(self):
         for param_id in (BuiltInParameter.FAMILY_LEVEL_PARAM,

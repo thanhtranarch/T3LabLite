@@ -42,7 +42,6 @@ __title__ = "Rebar Wizard"
 import io
 import json
 import math
-import os
 
 from Snippets._compat import (
     create_rebar_from_curves,
@@ -51,10 +50,10 @@ from Snippets._compat import (
     eid_value,
     elem_name,
     make_eid,
-    replace_file,
     short_error,
     to_feet,
     to_mm,
+    write_json,
     _revit_type,
 )
 from Snippets._assembly import Result, STATUS_OK, STATUS_SKIPPED, STATUS_FAILED
@@ -709,24 +708,8 @@ def load_presets(path):
 
 
 def save_presets(path, presets):
-    """Write {name: {kind: field dict}} atomically. Returns None or an error text."""
-    tmp = path + u".tmp"
-    try:
-        folder = os.path.dirname(path)
-        if folder and not os.path.isdir(folder):
-            os.makedirs(folder)
-        with io.open(tmp, "w", encoding="utf-8") as handle:
-            handle.write(u"%s" % json.dumps(presets, indent=2, sort_keys=True,
-                                            ensure_ascii=False))
-        replace_file(tmp, path)
-        return None
-    except (IOError, OSError, TypeError, ValueError) as exc:
-        try:
-            if os.path.exists(tmp):
-                os.remove(tmp)
-        except OSError:
-            pass
-        return short_error(exc)
+    """Write {name: {kind: field dict}}. Returns None or an error text."""
+    return write_json(path, presets)
 
 
 def preset_io(path):
@@ -1057,36 +1040,8 @@ def default_hook_name(hook_names):
     return u""
 
 
-_HANDLERS = None
-
-
 from Snippets._compat import clr_namespace   # per-load .NET type name (CLAUDE.md rule 5)
-def _warning_swallower():
-    """IFailuresPreprocessor that dismisses warnings and counts them (lazy, once)."""
-    global _HANDLERS
-    if _HANDLERS is not None:
-        return _HANDLERS
-    from Autodesk.Revit.DB import (IFailuresPreprocessor, FailureProcessingResult,
-                                   FailureSeverity)
-
-    class SwallowRebarWarnings(IFailuresPreprocessor):
-        # Static namespace is safe: lib/ modules are imported once per engine
-        # session, and the class is built lazily so tests never touch .NET.
-        __namespace__ = clr_namespace('RebarWizard')
-
-        def __init__(self):
-            self.dismissed = 0
-
-        def PreprocessFailures(self, accessor):
-            for message in accessor.GetFailureMessages():
-                if message.GetSeverity() == FailureSeverity.Warning:
-                    accessor.DeleteWarning(message)
-                    self.dismissed += 1
-            return FailureProcessingResult.Continue
-
-    _HANDLERS = SwallowRebarWarnings
-    return _HANDLERS
-
+from Snippets.revit_handlers import silence_warnings
 
 _FILTER = None
 
@@ -1187,10 +1142,7 @@ def create_plans(doc, host, section, plans, types, add_to_assembly=True,
             t.Start()
             swallow = None
             try:
-                swallow = _warning_swallower()()
-                options = t.GetFailureHandlingOptions()
-                options.SetFailuresPreprocessor(swallow)
-                t.SetFailureHandlingOptions(options)
+                swallow = silence_warnings(t)
             except Exception:
                 swallow = None          # Revit shows its own warning dialog instead
             for index, plan in enumerate(plans):

@@ -2523,9 +2523,6 @@
                     <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
                         <Button x:Name="btn_preview" Content="Find Intersections"
                                 Style="{StaticResource T3.Button.Secondary}"/>
-                        <Button x:Name="btn_run" Content="Transfer to Elements"
-                                Style="{StaticResource T3.Button.Primary}"
-                                IsEnabled="False" Margin="8,0,0,0" IsDefault="True"/>
                     </StackPanel>
 
                     <TextBlock x:Name="txt_content_status" Style="{StaticResource T3.Caption}" Margin="0,8,0,0"/>
@@ -2547,6 +2544,10 @@
                         <TextBlock x:Name="txt_status" Text="Ready"
                                    Style="{StaticResource T3.FooterStatus}" VerticalAlignment="Center"/>
                     </StackPanel>
+
+                    <Button x:Name="btn_run" Grid.Column="1" Content="Transfer to Elements"
+                            Style="{StaticResource T3.Button.Primary}" VerticalAlignment="Center"
+                            IsEnabled="False" IsDefault="True"/>
                 </Grid>
             </Border>
         </Grid>

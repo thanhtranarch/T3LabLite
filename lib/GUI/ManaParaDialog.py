@@ -12,9 +12,8 @@ clr.AddReference('PresentationFramework')
 clr.AddReference('WindowsBase')
 
 import System
-from System.Windows import (Window, Thickness, GridLength, GridUnitType,
-                            HorizontalAlignment, VerticalAlignment, FontWeights, Visibility,
-                            MessageBox, MessageBoxButton, MessageBoxImage, MessageBoxResult)
+from System.Windows import (Window, Thickness, GridLength, GridUnitType, HorizontalAlignment,
+                            VerticalAlignment, FontWeights, Visibility)
 from System.Windows.Controls import (StackPanel, TextBlock, TextBox, Button,
                                       ComboBox, ComboBoxItem, DataGrid, Orientation,
                                       DataGridTextColumn, ScrollViewer, ListBox,
@@ -35,7 +34,7 @@ from System.Reflection import BindingFlags
 
 from pyrevit import revit, DB, forms, script
 from GUI.WPF_Base import T3WPFWindow, to_items_source
-from GUI.T3Dialog import confirm as t3_confirm, show_warning, show_error
+from GUI.T3Dialog import show_error, show_info, show_warning, confirm as t3_confirm
 from GUI import t3_code_ui as t3ui
 
 
@@ -56,8 +55,11 @@ def _hex_brush(hex_color):
 from Snippets._compat import make_eid, eid_value
 from Snippets._project_params import definition_key, delete_project_parameters
 from Snippets import param_transfer as pt
+from Snippets import param_values
+from Snippets import requirement_table as rt
 from Snippets import doc_transfer as dt
-from GUI.ProjectChecklist import ProjectChecklist
+from GUI.TransferShell import TransferSources
+from GUI.ExcelColumnMapDialog import read_records
 
 def _eid_int(element_id):
     """ElementId integer value — compatible across Revit 2020-2027+."""
@@ -587,27 +589,23 @@ class EditGroupDialog(Window):
 
     def _on_apply(self, sender, args):
         if not self.group_listbox.SelectedItem:
-            MessageBox.Show("Please select a group.", "Warning",
-                            MessageBoxButton.OK, MessageBoxImage.Warning)
+            show_warning("Please select a group.", owner=self)
             return
         sel = self.group_listbox.SelectedItem
         new_name = sel.Content
         new_id = sel.Tag
         if new_name == self.item.group:
-            MessageBox.Show("No change — same group selected.", "Info",
-                            MessageBoxButton.OK, MessageBoxImage.Information)
+            show_info("No change — same group selected.", title="Change Group", owner=self)
             return
         success, msg = _update_parameter_group(self.item.name, new_id, self.item.def_key)
         if success:
             self.item.group = new_name
             self.item.group_id = new_id
             self.result = True
-            MessageBox.Show("Group updated successfully.", "Success",
-                            MessageBoxButton.OK, MessageBoxImage.Information)
+            show_info("Group updated successfully.", title="Success", owner=self)
             self.Close()
         else:
-            MessageBox.Show("Failed to update group:\n\n{}".format(msg), "Error",
-                            MessageBoxButton.OK, MessageBoxImage.Error)
+            show_error("Failed to update group:\n\n{}".format(msg), owner=self)
 
 
 class EditCategoriesDialog(Window):
@@ -721,8 +719,7 @@ class EditCategoriesDialog(Window):
     def _on_apply(self, sender, args):
         selected = [lb for lb in self.cat_listbox.Items if lb.IsSelected]
         if not selected:
-            MessageBox.Show("Please select at least one category.", "Warning",
-                            MessageBoxButton.OK, MessageBoxImage.Warning)
+            show_warning("Please select at least one category.", owner=self)
             return
         cats = [lb.Tag for lb in selected]
         names = [lb.Content for lb in selected]
@@ -731,12 +728,10 @@ class EditCategoriesDialog(Window):
             self.item.categories = ', '.join(names)
             self.item.category_objects = cats
             self.result = True
-            MessageBox.Show("Categories updated successfully.", "Success",
-                            MessageBoxButton.OK, MessageBoxImage.Information)
+            show_info("Categories updated successfully.", title="Success", owner=self)
             self.Close()
         else:
-            MessageBox.Show("Failed:\n\n{}".format(msg), "Error",
-                            MessageBoxButton.OK, MessageBoxImage.Error)
+            show_error("Failed:\n\n{}".format(msg), owner=self)
 
 
 class EditBindingDialog(Window):
@@ -828,19 +823,16 @@ class EditBindingDialog(Window):
     def _on_apply(self, sender, args):
         new_binding = self.binding_combo.SelectedItem.Content
         if new_binding == self.item.binding:
-            MessageBox.Show("No change — same binding selected.", "Info",
-                            MessageBoxButton.OK, MessageBoxImage.Information)
+            show_info("No change — same binding selected.", title="Change Binding", owner=self)
             return
         success, msg = _update_parameter_binding(self.item.name, new_binding, self.item.def_key)
         if success:
             self.item.binding = new_binding
             self.result = True
-            MessageBox.Show("Binding updated successfully.", "Success",
-                            MessageBoxButton.OK, MessageBoxImage.Information)
+            show_info("Binding updated successfully.", title="Success", owner=self)
             self.Close()
         else:
-            MessageBox.Show("Failed:\n\n{}".format(msg), "Error",
-                            MessageBoxButton.OK, MessageBoxImage.Error)
+            show_error("Failed:\n\n{}".format(msg), owner=self)
 
 
 # ============================================================================
@@ -966,110 +958,14 @@ class ParamRequirement(object):
         return self.group_under or "IFC Parameters"
 
 
-class RequirementParser(object):
-    """Parse XML or Excel into list of ParamRequirements."""
-
-    @staticmethod
-    def from_xml(filepath):
-        """Parse Autodesk Model Checker XML."""
-        import xml.etree.ElementTree as ET
-        tree = ET.parse(filepath)
-        root = tree.getroot()
-
-        param_map = {}
-        for h in root.findall("Heading"):
-            disc = h.get("HeadingText", "")
-            for s in h.findall("Section"):
-                cat = s.get("SectionName", "")
-                for c in s.findall("Check"):
-                    param = c.get("CheckName", "")
-                    if not param:
-                        continue
-                    if param not in param_map:
-                        param_map[param] = {"cats": set(), "discs": set()}
-                    param_map[param]["cats"].add(cat)
-                    param_map[param]["discs"].add(disc)
-
-        reqs = []
-        for name, data in sorted(param_map.items()):
-            req = ParamRequirement(name)
-            req.categories = sorted(data["cats"])
-            req.disciplines = data["discs"]
-            reqs.append(req)
-        return reqs
-
-    @staticmethod
-    def from_excel(filepath, column_map):
-        """Parse Excel with user-specified column mapping dict."""
-        try:
-            from Services.office_interop import require_excel
-            ExcelInterop = require_excel()
-
-            sheet_name = column_map.get("sheet_name")
-            col_param = column_map.get("col_param", 1)
-            col_category = column_map.get("col_category")
-            col_discipline = column_map.get("col_discipline")
-            header_row = column_map.get("header_row", 1)
-
-            excel_app = ExcelInterop.ApplicationClass()
-            excel_app.Visible = False
-            excel_app.DisplayAlerts = False
-            wb = excel_app.Workbooks.Open(filepath)
-
-            if sheet_name:
-                ws = wb.Sheets[sheet_name]
-            else:
-                ws = wb.Sheets[1]
-
-            rows = ws.UsedRange.Rows.Count
-            param_map = {}
-            data_start = header_row + 1
-
-            for r in range(data_start, rows + 1):
-                raw_param = ws.Cells[r, col_param].Value2
-                if raw_param is None:
-                    continue
-                if isinstance(raw_param, float) and raw_param == int(raw_param):
-                    param = str(int(raw_param))
-                else:
-                    param = str(raw_param).strip()
-
-                cat = ""
-                if col_category:
-                    raw_cat = ws.Cells[r, col_category].Value2
-                    if raw_cat is not None:
-                        cat = str(raw_cat).strip()
-
-                disc = ""
-                if col_discipline:
-                    raw_disc = ws.Cells[r, col_discipline].Value2
-                    if raw_disc is not None:
-                        disc = str(raw_disc).strip()
-
-                if not param:
-                    continue
-
-                if param not in param_map:
-                    param_map[param] = {"cats": set(), "discs": set()}
-                if cat:
-                    param_map[param]["cats"].add(cat)
-                if disc:
-                    param_map[param]["discs"].add(disc)
-
-            wb.Close(False)
-            excel_app.Quit()
-            System.Runtime.InteropServices.Marshal.ReleaseComObject(excel_app)
-
-            reqs = []
-            for name, data in sorted(param_map.items()):
-                req = ParamRequirement(name)
-                req.categories = sorted(data["cats"])
-                req.disciplines = data["discs"]
-                reqs.append(req)
-            return reqs
-
-        except Exception as ex:
-            raise Exception("Excel parse error: {}".format(str(ex)))
+def _requirements(checks):
+    """ParamRequirement rows of requirement_table checks."""
+    out = []
+    for name, categories, disciplines in rt.by_parameter(checks):
+        req = ParamRequirement(name)
+        req.categories, req.disciplines = categories, disciplines
+        out.append(req)
+    return out
 
 
 def _get_group_type_id(pg_key):
@@ -1239,6 +1135,8 @@ class ParameterAdder(object):
         total = len(selected)
 
         for idx, req in enumerate(selected):
+            if progress_callback and progress_callback(idx, total, req.name) is False:
+                break
             result = {'name': req.name, 'status': 'OK', 'message': ''}
             try:
                 group_name = "IFC+SG Parameters"
@@ -1338,259 +1236,8 @@ class ParameterAdder(object):
                 result['message'] = str(ex)
 
             results.append(result)
-            if progress_callback:
-                progress_callback(idx + 1, total)
 
         return results
-
-
-class ExcelColumnMapper(object):
-    """Dialog to let user map Excel columns to Parameter/Category/Discipline."""
-
-    def __init__(self, filepath):
-        self.filepath = filepath
-        self.column_map = None
-        self._sheets_data = {}
-        self._window = None
-
-        try:
-            self._sheets_data = self._read_excel_headers(filepath)
-        except Exception as ex:
-            MessageBox.Show("Error reading Excel: {}".format(str(ex)), "Error",
-                            MessageBoxButton.OK, MessageBoxImage.Error)
-            return
-
-        self._build_ui()
-
-    def _read_excel_headers(self, filepath):
-        from Services.office_interop import require_excel
-        ExcelInterop = require_excel()
-
-        excel_app = ExcelInterop.ApplicationClass()
-        excel_app.Visible = False
-        excel_app.DisplayAlerts = False
-        wb = excel_app.Workbooks.Open(filepath)
-
-        sheets_data = {}
-        for si in range(1, wb.Sheets.Count + 1):
-            ws = wb.Sheets[si]
-            sheet_name = ws.Name
-            headers = []
-            cols = ws.UsedRange.Columns.Count
-            total_rows = ws.UsedRange.Rows.Count
-            for ci in range(1, min(cols + 1, 30)):
-                val = ws.Cells[1, ci].Value2
-                headers.append(str(val) if val else "Column {}".format(ci))
-            preview = []
-            for ri in range(2, min(total_rows + 1, 7)):
-                row_data = []
-                for ci in range(1, min(cols + 1, 30)):
-                    val = ws.Cells[ri, ci].Value2
-                    row_data.append(str(val) if val else "")
-                preview.append(row_data)
-            sheets_data[sheet_name] = {
-                "headers": headers,
-                "preview": preview,
-                "total_rows": total_rows,
-                "total_cols": cols
-            }
-
-        wb.Close(False)
-        excel_app.Quit()
-        System.Runtime.InteropServices.Marshal.ReleaseComObject(excel_app)
-        return sheets_data
-
-    def _build_ui(self):
-        self._window = Window()
-        self._window.Title = "Map Excel Columns"
-        self._window.Width = 600
-        self._window.Height = 500
-        self._window.WindowStartupLocation = System.Windows.WindowStartupLocation.CenterScreen
-        t3ui.skin(self._window)
-
-        main = StackPanel()
-        main.Margin = Thickness(16)
-
-        hdr = TextBlock()
-        hdr.Text = "Map Excel columns to parameter fields"
-        t3ui.style(hdr, "T3.Heading")
-        hdr.Margin = Thickness(0, 0, 0, 12)
-        main.Children.Add(hdr)
-
-        # Sheet selector
-        row_sheet = StackPanel()
-        row_sheet.Orientation = Orientation.Horizontal
-        row_sheet.Margin = Thickness(0, 0, 0, 8)
-        lbl_sheet = TextBlock()
-        lbl_sheet.Text = "Sheet:"
-        lbl_sheet.Width = 120
-        lbl_sheet.VerticalAlignment = VerticalAlignment.Center
-        row_sheet.Children.Add(lbl_sheet)
-        self._cmb_sheet = ComboBox()
-        self._cmb_sheet.Width = 200
-        for name in self._sheets_data.keys():
-            self._cmb_sheet.Items.Add(name)
-        if self._cmb_sheet.Items.Count > 0:
-            self._cmb_sheet.SelectedIndex = 0
-        self._cmb_sheet.SelectionChanged += self._on_sheet_changed
-        row_sheet.Children.Add(self._cmb_sheet)
-        main.Children.Add(row_sheet)
-
-        # Header row
-        row_hdr = StackPanel()
-        row_hdr.Orientation = Orientation.Horizontal
-        row_hdr.Margin = Thickness(0, 0, 0, 8)
-        lbl_hdr = TextBlock()
-        lbl_hdr.Text = "Header Row:"
-        lbl_hdr.Width = 120
-        lbl_hdr.VerticalAlignment = VerticalAlignment.Center
-        row_hdr.Children.Add(lbl_hdr)
-        self._txt_header_row = TextBox()
-        self._txt_header_row.Text = "1"
-        self._txt_header_row.Width = 60
-        row_hdr.Children.Add(self._txt_header_row)
-        main.Children.Add(row_hdr)
-
-        # Column pickers
-        def _make_col_row(label):
-            row = StackPanel()
-            row.Orientation = Orientation.Horizontal
-            row.Margin = Thickness(0, 0, 0, 8)
-            lbl = TextBlock()
-            lbl.Text = label
-            lbl.Width = 120
-            lbl.VerticalAlignment = VerticalAlignment.Center
-            row.Children.Add(lbl)
-            cmb = ComboBox()
-            cmb.Width = 280
-            row.Children.Add(cmb)
-            main.Children.Add(row)
-            return cmb
-
-        self._cmb_param = _make_col_row("Parameter Column:")
-        self._cmb_category = _make_col_row("Category Column:")
-        self._cmb_discipline = _make_col_row("Discipline Column:")
-
-        # Preview
-        lbl_prev = TextBlock()
-        lbl_prev.Text = "Preview:"
-        lbl_prev.FontWeight = FontWeights.SemiBold
-        lbl_prev.Margin = Thickness(0, 8, 0, 4)
-        main.Children.Add(lbl_prev)
-        self._txt_preview = TextBox()
-        self._txt_preview.IsReadOnly = True
-        self._txt_preview.Height = 100
-        t3ui.style(self._txt_preview, "T3.TextBox.Mono")
-        self._txt_preview.VerticalScrollBarVisibility = System.Windows.Controls.ScrollBarVisibility.Auto
-        main.Children.Add(self._txt_preview)
-
-        # Buttons
-        btn_row = StackPanel()
-        btn_row.Orientation = Orientation.Horizontal
-        btn_row.HorizontalAlignment = HorizontalAlignment.Right
-        btn_row.Margin = Thickness(0, 12, 0, 0)
-        btn_ok = Button()
-        btn_ok.Content = "OK"
-        btn_ok.Width = 90
-        btn_ok.Margin = Thickness(0, 0, 8, 0)
-        t3ui.style(btn_ok, "T3.Button.Primary")
-        btn_ok.Click += self._on_ok
-        btn_row.Children.Add(btn_ok)
-        btn_cancel = Button()
-        t3ui.style(btn_cancel, "T3.Button.Secondary")
-        btn_cancel.Content = "Cancel"
-        btn_cancel.Width = 90
-        btn_cancel.Click += lambda s, e: self._window.Close()
-        btn_row.Children.Add(btn_cancel)
-        main.Children.Add(btn_row)
-
-        self._window.Content = main
-        self._populate_columns()
-
-    def _populate_columns(self):
-        sheet_name = str(self._cmb_sheet.SelectedItem) if self._cmb_sheet.SelectedItem else ""
-        if not sheet_name or sheet_name not in self._sheets_data:
-            return
-        data = self._sheets_data[sheet_name]
-        headers = data["headers"]
-        preview = data["preview"]
-
-        none_option = "(None)"
-        for cmb in [self._cmb_param, self._cmb_category, self._cmb_discipline]:
-            cmb.Items.Clear()
-
-        self._cmb_category.Items.Add(none_option)
-        self._cmb_discipline.Items.Add(none_option)
-
-        for i, h in enumerate(headers):
-            display = "Col {} - {}".format(i + 1, h)
-            self._cmb_param.Items.Add(display)
-            self._cmb_category.Items.Add(display)
-            self._cmb_discipline.Items.Add(display)
-
-        param_idx = 0
-        cat_idx = 0
-        disc_idx = 0
-        for i, h in enumerate(headers):
-            hl = h.lower()
-            if any(k in hl for k in ["parameter", "param", "property", "field"]):
-                param_idx = i
-            if any(k in hl for k in ["category", "revit category", "element"]):
-                cat_idx = i + 1
-            if any(k in hl for k in ["discipline", "disc", "group", "heading"]):
-                disc_idx = i + 1
-
-        if self._cmb_param.Items.Count > param_idx:
-            self._cmb_param.SelectedIndex = param_idx
-        if self._cmb_category.Items.Count > cat_idx:
-            self._cmb_category.SelectedIndex = cat_idx
-        if self._cmb_discipline.Items.Count > disc_idx:
-            self._cmb_discipline.SelectedIndex = disc_idx
-
-        lines = []
-        header_line = " | ".join("{:15s}".format(h[:15]) for h in headers[:8])
-        lines.append(header_line)
-        lines.append("-" * len(header_line))
-        for row in preview:
-            line = " | ".join("{:15s}".format(str(v)[:15]) for v in row[:8])
-            lines.append(line)
-        self._txt_preview.Text = "\n".join(lines)
-
-    def _on_sheet_changed(self, s, e):
-        self._populate_columns()
-
-    def _on_ok(self, s, e):
-        if self._cmb_param.SelectedIndex < 0:
-            MessageBox.Show("Please select the Parameter Name column.", "Required",
-                            MessageBoxButton.OK, MessageBoxImage.Warning)
-            return
-
-        sheet_name = str(self._cmb_sheet.SelectedItem)
-        col_param = self._cmb_param.SelectedIndex + 1
-        col_category = None
-        if self._cmb_category.SelectedIndex > 0:
-            col_category = self._cmb_category.SelectedIndex
-        col_discipline = None
-        if self._cmb_discipline.SelectedIndex > 0:
-            col_discipline = self._cmb_discipline.SelectedIndex
-
-        try:
-            header_row = int(self._txt_header_row.Text.strip())
-        except:
-            header_row = 1
-
-        self.column_map = {
-            "sheet_name": sheet_name,
-            "col_param": col_param,
-            "col_category": col_category,
-            "col_discipline": col_discipline,
-            "header_row": header_row
-        }
-        self._window.Close()
-
-    def ShowDialog(self):
-        if self._window:
-            self._window.ShowDialog()
 
 
 # ============================================================================
@@ -1746,6 +1393,7 @@ class ManaParaWindow(T3WPFWindow):
     # Checkbox từng dòng của dg_parameters nằm trong DataTemplate: không bật cờ
     # này thì param_row_checkbox_clicked không chạy và bộ đếm "N selected" đứng.
     WIRE_TEMPLATED_CLICKS = True
+    PP_STATUS = "txt_param_status_bar"
 
     def __init__(self, script_dir, revit_obj):
         T3WPFWindow.__init__(self, _XAML)
@@ -1978,8 +1626,7 @@ class ManaParaWindow(T3WPFWindow):
     def _on_param_edit_group(self, sender, e):
         item = self._get_selected_param()
         if not item:
-            MessageBox.Show("Please select a parameter first.", "Warning",
-                            MessageBoxButton.OK, MessageBoxImage.Warning)
+            show_warning("Please select a parameter first.", owner=self)
             return
         dlg = EditGroupDialog(item, self._all_groups)
         dlg.ShowDialog()
@@ -1990,8 +1637,7 @@ class ManaParaWindow(T3WPFWindow):
     def _on_param_edit_cats(self, sender, e):
         item = self._get_selected_param()
         if not item:
-            MessageBox.Show("Please select a parameter first.", "Warning",
-                            MessageBoxButton.OK, MessageBoxImage.Warning)
+            show_warning("Please select a parameter first.", owner=self)
             return
         dlg = EditCategoriesDialog(item, self._all_categories)
         dlg.ShowDialog()
@@ -2002,8 +1648,7 @@ class ManaParaWindow(T3WPFWindow):
     def _on_param_edit_binding(self, sender, e):
         item = self._get_selected_param()
         if not item:
-            MessageBox.Show("Please select a parameter first.", "Warning",
-                            MessageBoxButton.OK, MessageBoxImage.Warning)
+            show_warning("Please select a parameter first.", owner=self)
             return
         dlg = EditBindingDialog(item)
         dlg.ShowDialog()
@@ -2027,11 +1672,10 @@ class ManaParaWindow(T3WPFWindow):
                     ))
             self._set_status("Exported {} parameters to {}".format(
                 len(self._all_param_items), save_path))
-            MessageBox.Show("Exported {} parameters.".format(len(self._all_param_items)),
-                            "Export Complete", MessageBoxButton.OK, MessageBoxImage.Information)
+            show_info("Exported {} parameters.".format(len(self._all_param_items)),
+                      title="Export Complete", owner=self)
         except Exception as ex:
-            MessageBox.Show("Export error:\n{}".format(str(ex)), "Error",
-                            MessageBoxButton.OK, MessageBoxImage.Error)
+            show_error("Export error:\n{}".format(str(ex)), owner=self)
 
     # ── Chọn nhiều + xoá hàng loạt ──────────────────────────────────────
 
@@ -2149,23 +1793,24 @@ class ManaParaWindow(T3WPFWindow):
 
     # ------------------------------------------------------------------
     # Transfer Parameters tab: copy parameters from one file to others.
-    # Same model as View Template Transfer: FROM PROJECT OR LINK (+ a browsed
-    # file), TO PROJECTS = a tick list (GUI/ProjectChecklist.py), one Undo
-    # step per target project.
+    # Sources and targets are GUI/TransferShell.TransferSources, as in Family
+    # and View Template Transfer; here a file that is not open can be added on
+    # either side. One Undo step per target project.
     # ------------------------------------------------------------------
 
     def _init_file_transfer_tab(self):
         self._xfer_rows = []
-        self._xfer_sources = []
-        self._xfer_source = None
-        self._xfer_index_cache = []     # [(doc, TargetIndex)] read once per doc
         self._xfer_opened = []          # source files opened here (closed unsaved)
         self._xfer_opened_targets = []  # target files opened here (saved after a transfer)
         self._xfer_busy = False
         self._xfer_loading = True
-        self._xfer_targets = ProjectChecklist(self, self.pnl_xfer_targets,
-                                              self.txt_xfer_targets_empty,
-                                              self._xfer_targets_changed)
+        self._xfer = TransferSources(
+            self, self.cmb_xfer_source, self.chk_xfer_include_links, self.pnl_xfer_targets,
+            self.txt_xfer_targets_empty, self._xfer_open_projects, self._doc,
+            self._xfer_read_index, self._xfer_load_source, self._xfer_replan,
+            allow_alone=True,
+            source_only=lambda d: self._xfer_is_opened(d, self._xfer_opened),
+            label_of=self._xfer_file_label)
 
         for text in (XFER_KIND_ALL, XFER_KIND_SHARED, XFER_KIND_PROJECT):
             self.cmb_xfer_kind.Items.Add(text)
@@ -2177,9 +1822,6 @@ class ManaParaWindow(T3WPFWindow):
         self.txt_xfer_search.TextChanged += self._xfer_filter_changed
         self.cmb_xfer_kind.SelectionChanged += self._xfer_filter_changed
         self.cmb_xfer_show.SelectionChanged += self._xfer_filter_changed
-        self.cmb_xfer_source.SelectionChanged += self._xfer_source_changed
-        self.chk_xfer_include_links.Checked += self._xfer_include_links_changed
-        self.chk_xfer_include_links.Unchecked += self._xfer_include_links_changed
         self.btn_xfer_browse.Click += self._xfer_browse
         self.btn_xfer_browse_target.Click += self._xfer_browse_target
         self.rb_xfer_skip.Checked += self._xfer_options_changed
@@ -2190,12 +1832,11 @@ class ManaParaWindow(T3WPFWindow):
                               on_change=self._xfer_update_count)
         self.Closed += self._xfer_close_opened
 
+        self._xfer_loading = False
         try:
-            self._xfer_fill_sources()
+            self._xfer.start()
         except Exception as ex:
             self.txt_xfer_status.Text = u"Could not list the open projects: {}".format(ex)
-        self._xfer_loading = False
-        self._xfer_load_source()
 
     # ── sources and targets ──
     def _xfer_open_projects(self):
@@ -2207,72 +1848,22 @@ class ManaParaWindow(T3WPFWindow):
     def _xfer_is_opened(self, doc, opened):
         return any(dt.same_doc(doc, o) for o in opened)
 
-    def _xfer_fill_sources(self, prefer=None, prefer_link=False):
-        """(Re)build FROM PROJECT OR LINK. Links are listed only while
-        'Include Revit links' is ticked; files opened here are labelled File."""
-        projects = self._xfer_open_projects()
-        links_of = None if self.chk_xfer_include_links.IsChecked else dt.no_links
-        sources = dt.list_sources(projects, links_of)
-        for entry in sources:
-            if self._xfer_is_opened(entry.doc, self._xfer_opened + self._xfer_opened_targets):
-                entry.label = u"File: {}".format(entry.doc.Title)
-        self._xfer_sources = sources
-        if prefer is None and self._xfer_source is not None and not prefer_link:
-            prefer = self._xfer_source
-        pick = -1
-        if prefer is not None:
-            for i, entry in enumerate(sources):
-                if dt.same_doc(entry.doc, prefer):
-                    pick = i
-                    break
-        if pick < 0:
-            pick = dt.pick_source(sources, self._doc, prefer_link=prefer_link)
+    def _xfer_file_label(self, doc):
+        """A file opened here shows as "File: name" on both sides."""
+        if self._xfer_is_opened(doc, self._xfer_opened + self._xfer_opened_targets):
+            return u"File: {}".format(doc.Title)
+        return None
 
-        was_loading = self._xfer_loading
-        self._xfer_loading = True
-        self.cmb_xfer_source.Items.Clear()
-        for entry in sources:
-            self.cmb_xfer_source.Items.Add(entry.label)
-        self.cmb_xfer_source.SelectedIndex = pick
-        self._xfer_loading = was_loading
-        entry = sources[pick] if pick >= 0 else None
-        self._xfer_source = entry.doc if entry is not None else None
-        self._xfer_fill_targets(prefer=entry.host if entry is not None else None)
-
-    def _xfer_fill_targets(self, prefer=None):
-        """TO PROJECTS: every open project (and target file opened here) but the source."""
-        candidates = [d for d in self._xfer_open_projects()
-                      if not self._xfer_is_opened(d, self._xfer_opened)
-                      and not dt.same_doc(d, self._xfer_source)]
-        self._xfer_targets.fill(candidates, prefer=prefer)
-        # A file added as a target shows as "File: name".
-        for child in self.pnl_xfer_targets.Children:
-            try:
-                for d in self._xfer_opened_targets:
-                    if child.Content.Text == d.Title:
-                        child.Content.Text = u"File: {}".format(d.Title)
-            except Exception:
-                pass
-
-    def _xfer_index_of(self, doc):
-        for d, index in self._xfer_index_cache:
-            if dt.same_doc(d, doc):
-                return index
+    def _xfer_read_index(self, doc):
         try:
-            index = pt.target_index(doc)
+            return pt.target_index(doc)
         except Exception as ex:
-            index = pt.TargetIndex()
             self.txt_xfer_status.Text = u"Could not read {}: {}".format(doc.Title, ex)
-        self._xfer_index_cache.append((doc, index))
-        return index
-
-    def _xfer_forget_index(self, doc):
-        self._xfer_index_cache = [(d, i) for d, i in self._xfer_index_cache
-                                  if not dt.same_doc(d, doc)]
+            return pt.TargetIndex()
 
     def _xfer_load_source(self):
         self._xfer_rows = []
-        source = self._xfer_source
+        source = self._xfer.doc
         if source is not None:
             try:
                 self._xfer_rows = [XferRow(i) for i in pt.collect_params(source)]
@@ -2288,28 +1879,6 @@ class ManaParaWindow(T3WPFWindow):
             self.dg_xfer_empty.Text = u"'{}' has no project or shared parameters.".format(source.Title)
         else:
             self.dg_xfer_empty.Text = u"No parameters match. Clear the search or choose another filter."
-        self._xfer_replan()
-
-    def _xfer_source_changed(self, sender, e):
-        if self._xfer_loading:
-            return
-        i = self.cmb_xfer_source.SelectedIndex
-        if i < 0 or i >= len(self._xfer_sources):
-            return
-        entry = self._xfer_sources[i]
-        if dt.same_doc(entry.doc, self._xfer_source):
-            return
-        self._xfer_source = entry.doc
-        self._xfer_fill_targets(prefer=entry.host)
-        self._xfer_load_source()
-
-    def _xfer_include_links_changed(self, sender, e):
-        if self._xfer_loading:
-            return
-        self._xfer_fill_sources(prefer_link=bool(self.chk_xfer_include_links.IsChecked))
-        self._xfer_load_source()
-
-    def _xfer_targets_changed(self):
         self._xfer_replan()
 
     # ── files that are not open ──
@@ -2354,9 +1923,7 @@ class ManaParaWindow(T3WPFWindow):
             self._xfer_opened.append(doc)
             self._set_status(u"Opened {} in the background - closed without saving when this window closes.".format(
                 doc.Title))
-        self._xfer_source = doc
-        self._xfer_fill_sources(prefer=doc)
-        self._xfer_load_source()
+        self._xfer.fill(prefer=doc)
 
     def _xfer_browse_target(self, sender, e):
         path = self._xfer_pick_file("File to copy parameters into")
@@ -2369,7 +1936,7 @@ class ManaParaWindow(T3WPFWindow):
                          details=u"Close this window and open it again, then add it as a target.",
                          owner=self)
             return
-        if doc is not None and dt.same_doc(doc, self._xfer_source):
+        if doc is not None and dt.same_doc(doc, self._xfer.doc):
             show_warning(u"This file is the source. Add another file as the target.",
                          title="Transfer Parameters", owner=self)
             return
@@ -2389,8 +1956,8 @@ class ManaParaWindow(T3WPFWindow):
                 return
             self._xfer_opened_targets.append(doc)
             self._set_status(u"Opened {} in the background - saved after a transfer.".format(doc.Title))
-        self._xfer_fill_sources(prefer=self._xfer_source)
-        self._xfer_fill_targets(prefer=doc)
+        self._xfer.fill()
+        self._xfer.fill_targets(prefer=doc)
         self._xfer_replan()
 
     def _xfer_close_opened(self, sender, e):
@@ -2413,7 +1980,7 @@ class ManaParaWindow(T3WPFWindow):
         if self._xfer_loading:
             return
         mode, as_shared = self._xfer_mode(), self._xfer_project_as_shared()
-        indexes = [self._xfer_index_of(d) for d in self._xfer_targets.checked]
+        indexes = self._xfer.indexes()
         for row in self._xfer_rows:
             row.set_actions([pt.plan_one(row.info, index, mode, as_shared) for index in indexes])
         self._xfer_apply_filters()
@@ -2430,7 +1997,7 @@ class ManaParaWindow(T3WPFWindow):
         text = (self.txt_xfer_search.Text or "").strip().lower()
         kind = str(self.cmb_xfer_kind.SelectedItem or XFER_KIND_ALL)
         show = str(self.cmb_xfer_show.SelectedItem or XFER_SHOW_ALL)
-        has_targets = bool(self._xfer_targets.checked)
+        has_targets = bool(self._xfer.targets.checked)
         rows = []
         for row in self._xfer_rows:
             if text and text not in row.name.lower():
@@ -2463,15 +2030,15 @@ class ManaParaWindow(T3WPFWindow):
     def _xfer_update_count(self):
         self.sync_header_checkbox(self.chk_all_dg_xfer_params, self.dg_xfer_params, "is_selected")
         ticked = self._xfer_ticked()
-        targets = self._xfer_targets.checked
+        targets = self._xfer.targets.checked
         work = self._xfer_work(ticked)
-        if self._xfer_source is None:
+        if self._xfer.doc is None:
             text = u"Choose a project, link or file to copy parameters from."
         elif not targets:
             text = u"Tick a project under TO PROJECTS, or add a file."
         elif not ticked:
             text = u"{} parameters in {}. Tick the ones to copy.".format(
-                len(self._xfer_rows), self._xfer_source.Title)
+                len(self._xfer_rows), self._xfer.doc.Title)
         else:
             text = u"{} ticked - {} change{} in {} project{}".format(
                 len(ticked), work, "" if work == 1 else "s",
@@ -2488,13 +2055,13 @@ class ManaParaWindow(T3WPFWindow):
         infos = [r.info for r in rows]
         mode, as_shared = self._xfer_mode(), self._xfer_project_as_shared()
         plans = []
-        for doc in self._xfer_targets.checked:
-            actions = pt.plan_transfer(infos, self._xfer_index_of(doc), mode, as_shared)
+        for doc in self._xfer.targets.checked:
+            actions = pt.plan_transfer(infos, self._xfer.index_of(doc), mode, as_shared)
             if any(a.kind in (pt.ADD, pt.MERGE) for a in actions):
                 plans.append((doc, actions))
         if not plans:
             return
-        lines = [u"From: {}".format(self._xfer_source.Title), u""]
+        lines = [u"From: {}".format(self._xfer.doc.Title), u""]
         for doc, actions in plans:
             adds = sum(1 for a in actions if a.kind == pt.ADD)
             merges = sum(1 for a in actions if a.kind == pt.MERGE)
@@ -2513,12 +2080,20 @@ class ManaParaWindow(T3WPFWindow):
             return
 
         self._xfer_busy = True
-        self.btn_xfer_run.IsEnabled = False
+        self.begin_progress(sum(len([a for a in actions if a.kind in (pt.ADD, pt.MERGE)])
+                                for _, actions in plans), disable=[self.btn_xfer_run])
+        before = 0          # parameters of the projects already done
         report, totals, failed_docs = [], [0, 0, 0, 0], []
         try:
             for doc, actions in plans:
-                def step(index, total, name, title=doc.Title):
-                    self.txt_xfer_status.Text = u"{} - {}/{}  {}".format(title, index + 1, total, name)
+                if self.is_cancelled:
+                    failed_docs.append((doc.Title, u"Stopped"))
+                    continue
+
+                def step(index, total, name, title=doc.Title, before=before):
+                    return self.step_progress(before + index, u"{} - {}/{}  {}".format(
+                        title, index + 1, total, name))
+                before += len([a for a in actions if a.kind in (pt.ADD, pt.MERGE)])
                 try:
                     results = pt.execute(doc, actions, step=step)
                 except Exception as ex:
@@ -2533,9 +2108,10 @@ class ManaParaWindow(T3WPFWindow):
                 for name, outcome, message in results:
                     if message and outcome != "skipped":
                         report.append(u"{} \u00b7 {} - {}".format(doc.Title, name, message))
-                self._xfer_forget_index(doc)
+                self._xfer.forget([doc])
         finally:
             self._xfer_busy = False
+            self.end_progress()
 
         if any(dt.same_doc(doc, self._doc) for doc, _ in plans):
             self._load_param_data()
@@ -2642,6 +2218,12 @@ class ManaParaWindow(T3WPFWindow):
         except Exception:
             return []
 
+    def _copy_names(self):
+        """(source names, target names): a computed value such as Area is
+        read-only, so it can be copied from but not into."""
+        return (param_values.names(self._transfer_elements),
+                param_values.names(self._transfer_elements, writable=True))
+
     def _refresh_transfer_params(self):
         """Rebuild both param panels from current element list."""
         if not self._transfer_elements:
@@ -2650,30 +2232,15 @@ class ManaParaWindow(T3WPFWindow):
             self._transfer_source_items = []
             self._transfer_target_items = []
             return
-        param_names = self._get_instance_parameters(self._transfer_elements)
+        source_names, target_names = self._copy_names()
         src_filter = self.txt_transfer_src_search.Text if self.txt_transfer_src_search.Text else ""
         tgt_filter = self.txt_transfer_tgt_search.Text if self.txt_transfer_tgt_search.Text else ""
         self._transfer_source_items = self._populate_param_panel(
-            self.pnl_transfer_source, param_names, src_filter,
+            self.pnl_transfer_source, source_names, src_filter,
             self._on_source_param_selected, 'source')
         self._transfer_target_items = self._populate_param_panel(
-            self.pnl_transfer_target, param_names, tgt_filter,
+            self.pnl_transfer_target, target_names, tgt_filter,
             self._on_target_param_selected, 'target')
-
-    def _get_instance_parameters(self, elements):
-        """Scan up to 20 elements, return sorted unique writable param names."""
-        names = set()
-        for elem in elements[:20]:
-            try:
-                for p in elem.Parameters:
-                    try:
-                        if not p.IsReadOnly and p.Definition:
-                            names.add(p.Definition.Name)
-                    except Exception:
-                        continue
-            except Exception:
-                continue
-        return sorted(names)
 
     def _populate_param_panel(self, panel, param_names, filter_text, click_handler, role):
         """Create clickable param rows in panel. Returns list of (name, border) tuples."""
@@ -2768,7 +2335,7 @@ class ManaParaWindow(T3WPFWindow):
     def _on_transfer_src_search(self, s, e):
         if not self._transfer_elements:
             return
-        param_names = self._get_instance_parameters(self._transfer_elements)
+        param_names = self._copy_names()[0]
         filter_text = self.txt_transfer_src_search.Text if self.txt_transfer_src_search.Text else ""
         self._transfer_source_items = self._populate_param_panel(
             self.pnl_transfer_source, param_names, filter_text,
@@ -2780,7 +2347,7 @@ class ManaParaWindow(T3WPFWindow):
     def _on_transfer_tgt_search(self, s, e):
         if not self._transfer_elements:
             return
-        param_names = self._get_instance_parameters(self._transfer_elements)
+        param_names = self._copy_names()[1]
         filter_text = self.txt_transfer_tgt_search.Text if self.txt_transfer_tgt_search.Text else ""
         self._transfer_target_items = self._populate_param_panel(
             self.pnl_transfer_target, param_names, filter_text,
@@ -2803,21 +2370,13 @@ class ManaParaWindow(T3WPFWindow):
     def _on_transfer_ai_match(self, sender, e):
         """Use AI to semantically match the selected source parameter to candidate target parameters."""
         if not self._selected_source:
-            MessageBox.Show(
-                "Please select a Source Parameter first to match.",
-                "AI Parameter Match",
-                MessageBoxButton.OK,
-                MessageBoxImage.Information
-            )
+            show_warning("Please select a Source Parameter first to match.",
+                         title="AI Parameter Match", owner=self)
             return
 
         if not self._transfer_target_items:
-            MessageBox.Show(
-                "No target parameters available in the current category.",
-                "AI Parameter Match",
-                MessageBoxButton.OK,
-                MessageBoxImage.Warning
-            )
+            show_warning("No target parameters available in the current category.",
+                         title="AI Parameter Match", owner=self)
             return
 
         if not self.ai_require():
@@ -2914,19 +2473,10 @@ class ManaParaWindow(T3WPFWindow):
             try:
                 elem_name = self._get_element_display_name(elem)
                 elem_id_str = str(_eid_int(elem.Id))
-                src_val = self._get_param_value_as_string(elem, src_name)
-                src_p = elem.LookupParameter(src_name)
-                tgt_p = elem.LookupParameter(tgt_name)
-                if src_p is None:
-                    status = "No source param"
-                elif tgt_p is None:
-                    status = "No target param"
-                elif tgt_p.IsReadOnly:
-                    status = "Read-only"
-                elif not src_p.HasValue:
-                    status = "Empty source"
-                else:
-                    status = "Ready"
+                src_p = param_values.lookup(elem, src_name)
+                src_val = param_values.read_text(src_p)
+                problem = param_values.copy_problem(src_p, param_values.lookup(elem, tgt_name))
+                status = problem[:1].upper() + problem[1:] if problem else "Ready"
                 rows.append(TransferPreviewRow(elem_name, elem_id_str, src_val, tgt_name, status))
             except Exception:
                 continue
@@ -2963,103 +2513,6 @@ class ManaParaWindow(T3WPFWindow):
         except Exception:
             return "ID: {}".format(_eid_int(elem.Id))
 
-    def _get_param_value_as_string(self, elem, param_name):
-        """Get parameter value as display string."""
-        try:
-            param = elem.LookupParameter(param_name)
-            if param is None:
-                return "<not found>"
-            if not param.HasValue:
-                return "<empty>"
-            st = param.StorageType
-            if st == DB.StorageType.String:
-                v = param.AsString()
-                return v if v else "<empty>"
-            elif st == DB.StorageType.Integer:
-                return str(param.AsInteger())
-            elif st == DB.StorageType.Double:
-                try:
-                    return param.AsValueString() or str(param.AsDouble())
-                except Exception:
-                    return str(param.AsDouble())
-            elif st == DB.StorageType.ElementId:
-                eid = param.AsElementId()
-                if eid and _eid_int(eid) != -1:
-                    ref_elem = self._doc.GetElement(eid)
-                    if ref_elem and hasattr(ref_elem, 'Name'):
-                        return ref_elem.Name
-                    return str(_eid_int(eid))
-                return "<None>"
-            return "<unknown>"
-        except Exception:
-            return "<error>"
-
-    def _transfer_value(self, elem, src_name, tgt_name):
-        """Transfer value from source to target on one element.
-        Returns True on success, False on failure.
-        """
-        try:
-            src_param = elem.LookupParameter(src_name)
-            tgt_param = elem.LookupParameter(tgt_name)
-            if src_param is None or tgt_param is None:
-                return False
-            if tgt_param.IsReadOnly:
-                return False
-            if not src_param.HasValue:
-                return False
-
-            src_st = src_param.StorageType
-            tgt_st = tgt_param.StorageType
-
-            if src_st == tgt_st:
-                if src_st == DB.StorageType.String:
-                    tgt_param.Set(src_param.AsString() or "")
-                elif src_st == DB.StorageType.Integer:
-                    tgt_param.Set(src_param.AsInteger())
-                elif src_st == DB.StorageType.Double:
-                    tgt_param.Set(src_param.AsDouble())
-                elif src_st == DB.StorageType.ElementId:
-                    tgt_param.Set(src_param.AsElementId())
-                return True
-
-            # Cross-type: convert to string first, then parse
-            if tgt_st == DB.StorageType.String:
-                val = self._get_param_value_as_string(elem, src_name)
-                if val.startswith("<"):
-                    val = ""
-                tgt_param.Set(val)
-                return True
-
-            src_str = self._get_param_value_as_string(elem, src_name)
-            if src_str.startswith("<"):
-                return False
-
-            if tgt_st == DB.StorageType.Integer:
-                try:
-                    tgt_param.Set(int(float(src_str)))
-                    return True
-                except Exception:
-                    return False
-            elif tgt_st == DB.StorageType.Double:
-                # SetValueString reads the text in the project's display
-                # units ("1200" -> 1200 mm). Set(float) would take it as
-                # internal units (1200 ft).
-                try:
-                    return bool(tgt_param.SetValueString(src_str))
-                except Exception:
-                    return False
-            elif tgt_st == DB.StorageType.ElementId:
-                try:
-                    eid = make_eid(int(float(src_str)))
-                    tgt_param.Set(eid)
-                    return True
-                except Exception:
-                    return False
-
-            return False
-        except Exception:
-            return False
-
     def _on_transfer_run(self, s, e):
         if not self._selected_source or not self._selected_target:
             show_warning("Select a source and a target parameter.",
@@ -3079,14 +2532,12 @@ class ManaParaWindow(T3WPFWindow):
 
         t = DB.Transaction(self._doc, "T3Lab: Copy Parameter Values")
         t.Start()
-        success_count = 0
-        fail_count = 0
+        tally = param_values.Tally()
         try:
             for elem in self._transfer_elements:
-                if self._transfer_value(elem, self._selected_source, self._selected_target):
-                    success_count += 1
-                else:
-                    fail_count += 1
+                tally.add(param_values.copy_value(
+                    param_values.lookup(elem, self._selected_source),
+                    param_values.lookup(elem, self._selected_target)))
             t.Commit()
         except Exception as ex:
             try:
@@ -3095,10 +2546,11 @@ class ManaParaWindow(T3WPFWindow):
                 pass
             self.txt_transfer_status.Text = "Error: {}".format(str(ex))
             return
-        self.txt_transfer_status.Text = "Copied values on {} element(s). {} failed.".format(
-            success_count, fail_count)
         # Refresh preview after run
         self._on_transfer_preview(None, None)
+        self.txt_transfer_status.Text = tally.message
+        if tally.failed:
+            show_warning(tally.message, title="Copy Values", details=tally.details, owner=self)
 
     # ------------------------------------------------------------------
     # Parameter Loader tab
@@ -3113,14 +2565,6 @@ class ManaParaWindow(T3WPFWindow):
         # Wire selection buttons if present in XAML
         try:
             self.btn_loader_select_new.Click += self._on_loader_select_new
-        except:
-            pass
-        try:
-            self.btn_loader_select_all.Click += self._on_loader_select_all
-        except:
-            pass
-        try:
-            self.btn_loader_select_none.Click += self._on_loader_select_none
         except:
             pass
 
@@ -3144,7 +2588,8 @@ class ManaParaWindow(T3WPFWindow):
         if dlg.ShowDialog() != DialogResult.OK:
             return
         try:
-            self._loader_requirements = RequirementParser.from_xml(dlg.FileName)
+            self._loader_requirements = _requirements(
+                rt.checks_from_xml(dlg.FileName)[2])
             self._loader_loaded(dlg.FileName, "XML")
         except Exception as ex:
             self.txt_loader_status.Text = "Error loading XML: {}".format(str(ex))
@@ -3152,17 +2597,16 @@ class ManaParaWindow(T3WPFWindow):
     def _on_loader_import_excel(self, s, e):
         from System.Windows.Forms import OpenFileDialog, DialogResult
         dlg = OpenFileDialog()
-        dlg.Filter = "Excel (*.xlsx)|*.xlsx|All Excel (*.xlsx;*.xls)|*.xlsx;*.xls"
+        dlg.Filter = "Excel Files (*.xlsx;*.xlsm;*.xls)|*.xlsx;*.xlsm;*.xls"
         dlg.Title = "Import Excel Parameter Mapping"
         if dlg.ShowDialog() != DialogResult.OK:
             return
         try:
-            mapper = ExcelColumnMapper(dlg.FileName)
-            mapper.ShowDialog()
-            if not mapper.column_map:
+            rows = read_records(dlg.FileName, rt.requirement_fields(places_required=False),
+                                "Which columns hold the parameters to load", owner=self)
+            if rows is None:
                 return
-            self._loader_requirements = RequirementParser.from_excel(
-                dlg.FileName, mapper.column_map)
+            self._loader_requirements = _requirements(rt.checks_from_records(rows))
             self._loader_loaded(dlg.FileName, "Excel")
         except Exception as ex:
             self.txt_loader_status.Text = "Error: {}".format(str(ex))
@@ -3209,16 +2653,6 @@ class ManaParaWindow(T3WPFWindow):
             r.selected = not r.already_exists
         self._refresh_loader_grid()
 
-    def _on_loader_select_all(self, s, e):
-        for r in self._loader_requirements:
-            r.selected = True
-        self._refresh_loader_grid()
-
-    def _on_loader_select_none(self, s, e):
-        for r in self._loader_requirements:
-            r.selected = False
-        self._refresh_loader_grid()
-
     def _on_loader_add_params(self, s, e):
         if not self._loader_requirements:
             return
@@ -3235,17 +2669,14 @@ class ManaParaWindow(T3WPFWindow):
                 title="Add Parameters", ok_text="Add", owner=self):
             return
 
-        self.btn_loader_add.IsEnabled = False
-        self.prg_loader.Visibility = self._vis('Visible')
-        self.prg_loader.Maximum = len(selected)
-        self.prg_loader.Value = 0
+        self.begin_progress(len(selected), disable=[self.btn_loader_add])
 
         try:
             adder = ParameterAdder(self._doc, revit.doc.Application)
             results = [None]
 
-            def on_progress(current, total):
-                self.prg_loader.Value = current
+            def on_progress(index, total, name):
+                return self.step_progress(index, u"Adding {} / {}  {}".format(index + 1, total, name))
 
             t = DB.Transaction(self._doc, "T3Lab: Add Parameters to Project")
             t.Start()
@@ -3267,8 +2698,8 @@ class ManaParaWindow(T3WPFWindow):
         except Exception as ex:
             self.txt_loader_status.Text = "Error: {}".format(str(ex))
         finally:
-            self.btn_loader_add.IsEnabled = True
-            self.prg_loader.Visibility = self._vis('Collapsed')
+            self.end_progress()
+            self._set_status(self.txt_loader_status.Text)
 
     # ── Select-all o header cot checkbox ────────────────────────────────
     # toggle_all_rows() nam trong T3WPFWindow: no chay tren grid.Items nen chi

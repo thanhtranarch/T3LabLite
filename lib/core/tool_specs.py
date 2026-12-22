@@ -49,7 +49,7 @@ class ToolSpec(object):
         self.verify = tuple(verify)
         self.title_vi = title_vi
         self.keywords = list(keywords)
-        # One button folder or several ('CropSync.pushbutton', 'DatumSync.pushbutton').
+        # One button folder or several ('ViewSync.pushbutton', 'ManaViews.pushbutton').
         self.ribbon = (ribbon,) if isinstance(ribbon, str) else tuple(ribbon or ())
         self.main_thread = effect != 'read' if main_thread is None else bool(main_thread)
         self.needs_doc = needs_doc

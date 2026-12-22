@@ -6,6 +6,7 @@ import sys
 import json
 
 from pyrevit import forms, revit, script
+from GUI.T3Dialog import confirm
 from GUI.WPF_Base import T3WPFWindow, to_items_source
 from Snippets._compat import eid_value
 from core.extension_paths import find_bundle
@@ -983,6 +984,15 @@ class LocationManagerWindow(T3WPFWindow):
 
     def apply_clicked(self, sender, e):
         self._commit_grid_edit()
+        edited = sum(1 for item in self.all_elements if item.is_edited())
+        if not edited:
+            self._set_status("No coordinate changes to apply. Edit X, Y or Z first.")
+            return
+        count = "{} element{}".format(edited, "" if edited == 1 else "s")
+        if not confirm("Move {} to the new coordinates?".format(count),
+                       title="Location Manager", ok_text="Move " + count,
+                       details="One Ctrl+Z undoes the whole run.", owner=self):
+            return
         self._trigger("ApplyChanges")
 
     def search_changed(self, sender, e):
@@ -1080,23 +1090,7 @@ def _active_doc():
         return None
 
 
-def detect_persistent_engine():
-    """Detect whether persistent engine is enabled for this command."""
-    try:
-        from pyrevit import EXEC_PARAMS
-        try:
-            return bool(EXEC_PARAMS.needs_persistent_engine)
-        except Exception:
-            pass
-        try:
-            cfg_json = EXEC_PARAMS.script_runtime.ScriptRuntimeConfigs.EngineConfigs
-            if cfg_json:
-                return bool(json.loads(cfg_json).get('persistent', False))
-        except Exception:
-            pass
-    except Exception:
-        pass
-    return False
+from Snippets._host import detect_persistent_engine
 
 
 def show_location_manager_dialog(modal=False):

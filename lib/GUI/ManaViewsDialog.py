@@ -14,7 +14,7 @@ clr.AddReference('WindowsBase')
 
 import System
 from System.Windows import (Thickness, GridLength, GridUnitType,
-                             MessageBox, MessageBoxButton, MessageBoxImage, MessageBoxResult, WindowState)
+                             WindowState)
 from System.Windows.Controls import (RowDefinition, ColumnDefinition, Border,
                                       StackPanel, TextBlock, TextBox, Button,
                                       ComboBox, ComboBoxItem, DataGrid, Orientation,
@@ -44,39 +44,12 @@ from core.advanced_view_manager import (
 )
 
 from core.view_template import calculate_viewtemplate_usage
-from core.mana_views import (write_field, rename_template, duplicate_views,
-                             delete_views)
+from core.mana_views import (PendingCommit, delete_views, duplicate_views, excel_table,
+                             excel_updates, rename_template, write_field)
 duplicate_templates = duplicate_views
 delete_templates = delete_views
 
-# Import Batch Rename dialog
-from GUI.AdvancedViewManagerDialog import BatchRenameDialog as _BatchRenameDialog
-
-class BatchRenameDialog(_BatchRenameDialog):
-    def _apply_rename_rules(self, name):
-        result = name
-        if self.find_box.Text:
-            result = result.replace(self.find_box.Text, self.replace_box.Text or "")
-        result = (self.prefix_box.Text or "") + result + (self.suffix_box.Text or "")
-        option = self.case_combo.SelectedItem
-        option = str(getattr(option, "Content", option))
-        return {"UPPERCASE": str.upper, "lowercase": str.lower,
-                "Title Case": str.title}.get(option, lambda text: text)(result)
-
-    def _on_apply(self, sender, args):
-        pairs = [(item, self._apply_rename_rules(item.name)) for item in self.views]
-        if any(not name.strip() for _, name in pairs):
-            MessageBox.Show("A view or template name cannot be empty.", "Rename")
-            return
-        for item, name in pairs:
-            item.name = name
-            if _pend.same_text(name, item._mana_original["name"]):
-                _pend.unstage(item, "name")
-            else:
-                _pend.stage(item, "name", name)
-        self.DialogResult = True
-        self.Close()
-
+from GUI.RenameDialog import ask_rename
 
 # `revit.doc` / `revit.uidoc` RAISE AttributeError (not return None) when no
 # UIDocument is active. At module scope that kills the import outright, so the
@@ -95,6 +68,7 @@ XAML_FILE = os.path.join(GUI_DIR, 'Tools', 'ManaViews.xaml')
 from GUI.ProgressPauseMixin import ProgressPauseMixin
 from GUI.DataGridColumnFilter import ColumnFilterController
 from GUI import GridPendingEdits as _pend
+from GUI.T3Dialog import choose, confirm, show_error, show_info, show_warning
 
 # Row fields the grids let the user edit. Each one also needs a `dirty_<field>`
 # flag on the row (init_pending creates them) and a CellStyle in the XAML that
@@ -251,8 +225,6 @@ class ViewManagerWindow(T3WPFWindow):
         self.views_type_combo.SelectionChanged += self._on_views_filter_changed
         self.views_template_combo.SelectionChanged += self._on_views_filter_changed
         self.views_sheets_combo.SelectionChanged += self._on_views_filter_changed
-        self.views_select_all_btn.Click += self._on_views_select_all
-        self.views_clear_btn.Click += self._on_views_clear_all
 
         # Progress Pause/Stop (ProgressPauseMixin)
         if getattr(self, "mv_btn_pause", None) is not None:
@@ -275,8 +247,6 @@ class ViewManagerWindow(T3WPFWindow):
         self.tmpl_search_box.TextChanged += self._on_tmpl_search_changed
         self.tmpl_usage_combo.SelectionChanged += self._on_tmpl_filter_changed
         self.tmpl_type_combo.SelectionChanged += self._on_tmpl_filter_changed
-        self.tmpl_select_all_btn.Click += self._on_tmpl_select_all
-        self.tmpl_clear_btn.Click += self._on_tmpl_clear_all
         self.tmpl_select_unused_btn.Click += self._on_tmpl_select_unused
         
         self.tmpl_refresh_btn.Click += self._on_tmpl_refresh
@@ -353,10 +323,8 @@ class ViewManagerWindow(T3WPFWindow):
             return
         count = sum(_pend.pending_count(getattr(self, name, [])) for name in ['all_views', 'all_templates_data'])
         if count:
-            args.Cancel = MessageBox.Show(
-                "Discard {} unapplied changes and close?".format(count),
-                "Unapplied changes", MessageBoxButton.YesNo,
-                MessageBoxImage.Question) != MessageBoxResult.Yes
+            args.Cancel = not confirm("Discard {} unapplied changes and close?".format(count),
+                                  title="Unapplied changes", ok_text="Discard", cancel_text="Keep Editing", danger=True, owner=self)
 
     def begin_progress(self, maximum=100, disable=None):
         self._mana_busy = True
@@ -549,18 +517,6 @@ class ViewManagerWindow(T3WPFWindow):
     def _on_views_filter_changed(self, sender, args):
         self._apply_views_filters()
 
-    def _on_views_select_all(self, sender, args):
-        for v in self.filtered_views:
-            v.is_selected = True
-        self.views_grid.Items.Refresh()
-        self.views_selected_text.Text = str(len([v for v in self.filtered_views if v.is_selected]))
-
-    def _on_views_clear_all(self, sender, args):
-        for v in self.filtered_views:
-            v.is_selected = False
-        self.views_grid.Items.Refresh()
-        self.views_selected_text.Text = str(len([v for v in self.filtered_views if v.is_selected]))
-
     def _on_views_selection_changed(self, sender, args):
         self.views_selected_text.Text = str(len([v for v in self.filtered_views if v.is_selected]))
 
@@ -634,12 +590,10 @@ class ViewManagerWindow(T3WPFWindow):
             return
         from System.Windows.Forms import SaveFileDialog, OpenFileDialog, DialogResult
         
-        result = MessageBox.Show(
-            "Do you want to EXPORT the current list to Excel?\n(Select No if you want to IMPORT from Excel)",
-            "Excel Import/Export", MessageBoxButton.YesNoCancel, MessageBoxImage.Question
-        )
+        result = choose("Export the listed views to Excel, or import changes from an Excel file?",
+                        ["Export", "Import"], title="Excel", owner=self)
         
-        if result == MessageBoxResult.Yes:
+        if result == "Export":
             # EXPORT
             sfd = SaveFileDialog()
             sfd.Filter = "Excel Files (*.xlsx)|*.xlsx"
@@ -647,20 +601,25 @@ class ViewManagerWindow(T3WPFWindow):
             if sfd.ShowDialog() == DialogResult.OK:
                 try:
                     views_list = list(self.filtered_views)
-                    write_xlsx(sfd.FileName, views_list)
-                    MessageBox.Show("Successfully exported views data to Excel.", "Export Successful")
+                    headers, table = excel_table(views_list, _eid_int)
+                    write_xlsx(sfd.FileName, headers, table)
+                    show_info("Exported {} views to:\n{}\n\nEdit the file and import it here; "
+                              "keep the Element ID column.".format(len(table), sfd.FileName),
+                              title="Export Successful", owner=self)
                 except Exception as ex:
-                    MessageBox.Show("Error exporting: {}".format(str(ex)), "Error")
+                    show_error("The views were not exported: {}\n\nClose the file if it is open in Excel, "
+                               "then try again.".format(ex), owner=self)
                     
-        elif result == MessageBoxResult.No:
+        elif result == "Import":
             # IMPORT
             ofd = OpenFileDialog()
             ofd.Filter = "Excel Files (*.xlsx)|*.xlsx"
             if ofd.ShowDialog() == DialogResult.OK:
                 try:
-                    updates = read_xlsx(ofd.FileName)
+                    updates = excel_updates(*read_xlsx(ofd.FileName))
                     if not updates:
-                        MessageBox.Show("No valid updates found in Excel file.", "Import Excel")
+                        show_warning("No valid updates found in Excel file.",
+                                     title="Import Excel", owner=self)
                         return
                     
                     by_id = {_eid_int(item.id): item for item in self.all_views}
@@ -686,7 +645,7 @@ class ViewManagerWindow(T3WPFWindow):
                     self._set_status("Imported {} edited cells; {} unmatched rows. Review and Apply Changes.".format(staged, missing))
                 except Exception as ex:
                     self.end_progress()
-                    MessageBox.Show("Error importing Excel: {}".format(str(ex)), "Error")
+                    show_error("Error importing Excel: {}".format(str(ex)), owner=self)
 
     # ── APPLY: the only place a grid edit reaches the model ──────────────
     # One writer per field, so Apply stays a table lookup rather than a ladder
@@ -705,16 +664,16 @@ class ViewManagerWindow(T3WPFWindow):
             return
 
         cells = _pend.pending_count(self.all_views)
-        result = MessageBox.Show(
-            "Apply {} edited cell{} to {} view{}?".format(
+        result = confirm("Apply {} edited cell{} to {} view{}?".format(
                 cells, "" if cells == 1 else "s",
                 len(rows), "" if len(rows) == 1 else "s"),
-            "Apply Changes", MessageBoxButton.YesNo, MessageBoxImage.Question)
-        if result != MessageBoxResult.Yes:
+                         title="Apply Changes", ok_text="Apply", owner=self)
+        if not result:
             return
 
         writers = self._view_writers()
         applied = 0
+        stopped = False
         failed = []
         self.begin_progress(len(rows), disable=[sender])
         try:
@@ -739,6 +698,11 @@ class ViewManagerWindow(T3WPFWindow):
                         failed.append(u"{} · {}: {}".format(
                             getattr(item, "name", "?"), field,
                             str(ex).split("\n")[0][:60]))
+                        if isinstance(ex, PendingCommit):
+                            stopped = True
+                            break
+                if stopped:
+                    break
         finally:
             cancelled = self.is_cancelled
             self.end_progress()
@@ -753,11 +717,10 @@ class ViewManagerWindow(T3WPFWindow):
         summary = "Applied {} cell{}".format(applied, "" if applied == 1 else "s")
         if failed:
             summary += ", {} refused".format(len(failed))
-            MessageBox.Show(
-                "These edits were refused by Revit and are not in the model:\n\n"
+            show_warning("These edits were refused by Revit and are not in the model:\n\n"
                 + "\n".join(failed[:12])
                 + ("\n..." if len(failed) > 12 else ""),
-                "Some edits were refused", MessageBoxButton.OK, MessageBoxImage.Warning)
+                         title="Some edits were refused", owner=self)
         if cancelled:
             summary = "Cancelled — " + summary
         self._set_status(summary + ".")
@@ -771,11 +734,10 @@ class ViewManagerWindow(T3WPFWindow):
             self._set_status("Nothing to apply — no template name has been edited.")
             return
 
-        result = MessageBox.Show(
-            "Rename {} view template{}?".format(
+        result = confirm("Rename {} view template{}?".format(
                 len(rows), "" if len(rows) == 1 else "s"),
-            "Apply Changes", MessageBoxButton.YesNo, MessageBoxImage.Question)
-        if result != MessageBoxResult.Yes:
+                         title="Apply Changes", ok_text="Rename", owner=self)
+        if not result:
             return
 
         applied = 0
@@ -802,9 +764,8 @@ class ViewManagerWindow(T3WPFWindow):
         summary = "Renamed {} template{}".format(applied, "" if applied == 1 else "s")
         if failed:
             summary += ", {} refused".format(len(failed))
-            MessageBox.Show(
-                "These renames were refused by Revit:\n\n" + "\n".join(failed[:12]),
-                "Some renames were refused", MessageBoxButton.OK, MessageBoxImage.Warning)
+            show_warning("These renames were refused by Revit:\n\n" + "\n".join(failed[:12]),
+                         title="Some renames were refused", owner=self)
         self._set_status(summary + ".")
 
     def _selected_rows(self, rows, grid):
@@ -825,58 +786,74 @@ class ViewManagerWindow(T3WPFWindow):
             return
         selected = self._selected_rows(self.filtered_views, self.views_grid)
         if not selected:
-            MessageBox.Show("Please select at least one View to rename.", "Info")
+            show_warning("Please select at least one View to rename.",
+                         title="Nothing Selected", owner=self)
             return
             
-        dialog = BatchRenameDialog(selected, self.doc)
-        if dialog.ShowDialog():
+        if self._stage_batch_rename(selected, self.all_views, "view"):
             self._on_views_refresh(None, None)
+
+    def _stage_batch_rename(self, selected, everything, what):
+        """Ask for the new names and stage them like typed edits; True when staged.
+        Revit wants a name unique among views of one type."""
+        picked = set(id(item) for item in selected)
+        names = ask_rename(
+            [item.name for item in selected], what, scopes=[item.view_type for item in selected],
+            taken=[(item.view_type, item.name) for item in everything if id(item) not in picked],
+            owner=self)
+        if names is None:
+            return False
+        for item, name in zip(selected, names):
+            item.name = name
+            if _pend.same_text(name, item._mana_original["name"]):
+                _pend.unstage(item, "name")
+            else:
+                _pend.stage(item, "name", name)
+        return True
 
     def _on_views_duplicate(self, sender, args):
         if not self._flush_edits():
             return
         selected = self._selected_rows(self.filtered_views, self.views_grid)
         if not selected:
-            MessageBox.Show("Please select or check at least one View to duplicate.", "Info")
+            show_warning("Please select or check at least one View to duplicate.",
+                         title="Nothing Selected", owner=self)
             return
             
-        result = MessageBox.Show(
-            "Duplicate {} selected view(s)?".format(len(selected)),
-            "Confirm Duplicate", MessageBoxButton.YesNo, MessageBoxImage.Question
-        )
-        if result == MessageBoxResult.Yes:
+        result = confirm("Duplicate {} selected view(s)?".format(len(selected)),
+                         title="Confirm Duplicate", ok_text="Duplicate", owner=self)
+        if result:
             try:
                 success_count, error_count = duplicate_views(self.doc, [item.element for item in selected])
                 msg = "Duplicated: {}".format(success_count)
                 if error_count > 0:
                     msg += "\nFailed: {}".format(error_count)
-                MessageBox.Show(msg, "Result")
+                show_info(msg, title="Result", owner=self)
                 self._on_views_refresh(None, None)
             except Exception as ex:
-                MessageBox.Show("Error: {}".format(str(ex)), "Error")
+                show_error("Error: {}".format(str(ex)), owner=self)
 
     def _on_views_delete(self, sender, args):
         if not self._flush_edits():
             return
         selected = self._selected_rows(self.filtered_views, self.views_grid)
         if not selected:
-            MessageBox.Show("Please select or check at least one View to delete.", "Info")
+            show_warning("Please select or check at least one View to delete.",
+                         title="Nothing Selected", owner=self)
             return
             
-        result = MessageBox.Show(
-            "Are you sure you want to DELETE {} selected view(s)?".format(len(selected)),
-            "Confirm Delete", MessageBoxButton.YesNo, MessageBoxImage.Warning
-        )
-        if result == MessageBoxResult.Yes:
+        result = confirm("Are you sure you want to DELETE {} selected view(s)?".format(len(selected)),
+                         title="Confirm Delete", ok_text="Delete", danger=True, owner=self)
+        if result:
             try:
                 success_count, error_count = delete_views(self.doc, [item.element for item in selected])
                 msg = "Deleted: {}".format(success_count)
                 if error_count > 0:
                     msg += "\nFailed: {}".format(error_count)
-                MessageBox.Show(msg, "Result")
+                show_info(msg, title="Result", owner=self)
                 self._on_views_refresh(None, None)
             except Exception as ex:
-                MessageBox.Show("Error: {}".format(str(ex)), "Error")
+                show_error("Error: {}".format(str(ex)), owner=self)
 
     # ── TEMPLATES Tab Logics ──────────────────────────────────────
     def _load_templates_data(self):
@@ -978,18 +955,6 @@ class ViewManagerWindow(T3WPFWindow):
     def _on_tmpl_filter_changed(self, sender, args):
         self._apply_tmpl_filters()
 
-    def _on_tmpl_select_all(self, sender, args):
-        for item in self.filtered_templates:
-            item.is_selected = True
-        self.tmpl_grid.Items.Refresh()
-        self.tmpl_selected_text.Text = str(len([t for t in self.filtered_templates if t.is_selected]))
-
-    def _on_tmpl_clear_all(self, sender, args):
-        for item in self.filtered_templates:
-            item.is_selected = False
-        self.tmpl_grid.Items.Refresh()
-        self.tmpl_selected_text.Text = str(len([t for t in self.filtered_templates if t.is_selected]))
-
     def _on_tmpl_select_unused(self, sender, args):
         for item in self.filtered_templates:
             item.is_selected = (item.usage_count == 0)
@@ -1012,7 +977,8 @@ class ViewManagerWindow(T3WPFWindow):
             return
         selected = self._selected_rows(self.filtered_templates, self.tmpl_grid)
         if len(selected) != 1:
-            MessageBox.Show("Please select exactly one template to rename.", "Info")
+            show_warning("Please select exactly one template to rename.",
+                         title="Nothing Selected", owner=self)
             return
             
         item = selected[0]
@@ -1030,18 +996,18 @@ class ViewManagerWindow(T3WPFWindow):
                     _pend.stage(item, "name", new_name)
                 self._on_tmpl_refresh(None, None)
             except Exception as e:
-                MessageBox.Show("Error renaming: {}".format(str(e)), "Error")
+                show_error("Error renaming: {}".format(str(e)), owner=self)
 
     def _on_tmpl_batch_rename(self, sender, args):
         if not self._flush_edits():
             return
         selected = self._selected_rows(self.filtered_templates, self.tmpl_grid)
         if not selected:
-            MessageBox.Show("Please select at least one template to rename.", "Info")
+            show_warning("Please select at least one template to rename.",
+                         title="Nothing Selected", owner=self)
             return
             
-        dialog = BatchRenameDialog(selected, self.doc)
-        if dialog.ShowDialog():
+        if self._stage_batch_rename(selected, self.all_templates_data, "template"):
             self._on_tmpl_refresh(None, None)
 
     def _on_tmpl_duplicate(self, sender, args):
@@ -1049,30 +1015,30 @@ class ViewManagerWindow(T3WPFWindow):
             return
         selected = self._selected_rows(self.filtered_templates, self.tmpl_grid)
         if not selected:
-            MessageBox.Show("Please select or check at least one template to duplicate.", "Info")
+            show_warning("Please select or check at least one template to duplicate.",
+                         title="Nothing Selected", owner=self)
             return
             
-        result = MessageBox.Show(
-            "Duplicate {} selected template(s)?".format(len(selected)),
-            "Confirm Duplicate", MessageBoxButton.YesNo, MessageBoxImage.Question
-        )
-        if result == MessageBoxResult.Yes:
+        result = confirm("Duplicate {} selected template(s)?".format(len(selected)),
+                         title="Confirm Duplicate", ok_text="Duplicate", owner=self)
+        if result:
             try:
                 success_count, error_count = duplicate_templates(self.doc, [item.view_template for item in selected])
                 msg = "Duplicated: {}".format(success_count)
                 if error_count > 0:
                     msg += "\nFailed: {}".format(error_count)
-                MessageBox.Show(msg, "Result")
+                show_info(msg, title="Result", owner=self)
                 self._on_tmpl_refresh(None, None)
             except Exception as ex:
-                MessageBox.Show("Error: {}".format(str(ex)), "Error")
+                show_error("Error: {}".format(str(ex)), owner=self)
 
     def _on_tmpl_delete(self, sender, args):
         if not self._flush_edits():
             return
         selected = self._selected_rows(self.filtered_templates, self.tmpl_grid)
         if not selected:
-            MessageBox.Show("Please select or check at least one template to delete.", "Info")
+            show_warning("Please select or check at least one template to delete.",
+                         title="Nothing Selected", owner=self)
             return
             
         in_use = [item for item in selected if item.usage_count > 0]
@@ -1084,29 +1050,27 @@ class ViewManagerWindow(T3WPFWindow):
                 msg += "  - '{}': {} views\n".format(item.name, item.usage_count)
             if len(in_use) > 5:
                 msg += "  ... and {} more\n".format(len(in_use) - 5)
-            MessageBox.Show(msg, "Templates In Use", MessageBoxButton.OK, MessageBoxImage.Warning)
+            show_warning(msg, title="Templates In Use", owner=self)
             
         if not can_delete:
-            MessageBox.Show("No deletable templates selected.\nOnly UNUSED templates can be deleted.",
-                           "Info", MessageBoxButton.OK, MessageBoxImage.Information)
+            show_warning("No deletable templates selected.\nOnly UNUSED templates can be deleted.",
+                         title="Nothing Selected", owner=self)
             return
             
-        result = MessageBox.Show(
-            "Delete {} unused template(s)?".format(len(can_delete)),
-            "Confirm Delete", MessageBoxButton.YesNo, MessageBoxImage.Question
-        )
+        result = confirm("Delete {} unused template(s)?".format(len(can_delete)),
+                         title="Confirm Delete", ok_text="Delete", danger=True, owner=self)
         
-        if result == MessageBoxResult.Yes:
+        if result:
             try:
                 templates_to_delete = [item.view_template for item in can_delete]
                 success_count, error_count = delete_templates(self.doc, templates_to_delete)
                 msg = "Deleted: {}".format(success_count)
                 if error_count > 0:
                     msg += "\nFailed: {}".format(error_count)
-                MessageBox.Show(msg, "Result")
+                show_info(msg, title="Result", owner=self)
                 self._on_tmpl_refresh(None, None)
             except Exception as ex:
-                MessageBox.Show("Error: {}".format(str(ex)), "Error")
+                show_error("Error: {}".format(str(ex)), owner=self)
 
     # ── Select-all o header cot checkbox ────────────────────────────────
     # toggle_all_rows() nam trong T3WPFWindow: no chay tren grid.Items nen chi
@@ -1139,7 +1103,4 @@ def show_view_manager():
             traceback.print_exc()
         except Exception:
             pass
-        MessageBox.Show(
-            "Error starting View Manager:\n\n{}".format(str(e)),
-            "Error", MessageBoxButton.OK, MessageBoxImage.Error
-        )
+        show_error("Error starting View Manager:\n\n{}".format(str(e)))

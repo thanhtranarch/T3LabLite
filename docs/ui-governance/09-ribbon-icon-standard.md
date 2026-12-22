@@ -1,18 +1,17 @@
-# 09 · Ribbon Icon Standard — T3 Clay
+# 09 · Ribbon Icon Standard — T3 Gọn
 
-> **T3 Lab Lite:** icon chép nguyên từ t3lab-revit-api (cùng tên thư mục bundle), riêng `CheckUpdate` vẽ ở Lite. Công cụ build/gate (`dev/`) chỉ có ở repo dev.
-> Phạm vi: **toàn bộ icon trên ribbon — mọi `*.tab`** (một tab `T3Lab_Dev.tab`; 56 bundle + 4 bị khoá).
+> Phạm vi: **toàn bộ icon trên ribbon — mọi `*.tab`** (một tab `T3Lab_Dev.tab`; 55 bundle + 4 bị khoá).
 > **Khoá** đúng 4 bundle — 3 icon cloud link (logo hãng khác) + mascot T3LabAssistant: không ai được đụng vào (xem §7).
-> Ngày: 2026-12-18. Thay chuẩn "T3 Space Line" (2026-10-09 → 2026-12-18) — lịch sử ở §9.
-> Hướng do chủ extension chọn qua 3 vòng demo: khối "clay" mềm (tham chiếu: icon app Muse),
-> **bỏ ô nền (tile)**, **hơi phẳng** (gradient dọc rất nhẹ, không highlight bóng), hệ màu
-> slate / xám xanh / coral / đỏ gạch.
+> Ngày: 2026-12-21. Thay chuẩn "T3 Clay" (2026-12-18 → 2026-12-21) — lịch sử ở §9.
+> Chủ extension chọn qua nhiều vòng demo (duotone slate + coral → phối lại → mix cũ / mới →
+> "tươi hơn, nét rõ hơn" → bộ **G · Gọn**): phẳng, ít chi tiết, **không** mũi tên / vòng xoay
+> trang trí, nét không dày, đọc được ở 16 px.
 
 **Trạng thái thực thi**
 
 | Bước | Việc | Trạng thái |
 |------|------|-----------|
-| 1 | Demo 6 icon → bỏ tile → hệ màu mới → phẳng hơn (chủ extension duyệt) | ✅ xong |
+| 1 | Demo các bộ → chọn bộ G (chủ extension duyệt) | ✅ xong |
 | 2 | Token + gate + build cho chuẩn mới | ✅ xong |
 | 3 | Vẽ lại **56/56** icon (gồm icon của pulldown / splitbutton) | ✅ xong |
 | — | **QA trong Revit thật** (§8) | ⬜ **chưa làm — cần anh mở Revit** |
@@ -20,26 +19,27 @@
 Lệnh hằng ngày:
 
 ```
-python3 dev/build_icons.py           # ghi lại khối defs, sinh dark + render PNG
+python3 dev/build_icons.py           # sinh dark + render PNG + dải DPI
 python3 dev/build_icons.py --check   # không ghi gì, báo file nào lệch
 python3 dev/audit_icons.py --quiet   # gate (gồm cả khoá 4 icon)
-python3 dev/test_icons_t3clay.py     # test từng luật của gate
+python3 dev/test_icons_t3gon.py      # test từng luật của gate
 ```
 
 Tài liệu này nói về **icon trên ribbon** (`icon.svg` / `icon.png` trong mỗi bundle).
 Nó **không** thay thế mục "Icon" trong `T3LAB_UI_STANDARD.md` — mục đó nói về glyph
-`Segoe MDL2 Assets` **bên trong cửa sổ WPF**.
+**bên trong cửa sổ WPF**.
 
 ---
 
 ## 1 · Ngôn ngữ hình
 
-- Một **vật** mềm, khối đặc, đứng thẳng trên nền trong suốt — **không** ô nền, không viền khung.
-- Khối 3D dùng mặt phẳng nhiều tông (khối iso: mặt trên sáng, hai mặt bên tối dần) —
-  cách chồng tông của bảng màu tham chiếu, không phải đổ bóng ảnh thật.
-- Mặt lớn dùng **gradient dọc rất nhẹ** từ khối defs chuẩn; không radial, không highlight ellipse.
-- **Một** bóng đổ mềm chung cho cả icon (`<g filter="url(#sh)">`).
-- Ít nhất một chi tiết **coral** = thứ tool làm ra / tác động lên, hoặc huy hiệu hành động.
+- Một **vật** đặc, phẳng, trên nền trong suốt — không ô nền, không viền khung, không gradient, không bóng.
+- Hình khối (khối iso, tấm chồng) dùng **mặt phẳng nhiều tông** `ink` / `slate` / `mist`, không phối cảnh ảnh thật.
+- Ít nhất một chi tiết **coral** = thứ tool làm ra / tác động lên; **green** chỉ cho dấu kiểm tra ✓.
+- **Không** trang trí bằng mũi tên chuyển / vòng xoay đồng bộ / huy hiệu list · gear · link — ở 16 px chúng
+  thành vệt nhoè (lý do chủ extension bỏ bộ F). Mũi tên chỉ còn ở 3 tool mà hướng **là** chức năng (§2.3).
+- Huy hiệu tách khỏi thân bằng một khe hở thật: `<mask>` cắt thân (màu `white` / `black` có tên, không phải
+  hex → không bị đổi theo theme), **không** tô màu nền ribbon.
 
 ## 2 · Luật
 
@@ -47,56 +47,55 @@ Nó **không** thay thế mục "Icon" trong `T3LAB_UI_STANDARD.md` — mục đ
 
 | Luật | Giá trị | Gate |
 |------|---------|------|
-| Canvas | `viewBox="0 0 64 64"` (= PNG 64 px, 1:1) | P0 |
-| Dấu hiệu | thẻ `<svg>` có `data-icon-style="t3clay"` | P0 |
-| Khối defs | đúng khối `T3 CLAY DEFS` sinh từ `tokens.json`; `build_icons.py` tự ghi lại | P1 |
-| Bóng | đúng **một** `<g filter="url(#sh)">` bao toàn bộ hình | P1 |
-| Tham chiếu | chỉ `url(#g-ink · g-slate · g-mist · g-paper · g-coral · sh)` | P1 |
-| Cấm | tự khai gradient / filter / mask / pattern, `opacity`, `<ellipse>`, `<text>`, `<image>`, `<use>` | P1 |
-| Coral | ≥ 1 phần tử dùng `coral` / `coral-hi` / `brick` / `g-coral` | P1 |
-| Số shape | ≤ 18 | P2 |
-| Độ phủ | 12–72 % canvas (alpha, đo trên PNG đã build) | P2 |
+| Canvas | `viewBox="0 0 32 32"` (PNG 64 px = ×2) | P0 |
+| Dấu hiệu | thẻ `<svg>` có `data-icon-style="t3gon"` | P0 |
+| Màu | chỉ token trong `tokens.json` (ngoài `<mask>`) | P0 |
+| Phẳng | cấm gradient / filter / pattern / `<defs>`, `opacity` | P1 |
+| Thẻ cấm | `<ellipse>`, `<text>`, `<image>`, `<use>`, `<foreignObject>` | P1 |
+| Tham chiếu | `url(#id)` phải trỏ tới `<mask>` / `<clipPath>` có trong file | P1 |
+| Nét | `stroke-width` 1.4–2.0 trên lưới 32 (≤ 1 px ở 16 px) | P1 |
+| Nhấn | ≥ 1 phần tử `coral` hoặc `green` | P1 |
+| Số shape | ≤ 26 | P2 |
+| Độ phủ | 8–75 % canvas (alpha, đo trên PNG đã build) | P2 |
 
 ### 2.2 Bảng màu — `dev/icons/tokens.json`
 
 | Token | Light | Dark | Dùng cho |
 |-------|-------|------|----------|
-| `ink` · `ink-hi` | `#1F3135` · `#34484C` | `#8E9C9F` · `#A9B5B8` | khối chính, đậm |
-| `slate` · `slate-hi` | `#5C686B` · `#7B878A` | `#7F8C8F` · `#9BA6A8` | dòng chữ, đường gióng |
-| `mist` · `mist-hi` | `#B3BCBE` · `#D5DADB` | giữ nguyên | khối sáng: bê tông, khối nguồn |
-| `paper` · `paper-lo` · `edge` | `#FFFFFF` · `#ECEFEF` · `#B9C1C2` | giữ · giữ · `#C9D0D1` | giấy, thẻ; `edge` là viền mỏng để giấy không chìm vào ribbon sáng |
-| `coral` · `coral-hi` · `brick` | `#D1645F` · `#DE7D78` · `#973834` | `#E2716C` · `#EC8A85` · `#B5473F` | nhấn |
-| `shadow` | `#0B1214` | `#000000` | chỉ trong defs |
+| `ink` | `#14363E` | `#F3F8F9` | chi tiết đậm: nét, mặt trên khối, đầu trục |
+| `mist` | `#B4C6CC` | `#A2B8BF` | thân sáng: giấy, khối, mặt bên |
+| `slate` | `#5A7983` | `#4C6A74` | thân thứ hai: mặt bên tối, tấm lót |
+| `paper` | `#FFFFFF` | `#232D37` | lỗ / chữ trên đĩa màu |
+| `coral` | `#EE5A51` | `#FF7A70` | nhấn |
+| `green` | `#18A558` | `#36D27A` | chỉ dấu ✓ |
 
-- Màu ngoài bảng = **P0**. Coral 3.3 : 1 trên `#EFEFEF` → **không tự mang nghĩa**: icon phải
-  đọc được ở thang xám.
-- Dark = đổi màu theo bảng, **một lượt** (`iconlib.to_dark`), kể cả màu trong defs. Khối
-  `ink` sáng lên để không chìm vào nền `#4F4F4F`.
+- Màu ngoài bảng = **P0**. Coral ~3 : 1 trên ribbon → **không tự mang nghĩa**: icon phải đọc được ở thang xám.
+- Dark = đổi màu theo bảng, **một lượt** (`iconlib.to_dark`); `ink` đảo thành gần trắng để nổi trên `#3B4453`.
 - Revit 2023 không có dark (`resolve_icon_file()` chỉ dùng `icon.dark.png` khi
   `HOST_APP.is_newer_than(2024)`).
 
-### 2.3 Huy hiệu hành động
+### 2.3 Huy hiệu và mũi tên — chỉ những cái này
 
-Đĩa coral bán kính 11–12 ở góc dưới-phải, glyph trắng (`paper`).
+| Dấu | Hình | Mẫu |
+|-----|------|-----|
+| Tạo mới | đĩa coral + `+` (`paper`) | SheetGen · MakePattern · ImageToDrafting |
+| Kiểm tra | đĩa green + ✓ | IFC-SG · RebarCheck · ModelAuditor |
+| Tự động / AI | sao ✦ coral (không vẽ gậy: que mảnh vỡ ở 16 px) | FamiGen · RebarWizard · LLMsSetting |
+| Sửa / ghi chú | bút chì đặc nghiêng 45°, rộng 5, đầu `ink`, có khe `<mask>` | PDFMarkup · T3Lab PDF Markup · Ribbon Names |
+| Xuất / nhập | **một** mũi tên thẳng coral | BatchOut · BVBSExport · PDF import |
 
-| Động từ | Glyph | Mẫu |
-|---------|-------|-----|
-| Tạo mới | `+` | SheetGen · FamiGen · CastUnit · MakePattern |
-| Xuất ra | ↗ | BatchOut · BVBSExport |
-| Nhập vào | ↙ | PDF import |
-| Kiểm tra | ✓ | IFC-SG · RebarCheck |
-| Đồng bộ | hai cung | CropSync |
-| Chuyển / chép | mũi tên coral cong nối hai vật | FamiTransfer · CADToElements · PointCloud · Text to Element · ViewTemplateTransfer |
+Đĩa huy hiệu bán kính ~6 ở góc dưới-phải, thân bị cắt bằng `<mask>` rộng hơn đĩa ~1.3.
 
 ### 2.4 Một vật — một cách vẽ
 
 | Đối tượng | Cách vẽ | Mẫu |
 |-----------|---------|-----|
-| Sheet / file | giấy gấp góc + dòng `slate` | BatchOut · SheetGen · ManaDWG |
-| Family / phần tử | khối iso (`ink` / `mist` / `coral`) | FamiGen · ManaFami · PointCloud |
-| Tấm / layer | tấm iso mỏng chồng nhau | ManaWorkset · RoomToFloor · CastUnit |
-| Thép | mặt cắt = đĩa tròn; thanh = nét dày | RebarWizard · BVBSExport |
-| Bảng | thẻ giấy + header coral | ManaSched |
+| Sheet / file | giấy gấp góc + dòng `slate` | BatchOut · ManaDWG · PDFMarkup |
+| Family / phần tử | khối iso (`ink` / `mist` / `slate` / `coral`) | ManaFami · FamiGen · PointCloud |
+| Tấm / layer | tấm iso mỏng chồng nhau | ManaWorkset · FinishFloors |
+| Thép | mặt cắt = đĩa tròn; thanh = nét | RebarWizard · RebarCheck |
+| Bảng | lưới ô + header coral | ManaSched |
+| Vùng / crop | góc ngoặc coral | ViewSync · ManaContains |
 
 ---
 
@@ -112,22 +111,41 @@ giải mã PNG ở `icon_size * 2` rồi WPF thu ½: tier A 64 → 64 → 32 px,
 - Máy Linux: `node_modules` trong repo chỉ có binding Windows của resvg; cài
   `@resvg/resvg-js` ở thư mục khác rồi chạy build với `NODE_PATH=<thư mục>/node_modules`.
 
+### 3.1 · Nét ở mọi display scaling (2026-12-18)
+
+pyRevit **không** cho icon nét ở 125–150 %: 7.x (`IconManager.LoadBitmapSource`) giải mã PNG
+đúng 32 / 16 px ở 96 DPI rồi WPF phóng lên 40 / 48 px; 6.5.5 phóng lên `2 × size × scale` rồi WPF
+thu ½. `.svg` bị bỏ qua (pyRevit 7.1, "Skipping SVG icon").
+
+- `build_icons.py` render thêm mỗi icon T3 Gọn từ SVG ở **13 cỡ pixel** (16 / 32 × scale
+  100–300 %: 16 20 24 28 32 36 40 48 56 64 72 80 96) thành dải ngang
+  `lib/GUI/Resources/ribbon_icons/{light,dark}_<px>.png` + `index.json` (tên RibbonItem = tên
+  folder bỏ đuôi, digest SVG để `--check` biết dải cũ).
+- `lib/ribbon_icons.py` (IronPython, `startup.py` cài): khi ribbon đã dựng, gán `Image` /
+  `LargeImage` của nút T3Lab bằng ô đúng cỡ với DPI = 96 × px / (16 | 32) → 1 pixel ảnh = 1 pixel
+  màn hình. Mỗi 2 s trên Idling: pyRevit thay ảnh (đổi theme, Reload) hoặc scale / theme đổi thì
+  gán lại.
+- 4 icon bị khoá (§7) không có trong dải — giữ ảnh của pyRevit.
+- Tắt trên một máy: env `T3LAB_NO_CRISP_ICONS=1` hoặc file `%APPDATA%\T3LabAI\ribbon_icons.disabled`;
+  lỗi ghi `%APPDATA%\T3LabAI\ribbon_icons.log`. Test: `python3 dev/test_ribbon_icons.py`.
+
 ---
 
 ## 4 · Hạ tầng
 
 | File | Vai trò |
 |------|---------|
-| `dev/icons/tokens.json` | bảng màu, gradient, bóng, ngưỡng — **nguồn duy nhất** |
-| `dev/icons/iconlib.py` | quét bundle, `style_of`, `clay_defs` / `sync_defs`, `to_dark`, `png_rgba` |
+| `dev/icons/tokens.json` | bảng màu, ngưỡng nét / độ phủ / số shape — **nguồn duy nhất** |
+| `dev/icons/iconlib.py` | quét bundle, `style_of`, `strip_masks`, `to_dark`, `png_rgba` |
 | `dev/icons/render.js` | resvg → PNG |
-| `dev/build_icons.py` | ghi lại defs, sinh dark + PNG |
-| `dev/audit_icons.py` | gate: `check_clay` (§2.1–2.2) · `check_outputs` · `check_coverage` · `check_frozen` (§7) |
-| `dev/test_icons_t3clay.py` | mỗi luật một test |
+| `dev/build_icons.py` | sinh dark + PNG + dải DPI (§3.1) |
+| `T3Lab.extension/lib/ribbon_icons.py` | gán ô dải đúng DPI lên ribbon lúc chạy (§3.1) |
+| `dev/audit_icons.py` | gate: `check_gon` (§2.1–2.2) · `check_outputs` · `check_coverage` · `check_frozen` (§7) |
+| `dev/test_icons_t3gon.py` | mỗi luật một test |
 | `dev/icons/frozen_icons.json` | sha256 của 4 icon bị khoá |
 
-Concept từng icon: dòng comment đầu mỗi `icon.svg`. Ảnh toàn bộ (light / dark, 64 · 32 · 24 px):
-`dev/plan/icon-t3clay/preview.png`.
+Ảnh toàn bộ (light / dark, 64 · 32 · 24 · 16 px):
+`dev/plan/icon-t3gon/preview.png`.
 
 ---
 
@@ -135,10 +153,9 @@ Concept từng icon: dòng comment đầu mỗi `icon.svg`. Ảnh toàn bộ (li
 
 | Rủi ro | Xử lý |
 |--------|-------|
-| Màu khối **nặng hơn** icon nét của Revit bên cạnh | Có chủ đích (nhận diện T3Lab); QA §8 |
-| Gradient + bóng nhoè ở 24 px | Gradient rất nhẹ, một bóng blur 1.2; QA tier B |
-| Khối `ink` chìm vào ribbon tối | Bản dark nâng `ink` lên `#8E9C9F` |
-| Giấy trắng chìm vào ribbon sáng | Viền `edge` 1.2 unit |
+| Khối màu **nặng hơn** icon nét của Revit bên cạnh | Có chủ đích (nhận diện T3Lab); QA §8 |
+| Chi tiết nhỏ dính nhau ở 16 px | Nét ≤ 2.0, ≤ 26 shape, không huy hiệu trang trí; QA tier B |
+| `paper` thành tối ở dark → chữ / dấu `+` trên đĩa coral đổi màu | Có chủ đích (đĩa vẫn tương phản); QA §8 |
 | 4 icon bị khoá khác bộ | Chấp nhận — luật khoá (§7) |
 
 ---
@@ -148,7 +165,7 @@ Concept từng icon: dòng comment đầu mỗi `icon.svg`. Ảnh toàn bộ (li
 > **Luật khoá — 2026-10-09, yêu cầu rõ ràng của chủ extension:** không đụng vào icon
 > của 3 nút cloud link và icon T3Lab Assistant. Không sửa, vẽ lại, đổi style, thêm
 > biến thể (`icon.svg`, `icon.dark.*`) hay xoá file icon của 4 bundle dưới đây — kể cả
-> khi thiết kế lại **cả bộ** icon (như đợt T3 Space Line 2026-10-09 và T3 Clay 2026-12-18).
+> khi thiết kế lại **cả bộ** icon (như đợt T3 Space Line 2026-10-09, T3 Clay 2026-12-18 và T3 Gọn 2026-12-21).
 >
 > Thực thi bằng máy, không chỉ bằng chữ: `dev/icons/frozen_icons.json` giữ sha256 của
 > từng file `icon*` trong 4 bundle; `dev/audit_icons.py` báo **P0** khi một file đổi,
@@ -181,13 +198,14 @@ trên ribbon. Gate xanh **không** thay được mấy dòng này: audit đọc 
 pyRevit thu ảnh xuống trông ra sao trên máy thật.
 
 ```
-[ ] Revit 2023 (light) — cả 6 panel: khối rõ, bóng mềm không thành vệt bẩn
+[ ] Revit 2023 (light) — cả 6 panel: khối rõ, khe hở quanh huy hiệu còn thấy
 [ ] Revit 2026 (light) — giống 2023
-[ ] Revit 2026 (dark)  — khối ink sáng lên #8E9C9F, coral #E2716C nổi rõ trên nền tối
-[ ] Icon tier B (stack / pulldown) ở 24 px: còn đọc ra được là cái gì
+[ ] Revit 2026 (dark)  — chi tiết ink thành gần trắng #F3F8F9, coral #FF7A70 nổi rõ
+[ ] Icon tier B (stack / pulldown) ở 24 px và 16 px: còn đọc ra được là cái gì
 [ ] Đặt cạnh panel Revit gốc: màu không quá nặng, chấp nhận được?
 [ ] Chụp ribbon, chuyển thang xám: vẫn phân biệt được từng tool khi mất coral
-[ ] 125% display scaling: không nhoè
+[ ] 125% và 150% display scaling: không nhoè (§3.1 — so với file ribbon_icons.disabled)
+[ ] Đổi theme light ↔ dark khi Revit đang mở: icon đổi theo, vẫn nét sau ~2 s
 [ ] Hover / pressed (nền xanh nhạt): khối + coral vẫn rõ
 [ ] Support panel: tool T3Lab đã đổi; 3 logo cloud link + T3LabAssistant KHÔNG đổi (bị khoá, §7)
 ```
@@ -204,7 +222,8 @@ Không sửa PNG hay `icon.dark.svg` bằng tay.
 | → 2026-09 | "Direction B" | khối đặc navy `#182A3E` + cam `#D07818`, lưới 64, có `opacity` |
 | 2026-09-11 → 2026-10-09 | "Đồng nhất với Revit" | line-art đo từ `UIFrameworkRes.dll` (Revit 2026): nét 1 unit `#000000`, nền `#F3F3F3`, accent amber `#E07B00`, dark kiểu silhouette, góc vuông |
 | 2026-10-09 → 2026-12-18 | "T3 Space Line" | nét đen 2 unit trên lưới 32, `#666666` phụ, đúng một chi tiết cam `#EA680C` (style t3lab.space) |
-| 2026-12-18 → | **T3 Clay** | chuẩn này |
+| 2026-12-18 → 2026-12-21 | "T3 Clay" | khối clay lưới 64, gradient dọc nhẹ + một bóng mềm, slate `#1F3135` / coral `#D1645F` / brick |
+| 2026-12-21 → | **T3 Gọn** | chuẩn này |
 
-Toàn văn chuẩn "T3 Space Line" và chuẩn "đồng nhất với Revit" (số đo Revit, bù độ nhạt của nét khi WPF thu ½,
+Toàn văn chuẩn "T3 Clay", "T3 Space Line" và chuẩn "đồng nhất với Revit" (số đo Revit, bù độ nhạt của nét khi WPF thu ½,
 silhouette dark) nằm trong lịch sử git của file này.

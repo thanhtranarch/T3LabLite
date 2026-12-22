@@ -39,8 +39,12 @@ from System.Windows.Threading import Dispatcher
 
 # pyRevit Imports
 from pyrevit import revit, DB, forms, script
+from GUI.T3Dialog import confirm, show_error, show_info, show_warning
 from GUI.WPF_Base import T3WPFWindow, to_items_source
+from Snippets.rename_rules import (CASE_LOWER, CASE_SENTENCE, CASE_TITLE, CASE_UPPER,
+                                   build_new_name)
 from Snippets._compat import elem_name
+from Snippets.revit_handlers import load_family
 from core.paths import user_data_path
 
 from Autodesk.Revit.DB import (
@@ -67,8 +71,9 @@ except Exception:
 _XAML = os.path.join(os.path.dirname(__file__), 'Tools', 'ManaFami.xaml')
 
 # Config/Cloud Constants
-CONFIG_DIR = os.path.join(os.path.expanduser("~"), ".t3lab")
-CONFIG_FILE = os.path.join(CONFIG_DIR, "family_loader_config.json")
+# Copied once from ~/.t3lab, where it lived before 2026-12-22.
+CONFIG_FILE = user_data_path("family_loader_config.json", legacy=[
+    os.path.join(os.path.expanduser("~"), ".t3lab", "family_loader_config.json")])
 
 # Family preview cache. It is a CACHE — every entry can be rebuilt from its
 # .rfa — so it lives with the other per-user data under %APPDATA%\T3LabAI and is
@@ -123,8 +128,6 @@ def load_config():
 
 def save_config(config):
     try:
-        if not os.path.exists(CONFIG_DIR):
-            os.makedirs(CONFIG_DIR)
         with open(CONFIG_FILE, 'w') as f:
             json.dump(config, f, indent=4)
         return True
@@ -373,17 +376,6 @@ class FamilyRow(object):
                 self.TypeName != self.OriginalTypeName)
 
 
-class FamilyLoadOptions(DB.IFamilyLoadOptions):
-    def OnFamilyFound(self, familyInUse, overwriteParameterValues):
-        overwriteParameterValues = True
-        return True
-
-    def OnSharedFamilyFound(self, sharedFamily, familyInUse, source, overwriteParameterValues):
-        overwriteParameterValues = True
-        source = DB.FamilySource.Family
-        return True
-
-
 # MAIN CENTRAL WINDOW
 # ==============================================================================
 class ManaFamiWindow(T3WPFWindow):
@@ -524,8 +516,6 @@ class ManaFamiWindow(T3WPFWindow):
         self.tb_search = _get('tb_search')
         self.btn_export_list = _get('btn_export_list')
         self.dg_families = _get('dg_families')
-        self.btn_select_all_mgmt = _get('btn_select_all_mgmt')
-        self.btn_deselect_all_mgmt = _get('btn_deselect_all_mgmt')
         self.btn_undo = _get('btn_undo')
         self.btn_apply = _get('btn_apply')
         self.status_text = _get('status_text')
@@ -574,8 +564,6 @@ class ManaFamiWindow(T3WPFWindow):
         self.btn_clear_settings.Click += self.clear_settings_click
         self.tb_search.TextChanged += self.search_changed
         self.btn_export_list.Click += self.export_list_click
-        self.btn_select_all_mgmt.Click += self.select_all_click
-        self.btn_deselect_all_mgmt.Click += self.deselect_all_click
         self.btn_undo.Click += self.undo_click
         self.btn_apply.Click += self.apply_click
 
@@ -669,7 +657,7 @@ class ManaFamiWindow(T3WPFWindow):
                 save_config(self.config)
                 self.scan_families()
         except Exception as ex:
-            forms.alert("Error selecting folder: {}".format(ex))
+            show_error("Error selecting folder: {}".format(ex), owner=self)
 
     def scan_families(self):
         if not self.current_folder:
@@ -827,7 +815,7 @@ class ManaFamiWindow(T3WPFWindow):
 
             if error:
                 self.txt_result_count.Text = "{} families found".format(len(self.all_families))
-                forms.alert("Error scanning folder: {}".format(error), exitscript=False)
+                show_error("Error scanning folder: {}".format(error), owner=self)
             elif cancelled:
                 self.txt_result_count.Text = "{} families found (cancelled)".format(len(self.all_families))
             else:
@@ -1096,22 +1084,21 @@ class ManaFamiWindow(T3WPFWindow):
         try:
             selected_families = [f for f in self.all_families if f.IsChecked]
             if not selected_families:
-                forms.alert("Please select at least one family to load.", exitscript=False)
+                show_warning("Please select at least one family to load.", owner=self)
                 return
 
             if doc.IsReadOnly:
-                forms.alert("Cannot load families: Document is read-only.", exitscript=False)
+                show_warning("Cannot load families: Document is read-only.", owner=self)
                 return
 
             if doc.IsModifiable:
-                forms.alert("Cannot load families: Document is currently being modified.", exitscript=False)
+                show_warning("Cannot load families: Document is currently being modified.",
+                             owner=self)
                 return
 
             if doc.IsWorkshared and not doc.IsDetached:
-                result = forms.alert(
-                    "Document is workshared. Families will be loaded to central model.\n\nDo you want to continue?",
-                    yes=True, no=True, exitscript=False
-                )
+                result = confirm("Document is workshared. Families will be loaded to central model.\n\nDo you want to continue?",
+                                 ok_text="Load Families", owner=self)
                 if not result:
                     return
 
@@ -1122,7 +1109,6 @@ class ManaFamiWindow(T3WPFWindow):
             success_count = 0
             fail_count = 0
             failed_families = []
-            load_options = FamilyLoadOptions()
 
             for i, family in enumerate(selected_families):
                 try:
@@ -1133,13 +1119,13 @@ class ManaFamiWindow(T3WPFWindow):
 
                     try:
                         with revit.Transaction("Load Family: {}".format(family.Name)):
-                            loaded = doc.LoadFamily(family.FullPath, load_options)
+                            loaded = load_family(doc, family.FullPath)
                             if loaded:
                                 success_count += 1
                                 self.loaded_families.append(family.FullPath)
                             else:
                                 fail_count += 1
-                                failed_families.append((family.Name, "LoadFamily returned False"))
+                                failed_families.append((family.Name, "Already loaded and unchanged"))
                     except Exception as load_ex:
                         fail_count += 1
                         failed_families.append((family.Name, str(load_ex)[:50]))
@@ -1154,7 +1140,7 @@ class ManaFamiWindow(T3WPFWindow):
             message = "Successfully loaded {} families in {:.1f} seconds.".format(success_count, duration)
             if fail_count > 0:
                 message += "\n\n{} families failed to load. Check log details.".format(fail_count)
-            forms.alert(message, exitscript=False)
+            show_info(message, owner=self)
 
             if success_count > 0:
                 self.DialogResult = True
@@ -1231,7 +1217,7 @@ class ManaFamiWindow(T3WPFWindow):
     def cancel_loader_clicked(self, sender, e):
         if self._scan_thread and self._scan_thread.is_alive():
             self._cancel_requested = True
-            forms.alert("Cancelling scan...", exitscript=False)
+            show_info("Cancelling scan...", owner=self)
             return
         self._cleanup()
         self.Close()
@@ -1410,18 +1396,6 @@ class ManaFamiWindow(T3WPFWindow):
     def search_changed(self, sender, e):
         self._apply_filter()
 
-    def select_all_click(self, sender, e):
-        for r in self._visible_rows:
-            r.IsSelected = True
-        self.dg_families.Items.Refresh()
-        self._update_counts()
-
-    def deselect_all_click(self, sender, e):
-        for r in self._visible_rows:
-            r.IsSelected = False
-        self.dg_families.Items.Refresh()
-        self._update_counts()
-
     def find_next_click(self, sender, e):
         find_val = (self.tb_find.Text or "").strip()
         if not find_val:
@@ -1455,107 +1429,61 @@ class ManaFamiWindow(T3WPFWindow):
         self._update_counts()
         self.status_text.Text = "Selected {} matching elements.".format(count)
 
+    def _find_rules(self):
+        return dict(find=self.tb_find.Text or "", replace=self.tb_replace.Text or "",
+                    match_case=bool(self.chk_match_case.IsChecked))
+
     def replace_click(self, sender, e):
-        find_val = (self.tb_find.Text or "")
-        replace_val = (self.tb_replace.Text or "")
-        selected_row = self.dg_families.SelectedItem
-        if not selected_row:
-            forms.alert("Please select a row in the table first.")
+        row = self.dg_families.SelectedItem
+        if not row:
+            show_warning("Please select a row in the table first.", owner=self)
             return
-        match_case = self.chk_match_case.IsChecked == True
-        if match_case:
-            selected_row.FamilyName = selected_row.FamilyName.replace(find_val, replace_val)
-            selected_row.TypeName = selected_row.TypeName.replace(find_val, replace_val)
-        else:
-            import re
-            pattern = re.compile(re.escape(find_val), re.IGNORECASE)
-            selected_row.FamilyName = pattern.sub(replace_val, selected_row.FamilyName)
-            selected_row.TypeName = pattern.sub(replace_val, selected_row.TypeName)
-        self.dg_families.Items.Refresh()
+        self._apply_rules([row], **self._find_rules())
 
     def replace_all_click(self, sender, e):
-        find_val = (self.tb_find.Text or "")
-        replace_val = (self.tb_replace.Text or "")
-        target_rows = [r for r in self._visible_rows if r.IsSelected]
-        if not target_rows:
-            target_rows = self._visible_rows
-        match_case = self.chk_match_case.IsChecked == True
-        import re
-        pattern = re.compile(re.escape(find_val), re.IGNORECASE)
-        for r in target_rows:
-            if match_case:
-                r.FamilyName = r.FamilyName.replace(find_val, replace_val)
-                r.TypeName = r.TypeName.replace(find_val, replace_val)
-            else:
-                r.FamilyName = pattern.sub(replace_val, r.FamilyName)
-                r.TypeName = pattern.sub(replace_val, r.TypeName)
+        self._apply_rules(self._ticked_rows() or self._visible_rows, **self._find_rules())
+
+    def _apply_rules(self, rows, family=True, type_=True, **rules):
+        """Write the shared rename rules into the NEW columns; Apply writes the model."""
+        for r in rows:
+            if family:
+                r.FamilyName = build_new_name(r.FamilyName, **rules)
+            if type_:
+                r.TypeName = build_new_name(r.TypeName, **rules)
         self.dg_families.Items.Refresh()
+
+    def _ticked_rows(self):
+        return [r for r in self._visible_rows if r.IsSelected]
 
     def prefix_selected_click(self, sender, e):
-        prefix = (self.tb_prefix.Text or "")
-        for r in self._visible_rows:
-            if r.IsSelected:
-                r.FamilyName = prefix + r.FamilyName
-                r.TypeName = prefix + r.TypeName
-        self.dg_families.Items.Refresh()
+        self._apply_rules(self._ticked_rows(), prefix=self.tb_prefix.Text or "")
 
     def prefix_all_click(self, sender, e):
-        prefix = (self.tb_prefix.Text or "")
-        for r in self._visible_rows:
-            r.FamilyName = prefix + r.FamilyName
-            r.TypeName = prefix + r.TypeName
-        self.dg_families.Items.Refresh()
+        self._apply_rules(self._visible_rows, prefix=self.tb_prefix.Text or "")
 
     def suffix_selected_click(self, sender, e):
-        suffix = (self.tb_suffix.Text or "")
-        for r in self._visible_rows:
-            if r.IsSelected:
-                r.FamilyName = r.FamilyName + suffix
-                r.TypeName = r.TypeName + suffix
-        self.dg_families.Items.Refresh()
+        self._apply_rules(self._ticked_rows(), suffix=self.tb_suffix.Text or "")
 
     def suffix_all_click(self, sender, e):
-        suffix = (self.tb_suffix.Text or "")
-        for r in self._visible_rows:
-            r.FamilyName = r.FamilyName + suffix
-            r.TypeName = r.TypeName + suffix
-        self.dg_families.Items.Refresh()
+        self._apply_rules(self._visible_rows, suffix=self.tb_suffix.Text or "")
 
-    def _apply_case_to_string(self, text, case_type):
-        if case_type == "UPPER":
-            return text.upper()
-        elif case_type == "lower":
-            return text.lower()
-        elif case_type == "Title":
-            return " ".join([w.capitalize() for w in text.split(" ")])
-        elif case_type == "Sentence":
-            if len(text) > 0:
-                return text[0].upper() + text[1:].lower()
-        return text
-
-    def _apply_case_transformation(self, case_type):
-        target_idx = self.cb_case_target.SelectedIndex
-        target_rows = [r for r in self._visible_rows if r.IsSelected]
-        if not target_rows:
-            target_rows = self._visible_rows
-        for r in target_rows:
-            if target_idx == 0 or target_idx == 1:
-                r.FamilyName = self._apply_case_to_string(r.FamilyName, case_type)
-            if target_idx == 0 or target_idx == 2:
-                r.TypeName = self._apply_case_to_string(r.TypeName, case_type)
-        self.dg_families.Items.Refresh()
+    def _apply_case(self, mode):
+        """Case of the ticked rows, of every row when none is ticked."""
+        target = self.cb_case_target.SelectedIndex          # 0 both, 1 family, 2 type
+        self._apply_rules(self._ticked_rows() or self._visible_rows, family=target in (0, 1),
+                          type_=target in (0, 2), case_mode=mode)
 
     def case_upper_click(self, sender, e):
-        self._apply_case_transformation("UPPER")
+        self._apply_case(CASE_UPPER)
 
     def case_lower_click(self, sender, e):
-        self._apply_case_transformation("lower")
+        self._apply_case(CASE_LOWER)
 
     def case_title_click(self, sender, e):
-        self._apply_case_transformation("Title")
+        self._apply_case(CASE_TITLE)
 
     def case_sentence_click(self, sender, e):
-        self._apply_case_transformation("Sentence")
+        self._apply_case(CASE_SENTENCE)
 
     def delete_row_click(self, sender, e):
         button = sender
@@ -1581,7 +1509,14 @@ class ManaFamiWindow(T3WPFWindow):
     def apply_click(self, sender, e):
         modified_rows = [r for r in self._all_rows if r.IsModified]
         if not modified_rows:
-            forms.alert("No changes to apply.")
+            show_info("No changes to apply. Edit a name or use Find and Replace first.",
+                      title="Family Manager", owner=self)
+            return
+        count = "{} item{}".format(len(modified_rows), "" if len(modified_rows) == 1 else "s")
+        if not confirm("Rename {} in this model?".format(count), title="Family Manager",
+                       ok_text="Rename " + count,
+                       details="Every staged name is written to the model. "
+                               "One Ctrl+Z undoes the whole run.", owner=self):
             return
 
         success_count = 0
@@ -1605,16 +1540,18 @@ class ManaFamiWindow(T3WPFWindow):
                     error_count += 1
 
             t.Commit()
-            forms.alert(
-                "Successfully applied changes to {} elements.\nErrors: {}".format(
-                    success_count, error_count
-                ),
-                title="Apply Success"
-            )
+            if error_count:
+                show_warning("Renamed {} of {}. {} failed.".format(success_count, count, error_count),
+                             title="Family Manager",
+                             details="Revit refuses a name that is already in use.", owner=self)
+            else:
+                show_info("Renamed {}.".format(count), title="Family Manager", owner=self)
             self._refresh_data()
         except Exception as ex:
-            t.RollBack()
-            forms.alert("Transaction failed: {}".format(ex))
+            if t.HasStarted() and not t.HasEnded():
+                t.RollBack()
+            show_error("The renames were not finished.", title="Family Manager",
+                       details=str(ex), owner=self)
 
     def export_list_click(self, sender, e):
         dest_file = forms.save_file(filesfilter="Comma-Separated Values (*.csv)|*.csv", title="Export Family List")
@@ -1631,7 +1568,7 @@ class ManaFamiWindow(T3WPFWindow):
                     writer.writerow([r.FamilyName, r.TypeName, r.CategoryName])
             self.status_text.Text = "Exported list to: {}".format(dest_file)
         except Exception as ex:
-            forms.alert("Failed to export list:\n{}".format(ex))
+            show_error("Failed to export list:\n{}".format(ex), owner=self)
 
     # CLEANUP & SHUTDOWN
     # ==============================================================================
@@ -1659,6 +1596,7 @@ class ManaFamiWindow(T3WPFWindow):
     def select_all_dg_families_clicked(self, sender, e):
         """Header checkbox: chon/bo chon moi dong dang hien thi cua dg_families."""
         self.toggle_all_rows(self.dg_families, "IsSelected", sender.IsChecked)
+        self._update_counts()
 
 
 def show_family_manager(script_dir=None, revit=None, default_tab=None, mode=TAB_MANAGEMENT):
@@ -1682,4 +1620,4 @@ def show_family_manager(script_dir=None, revit=None, default_tab=None, mode=TAB_
         window.ShowDialog()
     except Exception as ex:
         logger.error("Error running Family Manager:\n{}".format(traceback.format_exc()))
-        forms.alert("Error running Family Manager:\n{}".format(ex))
+        show_error("Error running Family Manager:\n{}".format(ex))

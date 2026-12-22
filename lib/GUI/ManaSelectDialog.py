@@ -1119,30 +1119,7 @@ class ManaSelectWindow(T3WPFWindow):
         self.Close()
 
 
-def detect_persistent_engine():
-    """Engine thường trú có đang bật cho command này không.
-
-    Cửa sổ modeless BẮT BUỘC cần nó: không có engine thường trú, pyRevit dẹp
-    interpreter ngay khi script kết thúc và cửa sổ vừa `Show()` chết theo.
-    `__persistentengine__ = True` trong `script.py` chỉ có hiệu lực SAU khi
-    reload pyRevit, nên hàm này là cái chốt để rơi về modal một cách êm ái
-    thay vì mở ra một cửa sổ chết.
-    """
-    try:
-        from pyrevit import EXEC_PARAMS
-        try:
-            return bool(EXEC_PARAMS.needs_persistent_engine)
-        except Exception:
-            pass
-        try:
-            cfg_json = EXEC_PARAMS.script_runtime.ScriptRuntimeConfigs.EngineConfigs
-            if cfg_json:
-                return bool(json.loads(cfg_json).get('persistent', False))
-        except Exception:
-            pass
-    except Exception:
-        pass
-    return False
+from Snippets._host import detect_persistent_engine
 
 
 # Giữ tham chiếu cửa sổ modeless ở cấp module: hết `show_dialog()` thì biến

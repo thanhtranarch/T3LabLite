@@ -21,15 +21,18 @@ from Autodesk.Revit.DB import (
     Element,
     ElementId,
     FilteredElementCollector,
-    FilteredWorksetCollector,
     Group,
     GroupType,
     Transaction,
     TransactionStatus,
-    WorksetKind,
 )
 
 import System
+
+from Snippets._workset import get_host_worksets, set_element_workset, workset_name
+from Snippets.rename_rules import (      # noqa: F401  (part of this module's interface)
+    CASE_KEEP, CASE_LOWER, CASE_MODES, CASE_SENTENCE, CASE_TITLE, CASE_UPPER, ILLEGAL_CHARS,
+    apply_case, build_new_name, clean_name, illegal_chars_in, name_problems, plan_rename)
 
 
 # ── KINDS ────────────────────────────────────────────────────────────────────
@@ -39,17 +42,6 @@ KIND_DETAIL = "Detail"
 KIND_ATTACHED = "Attached"
 
 KINDS = (KIND_MODEL, KIND_DETAIL, KIND_ATTACHED)
-
-# Revit rejects these in any element name.
-ILLEGAL_CHARS = "\\:{}[]|;<>?`~"
-
-CASE_KEEP = "Keep as is"
-CASE_UPPER = "UPPERCASE"
-CASE_LOWER = "lowercase"
-CASE_TITLE = "Title Case"
-
-CASE_MODES = (CASE_KEEP, CASE_UPPER, CASE_LOWER, CASE_TITLE)
-
 
 # ── VERSION SHIMS ────────────────────────────────────────────────────────────
 
@@ -80,20 +72,6 @@ def new_element_id(value):
         return ElementId(int(value))
 
 
-def workset_int(workset_id):
-    """Integer value of a WorksetId across Revit versions."""
-    if workset_id is None:
-        return -1
-    try:
-        return workset_id.IntegerValue
-    except AttributeError:
-        pass
-    try:
-        return workset_id.Value
-    except AttributeError:
-        return -1
-
-
 def element_name(element):
     """Best-effort name of an element, never raising."""
     if element is None:
@@ -108,93 +86,6 @@ def element_name(element):
         return element.Name or ""
     except Exception:
         return ""
-
-
-# ── NAME RULES ───────────────────────────────────────────────────────────────
-
-def illegal_chars_in(name):
-    """The forbidden characters present in name, in order, without repeats."""
-    found = []
-    for char in name or "":
-        if char in ILLEGAL_CHARS and char not in found:
-            found.append(char)
-    return found
-
-
-def clean_name(name):
-    """Strip forbidden characters, collapse repeated spaces, trim the ends."""
-    text = name or ""
-    for char in ILLEGAL_CHARS:
-        text = text.replace(char, "")
-    while "  " in text:
-        text = text.replace("  ", " ")
-    return text.strip()
-
-
-def apply_case(name, mode):
-    """Apply one of the CASE_MODES to name."""
-    if not name:
-        return name
-    if mode == CASE_UPPER:
-        return name.upper()
-    if mode == CASE_LOWER:
-        return name.lower()
-    if mode == CASE_TITLE:
-        return " ".join(w[:1].upper() + w[1:].lower() if w else w
-                        for w in name.split(" "))
-    return name
-
-
-def build_new_name(current, find="", replace="", match_case=False,
-                   prefix="", suffix="", case_mode=CASE_KEEP, cleanup=False):
-    """Run the rename rules over one name and return the proposed result."""
-    text = current or ""
-
-    if find:
-        if match_case:
-            text = text.replace(find, replace or "")
-        else:
-            lowered = text.lower()
-            needle = find.lower()
-            out = []
-            i = 0
-            while True:
-                hit = lowered.find(needle, i)
-                if hit < 0:
-                    out.append(text[i:])
-                    break
-                out.append(text[i:hit])
-                out.append(replace or "")
-                i = hit + len(needle)
-            text = "".join(out)
-
-    if prefix:
-        text = prefix + text
-    if suffix:
-        text = text + suffix
-
-    text = apply_case(text, case_mode)
-
-    if cleanup:
-        text = clean_name(text)
-    return text
-
-
-def name_problems(name):
-    """Human-readable problems with a group name — empty list when it is fine."""
-    issues = []
-    text = name or ""
-    if not text.strip():
-        issues.append("Empty name")
-        return issues
-    bad = illegal_chars_in(text)
-    if bad:
-        issues.append("Illegal characters %s" % " ".join(bad))
-    if text != text.strip():
-        issues.append("Leading/trailing spaces")
-    if "  " in text:
-        issues.append("Double spaces")
-    return issues
 
 
 # ── RECORDS ──────────────────────────────────────────────────────────────────
@@ -230,7 +121,7 @@ class GroupTypeRecord(object):
 
         seen = []
         for inst in self.instances:
-            ws_name = instance_workset_name(doc, inst)
+            ws_name = workset_name(doc, inst)
             if ws_name and ws_name not in seen:
                 seen.append(ws_name)
         self.workset_names = seen
@@ -271,18 +162,6 @@ def _type_ids_of(doc, built_in_category):
     except Exception:
         pass
     return ids
-
-
-def instance_workset_name(doc, element):
-    """Name of the workset an element sits on, or an empty string."""
-    if doc is None or element is None or not doc.IsWorkshared:
-        return ""
-    try:
-        table = doc.GetWorksetTable()
-        workset = table.GetWorkset(element.WorksetId)
-        return workset.Name if workset else ""
-    except Exception:
-        return ""
 
 
 def collect_group_types(doc):
@@ -329,68 +208,12 @@ def collect_group_types(doc):
 
 def user_worksets(doc):
     """User worksets of doc as [(id_int, name)], sorted by name."""
-    if doc is None or not doc.IsWorkshared:
-        return []
-    out = []
-    try:
-        for workset in FilteredWorksetCollector(doc).OfKind(WorksetKind.UserWorkset):
-            out.append((workset_int(workset.Id), workset.Name))
-    except Exception:
-        return []
-    out.sort(key=lambda pair: pair[1].lower())
-    return out
+    return [(ws.workset_id, ws.name) for ws in get_host_worksets(doc)]
 
 
 # ── RENAME ───────────────────────────────────────────────────────────────────
 
 TEMP_NAME_PREFIX = "T3TMP-"
-
-
-def plan_rename(pairs):
-    """Split `pairs` into what to reject, what to park, and what to write.
-
-    Renaming is sequential, so A->B while B->A fails on whichever goes first:
-    Revit will not accept a name another type still carries. The same is true of
-    any longer cycle, and of a chain renamed in the wrong order. The fix is to
-    park every name that is both wanted by one record and currently held by
-    another on a temporary name first, then write the real names.
-
-    Returns ``(rejected, parked, writes)``:
-      rejected — [(record, message)] names that can never be written
-      parked   — [record] records to give a temporary name first
-      writes   — [(record, wanted)] in the order they should be written
-
-    No Revit call here, so it is unit-tested outside Revit.
-    """
-    rejected = []
-    writes = []
-    for record, new_name in pairs or []:
-        wanted = (new_name or "").strip()
-        if not wanted:
-            rejected.append((record, "Empty name"))
-            continue
-        if wanted == record.name:
-            rejected.append((record, "Unchanged"))
-            continue
-        bad = illegal_chars_in(wanted)
-        if bad:
-            rejected.append((record, "Illegal %s" % " ".join(bad)))
-            continue
-        writes.append((record, wanted))
-
-    # Current names of the records being written, so a wanted name can be told
-    # apart from a name that is merely free.
-    holder = {}
-    for record, _wanted in writes:
-        holder[(record.name or "").strip().lower()] = record
-
-    parked = []
-    for _record, wanted in writes:
-        occupant = holder.get(wanted.lower())
-        if occupant is not None and occupant not in parked:
-            parked.append(occupant)
-
-    return rejected, parked, writes
 
 
 def _commit_transaction(transaction):
@@ -481,29 +304,6 @@ def rename_group_types(doc, pairs, progress=None):
 
 # ── WORKSET ──────────────────────────────────────────────────────────────────
 
-def _set_workset(element, workset_value):
-    """Move one element to a workset. Returns (ok, message)."""
-    try:
-        param = element.get_Parameter(BuiltInParameter.ELEM_PARTITION_PARAM)
-    except Exception:
-        param = None
-    if param is None:
-        return False, "No workset parameter"
-    if param.IsReadOnly:
-        return False, "Workset is read-only"
-    try:
-        if param.AsInteger() == workset_value:
-            return True, "Already there"
-    except Exception:
-        pass
-    try:
-        if not param.Set(System.Int32(int(workset_value))):
-            return False, "Workset parameter rejected the value"
-        return True, "Moved"
-    except Exception as exc:
-        return False, _short_error(exc, "Set failed")
-
-
 def apply_workset(doc, records, workset_value, include_members=False, progress=None):
     """Move every instance of the given group types onto one workset.
 
@@ -545,7 +345,7 @@ def apply_workset(doc, records, workset_value, include_members=False, progress=N
                         pass
 
             for element in targets:
-                ok, note = _set_workset(element, workset_value)
+                ok, note = set_element_workset(doc, element, workset_value)
                 if ok and note == "Moved":
                     moved += 1
                 elif ok:
@@ -790,7 +590,7 @@ def collect_placements(doc, records):
                 x=point[0], y=point[1], z=point[2],
                 level_name=instance_level_name(doc, instance),
                 view_name=instance_view_name(doc, instance),
-                workset_name=instance_workset_name(doc, instance)))
+                workset_name=workset_name(doc, instance)))
     return placements
 
 

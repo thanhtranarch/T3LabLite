@@ -502,7 +502,8 @@ def execute(doc, actions, step=None, transaction_name=None):
     """Apply `actions` to target `doc` in ONE transaction (one Undo).
 
     Returns [(name, outcome, message)], outcome in added / merged / skipped / failed.
-    `step(index, total, name)` is called before each parameter.
+    `step(index, total, name)` is called before each parameter; False stops
+    there and keeps what is done.
     """
     results = []
     work = [a for a in actions if a.kind in (ADD, MERGE)]
@@ -523,8 +524,9 @@ def execute(doc, actions, step=None, transaction_name=None):
         transaction.Start()
         try:
             for index, action in enumerate(work):
-                if step is not None:
-                    step(index, len(work), action.info.name)
+                if step is not None and step(index, len(work), action.info.name) is False:
+                    results.extend((a.info.name, "skipped", "stopped") for a in work[index:])
+                    break
                 try:
                     if action.kind == ADD:
                         outcome, message = _add(doc, temp, action)

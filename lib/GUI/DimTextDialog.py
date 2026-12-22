@@ -1,9 +1,7 @@
 # -*- coding: utf-8 -*-
 """
-Dim Text
-
-Edit dimension text overrides on selected dimensions,
-with optional segment-length filter rules (AND / OR).
+Dim Text helpers for the Dim Text page of ManaAnno: text overrides on
+dimensions, with optional segment-length filter rules (AND / OR).
 
 Author: Tran Tien Thanh
 Mail: trantienthanh909@gmail.com
@@ -21,15 +19,13 @@ clr.AddReference('PresentationCore')
 clr.AddReference('PresentationFramework')
 clr.AddReference('System')
 
-import System
-from System.Windows import WindowState, Thickness, Visibility, VerticalAlignment
+from System.Windows import Thickness, Visibility, VerticalAlignment
 from System.Windows.Controls import (
     StackPanel, ComboBox, ComboBoxItem, TextBox, Button, TextBlock
 )
 from System.Windows.Controls import Orientation as WPFOrientation
 from Autodesk.Revit.DB import Dimension, FilteredElementCollector, Transaction
-from pyrevit import revit, forms, script
-from GUI.WPF_Base import T3WPFWindow
+from pyrevit import revit, script
 from Snippets._units import project_length_unit
 
 # ── VARIABLES ─────────────────────────────────────────────────────────────────
@@ -46,12 +42,10 @@ try:
 except Exception:
     doc = None
 # Length unit of the project: segment-length rules are typed and labelled in
-# it. Re-read with the document per launch (show_dialog here, and
-# ManaAnnoDialog._refresh_active_document for the Dim Text page).
+# it. Re-read with the document per launch by
+# ManaAnnoDialog._refresh_active_document.
 unit = project_length_unit(doc)
 logger = script.get_logger()
-
-XAML_PATH = os.path.join(os.path.dirname(__file__), "Tools", "DimText.xaml")
 
 _OPERATORS = [
     "equals",
@@ -124,7 +118,6 @@ def _get_selected_dims():
     ]
 
 
-# ── WINDOW ────────────────────────────────────────────────────────────────────
 # ── SHARED RULE-ROW / FILTER / APPLY (dùng chung với ManaAnno > DimText) ──
 def _t3_style(host, key):
     """Style T3 từ window chủ; None nếu không có (không bao giờ ném)."""
@@ -285,130 +278,3 @@ def apply_dim_text(dims, prefix, suffix, above, below, override,
         if t.HasStarted() and not t.HasEnded():
             t.RollBack()
         raise
-
-
-class DimTextWindow(T3WPFWindow):
-
-    def __init__(self):
-        T3WPFWindow.__init__(self, XAML_PATH)
-        self._unit = unit  # project length unit, re-read by show_dialog per launch
-        self._rules = []  # list of dicts: {panel, combo, txt1, txt2, lbl_unit, lbl_and, lbl_unit2}
-        # Pre-cache all named controls immediately so they remain accessible after
-        # the content grid is detached from this Window and embedded into a parent.
-        for _n in ("txt_prefix", "txt_suffix", "txt_above", "txt_below", "txt_override",
-                   "wrap_presets", "chk_leader", "rb_selection", "rb_view",
-                   "chk_filter_enable", "sp_filter_config", "combo_combine",
-                   "sp_rules", "btn_clear_fields", "btn_apply", "lbl_status"):
-            setattr(self, _n, self.FindName(_n))
-
-    # ── window chrome ──────────────────────────────────────────────────────────
-    def minimize_button_clicked(self, sender, args):
-        self.WindowState = WindowState.Minimized
-
-    def maximize_button_clicked(self, sender, args):
-        if self.WindowState == WindowState.Maximized:
-            self.WindowState = WindowState.Normal
-        else:
-            self.WindowState = WindowState.Maximized
-
-    def close_button_clicked(self, sender, args):
-        self.Close()
-
-    # ── presets ────────────────────────────────────────────────────────────────
-    def preset_below_clicked(self, sender, args):
-        self.txt_below.Text = sender.Tag
-
-    # ── clear fields ───────────────────────────────────────────────────────────
-    def clear_fields_clicked(self, sender, args):
-        self.txt_prefix.Text   = ""
-        self.txt_suffix.Text   = ""
-        self.txt_above.Text    = ""
-        self.txt_below.Text    = ""
-        self.txt_override.Text = ""
-        self.lbl_status.Text   = "Fields cleared."
-
-    # ── filter section ─────────────────────────────────────────────────────────
-    def filter_toggle(self, sender, args):
-        if self.chk_filter_enable.IsChecked:
-            self.sp_filter_config.Visibility = Visibility.Visible
-        else:
-            self.sp_filter_config.Visibility = Visibility.Collapsed
-
-    def add_rule_clicked(self, sender, args):
-        rd = self._create_rule_row()
-        self._rules.append(rd)
-        self.sp_rules.Children.Add(rd["panel"])
-
-    def _create_rule_row(self):
-        return create_rule_row(self, self._remove_rule, self._unit)
-
-    def _remove_rule(self, rd):
-        self.sp_rules.Children.Remove(rd["panel"])
-        if rd in self._rules:
-            self._rules.remove(rd)
-
-    def _build_filter_fn(self):
-        if not self.chk_filter_enable.IsChecked or not self._rules:
-            return None
-        return build_filter_fn(self._rules, self.combo_combine.SelectedIndex == 0,
-                               self._unit)
-
-    # ── apply ──────────────────────────────────────────────────────────────────
-    def apply_clicked(self, sender, args):
-        prefix   = self.txt_prefix.Text.strip()
-        suffix   = self.txt_suffix.Text.strip()
-        above    = self.txt_above.Text.strip()
-        below    = self.txt_below.Text.strip()
-        override = self.txt_override.Text.strip()
-        leader_off = bool(self.chk_leader.IsChecked)
-        try:
-            filter_fn = self._build_filter_fn()
-        except ValueError as ex:
-            self.lbl_status.Text = u"{} Nothing was changed.".format(ex)
-            return
-
-        if self.rb_view.IsChecked:
-            dims = _get_dims_in_view()
-            scope_label = "view"
-        else:
-            dims = _get_selected_dims()
-            scope_label = "selection"
-
-        if not dims:
-            self.lbl_status.Text = "No dimensions found in {}. Select dimensions or switch to 'All dims in active view'.".format(scope_label)
-            return
-
-        try:
-            apply_dim_text(dims, prefix, suffix, above, below, override, leader_off, filter_fn)
-        except Exception as ex:
-            self.lbl_status.Text = "Dim text not changed: {}. Nothing was modified.".format(ex)
-            logger.error("DimText failed: {}".format(ex))
-            return
-
-        filter_note = " (length filter active)" if filter_fn else ""
-        self.lbl_status.Text = "Applied to {} dim(s) in {}{}.".format(
-            len(dims), scope_label, filter_note
-        )
-        logger.info("DimText applied: {} dims, scope={}, filter={}".format(
-            len(dims), scope_label, filter_fn is not None
-        ))
-
-
-def show_dialog():
-    # Imported once per Revit session: re-read the active document so the
-    # window never works on the project that was open at first import. The
-    # length unit belongs to the document, so it is re-read with it.
-    global doc, uidoc, unit
-    try:
-        uidoc = revit.uidoc
-    except Exception:
-        uidoc = None
-    try:
-        doc = revit.doc
-    except Exception:
-        doc = None
-    unit = project_length_unit(doc)
-    DimTextWindow().ShowDialog()
-
-if __name__ == '__main__':
-    show_dialog()

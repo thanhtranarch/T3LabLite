@@ -1,21 +1,17 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" data-icon-style="t3clay">
-  <!-- mat cat dam be tong + dai ink; 4 thanh thep coral -->
-<!-- T3 CLAY DEFS - sinh boi dev/build_icons.py tu dev/icons/tokens.json, khong sua tay -->
-<defs>
-<linearGradient id="g-coral" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#DE7D78"/><stop offset="1" stop-color="#D1645F"/></linearGradient>
-<linearGradient id="g-ink" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#34484C"/><stop offset="1" stop-color="#1F3135"/></linearGradient>
-<linearGradient id="g-mist" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#D5DADB"/><stop offset="1" stop-color="#B3BCBE"/></linearGradient>
-<linearGradient id="g-paper" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#ECEFEF"/></linearGradient>
-<linearGradient id="g-slate" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7B878A"/><stop offset="1" stop-color="#5C686B"/></linearGradient>
-<filter id="sh" x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="1.5" stdDeviation="1.2" flood-color="#0B1214" flood-opacity="0.28"/></filter>
-</defs>
-<!-- /T3 CLAY DEFS -->
-  <g filter="url(#sh)">
-    <rect x="8" y="8" width="48" height="48" rx="8" fill="url(#g-mist)"/>
-    <rect x="16" y="16" width="32" height="32" rx="6" fill="none" stroke="#1F3135" stroke-width="3.5"/>
-    <circle cx="23" cy="23" r="5" fill="url(#g-coral)"/>
-    <circle cx="23" cy="41" r="5" fill="url(#g-coral)"/>
-    <circle cx="41" cy="23" r="5" fill="url(#g-coral)"/>
-    <circle cx="41" cy="41" r="5" fill="url(#g-coral)"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" data-icon-style="t3gon">
+  <mask id="cut1">
+    <rect width="32" height="32" fill="white"/>
+    <path d="M24,15.4 Q26.05,20.95 31.6,23 Q26.05,25.05 24,30.6 Q21.95,25.05 16.4,23 Q21.95,20.95 24,15.4z" fill="black" stroke="black" stroke-width="2.6" stroke-linejoin="round"/>
+    <path d="M28,9.1 Q28.92,11.58 31.4,12.5 Q28.92,13.42 28,15.9 Q27.08,13.42 24.6,12.5 Q27.08,11.58 28,9.1z" fill="black" stroke="black" stroke-width="2.6" stroke-linejoin="round"/>
+  </mask>
+  <g mask="url(#cut1)">
+    <rect x="3" y="5" width="18" height="22" rx="2.5" fill="#B4C6CC"/>
+    <rect x="6.5" y="8.5" width="11" height="15" rx="2.5" fill="none" stroke="#14363E" stroke-width="1.80"/>
+    <circle cx="9.2" cy="11.2" r="1.8" fill="#14363E"/>
+    <circle cx="14.8" cy="11.2" r="1.8" fill="#14363E"/>
+    <circle cx="9.2" cy="20.8" r="1.8" fill="#14363E"/>
+    <circle cx="14.8" cy="20.8" r="1.8" fill="#14363E"/>
   </g>
+  <path d="M24,15.4 Q26.05,20.95 31.6,23 Q26.05,25.05 24,30.6 Q21.95,25.05 16.4,23 Q21.95,20.95 24,15.4z" fill="#EE5A51"/>
+  <path d="M28,9.1 Q28.92,11.58 31.4,12.5 Q28.92,13.42 28,15.9 Q27.08,13.42 24.6,12.5 Q27.08,11.58 28,9.1z" fill="#EE5A51"/>
 </svg>

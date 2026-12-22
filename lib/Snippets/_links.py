@@ -29,19 +29,15 @@ Part of T3Lab Extension.
 import ntpath
 import os
 
-from Snippets._compat import clr_namespace
+from Snippets.revit_handlers import silence_warnings
 from Autodesk.Revit.DB import (
     AttachmentType,
     BuiltInParameter,
-    CheckoutStatus,
     Element,
     ElementId,
     ExternalResourceTypes,
-    FailureProcessingResult,
-    FailureSeverity,
     FilteredElementCollector,
     FilteredWorksetCollector,
-    IFailuresPreprocessor,
     ImportPlacement,
     LinkedFileStatus,
     LinkLoadResultType,
@@ -57,11 +53,14 @@ from Autodesk.Revit.DB import (
     WorksetConfigurationOption,
     WorksetId,
     WorksetKind,
-    WorksetTable,
-    WorksharingUtils,
 )
 
 import Autodesk.Revit.DB as DB
+
+from Snippets._workset import (      # noqa: F401  (part of this module's interface)
+    HostWorkset, active_workset_id, element_owner, element_workset_id, element_workset_name,
+    ensure_workset, get_host_worksets, is_workshared, owned_by_other, set_element_workset,
+    workset_int as eid_int_workset)
 
 import System
 from System.Collections.Generic import List as NetList
@@ -94,18 +93,6 @@ def new_element_id(value):
         return ElementId(System.Int32(int(value)))
     except Exception:
         return ElementId(int(value))   # IronPython resolves this without help
-
-
-def eid_int_workset(workset_id):
-    """Integer value of a WorksetId across Revit versions."""
-    try:
-        return workset_id.IntegerValue
-    except AttributeError:
-        pass
-    try:
-        return workset_id.Value
-    except AttributeError:
-        return int(str(workset_id))
 
 
 def element_name(element):
@@ -237,12 +224,7 @@ class LinkRecord(object):
 
         self.host_workset = ""
         if instance is not None:
-            try:
-                p = instance.get_Parameter(BuiltInParameter.ELEM_PARTITION_PARAM)
-                if p is not None:
-                    self.host_workset = p.AsValueString() or ""
-            except Exception:
-                pass
+            self.host_workset = element_workset_name(instance)
 
 
 def _link_source_path(link_type):
@@ -477,50 +459,11 @@ def link_workset_name(prefix, file_name):
     return u"{}{}".format(prefix or "", base).strip()
 
 
-def ensure_workset(doc, name):
-    """Id of the user workset called `name`, created when missing. Needs an
-    OPEN transaction and a workshared doc. Returns -1 when it cannot."""
-    if not is_workshared(doc) or not name:
-        return -1
-    for ws in get_host_worksets(doc):
-        if ws.name.lower() == name.lower():
-            return ws.workset_id
-    try:
-        if not WorksetTable.IsWorksetNameUnique(doc, name):
-            return -1
-        return eid_int_workset(DB.Workset.Create(doc, name).Id)
-    except Exception:
-        return -1
-
-
 # -- LINK A NEW MODEL --------------------------------------------------------
 # BatchLink › Link Models and the `link_models` tool (core/tools/links.py).
 
 # Positioning combo order (BatchLink.xaml) = tool `placement` enum.
 PLACEMENTS = ("origin", "shared", "site", "center")
-
-
-class WarningSwallower(IFailuresPreprocessor):
-    """Suppresses non-fatal warnings (duplicate types, shared coordinates) while linking."""
-    __namespace__ = clr_namespace('LinksWarningSwallower')
-
-    def PreprocessFailures(self, failuresAccessor):
-        fail_list = failuresAccessor.GetFailureMessages()
-        if fail_list.Count == 0:
-            return FailureProcessingResult.Continue
-
-        has_error = False
-        for failure in fail_list:
-            severity = failure.GetSeverity()
-            if severity == FailureSeverity.Warning:
-                failuresAccessor.DeleteWarning(failure)
-            elif severity == FailureSeverity.Error:
-                has_error = True
-                failuresAccessor.ResolveFailure(failure)
-
-        if has_error:
-            return FailureProcessingResult.ProceedWithCommit
-        return FailureProcessingResult.Continue
 
 
 def _import_placement(name):
@@ -542,10 +485,7 @@ def link_one(doc, model_path, label, relative=False, placement="origin", overlay
     t = Transaction(doc, "Link: {}".format(label))
     try:
         t.Start()
-        fail_opts = t.GetFailureHandlingOptions()
-        fail_opts.SetFailuresPreprocessor(WarningSwallower())
-        fail_opts.SetClearAfterRollback(True)
-        t.SetFailureHandlingOptions(fail_opts)
+        silence_warnings(t, resolve_errors=True, clear_after_rollback=True)
 
         load_result = RevitLinkType.Create(doc, model_path, RevitLinkOptions(bool(relative)))
         if not (load_result and (
@@ -723,99 +663,6 @@ def apply_link_worksets(link_type, open_ids, close_ids):
 # đang nằm trên, không phải workset bên trong file link. Đổi workset chỉ là ghi
 # ELEM_PARTITION_PARAM trong một transaction — không reload link.
 
-class HostWorkset(object):
-    """A user workset of the host document."""
-
-    def __init__(self, workset_id, name, is_open, is_editable, owner):
-        self.workset_id = workset_id          # int
-        self.name = name
-        self.is_open = bool(is_open)
-        self.is_editable = bool(is_editable)
-        self.owner = owner or ""
-
-
-def is_workshared(doc):
-    """True when doc has worksharing enabled (worksets exist at all)."""
-    try:
-        return bool(doc is not None and doc.IsWorkshared)
-    except Exception:
-        return False
-
-
-def get_host_worksets(doc):
-    """User worksets of the host document, sorted by name."""
-    result = []
-    if not is_workshared(doc):
-        return result
-    try:
-        for ws in FilteredWorksetCollector(doc).OfKind(WorksetKind.UserWorkset):
-            result.append(HostWorkset(eid_int_workset(ws.Id), ws.Name,
-                                      ws.IsOpen, ws.IsEditable, ws.Owner))
-    except Exception:
-        pass
-    result.sort(key=lambda w: w.name.lower())
-    return result
-
-
-def active_workset_id(doc):
-    """Id of the workset new elements land on, or -1."""
-    if not is_workshared(doc):
-        return -1
-    try:
-        return eid_int_workset(doc.GetWorksetTable().GetActiveWorksetId())
-    except Exception:
-        return -1
-
-
-def _workset_param(element):
-    if element is None:
-        return None
-    try:
-        return element.get_Parameter(BuiltInParameter.ELEM_PARTITION_PARAM)
-    except Exception:
-        return None
-
-
-def element_workset_name(element):
-    """Name of the workset an element sits on ("" when it has none)."""
-    p = _workset_param(element)
-    if p is None:
-        return ""
-    try:
-        return p.AsValueString() or ""
-    except Exception:
-        return ""
-
-
-def element_workset_id(element):
-    """Id of the workset an element sits on, or -1."""
-    p = _workset_param(element)
-    if p is None:
-        return -1
-    try:
-        return int(p.AsInteger())
-    except Exception:
-        return -1
-
-
-def element_owner(doc, element_id):
-    """Username holding an element, "" when nobody does."""
-    try:
-        info = WorksharingUtils.GetWorksharingTooltipInfo(doc, element_id)
-        return info.Owner or ""
-    except Exception:
-        return ""
-
-
-def owned_by_other(doc, element_id):
-    """True when another user has the element checked out."""
-    try:
-        return (WorksharingUtils.GetCheckoutStatus(doc, element_id)
-                == CheckoutStatus.OwnedByOtherUser)
-    except Exception:
-        return False
-
-
 def link_host_workset(link_record):
     """Workset label of a link's placed instances in the host document.
 
@@ -838,44 +685,6 @@ def link_host_workset(link_record):
     if len(set(ids)) == 1:
         return names[0], ids[0]
     return "Mixed ({} instances)".format(len(instances)), -1
-
-
-def set_element_workset(doc, element, workset_id):
-    """Move one element onto workset_id. Needs an OPEN transaction.
-
-    Returns (ok, message); ok is True when the element already sat there.
-    """
-    if element is None:
-        return False, "Element no longer exists"
-    p = _workset_param(element)
-    if p is None:
-        return False, "No workset parameter"
-
-    try:
-        if int(p.AsInteger()) == int(workset_id):
-            return True, "Already there"
-    except Exception:
-        pass
-
-    try:
-        if p.IsReadOnly:
-            owner = element_owner(doc, element.Id)
-            return False, ("Owned by %s" % owner) if owner else "Workset is read-only"
-    except Exception:
-        pass
-
-    if owned_by_other(doc, element.Id):
-        owner = element_owner(doc, element.Id)
-        return False, ("Owned by %s" % owner) if owner else "Owned by another user"
-
-    try:
-        p.Set(int(workset_id))
-        return True, "Moved"
-    except Exception as ex:
-        owner = element_owner(doc, element.Id)
-        if owner:
-            return False, "Owned by %s" % owner
-        return False, str(ex).split("\n")[0]
 
 
 def set_link_workset(doc, link_record, workset_id, include_type=True):

@@ -41,9 +41,9 @@ from Autodesk.Revit.DB import (
     ViewType,
 )
 from Autodesk.Revit.DB.Structure import StructuralType
-from Autodesk.Revit.UI import TaskDialog
 from pyrevit import revit, forms, script
 from GUI.WPF_Base import T3WPFWindow
+from GUI.T3Dialog import show_error, show_info, show_warning
 from Snippets._units import project_length_unit, paper_unit
 
 # PATH SETUP
@@ -377,7 +377,7 @@ class AutoDimensionWindow(T3WPFWindow):
         except Exception as ex:
             msg = "Unexpected error: {}".format(ex)
             logger.error(msg)
-            TaskDialog.Show("Auto Dimension — Error", msg)
+            show_error(msg, title="Auto Dimension — Error", owner=self)
             self._set_status("Error.")
 
     # ── Core logic ───────────────────────────────────────────────────────
@@ -404,7 +404,7 @@ class AutoDimensionWindow(T3WPFWindow):
 
         sel_idx = self.cmb_dim_type.SelectedIndex
         if sel_idx < 0 or sel_idx >= len(self._dim_types):
-            TaskDialog.Show("Auto Dimension", "Please select a Dimension Type.")
+            show_warning("Please select a Dimension Type.", title="Auto Dimension", owner=self)
             return
         dim_type = self._dim_types[sel_idx]
 
@@ -467,7 +467,7 @@ class AutoDimensionWindow(T3WPFWindow):
                 facade_tol = self._read_length('txt_facade_tol')
         except ValueError as ex:
             self._set_status(u"{}".format(ex))
-            TaskDialog.Show("Auto Dimension", u"{}".format(ex))
+            show_error(u"{}".format(ex), title="Auto Dimension", owner=self)
             return
 
         # ── Direction & placement ─────────────────────────────────────────
@@ -501,16 +501,16 @@ class AutoDimensionWindow(T3WPFWindow):
         if not views_to_dim:
             active = self.uidoc.ActiveView
             if not _is_valid_view(active):
-                TaskDialog.Show("Auto Dimension",
-                                "Please activate a Plan, Section, Elevation, or Detail view.")
+                show_warning("Please activate a Plan, Section, Elevation, or Detail view.",
+                             title="Auto Dimension", owner=self)
                 return
             views_to_dim = [active]
         else:
             views_to_dim = [v for v in views_to_dim if _is_valid_view(v)]
             if not views_to_dim:
-                TaskDialog.Show("Auto Dimension",
-                                "None of the selected views are valid for dimensioning.\n"
-                                "Please select Floor Plan or Engineering Plan views.")
+                show_warning("None of the selected views are valid for dimensioning.\n"
+                                "Please select Floor Plan or Engineering Plan views.",
+                             title="Auto Dimension", owner=self)
                 return
 
         # margin is recomputed inside _dim_one_view; pass a placeholder derived from l1_feet
@@ -577,33 +577,27 @@ class AutoDimensionWindow(T3WPFWindow):
                     "Likely cause: grid references could not be obtained."
                 )
             self._set_status("Done — 0 dimensions. See dialog for details.")
-            TaskDialog.Show(
-                "Auto Dimension — Diagnostic",
-                "No dimensions were created across {} view(s).\n\n"
+            show_warning("No dimensions were created across {} view(s).\n\n"
                 "{}{}\n\n"
                 "Tip: Check Revit journal for 'Chain dim failed' warnings.".format(
-                    len(views_to_dim), elem_summary, failure_detail)
-            )
+                    len(views_to_dim), elem_summary, failure_detail),
+                         title="Auto Dimension — Diagnostic", owner=self)
         elif small_count > 0:
             warn = u"  {} segment(s) < {} — text may overlap.".format(
                 small_count, self._unit.show(min_seg_feet))
             self._set_status("Done ({} dims). {}".format(dims_created, warn))
-            TaskDialog.Show(
-                "Auto Dimension — Conflict Warning",
-                "Created {} dimension string(s) across {} view(s).\n\n"
+            show_warning("Created {} dimension string(s) across {} view(s).\n\n"
                 "{} segment(s) are shorter than {}.\n"
                 "Consider increasing the offset or adjusting element positions "
                 "to prevent text overlap.".format(
                     dims_created, len(views_to_dim),
-                    small_count, self._unit.show(min_seg_feet))
-            )
+                    small_count, self._unit.show(min_seg_feet)),
+                         title="Auto Dimension — Conflict Warning", owner=self)
         else:
             self._set_status("Done — {} dimension string(s) created.".format(dims_created))
-            TaskDialog.Show(
-                "Auto Dimension",
-                "Done.\nCreated {} dimension string(s) across {} view(s).".format(
-                    dims_created, len(views_to_dim))
-            )
+            show_info("Done.\nCreated {} dimension string(s) across {} view(s).".format(
+                    dims_created, len(views_to_dim)),
+                      title="Auto Dimension", owner=self)
 
     def _dim_one_view(self, view, do_walls, do_struct_cols, do_arch_cols, do_grids,
                       do_windows, do_doors, do_lifts, do_facade,
@@ -627,7 +621,7 @@ class AutoDimensionWindow(T3WPFWindow):
     @staticmethod
     def _transaction_error(msg):
         logger.error(msg)
-        TaskDialog.Show("Auto Dimension — Error", msg)
+        show_error(msg, title="Auto Dimension — Error")
 
 
 

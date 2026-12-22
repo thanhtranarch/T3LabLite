@@ -712,3 +712,27 @@ def replace_file(src, dst):
     except EnvironmentError:
         pass
     return None
+
+
+def write_json(path, data):
+    """Write JSON whole or not at all (temp file, then replace_file), folder included.
+    Returns an error text, None when written."""
+    import io
+    import os
+    from core import jsonsafe
+    tmp = path + u".tmp"
+    try:
+        folder = os.path.dirname(path)
+        if folder and not os.path.isdir(folder):
+            os.makedirs(folder)
+        with io.open(tmp, "w", encoding="utf-8") as handle:
+            handle.write(jsonsafe.dumps(data, indent=2, sort_keys=True))
+        replace_file(tmp, path)
+        return None
+    except (IOError, OSError, TypeError, ValueError) as exc:
+        try:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        except (IOError, OSError):
+            pass
+        return short_error(exc)

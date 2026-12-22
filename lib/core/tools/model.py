@@ -479,7 +479,7 @@ SPECS = [
         ribbon='AutoJoin.pushbutton'),
     ToolSpec(
         'room_to_floor',
-        ('Create a floor under each room from its boundary (the Room to Floor window). '
+        ('Create a floor under each room from its boundary (the Finish Floors window). '
          'dry_run lists the rooms that would get one.'),
         room_to_floor,
         properties={
@@ -494,7 +494,7 @@ SPECS = [
         },
         effect='write', placement='modeling', verify=('ids', 'must_change'),
         title_vi='Tạo sàn từ phòng', keywords=['sàn', 'floor', 'phòng'],
-        ribbon='RoomToFloor.pushbutton', background_doc=True),
+        ribbon='FinishFloors.pushbutton', background_doc=True),
     ToolSpec(
         'rehost_to_level',
         ('Move the base (or top) constraint of walls, floors, columns or beams to another '
@@ -540,7 +540,7 @@ SPECS = [
     ToolSpec(
         'create_door_thresholds',
         ('Create a threshold floor under each door, as wide as the door and as deep as its '
-         'wall (Door Threshold). dry_run lists the doors.'),
+         'wall (Finish Floors window). dry_run lists the doors.'),
         create_door_thresholds,
         properties={
             'element_ids': dict(_IDS, description='Door ids or "@set".'),
@@ -552,5 +552,5 @@ SPECS = [
         verify=('ids', 'must_change'),
         title_vi='Tạo ngạch cửa (sàn dưới cửa)',
         keywords=['ngạch cửa', 'threshold', 'sàn cửa'],
-        ribbon='DoorThreshold.pushbutton'),
+        ribbon='FinishFloors.pushbutton'),
 ]

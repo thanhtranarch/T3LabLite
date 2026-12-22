@@ -1,8 +1,8 @@
 title: "Tile\nLayout"
-tooltip: "Arrange views in a tiled grid layout on a sheet"
+tooltip: "Lay out floor tiles: compare joint layouts for each floor and draw the chosen one in the model."
 description: |
-  Launches a 3-step wizard to extract floor boundaries, choose a tile
-  pattern per floor, and generate candidate tile layouts. The chosen
-  layout is placed on the active sheet as a tiled view arrangement.
+  Step 1: take the floors of the model, or pick them
+  Step 2: choose the tile size, joint and pattern for each floor
+  Step 3: compare the generated layouts and draw the chosen one on the floor
 author: "Tran Tien Thanh"
 version: "1.0.0"

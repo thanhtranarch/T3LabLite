@@ -62,15 +62,16 @@ from Autodesk.Revit.DB import (
     SketchPlane, SaveAsOptions,
     Transaction, ElementId,
     View, ViewType, ReferencePlane, ReferenceArray,
-    PlanarFace, Solid, IFailuresPreprocessor, FailureProcessingResult, FailureSeverity,
+    PlanarFace, Solid,
     Transform, ProfilePlaneLocation, HermiteSpline,
 )
 from System.Collections.Generic import List as _NetList
 
-from Autodesk.Revit.UI import ExternalEvent, IExternalEventHandler, TaskDialog
+from Autodesk.Revit.UI import ExternalEvent, IExternalEventHandler
 
 from Utils.DWGFamilyHelpers import get_xy_bounds, _project_curve_to_z as _dwg_project_curve
 from GUI.ProgressPauseMixin import ProgressPauseMixin
+from GUI.T3Dialog import show_error, show_info, show_warning
 # Sizes on screen follow the active document's length unit (a family
 # document's own units when FamiGen runs inside one). The JSON contract and
 # the presets stay in mm. Read per window, never at import.
@@ -412,23 +413,11 @@ _CAT_HINTS = [
 # ==============================================================================
 
 from Snippets._compat import clr_namespace   # per-load .NET type name (CLAUDE.md rule 5)
-class WarningSwallower(IFailuresPreprocessor):
-    __namespace__ = clr_namespace('FamiGen')
-
-    def PreprocessFailures(self, failuresAccessor):
-        fail_list = failuresAccessor.GetFailureMessages()
-        if fail_list.Count == 0:
-            return FailureProcessingResult.Continue
-        for failure in fail_list:
-            if failure.GetSeverity() == FailureSeverity.Warning:
-                failuresAccessor.DeleteWarning(failure)
-        return FailureProcessingResult.Continue
+from Snippets.revit_handlers import silence_warnings
 
 
 def start_transaction(t):
-    options = t.GetFailureHandlingOptions()
-    options.SetFailuresPreprocessor(WarningSwallower())
-    t.SetFailureHandlingOptions(options)
+    silence_warnings(t)
     return t.Start()
 
 
@@ -556,8 +545,9 @@ class _FamiGenAction(IExternalEventHandler):
         except Exception as ex:
             # An exception escaping Execute() takes Revit down - report instead.
             try:
-                TaskDialog.Show('FamiGen', 'The action failed:\n{}\n\n{}'.format(
-                    ex, traceback.format_exc()))
+                show_error('The action failed:\n{}\n\n{}'.format(
+                    ex, traceback.format_exc()),
+                           title='FamiGen')
             except Exception:
                 pass
 
@@ -875,11 +865,11 @@ class FamilyCreatorDialog(T3WPFWindow):
 
     def scan_blocks_clicked(self, sender, e):
         if not self._cad_instances:
-            forms.alert("No imported CAD files found in the document.")
+            show_warning("No imported CAD files found in the document.", owner=self)
             return
         idx = self.cad_file_combo.SelectedIndex - 1
         if idx < -1 or idx >= len(self._cad_instances):
-            forms.alert("Please select a CAD file.")
+            show_warning("Please select a CAD file.", owner=self)
             return
         self._update_status("Scanning blocks...")
         blocks = []
@@ -905,11 +895,11 @@ class FamilyCreatorDialog(T3WPFWindow):
                         blocks.append(item)
         except Exception as ex:
             logger.error("Scan error:\n{}".format(traceback.format_exc()))
-            forms.alert("Error scanning blocks:\n{}".format(str(ex)))
+            show_error("Error scanning blocks:\n{}".format(str(ex)), owner=self)
             self._update_status("Scan failed")
             return
         if not blocks:
-            forms.alert("No blocks or curves found in the selected CAD file(s).")
+            show_warning("No blocks or curves found in the selected CAD file(s).", owner=self)
             self._update_status("No geometry found")
             return
         self._block_items  = blocks
@@ -1129,34 +1119,18 @@ class FamilyCreatorDialog(T3WPFWindow):
         if folder:
             self.output_path.Text = folder
 
-    def select_all_clicked(self, sender, e):
-        for item in self._block_items:
-            item.IsSelected = True
-        self.blocks_grid.Items.Refresh()
-        # Giu checkbox select-all o header khop voi nut nay.
-        self.sync_header_checkbox(
-            self.FindName("chk_all_blocks_grid"), self.blocks_grid, "IsSelected")
-
-    def deselect_all_clicked(self, sender, e):
-        for item in self._block_items:
-            item.IsSelected = False
-        self.blocks_grid.Items.Refresh()
-        # Giu checkbox select-all o header khop voi nut nay.
-        self.sync_header_checkbox(
-            self.FindName("chk_all_blocks_grid"), self.blocks_grid, "IsSelected")
-
     def export_clicked(self, sender, e):
         output_folder = self.output_path.Text
         if not output_folder or not os.path.isdir(output_folder):
-            forms.alert("Please select a valid output folder.")
+            show_warning("Please select a valid output folder.", owner=self)
             return
         selected = [b for b in self._block_items if b.IsSelected]
         if not selected:
-            forms.alert("No blocks selected for export.")
+            show_warning("No blocks selected for export.", owner=self)
             return
         disc_idx = self.discipline_combo.SelectedIndex
         if disc_idx < 0:
-            forms.alert("Please select a discipline.")
+            show_warning("Please select a discipline.", owner=self)
             return
         discipline_name = DISCIPLINES[disc_idx]
         load_to_project = (self.chk_load_to_project.IsChecked == True)
@@ -1220,18 +1194,18 @@ class FamilyCreatorDialog(T3WPFWindow):
         self._hide_progress()
         load_note = "\nLoaded to project: {}".format(loaded_count) if load_to_project else ""
         cancelled_note = "\n\nExport was stopped early." if was_cancelled else ""
-        forms.alert(
-            "Export complete!\n\nExported: {}\nFailed: {}{}{}\n\nOutput folder:\n{}".format(
-                success, failed, load_note, cancelled_note, output_folder))
+        show_info("Export complete!\n\nExported: {}\nFailed: {}{}{}\n\nOutput folder:\n{}".format(
+                success, failed, load_note, cancelled_note, output_folder),
+                  owner=self)
 
     def export_and_place_clicked(self, sender, e):
         output_folder = self.output_path.Text
         if not output_folder or not os.path.isdir(output_folder):
-            forms.alert("Please select a valid output folder.")
+            show_warning("Please select a valid output folder.", owner=self)
             return
         selected = [b for b in self._block_items if b.IsSelected]
         if not selected:
-            forms.alert("No blocks selected.")
+            show_warning("No blocks selected.", owner=self)
             return
         disc_idx = self.discipline_combo.SelectedIndex
         discipline_name = DISCIPLINES[disc_idx] if disc_idx >= 0 else "General"
@@ -1301,17 +1275,17 @@ class FamilyCreatorDialog(T3WPFWindow):
                 pass
             self._hide_progress()
             logger.error("Export & Place failed:\n{}".format(traceback.format_exc()))
-            forms.alert("Transaction failed - check the pyRevit log.")
+            show_error("Transaction failed - check the pyRevit log.", owner=self)
             return
         was_cancelled = self._cancel_requested
         status = "Stopped" if was_cancelled else "Done"
         self._update_status("{}: {} exported, {} placed, {} failed".format(
             status, exported, placed_total, failed))
         self._hide_progress()
-        forms.alert(
-            "Export & Place complete!\n\n"
+        show_info("Export & Place complete!\n\n"
             "Families exported: {}\nInstances placed: {}\nFailed: {}\n\n"
-            "Output folder:\n{}".format(exported, placed_total, failed, output_folder))
+            "Output folder:\n{}".format(exported, placed_total, failed, output_folder),
+                  owner=self)
 
     # ── Template lookup ───────────────────────────────────────────────────────
 
@@ -1866,14 +1840,14 @@ class FamilyCreatorDialog(T3WPFWindow):
     def presets_clicked(self, sender, e):
         output_folder = self.output_path.Text
         if not output_folder or not os.path.isdir(output_folder):
-            forms.alert("Please select a valid output folder (Browse...) first.")
+            show_warning("Please select a valid output folder (Browse...) first.", owner=self)
             return
         cat_name = self.category_combo.SelectedItem
         if cat_name is None:
-            forms.alert("Please select a category first.")
+            show_warning("Please select a category first.", owner=self)
             return
         if cat_name not in CATEGORY_PRESETS:
-            forms.alert("No presets for: {}".format(cat_name))
+            show_warning("No presets for: {}".format(cat_name), owner=self)
             return
         mode, preset_list = CATEGORY_PRESETS[cat_name]
         labels = [p[0] for p in preset_list]
@@ -1889,7 +1863,7 @@ class FamilyCreatorDialog(T3WPFWindow):
         cat_idx = next((i for i, (n, _) in enumerate(CATEGORY_TEMPLATES) if n == cat_name), 0)
         template_path = self._find_template(cat_idx)
         if not template_path:
-            forms.alert("Template (.rft) for '{}' not found.".format(cat_name))
+            show_warning("Template (.rft) for '{}' not found.".format(cat_name), owner=self)
             return
         ok_count = fail_count = skipped = 0
         self._cancel_requested = False
@@ -1930,8 +1904,9 @@ class FamilyCreatorDialog(T3WPFWindow):
         status = "Stopped" if was_cancelled else "Done"
         self._update_status("{}: {} ok, {} skipped, {} failed".format(status, ok_count, skipped, fail_count))
         self._hide_progress()
-        forms.alert("{} Preset Export\n\nGenerated: {}\nSkipped: {}\nFailed: {}\n\nFolder: {}".format(
-            cat_name, ok_count, skipped, fail_count, output_folder))
+        show_info("{} Preset Export\n\nGenerated: {}\nSkipped: {}\nFailed: {}\n\nFolder: {}".format(
+            cat_name, ok_count, skipped, fail_count, output_folder),
+                  owner=self)
 
     def _generate_window_from_preset(self, preset, template_path, output_folder, load_to_project):
         label, width_mm, height_mm = preset
@@ -2324,7 +2299,7 @@ class FamilyCreatorDialog(T3WPFWindow):
 
         ppath = self._overlay_path(cat)
         if not cat:
-            forms.alert("Select a family category first.", title="Family Category")
+            show_warning("Select a family category first.", title="Family Category", owner=self)
             return
         try:
             overlay = ""
@@ -2336,14 +2311,14 @@ class FamilyCreatorDialog(T3WPFWindow):
             if description:
                 text += "\nFamily description:\n" + description
         except Exception as ex:
-            forms.alert("Could not read prompt: {}".format(ex))
+            show_error("Could not read prompt: {}".format(ex), owner=self)
             return
 
         try:
             Clipboard.SetText(text)
             self.lbl_status.Text = "Prompt copied: '{}'.".format(cat)
         except Exception as ex:
-            forms.alert("Could not copy prompt: {}".format(ex))
+            show_error("Could not copy prompt: {}".format(ex), owner=self)
 
     def _set_ai_generation_busy(self, busy):
         """Restore each control's prior enabled state after an AI request."""
@@ -2371,12 +2346,12 @@ class FamilyCreatorDialog(T3WPFWindow):
             return
         user_prompt = (self.ai_prompt_tb.Text or "").strip()
         if not user_prompt:
-            forms.alert("Describe the family, including dimensions in mm.",
-                        title="AI Prompt Required")
+            show_warning("Describe the family, including dimensions in mm.",
+                         title="AI Prompt Required", owner=self)
             return
         category = self.json_category_combo.SelectedItem
         if category is None:
-            forms.alert("Select a family category first.", title="Family Category")
+            show_warning("Select a family category first.", title="Family Category", owner=self)
             return
         category = str(category)
         if not self.ai_require():
@@ -2392,8 +2367,8 @@ class FamilyCreatorDialog(T3WPFWindow):
                 with codecs.open(ppath, 'r', 'utf-8') as stream:
                     instructions = stream.read()
             except Exception as ex:
-                forms.alert("Could not read category guidelines:\n{}".format(ex),
-                            title="AI Generation")
+                show_error("Could not read category guidelines:\n{}".format(ex),
+                           title="AI Generation", owner=self)
                 return
 
         self._ai_request_id += 1
@@ -2423,7 +2398,8 @@ class FamilyCreatorDialog(T3WPFWindow):
                 ).format(len(schema['geometry']), len(schema.get('materials') or []), category)
             except Exception as ex:
                 self.lbl_status.Text = "AI JSON could not be used. Your previous draft is unchanged."
-                forms.alert("AI JSON validation failed:\n{}".format(ex), title="AI Generation")
+                show_error("AI JSON validation failed:\n{}".format(ex),
+                           title="AI Generation", owner=self)
             finally:
                 self._set_ai_generation_busy(False)
 
@@ -2432,7 +2408,7 @@ class FamilyCreatorDialog(T3WPFWindow):
                 return
             self._set_ai_generation_busy(False)
             self.lbl_status.Text = "AI generation failed. Your previous draft is unchanged."
-            forms.alert("AI generation failed:\n{}".format(error), title="AI Generation")
+            show_error("AI generation failed:\n{}".format(error), title="AI Generation", owner=self)
 
         try:
             self._set_ai_generation_busy(True)
@@ -2474,32 +2450,34 @@ class FamilyCreatorDialog(T3WPFWindow):
             return
         raw = self.json_tb.Text
         if not raw or raw.strip() in ("", "Paste your JSON schema here..."):
-            forms.alert("Paste or generate a family JSON first, review it in the preview, "
-                        "then press Create Family.", title="Create Family")
+            show_warning("Paste or generate a family JSON first, review it in the preview, "
+                        "then press Create Family.",
+                         title="Create Family", owner=self)
             return
         try:
             schema = json.loads(raw)
         except ValueError as ex:
-            forms.alert("The family JSON cannot be read:\n\n{}\n\nFix the JSON on the left "
-                        "and try again.".format(ex), title="JSON Error")
+            show_error("The family JSON cannot be read:\n\n{}\n\nFix the JSON on the left "
+                        "and try again.".format(ex),
+                       title="JSON Error", owner=self)
             return
         if (not isinstance(schema, dict)
                 or not isinstance(schema.get("geometry"), list)
                 or not schema["geometry"]
                 or any(not isinstance(part, dict) for part in schema["geometry"])):
-            forms.alert("Use a JSON object with a nonempty 'geometry' array of part objects.\n"
+            show_error("Use a JSON object with a nonempty 'geometry' array of part objects.\n"
                         "Generate a new definition or fix the JSON before creating a family.",
-                        title="JSON Error")
+                       title="JSON Error", owner=self)
             return
         errors, _warnings = validate_family_schema(schema)
         if errors:
             shown = errors[:8]
             more = "\n... and {} more".format(len(errors) - 8) if len(errors) > 8 else ""
             self.lbl_status.Text = "{} problem(s) in the JSON. Nothing was created.".format(len(errors))
-            forms.alert("The family JSON has {} problem(s), so nothing was created:\n\n{}{}\n\n"
+            show_error("The family JSON has {} problem(s), so nothing was created:\n\n{}{}\n\n"
                         "Fix the JSON, or run AI Generate again.".format(
                             len(errors), "\n".join(shown), more),
-                        title="JSON Error")
+                       title="JSON Error", owner=self)
             return
 
         # A modeless window (opened by MCP) always creates a new .rfa; only the
@@ -2543,14 +2521,15 @@ class FamilyCreatorDialog(T3WPFWindow):
                     load_into_project=load and not doc.IsFamilyDocument)
         except family_builder.FamilyBuildError as ex:
             self.lbl_status.Text = "'{}' was not created. See the message for what to fix.".format(name)
-            forms.alert(str(ex), title="Create Family")
+            show_error(str(ex), title="Create Family", owner=self)
             return
         except Exception as ex:
             logger.warning("FamiGen create: {}".format(traceback.format_exc()))
             self.lbl_status.Text = "'{}' was not created: Revit reported an error.".format(name)
-            forms.alert("Revit could not create '{}':\n{}\n\nCheck the parts listed in the "
+            show_error("Revit could not create '{}':\n{}\n\nCheck the parts listed in the "
                         "preview warnings, simplify the failing part and try again."
-                        .format(name, ex), title="Create Family")
+                        .format(name, ex),
+                       title="Create Family", owner=self)
             return
         where = os.path.basename(report.get('saved_path') or '') or 'the open family'
         self.lbl_status.Text = "{}: built {} of {} part(s), {} material(s){}.".format(
@@ -2558,8 +2537,8 @@ class FamilyCreatorDialog(T3WPFWindow):
             len(report['materials_created']) + len(report['materials_reused']),
             ", loaded into the project" if report.get('loaded') else "")
         problems = report['skipped'] or report['warnings']
-        forms.alert("\n".join(family_builder.report_lines(report)),
-                    title="Family Created (with warnings)" if problems else "Family Created")
+        show_warning("\n".join(family_builder.report_lines(report)),
+                     title="Family Created (with warnings)" if problems else "Family Created", owner=self)
 
     # ── Modeless plumbing (window opened by the MCP server) ─────────────────
 

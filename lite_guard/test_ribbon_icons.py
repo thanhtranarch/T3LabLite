@@ -36,15 +36,15 @@ FROZEN = ('Autodesk Forma.urlbutton', 'Autodesk Health.urlbutton',
 SUFFIX = re.compile(r'\.(pushbutton|pulldown|urlbutton|splitbutton|stack|smartbutton)$')
 
 
-def t3clay_bundles():
-    """{RibbonItem name: bundle folder} for every T3 Clay icon on the tab."""
+def t3gon_bundles():
+    """{RibbonItem name: bundle folder} for every T3 Gon icon on the tab."""
     out = {}
     for root, _dirs, files in os.walk(TAB):
         base = os.path.basename(root)
         if not SUFFIX.search(base) or base in FROZEN or 'icon.svg' not in files:
             continue
         with io.open(os.path.join(root, 'icon.svg'), encoding='utf-8') as fh:
-            if 'data-icon-style="t3clay"' in fh.read():
+            if 'data-icon-style="t3gon"' in fh.read():
                 out[SUFFIX.sub('', base)] = root
     return out
 
@@ -129,7 +129,7 @@ def _fake_icons(index, scale, dark, names, folder=None):
 class Strips(unittest.TestCase):
     def setUp(self):
         self.index = ri.load_index()
-        self.bundles = t3clay_bundles()
+        self.bundles = t3gon_bundles()
 
     def test_index_loads(self):
         self.assertIsNotNone(self.index)

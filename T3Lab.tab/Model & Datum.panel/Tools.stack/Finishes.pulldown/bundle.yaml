@@ -1,6 +1,5 @@
 title: "Finishes"
-tooltip: "Room-to-floor, door thresholds and tile layout"
+tooltip: "Finish floors, door thresholds and tile layout"
 layout:
-  - RoomToFloor
-  - DoorThreshold
+  - FinishFloors
   - Tile Layout

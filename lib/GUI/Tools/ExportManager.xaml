@@ -2833,7 +2833,7 @@
                                                 <StackPanel Margin="0,8,0,0">
                                                     <CheckBox x:Name="pdf_isolated" Margin="0,4"
                                                               Content="Protect this Revit session (export in a second Revit)"
-                                                              ToolTip="Revit keeps working if a sheet crashes the PDF export. Uses the last saved version of the model and needs memory for a second Revit. PDF only."/>
+                                                              ToolTip="Revit keeps working if a sheet crashes the export. Uses the last saved version of the model and needs memory for a second Revit."/>
                                                     <CheckBox x:Name="pdf_optimise" Margin="0,4,0,8" IsChecked="True"
                                                               Content="Make PDF files smaller (no loss of quality)"
                                                               ToolTip="Removes repeated data from the PDF. Lines, text, images and layers stay as Revit wrote them; if a check fails, Revit's own file is kept."/>
@@ -2914,6 +2914,9 @@
                                                       ToolTip="Every line, fill and text keeps the color Revit shows in the view, including V/G overrides and filters. Turn off to use the DWG export setup exactly as saved."/>
                                             <CheckBox x:Name="cad_skip_image_references" Content="Skip image reference files" IsChecked="False" Margin="0,4"
                                                       ToolTip="Revit writes every image in a view or title block (logos) as a separate file next to the DWG. Turn on to export the DWG without images and without those files."/>
+                                            <CheckBox x:Name="dwg_isolated" Margin="0,4"
+                                                      Content="Protect this Revit session (export in a second Revit)"
+                                                      ToolTip="Revit keeps working if a sheet crashes the export. Uses the last saved version of the model and needs memory for a second Revit."/>
                                         </StackPanel>
                                     </Grid>
                                 </Border>
@@ -2943,7 +2946,12 @@
                                         BorderBrush="{StaticResource T3.Border}" BorderThickness="0,1,0,0"
                                         Padding="16,8" CornerRadius="0,0,4,4"
                                         Visibility="Collapsed">
-                                    <TextBlock Style="{StaticResource T3.Caption}" Text="Uses Revit's default DGN export settings. No additional configuration required." Foreground="{StaticResource T3.TextSecondary}" TextWrapping="Wrap"/>
+                                    <StackPanel>
+                                        <TextBlock Style="{StaticResource T3.Caption}" Text="Uses Revit's default DGN export settings. No additional configuration required." Foreground="{StaticResource T3.TextSecondary}" TextWrapping="Wrap"/>
+                                        <CheckBox x:Name="dgn_isolated" Margin="0,8,0,4"
+                                                  Content="Protect this Revit session (export in a second Revit)"
+                                                  ToolTip="Revit keeps working if a sheet crashes the export. Uses the last saved version of the model and needs memory for a second Revit."/>
+                                    </StackPanel>
                                 </Border>
                             </StackPanel>
                         </Border>

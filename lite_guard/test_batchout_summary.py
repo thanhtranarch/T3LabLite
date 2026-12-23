@@ -41,7 +41,7 @@ class ExportSummaryTests(unittest.TestCase):
             setattr(self.window, 'export_to_' + ('images' if fmt == 'img' else fmt), Mock(return_value=0))
 
     def test_protected_export_starts_after_the_other_formats_and_ends_the_run_itself(self):
-        plan = SimpleNamespace(started=False, discard=Mock())
+        plan = SimpleNamespace(started=False, discard=Mock(), formats=['PDF'])
         self.window._plan_protected_export.return_value = plan
         def start(folder, total):
             plan.started = True
@@ -57,8 +57,23 @@ class ExportSummaryTests(unittest.TestCase):
         self.assertFalse(self.window.next_button.IsEnabled)
         plan.discard.assert_not_called()
 
+    def test_protected_cad_never_runs_in_this_session(self):
+        for fmt in ('dwg', 'dgn'):
+            getattr(self.window, 'export_' + fmt).IsChecked = True
+        plan = SimpleNamespace(started=True, discard=Mock(), formats=['DWG', 'DGN'])
+        self.window._plan_protected_export.return_value = plan
+        self.window._start_protected_export = Mock()
+        self.window.save_split_by_format.IsChecked = True
+        self.run_export(self.window)
+        self.window.export_to_dwg.assert_not_called()
+        self.window.export_to_dgn.assert_not_called()
+        self.window.export_to_pdf.assert_called_once()
+        folders = self.window._plan_protected_export.call_args.args[1]
+        self.assertEqual(folders, dict((f, os.path.join(self.temp.name, f)) for f in ('PDF', 'DWG', 'DGN')))
+        self.window._start_protected_export.assert_called_once()
+
     def test_prepared_job_is_removed_when_an_earlier_format_stops_the_run(self):
-        plan = SimpleNamespace(started=False, discard=Mock())
+        plan = SimpleNamespace(started=False, discard=Mock(), formats=['PDF'])
         self.window._plan_protected_export.return_value = plan
         self.window.export_dwg.IsChecked = True
         self.window.export_to_dwg.side_effect = RuntimeError('DWG')

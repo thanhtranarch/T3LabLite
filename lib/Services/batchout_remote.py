@@ -27,6 +27,7 @@ class Remote(object):
             out['folder'], folder, optimise=out['optimise'], combined=out['combined'],
             ext='.' + out['format'])
         self.files, self.failed, self._known = {}, {}, set()
+        self.notes = []
         self._closed = False
 
     def step(self):
@@ -55,6 +56,9 @@ class Remote(object):
                 self.failed[event['key']] = '; '.join(event['problems']) or 'no usable file'
             else:
                 self.files[event['key']] = event['path']
+                if self.delivery.ext != '.pdf':
+                    self.notes += ['{}: {}'.format(self.rows[event['key']]['number'], p)
+                                   for p in event['problems']]
         out = {'phase': state['phase'], 'exported_sheets': state['done'],
                'sheets': len(self.rows), 'message': state['message'], 'done': False,
                'failed': [{'sheet': self.rows[i]['number'], 'reason': r}
@@ -69,9 +73,12 @@ class Remote(object):
             out.update(done=True, files=files, exported=len(files),
                        success=bool(files) and not self.failed,
                        log=self.supervisor.close(self.delivery.unplaced))
+            notes = list(state['notes'])
             if self.delivery.combine_problem:
-                out['notes'] = ['Not combined, one PDF per sheet: {}'.format(
-                    self.delivery.combine_problem)]
+                notes.append('Not combined, one PDF per sheet: {}'.format(
+                    self.delivery.combine_problem))
+            if notes or self.notes:
+                out['notes'] = notes + self.notes
         return out
 
     def _lost(self, index, reason):

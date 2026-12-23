@@ -207,7 +207,7 @@ Export sheets to PDF, DWG, NWD, and IFC formats in batch.
 Supports combined PDF, custom naming patterns, sheet ordering, and revision tracking.
 
 - **PDF check and size** — each sheet is exported on its own, checked, and made smaller without changing how it looks; Combine then joins the sheets with one bookmark per sheet. If a sheet is missing, the combined file has `(INCOMPLETE)` in its name.
-- **Protect this Revit session** (Advanced, off by default) — export in a second Revit, on a copy of the last saved file. If a sheet crashes Revit, only the second one closes; your model is never saved or synced. See [batchout-pdf.md](batchout-pdf.md).
+- **Protect this Revit session** (in the PDF, DWG and DGN settings, off by default) — export in a second Revit, on a copy of the last saved file. If a sheet crashes Revit, only the second one closes; your model is never saved or synced. See [batchout-pdf.md](batchout-pdf.md).
 - **Export report** — after each export, `BatchOut_Report_<date_time>.xlsx` (or `.csv`) in the output folder lists every sheet / view and format with its status, the reason for a failure, the file path and size.
 - **Profiles** — save the current settings as a profile (to a shared folder for your team) and import a profile from any folder.
 - **Skip image reference files (DWG)** — Revit writes every image in a view or title block (logos) as a separate file next to the DWG. Turn this on to export the DWG without images and without those files. Off by default; saved in the profile.

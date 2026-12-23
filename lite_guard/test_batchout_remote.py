@@ -52,6 +52,12 @@ class Remote(JobCase):
         self.assertIn('error', R.poll(first['job_id']))
         self.assertFalse(os.path.exists(os.path.join(job.jobs_root(), first['job_id'])))
 
+    def test_dwg_with_its_xrefs(self):
+        out = self.poll_out(self.start(fmt='dwg'))
+        self.assertTrue(out['success'])
+        self.assertEqual([os.path.basename(p) for p in out['files']], ['A1.dwg', 'A2.dwg'])
+        self.assertTrue(os.path.isfile(os.path.join(self.out, 'A1-View-1.dwg')))
+
     def test_crashing_sheet_is_named(self):
         out = self.poll_out(self.start(FakeLauncher(FakeAdapter(crash={1: None})), combined=True))
         self.assertFalse(out['success'])

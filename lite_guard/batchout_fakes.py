@@ -14,6 +14,18 @@ class Crash(BaseException):
     """What 0xc0000005 looks like from outside: nothing after it runs."""
 
 
+def write_cad(folder, stem, fmt, beside=('-View-1.dwg',)):
+    """A drawing and the files Revit writes next to it."""
+    if not os.path.isdir(folder):
+        os.makedirs(folder)
+    path = os.path.join(folder, stem + '.' + fmt)
+    for name in [path] + [
+            os.path.join(folder, stem + n if n[0] == '-' else n) for n in beside if fmt == 'dwg']:
+        with open(name, 'wb') as f:
+            f.write(b'AC1027' if fmt == 'dwg' else b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1')
+    return path
+
+
 class FakeAdapter(object):
     """`crash`: {index: rungs that still crash (None = always)}."""
 
@@ -41,8 +53,10 @@ class FakeAdapter(object):
             raise worker.ExportRefused('Revit refused')
         if index in self.crash and (self.crash[index] is None or rung in self.crash[index]):
             raise Crash()
-        path = os.path.join(out_dir, '{:04d}.{}'.format(index, item.get('format', 'pdf')))
-        return pdf_samples.write(path, [item['number']])
+        fmt = item.get('format', 'pdf')
+        if fmt != 'pdf':
+            return write_cad(os.path.join(out_dir, '{:04d}'.format(index)), item['stem'], fmt)
+        return pdf_samples.write(os.path.join(out_dir, '{:04d}.pdf'.format(index)), [item['number']])
 
 
 class FakeLauncher(object):
@@ -101,15 +115,17 @@ class JobCase(unittest.TestCase):
         self.out = os.path.join(self.tmp, 'pdf')
         os.mkdir(self.out)
 
-    def make_job(self, count=3, combined=None, **fields):
-        items = [{'index': i, 'key': 'uid-{}'.format(i), 'number': 'A{}'.format(i + 1),
-                  'name': 'Sheet {}'.format(i + 1), 'kind': 'sheet', 'format': 'pdf',
-                  'stem': 'A{}'.format(i + 1), 'has_viewports': True} for i in range(count)]
+    def make_job(self, count=3, combined=None, formats=('pdf',), **fields):
+        items = [{'index': f * count + i, 'key': 'uid-{}'.format(i), 'number': 'A{}'.format(i + 1),
+                  'name': 'Sheet {}'.format(i + 1), 'kind': 'sheet', 'format': fmt,
+                  'stem': 'A{}'.format(i + 1), 'has_viewports': True}
+                 for f, fmt in enumerate(formats) for i in range(count)]
         manifest = {'items': items, 'doc': {'title': 'M', 'path': 'M.rvt',
                                             'snapshot': 'snapshot/model.rvt'},
                     'limits': {'max_crashes': job.MAX_CRASHES}, 'pdf': {},
                     'output': {'folder': self.out, 'combined': combined, 'optimise': True,
-                               'format': 'pdf'}}
+                               'format': formats[0],
+                               'folders': dict((fmt.upper(), self.out) for fmt in formats)}}
         manifest.update(fields)
         return job.create(manifest)
 

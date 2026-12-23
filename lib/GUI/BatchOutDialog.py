@@ -570,6 +570,7 @@ class ExportProfile(object):
         # "Revit" (doc.Export) or "PDF24" (PDF24 Creator printer, Services/batchout_pdf24.py)
         self.PDFEngine = "Revit"
         self.Isolated = None        # export in a second Revit (GUI/BatchOutIsolated.py)
+        self.IsolatedDWG = self.IsolatedDGN = None
         self.OptimisePDF = None
 
         self.DWGVersion = "AutoCAD 2013"
@@ -617,6 +618,8 @@ class ExportProfile(object):
             'CombinePDF': self.CombinePDF,
             'PDFEngine': self.PDFEngine,
             'Isolated': self.Isolated,
+            'IsolatedDWG': self.IsolatedDWG,
+            'IsolatedDGN': self.IsolatedDGN,
             'OptimisePDF': self.OptimisePDF,
             'PDFAutoDetectSize': self.PDFAutoDetectSize,
             'IFCVersionIndex': self.IFCVersionIndex,
@@ -738,6 +741,8 @@ class ExportManagerWindow(T3WPFWindow):
             self._export_running = False
             self._isolated = None           # running protected export
             self.pdf_isolated.IsChecked = batchout_job.ISOLATED_DEFAULT
+            self.dwg_isolated.IsChecked = self.dgn_isolated.IsChecked = \
+                batchout_job.ISOLATED_CAD_DEFAULT
             self.selection_mode = "sheets"  # "sheets" or "views"
             self.profiles = []  # List of ExportProfile objects
             self._filling_profiles = False
@@ -1059,6 +1064,8 @@ class ExportManagerWindow(T3WPFWindow):
         profile.CombinePDF = self.combine_pdf.IsChecked if self.combine_pdf.IsChecked is not None else False
         profile.PDFEngine = self._pdf_engine()
         profile.Isolated = bool(self.pdf_isolated.IsChecked)
+        profile.IsolatedDWG = bool(self.dwg_isolated.IsChecked)
+        profile.IsolatedDGN = bool(self.dgn_isolated.IsChecked)
         profile.OptimisePDF = bool(self.pdf_optimise.IsChecked)
         profile.PDFAutoDetectSize = bool(self.pdf_auto_detect_size.IsChecked)
         profile.IFCVersionIndex = int(self.ifc_version.SelectedIndex)
@@ -1131,8 +1138,11 @@ class ExportManagerWindow(T3WPFWindow):
             self.pdf_view_links_blue.IsChecked = profile.PDFViewLinksBlue
             self.combine_pdf.IsChecked = profile.CombinePDF
             self.pdf_engine.SelectedIndex = 1 if profile.PDFEngine == "PDF24" else 0
-            if profile.Isolated is not None:
-                self.pdf_isolated.IsChecked = bool(profile.Isolated)
+            for value, box in ((profile.Isolated, self.pdf_isolated),
+                               (profile.IsolatedDWG, self.dwg_isolated),
+                               (profile.IsolatedDGN, self.dgn_isolated)):
+                if value is not None:
+                    box.IsChecked = bool(value)
             if profile.OptimisePDF is not None:
                 self.pdf_optimise.IsChecked = bool(profile.OptimisePDF)
             if profile.PDFAutoDetectSize is not None:
@@ -1644,64 +1654,6 @@ class ExportManagerWindow(T3WPFWindow):
     def _end_safe_mode(self, group):
         batchout_safe.end(group)
 
-    def _begin_hide_images(self, element, group):
-        """Hide the Raster Images category on `element` (sheet or view) and its
-        placed views so Revit writes no image file beside the DWG. Joins the
-        open safe-mode `group` or opens one; returns the group to roll back
-        with `_end_safe_mode` (None if nothing was hidden)."""
-        try:
-            category = DB.Category.GetCategory(self.doc, DB.BuiltInCategory.OST_RasterImages)
-        except Exception:
-            category = None
-        if category is None:
-            return group
-        views = [element]
-        try:
-            for vid in element.GetAllPlacedViews():
-                view = self.doc.GetElement(vid)
-                if view is not None and not view.IsTemplate:
-                    views.append(view)
-        except Exception:
-            pass  # a view, not a sheet
-
-        own_group = None
-        trans = None
-        try:
-            if group is None:
-                own_group = DB.TransactionGroup(self.doc, "BatchOut DWG without images")
-                own_group.Start()
-            trans = Transaction(self.doc, "Hide images for DWG export")
-            trans.Start()
-            changed = 0
-            for view in views:
-                try:
-                    # Raises when a view template owns V/G: the post-export
-                    # sweep in export_to_dwg still removes the files.
-                    if (view.CanCategoryBeHidden(category.Id)
-                            and not view.GetCategoryHidden(category.Id)):
-                        view.SetCategoryHidden(category.Id, True)
-                        changed += 1
-                except Exception as ex:
-                    logger.debug("Raster Images not hideable on {}: {}".format(view.Id, ex))
-            trans.Commit()
-            if changed or own_group is None:
-                return group or own_group
-            own_group.RollBack()
-            return None
-        except Exception as ex:
-            logger.warning("Could not hide images for DWG export: {}".format(ex))
-            try:
-                if trans is not None and trans.HasStarted() and not trans.HasEnded():
-                    trans.RollBack()
-            except Exception:
-                pass
-            if own_group is not None:
-                try:
-                    own_group.RollBack()
-                except Exception:
-                    pass
-            return group
-
     def _format_checkboxes(self):
         """(format, checkbox) pairs for the formats crash history tracks."""
         return (("DWG", self.export_dwg), ("PDF", self.export_pdf),
@@ -1748,13 +1700,14 @@ class ExportManagerWindow(T3WPFWindow):
             'links':      "hide the RVT links in those views",
         }
 
+        protected = getattr(getattr(self, '_isolated', None), 'formats', ())
         recoverable, exhausted, no_safe_mode = [], [], []
         for item in selected_items:
             number = getattr(item, 'SheetNumber', None)
             if not number:
                 continue
             for fmt, box in self._format_checkboxes():
-                if fmt == "PDF" and getattr(self, '_isolated', None) is not None:
+                if fmt in protected:
                     continue        # a crash in the second Revit costs nothing here
                 try:
                     if not box.IsChecked or not self._is_known_fatal(number, fmt):
@@ -3506,13 +3459,18 @@ class ExportManagerWindow(T3WPFWindow):
             self._reset_run_state()
 
             self._isolated = None
-            if self.export_pdf.IsChecked and self._pdf_engine() == "Revit":
-                folder = os.path.join(output_folder, "PDF") if split_by_format else output_folder
-                plan = self._plan_protected_export(selected_items, folder)
+            protectable = [fmt for fmt, ticked in (
+                ("PDF", self.export_pdf.IsChecked and self._pdf_engine() == "Revit"),
+                ("DWG", self.export_dwg.IsChecked), ("DGN", self.export_dgn.IsChecked)) if ticked]
+            if protectable:
+                plan = self._plan_protected_export(selected_items, dict(
+                    (fmt, os.path.join(output_folder, fmt) if split_by_format else output_folder)
+                    for fmt in protectable))
                 if plan == 'cancel':
                     self.status_text.Text = "Export cancelled"
                     return
                 self._isolated = plan if plan != 'session' else None
+            protected = self._isolated.formats if self._isolated is not None else ()
 
             # Known-fatal sheets: offer safe mode once, before anything runs.
             self._ask_safe_mode(selected_items)
@@ -3532,7 +3490,7 @@ class ExportManagerWindow(T3WPFWindow):
                             format_name, count, expected))
                 return count
 
-            if self.export_dwg.IsChecked:
+            if self.export_dwg.IsChecked and "DWG" not in protected:
                 folder = os.path.join(output_folder, "DWG") if split_by_format else output_folder
                 if not os.path.exists(folder):
                     os.makedirs(folder)
@@ -3543,7 +3501,7 @@ class ExportManagerWindow(T3WPFWindow):
                 GC.Collect()
                 GC.WaitForPendingFinalizers()
 
-            if self.export_pdf.IsChecked and self._isolated is None:
+            if self.export_pdf.IsChecked and "PDF" not in protected:
                 folder = os.path.join(output_folder, "PDF") if split_by_format else output_folder
                 if not os.path.exists(folder):
                     os.makedirs(folder)
@@ -3558,7 +3516,7 @@ class ExportManagerWindow(T3WPFWindow):
                 count = self.export_to_dwf(selected_items, folder)
                 total_exported += confirmed_count("DWF", count, len(selected_items))
 
-            if self.export_dgn.IsChecked:
+            if self.export_dgn.IsChecked and "DGN" not in protected:
                 folder = os.path.join(output_folder, "DGN") if split_by_format else output_folder
                 if not os.path.exists(folder):
                     os.makedirs(folder)
@@ -3682,16 +3640,19 @@ class ExportManagerWindow(T3WPFWindow):
 
     # ── Protected export (second Revit): GUI/BatchOutIsolated.py ──
 
-    def _plan_protected_export(self, items, output_folder):
-        """'session', 'cancel', or a prepared IsolatedExport. Runs before the queue moves."""
+    def _plan_protected_export(self, items, folders):
+        """'session', 'cancel', or a prepared IsolatedExport. Runs before the queue moves.
+        `folders`: {format: output folder} of the ticked formats a second Revit can export."""
         from GUI import BatchOutIsolated
-        wanted = bool(self.pdf_isolated.IsChecked)
-        if not wanted:
-            fatal = [str(i.SheetNumber) for i in items if self._is_known_fatal(i.SheetNumber, "PDF")]
-            wanted = bool(fatal) and BatchOutIsolated.ask_for_fatal(self, fatal)
+        boxes = {"PDF": self.pdf_isolated, "DWG": self.dwg_isolated, "DGN": self.dgn_isolated}
+        wanted = [fmt for fmt in folders if boxes[fmt].IsChecked]
+        fatal = ["{} ({})".format(i.SheetNumber, fmt) for fmt in folders if fmt not in wanted
+                 for i in items if self._is_known_fatal(i.SheetNumber, fmt)]
+        if fatal and BatchOutIsolated.ask_for_fatal(self, fatal):
+            wanted = list(folders)      # what kills one format is drawn for the others too
         if not wanted:
             return 'session'
-        return BatchOutIsolated.prepare(self, items, output_folder)
+        return BatchOutIsolated.prepare(self, items, dict((fmt, folders[fmt]) for fmt in wanted))
 
     def _start_protected_export(self, output_folder, total_exported):
         def done(count):
@@ -3866,7 +3827,7 @@ class ExportManagerWindow(T3WPFWindow):
 
                     folder_before = None
                     if skip_images:
-                        safe_group = self._begin_hide_images(element, safe_group)
+                        safe_group = batchout_safe.hide_images(self.doc, element, safe_group)
                         folder_before = batchout_refs.snapshot(output_folder)
 
                     # Breadcrumb: DWG faceting can hard-crash Revit (uncatchable);
@@ -4071,23 +4032,25 @@ class ExportManagerWindow(T3WPFWindow):
             reserve=lambda stem: self._reserve_filename(output_folder, stem, ".pdf"),
             optimise=bool(self.pdf_optimise.IsChecked), combined=combined_stem)
 
-    def _pdf_delivered(self, event, item, exported):
-        """One sheet is checked and in place (or lost): queue row, report, notes."""
-        key, row = event['key'], self._queue_row(item, "PDF")
+    def _pdf_delivered(self, event, item, exported, fmt="PDF"):
+        """One sheet is checked and in place (or lost): queue row, report, notes.
+        `fmt`: also DWG / DGN of a protected export."""
+        key, row = event['key'], self._queue_row(item, fmt)
         if row is not None:
             row.PdfSize, row.PdfNote = batchout_report.pdf_result(event)
         if event['status'] == 'failed':
             exported.discard(key)
-            self._note_failure(item, "PDF", "; ".join(event['problems']) or "no usable PDF")
+            self._note_failure(item, fmt, "; ".join(event['problems'])
+                               or "no usable {}".format(fmt))
             return
         exported.add(key)
         self._last_output_file = event['path']
         check = event['status'] == 'check'
         if check:
             self._run_notes.append("{}: {}".format(self._label_of(item), "; ".join(event['problems'])))
-        self.update_export_item_progress(item, "PDF", 100)
+        self.update_export_item_progress(item, fmt, 100)
         if check:
-            self.update_export_item_progress(item, "PDF", 100, QUEUE_CHECK)
+            self.update_export_item_progress(item, fmt, 100, QUEUE_CHECK)
 
     def _pdf_result(self, delivery, exported):
         """Files delivered, with a note for a combined PDF that is not whole."""

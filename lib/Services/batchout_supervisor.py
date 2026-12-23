@@ -181,8 +181,11 @@ class Supervisor(object):
         return state
 
     def message(self, state, phase):
-        names = dict((i['index'], i.get('number') or i.get('name') or '')
-                     for i in self.manifest['items'])
+        names = {}
+        for i in self.manifest['items']:
+            fmt = i.get('format') or 'pdf'
+            names[i['index']] = (i.get('number') or i.get('name') or '') + (
+                '' if fmt == 'pdf' else ' to ' + fmt.upper())
         if phase == 'starting':
             return 'Revit restarted after a problem - continuing...' if state['crashes'] \
                 else 'Starting Revit...'
@@ -231,6 +234,10 @@ class Supervisor(object):
         job.clear_stop(self.folder)
         job.write_worker(self.folder, {})
         job.append_event(self.folder, 'safe_mode', items=list(indexes))
+
+    def notes(self):
+        """What the second Revit could not do as asked, for every file."""
+        return job.reduce_state(self.manifest, job.read_events(self.folder))['notes']
 
     def close(self, keep=()):
         """End the job for good; returns the folder its logs (and `keep` files) are in."""

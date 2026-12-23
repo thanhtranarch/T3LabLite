@@ -6,6 +6,7 @@ import unittest
 from unittest import mock
 
 import pdf_samples
+from batchout_fakes import write_cad
 from batchout_fakes import JobCase
 from Services import batchout_delivery as D
 from Services import pdf_post
@@ -105,6 +106,35 @@ class Deliver(JobCase):
             f.write(b'AC1032')
         self.add(0, 'A1', path)
         self.assertEqual(self.finish([0]), ['A1.dwg'])
+        self.assertEqual(self.events[0]['status'], 'ok')
+
+    def test_a_dwg_comes_with_its_xrefs(self):
+        def cad(key):
+            self.make(ext='.dwg')
+            path = write_cad(os.path.join(self.work, str(key)), 'A1', 'dwg')
+            self.add(key, 'A1', path)
+            return self.finish([key])
+        self.assertEqual(cad(0), ['A1-View-1.dwg', 'A1.dwg'])
+        real = D.replace_file
+        def locked(tmp, target):
+            if 'View' in target:
+                raise PermissionError('in use')
+            real(tmp, target)
+        with mock.patch.object(D, 'replace_file', side_effect=locked):
+            cad(1)
+        self.assertEqual(self.events[1]['status'], 'check')
+        self.assertIn('A1-View-1.dwg', self.events[1]['problems'][0])
+        self.assertEqual(len(self.d.unplaced), 1)
+
+    def test_a_dwg_with_a_wrong_header_is_kept_and_named(self):
+        self.make(ext='.dwg')
+        folder = os.path.join(self.work, 'x')
+        os.mkdir(folder)
+        with open(os.path.join(folder, 'A1.dwg'), 'wb') as f:
+            f.write(b'nothing')
+        self.add(0, 'A1', os.path.join(folder, 'A1.dwg'))
+        self.assertEqual(self.finish([0]), ['A1.dwg'])
+        self.assertEqual(self.events[0]['status'], 'check')
 
 
 if __name__ == '__main__':

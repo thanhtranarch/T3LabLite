@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""From the PDFs Revit wrote to the files the user gets: check, shrink, combine, place.
+"""From the files Revit wrote to the files the user gets: check, shrink, combine, place.
 
 One Delivery per export, for both engines (this session, second Revit). Nothing here
 touches Revit, so it can be polled from a UI timer or by the MCP server (IronPython). Every failure falls back to what
@@ -18,6 +18,17 @@ INCOMPLETE = ' (INCOMPLETE)'
 FIND = object()             # look for an external Python
 
 
+def _checked(path):
+    """Result of a file that has no post-processing step."""
+    if not os.path.isfile(path):
+        return {'status': 'failed'}
+    from core import tool_cli
+    seen = tool_cli.verify_file(path)
+    if seen.get('ok'):
+        return {'status': 'ok'}
+    return {'status': 'check', 'problems': ['{}'.format(seen.get('problem') or 'unreadable file')]}
+
+
 class Delivery(object):
     """`combined`: file name without extension of the single PDF, or None.
 
@@ -28,7 +39,9 @@ class Delivery(object):
     def __init__(self, folder, work_dir, reserve=None, optimise=True, combined=None,
                  python=FIND, queue=None, ext='.pdf'):
         self.folder, self.work_dir, self.combined = folder, work_dir, combined
-        self.ext = ext              # another format is only checked and placed
+        # Another format is only checked and placed, with every file beside it: the
+        # xrefs and images of a DWG. So each such file comes in a folder of its own.
+        self.ext = ext
         self.optimise = optimise
         self.reserve = reserve or (lambda stem: stem)
         self.queue = queue or pdf_post_runner.Queue(
@@ -74,8 +87,8 @@ class Delivery(object):
 
     def pump(self):
         raw, self._raw = self._raw, []
-        events = [e for key in raw for e in self._finished(key, {
-            'status': 'ok' if os.path.isfile(self.parts[key]['path']) else 'failed'})]
+        events = [e for key in raw if key in self.parts
+                  for e in self._finished(key, _checked(self.parts[key]['path']))]
         for key, _request, result in self.queue.pump():
             if key == 'merge':
                 events += self._merged(result)
@@ -141,12 +154,41 @@ class Delivery(object):
 
     def _place(self, key, part):
         try:
-            return self._event(key, part['result'], self._copy(part['path'], part['stem']))
+            result, lost = part['result'], []
+            for source in self._beside(part['path']):       # before the file that needs them
+                try:
+                    self._put(source, os.path.join(self.folder, os.path.basename(source)))
+                except EnvironmentError:
+                    self.unplaced.append(source)
+                    lost.append(os.path.basename(source))
+            if lost:
+                result = dict(result, status='check', problems=(result.get('problems') or []) + [
+                    'referenced file(s) could not be saved: {}'.format(', '.join(lost[:10]))])
+            return self._event(key, result, self._copy(part['path'], part['stem']))
         except EnvironmentError as ex:
             self.fail(key)
             self.unplaced.append(part['path'])
             return self._event(key, {'status': 'failed', 'problems': [
                 'could not be saved in the output folder ({})'.format(ex)]}, part['path'])
+
+    def _beside(self, path):
+        if self.ext == '.pdf':
+            return []
+        folder, own = os.path.split(path)
+        return [p for p in (os.path.join(folder, n) for n in sorted(os.listdir(folder))
+                            if n.lower() != own.lower()) if os.path.isfile(p)]
+
+    def _put(self, source, target):
+        """Replace `target` whole or not at all."""
+        if not os.path.isdir(self.folder):
+            os.makedirs(self.folder)
+        tmp = target + '.t3new'
+        try:
+            shutil.copyfile(source, tmp)
+            replace_file(tmp, target)
+        finally:
+            if os.path.exists(tmp):
+                os.remove(tmp)
 
     @staticmethod
     def _event(key, result, path):

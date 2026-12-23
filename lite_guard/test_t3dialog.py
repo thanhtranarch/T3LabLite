@@ -146,6 +146,10 @@ class BatchOutSafeMode(unittest.TestCase):
                  export_pdf=NS(IsChecked=True), combine_pdf=NS(IsChecked=False))
         ns['_ask_safe_mode'](win, [NS(SheetNumber='A1')])
         self.assertEqual(len(seen[0]), 3)
+        win._isolated = NS(formats=['PDF'])         # a crash there costs nothing here
+        fresh = NS(**vars(win))
+        ns['_ask_safe_mode'](fresh, [NS(SheetNumber='A1')])
+        self.assertEqual(len(seen), 1)
         return win._safe_mode, win._skip_fatal
 
     def test_every_answer(self):

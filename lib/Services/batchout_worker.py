@@ -10,6 +10,7 @@ from __future__ import unicode_literals
 
 import io
 import os
+import shutil
 import time
 import traceback
 
@@ -200,16 +201,25 @@ class RevitAdapter(object):
 
     def _export(self, item, manifest, out_dir):
         from Autodesk.Revit.Exceptions import InvalidOperationException
-        from Services import batchout_safe, sheet_export
+        from Services import batchout_refs, batchout_safe, sheet_export
         element = self.doc.GetElement(item['key'])
         if element is None:
             raise ExportRefused('not in the last saved version of the model')
         fmt = item.get('format') or 'pdf'
         stem = '{:04d}'.format(item['index'])
+        cad = manifest.get('cad') or {}
+        if fmt != 'pdf':
+            # A folder per sheet and the final name: a DWG refers to its view and
+            # image files by name, and those names start with its own.
+            out_dir = os.path.join(out_dir, stem)
+            shutil.rmtree(out_dir, ignore_errors=True)
+            os.makedirs(out_dir)
+            stem = item['stem']
         path = os.path.join(out_dir, stem + '.' + fmt)
         if os.path.exists(path):
             os.remove(path)
         group = None
+        skip_images = fmt == 'dwg' and cad.get('skip_images')
         try:
             if item.get('rung'):
                 from Snippets._compat import make_eid
@@ -220,6 +230,8 @@ class RevitAdapter(object):
                 if group is None:
                     raise ExportRefused('Safe Mode found nothing to simplify on this sheet')
                 _log(self.folder, '{}: {}'.format(item.get('number'), ', '.join(applied)))
+            if skip_images:
+                group = batchout_safe.hide_images(self.doc, element, group)
             ids = sheet_export._ids([element])
             try:
                 if fmt == 'pdf':
@@ -228,9 +240,10 @@ class RevitAdapter(object):
                         item.get('orientation'), item.get('zoom')))
                 else:
                     if fmt not in self._cad:
-                        self._cad[fmt] = sheet_export.cad_options(
-                            self.doc, fmt, manifest.get('cad') or {},
-                            for_sheets=item.get('kind') != 'view')[0]
+                        self._cad[fmt], notes = sheet_export.cad_options(
+                            self.doc, fmt, cad, for_sheets=item.get('kind') != 'view')
+                        for text in notes:
+                            job.append_event(self.folder, 'note', text='{}'.format(text)[:300])
                     ok = self.doc.Export(out_dir, stem, ids, self._cad[fmt])
             except InvalidOperationException:
                 raise
@@ -240,6 +253,9 @@ class RevitAdapter(object):
             batchout_safe.end(group)
         if ok is False:
             raise ExportRefused('Revit reported the export as incomplete')
+        if skip_images:                 # images inside a title block cannot be hidden
+            batchout_refs.delete_files(
+                batchout_refs.written_reference_files(out_dir, {}, keep=[path]))
         if not os.path.isfile(path) or os.path.getsize(path) == 0:
             raise ExportRefused('Revit wrote no file')
         self._exported = True

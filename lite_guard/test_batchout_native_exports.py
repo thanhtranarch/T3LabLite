@@ -37,7 +37,7 @@ def load_window(transaction, dialogs):
               'start_export', '_apply_pdf_view_options', '_export_name', '_typed_filename',
               '_safe_name', '_combined_stem', '_pdf_delivery', '_pdf_delivered', '_pdf_result',
               '_pdf_has_content', '_export_pdf_sheets', '_export_pdf_native_combined', '_label_of',
-              '_finish_export'}
+              '_finish_export', '_plan_protected_export'}
     body = []
     for node in tree.body:
         if isinstance(node, ast.ClassDef) and node.name == '_PendingExportError':
@@ -133,6 +133,24 @@ class NativeExportTests(unittest.TestCase):
         self.window.combine_pdf.IsChecked = False
         for item in self.items:
             item.CustomFilename = ''
+
+    def test_which_formats_go_to_the_second_revit(self):
+        w = self.window
+        isolated = SimpleNamespace(prepare=lambda w, items, folders: folders,
+                                   ask_for_fatal=Mock(return_value=True))
+        for name in ('pdf', 'dwg', 'dgn'):
+            setattr(w, name + '_isolated', SimpleNamespace(IsChecked=False))
+        folders = {'PDF': 'p', 'DWG': 'd', 'DGN': 'n'}
+        with patch.dict('sys.modules', {'GUI': SimpleNamespace(BatchOutIsolated=isolated)}):
+            self.assertEqual(w._plan_protected_export(self.items, folders), 'session')
+            w.dwg_isolated.IsChecked = True
+            self.assertEqual(w._plan_protected_export(self.items, folders), {'DWG': 'd'})
+            isolated.ask_for_fatal.assert_not_called()
+            w._is_known_fatal = lambda number, fmt: (number, fmt) == ('A2', 'DGN')
+            self.assertEqual(w._plan_protected_export(self.items, folders), folders)
+            self.assertEqual(isolated.ask_for_fatal.call_args.args[1], ['A2 (DGN)'])
+            isolated.ask_for_fatal.return_value = False
+            self.assertEqual(w._plan_protected_export(self.items, folders), {'DWG': 'd'})
 
     def test_individual_pdf_success_confirms_each_real_file(self):
         self.individual_pdf_setup()

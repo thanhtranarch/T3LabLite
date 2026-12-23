@@ -20,7 +20,7 @@ Releasing a new version:
 ## [Unreleased]
 
 ### Added
-- **BatchOut can export in a second Revit** (Advanced > Protect this Revit session, off by default). It works on a copy of the last saved file, so a sheet that crashes Revit no longer closes yours.
+- **BatchOut can export in a second Revit** ("Protect this Revit session" in the PDF, DWG and DGN settings, off by default). It works on a copy of the last saved file, so a sheet that crashes Revit no longer closes yours.
 
 ### Changed
 - **BatchOut PDF:** sheets are exported one by one, checked, made smaller without losing quality, then combined with bookmarks. A combined file with a missing sheet says `(INCOMPLETE)` in its name.

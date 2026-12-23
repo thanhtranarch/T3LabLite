@@ -165,6 +165,53 @@ def begin(doc, sheet, level, bad_ids=(), bad_category_ids=()):
         return None, level, []
 
 
+def hide_images(doc, element, group=None):
+    """Hide Raster Images on `element` (sheet or view) and its placed views, so Revit
+    writes no image file beside a DWG. Joins the open `group` or opens one; returns the
+    group for end(), None when nothing was hidden."""
+    DB = _db()
+    try:
+        category = DB.Category.GetCategory(doc, DB.BuiltInCategory.OST_RasterImages)
+    except Exception:
+        category = None
+    if category is None:
+        return group
+    views = [element]
+    if hasattr(element, 'GetAllPlacedViews'):
+        views += placed_views(doc, element)
+    own = trans = None
+    try:
+        if group is None:
+            own = DB.TransactionGroup(doc, "BatchOut DWG without images")
+            own.Start()
+        trans = DB.Transaction(doc, "Hide images for DWG export")
+        trans.Start()
+        changed = 0
+        for view in views:
+            try:
+                # Raises when a view template owns V/G: the caller also deletes
+                # the image files Revit still writes.
+                if view.CanCategoryBeHidden(category.Id) and not view.GetCategoryHidden(category.Id):
+                    view.SetCategoryHidden(category.Id, True)
+                    changed += 1
+            except Exception as ex:
+                logger.debug("Raster Images not hideable on {}: {}".format(view.Id, ex))
+        trans.Commit()
+        if changed or own is None:
+            return group or own
+        own.RollBack()
+        return None
+    except Exception as ex:
+        logger.warning("Could not hide images for DWG export: {}".format(ex))
+        try:
+            if trans is not None and trans.HasStarted() and not trans.HasEnded():
+                trans.RollBack()
+        except Exception:
+            pass
+        end(own)
+        return group
+
+
 def end(group):
     """Always roll back: safe mode must never leave a model modified."""
     if group is None:

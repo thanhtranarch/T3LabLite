@@ -1,4 +1,4 @@
-# BatchOut PDF: how a sheet becomes a file
+# BatchOut PDF, DWG, DGN: how a sheet becomes a file
 
 **Nothing here has run in Revit yet** (2026-12-23).
 
@@ -11,8 +11,8 @@
 | A sheet that crashes Revit | takes the user's session down (named on the next open) | takes the second Revit down; it is restarted, the sheet gets one more try, then is left out or offered Safe Mode |
 | After Revit | `Services/batchout_delivery.py`: check, shrink, combine with bookmarks, copy into the output folder | the same |
 
-The second Revit is **off by default** (`batchout_job.ISOLATED_DEFAULT`). BatchOut offers it when a selected
-sheet is in the crash history. It needs a saved model and enough free memory; otherwise it asks before using this session.
+The second Revit is **off by default** (`batchout_job.ISOLATED_DEFAULT`, `ISOLATED_CAD_DEFAULT`); PDF, DWG and DGN
+each have their own box. BatchOut offers it, for every ticked format at once, when a selected sheet is in the crash history. It needs a saved model and enough free memory; otherwise it asks before using this session.
 
 ## Job folder `%APPDATA%\T3LabAI\batchout\jobs\<id>`
 
@@ -23,7 +23,10 @@ BatchOut opens on the same model, and deleted after 7 days.
 
 - `sheet_started` is on disk before the native call: that is how a crash gets its sheet.
 - The second Revit is killed only after 120 s without processor time (a dialog nobody can answer), never for being slow.
-- 3 crashes stop a run; the user can continue.
+- 3 crashes per format stop a run; the user can continue.
+- One job holds one row per sheet **and format**; `output.folders` gives each format its folder.
+- A DWG / DGN is written to `out\<index>\` under its final name, because a DWG refers to its view
+  and image files by name; everything in that folder is delivered with it, xrefs first.
 - Starting it: `startup.py` sees `T3LAB_BATCHOUT_JOB` and runs nothing else of T3Lab; `hooks/doc-*.py` start no MCP server there.
 - T3Lab and T3Lab Lite on one PC: both see the job, the first one takes it (`worker.claim`). Keep both up to date: an older one starts all its tools in the second Revit.
 

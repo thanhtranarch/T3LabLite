@@ -20,7 +20,7 @@ import uuid
 from Snippets._compat import replace_file, write_json
 from core.paths import settings_dir
 
-# Off until the Revit checks R2 / R4 of the design doc have passed.
+# Off until the Revit checks R2 (PDF) / R4 (DWG, DGN) of the design doc have passed.
 ISOLATED_DEFAULT = False
 ISOLATED_CAD_DEFAULT = False
 
@@ -152,7 +152,7 @@ def reduce_state(manifest, events):
                                 'file': None, 'reason': '', 'seconds': None, 'safe': None}
     state = {'items': items, 'crashes': 0, 'running': None, 'running_since': None,
              'worker': 'none', 'opened': False, 'fatal': None, 'stopped': False,
-             'finished': False, 'links': [], 'dialogs': [], 'last': None,
+             'finished': False, 'links': [], 'dialogs': [], 'notes': [], 'last': None,
              'max_crashes': (manifest.get('limits') or {}).get('max_crashes', MAX_CRASHES)}
 
     def crashed(index):
@@ -191,6 +191,9 @@ def reduce_state(manifest, events):
             state.update(running=None, running_since=None)
         elif kind == 'dialog':
             state['dialogs'].append(ev.get('id') or '')
+        elif kind == 'note':
+            if ev.get('text') not in state['notes']:     # every restarted worker says it again
+                state['notes'].append(ev.get('text'))
         elif kind == 'worker_lost':
             why, current = ev.get('reason'), state['running']
             if why == 'stopped':                  # the user's Stop Now is nobody's crash

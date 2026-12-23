@@ -48,7 +48,7 @@ Team recipes from Tool Hub (`lib/Intelligence/toolhub/recipes.py`, deployed as
 `action=list | show | run` (`slug`, `inputs`, `confirm`). A recipe that changes the model runs only
 with `confirm=true` after the person saw the steps; each step is one call through `_answer`, so a
 step refused there (arguments, read-only, a "No" in Revit) stops the recipe. A step can
-never call `t3lab_recipe`. Listed in
+never call `t3lab_recipe`. `revit_document` runs every step on that model. Listed in
 `tools/list` only while the catalog holds a published recipe (Lite lists every bridge tool, so an
 empty catalog costs no tokens); callable either way, e.g.
 `B call t3lab_recipe --action=run --slug=<slug> --inputs={"level":"L1"} --confirm`.

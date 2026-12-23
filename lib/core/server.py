@@ -2279,7 +2279,8 @@ class T3LabAIServer(object):
                     'properties': {
                         'element_id': {'type': 'integer', 'description': 'Revit element ID'},
                         'parameter_name': {'type': 'string', 'description': 'Parameter name to set'},
-                        'value': {'type': 'string', 'description': 'New value as string (will be converted to appropriate type)'}
+                        'value': {'type': 'string', 'description': 'New value as string (will be converted to appropriate type)'},
+                        'dry_run': {'type': 'boolean', 'description': 'Preview: return the before/after diff, change nothing.'}
                     },
                     'required': ['element_id', 'parameter_name', 'value']
                 }
@@ -2409,7 +2410,8 @@ class T3LabAIServer(object):
                     'type': 'object',
                     'properties': {
                         'element_id': {'type': 'integer', 'description': 'Element ID to rename'},
-                        'new_name': {'type': 'string', 'description': 'New name for the element'}
+                        'new_name': {'type': 'string', 'description': 'New name for the element'},
+                        'dry_run': {'type': 'boolean', 'description': 'Preview: return the before/after diff, change nothing.'}
                     },
                     'required': ['element_id', 'new_name']
                 }
@@ -2460,6 +2462,24 @@ class T3LabAIServer(object):
                         'sheet_number': {'type': 'string', 'description': 'Place the note on this sheet (e.g. "A-101") instead of the active view.'}
                     },
                     'required': ['text', 'x', 'y']
+                }
+            },
+            'edit_text_notes': {
+                'name': 'edit_text_notes',
+                'description': ('Find and replace text in text notes (whole model, the active view, or '
+                                'given ids). Returns a before/after diff; dry_run=true previews it.'),
+                'inputSchema': {
+                    'type': 'object',
+                    'properties': {
+                        'find': {'type': 'string', 'description': 'Text to find.'},
+                        'replace': {'type': 'string', 'description': 'Replacement (default empty).'},
+                        'element_ids': {'type': 'array', 'items': {'type': ['integer', 'string']},
+                                        'description': 'Only these text notes.'},
+                        'view_only': {'type': 'boolean', 'description': 'Only notes in the active view.'},
+                        'match_case': {'type': 'boolean', 'description': 'Case-sensitive (default false).'},
+                        'dry_run': {'type': 'boolean', 'description': 'Preview: return the diff, change nothing.'}
+                    },
+                    'required': ['find']
                 }
             },
             # ── Model quality ─────────────────────────────────────────────────
@@ -2820,7 +2840,8 @@ class T3LabAIServer(object):
                         'filter_parameter': {'type': 'string', 'description': 'Optional parameter to filter elements by before setting'},
                         'filter_value': {'type': 'string', 'description': 'Optional value substring the filter_parameter must contain'},
                         'element_ids': {'type': 'array', 'items': {'type': ['integer', 'string']}, 'description': 'Optional explicit element IDs (overrides category collection)'},
-                        'limit': {'type': 'integer', 'description': 'Optional cap on elements to modify. Omit (default) for NO limit — every matching element is modified.'}
+                        'limit': {'type': 'integer', 'description': 'Optional cap on elements to modify. Omit (default) for NO limit — every matching element is modified.'},
+                        'dry_run': {'type': 'boolean', 'description': 'Preview: return the before/after diff, change nothing.'}
                     },
                     'required': ['parameter_name', 'value']
                 }
@@ -3397,9 +3418,22 @@ class T3LabAIServer(object):
                           u'retry. Do not retry without the pin.').format(active, expected)
         return result
 
-    def _background_target_for(self, doc, expected, tool_name, mismatch):
-        """The pinned open, inactive document this tool may run on, else None."""
-        if mismatch.get('reason') != 'not_active' or not (
+    def _background_target_for(self, doc, expected, tool_name, mismatch, arguments=None):
+        """The pinned open, inactive document this tool may run on, else None.
+        run_batch: only when every step may; the steps that may not are named
+        in `mismatch`."""
+        if mismatch.get('reason') != 'not_active':
+            return None
+        if tool_name == 'run_batch':
+            steps = (arguments or {}).get('steps')
+            names = [st.get('name') for st in steps if isinstance(st, dict)] \
+                if isinstance(steps, list) else []
+            blocked = sorted(set(u'{}'.format(n) for n in names
+                                 if n not in self._BACKGROUND_DOC_TOOLS))
+            if blocked:
+                mismatch['steps_needing_active_document'] = blocked
+                return None
+        elif not (
                 tool_name in self._BACKGROUND_DOC_TOOLS
                 or tool_name in self._BACKGROUND_CODE_TOOLS):
             return None
@@ -3421,7 +3455,8 @@ class T3LabAIServer(object):
         mismatch = self._pinned_document_error(doc, expected)
         if mismatch is None:
             return None, doc.Title, False
-        target = self._background_target_for(doc, expected, task.tool_name, mismatch)
+        target = self._background_target_for(doc, expected, task.tool_name, mismatch,
+                                             task.arguments)
         if target is not None:
             return None, target.Title, True
         mismatch['tool'] = task.tool_name
@@ -3989,7 +4024,7 @@ class T3LabAIServer(object):
         'color_elements', 'tag_all_walls', 'tag_all_rooms', 'move_elements',
         'copy_elements', 'rotate_element', 'create_view', 'set_active_view',
         'rename_element', 'create_sheet', 'add_view_to_sheet', 'create_text_note',
-        'set_element_workset', 'load_family', 'send_code_to_revit',
+        'edit_text_notes', 'set_element_workset', 'load_family', 'send_code_to_revit',
         'store_project_data', 'store_room_data', 'export_sheets_pdf', 'say_hello',
         'show_assistant_pane', 'split_curve', 'split_element', 'join_geometry',
         'bulk_set_parameter', 'select_elements', 'tag_elements', 'create_dimension',
@@ -4527,7 +4562,7 @@ class T3LabAIServer(object):
         'place_views_on_sheets', 'create_schedule', 'create_view_filter',
         'create_project_parameter', 'room_to_floor',
         # Annotate
-        'create_text_note', 'create_dimension', 'create_detail_annotation',
+        'create_text_note', 'edit_text_notes', 'create_dimension', 'create_detail_annotation',
         'tag_elements', 'tag_all_walls', 'tag_all_rooms',
         # Modify
         'set_parameter', 'bulk_set_parameter', 'rename_element',
@@ -4577,7 +4612,7 @@ class T3LabAIServer(object):
                 return rejected
         return None
 
-    def _run_batch(self, doc, arguments, uiapp=None):
+    def _run_batch(self, doc, arguments, uiapp=None, uidoc=None):
         """Run the steps on THIS thread (Revit's main thread, inside the
         ExternalEvent that called us) within one TransactionGroup: one undo
         entry, rolled back as a whole when atomic and a step fails."""
@@ -4597,7 +4632,8 @@ class T3LabAIServer(object):
                 name = step['name']
                 try:
                     res = self._execute_tool_in_context(
-                        name, dict(step.get('arguments') or {}), uiapp=uiapp)
+                        name, dict(step.get('arguments') or {}), uiapp=uiapp,
+                        _target=(doc, uidoc))    # maybe a pinned background model
                 except Exception as e:
                     res = {'error': str(e)}
                 ok = not mcp_policy.is_error_result(res)
@@ -5207,6 +5243,115 @@ class T3LabAIServer(object):
             return list(value)
         return [value]
 
+    # Tools whose result carries a before/after diff and that accept dry_run.
+    # The group opens and closes inside ONE call: Revit discards a group an
+    # ExternalEvent leaves open (see the B4 note in _execute_tool_in_context).
+    _DIFF_TOOLS = frozenset(['set_parameter', 'bulk_set_parameter',
+                             'rename_element', 'edit_text_notes'])
+    _DIFF_INNER = '__t3lab_diff_inner'
+    DIFF_ROWS = 200
+
+    @staticmethod
+    def _param_text(elem, pname):
+        """Display value of a parameter (None when the element has none)."""
+        try:
+            p = elem.LookupParameter(pname)
+        except Exception:
+            return None
+        if p is None:
+            return None
+        try:
+            from Autodesk.Revit.DB import StorageType
+            st = p.StorageType
+            if st == StorageType.String:
+                return p.AsString()
+            if st == StorageType.ElementId:
+                return u'{}'.format(eid_value(p.AsElementId()))
+            text = p.AsValueString()
+            if text is None:
+                text = p.AsDouble() if st == StorageType.Double else p.AsInteger()
+            return u'{}'.format(text)
+        except Exception:
+            return None
+
+    def _diff_targets(self, doc, uidoc, tool_name, arguments):
+        """(elements, {field: reader(elem)}) the tool may change."""
+        if tool_name in ('set_parameter', 'rename_element'):
+            try:
+                elem = doc.GetElement(make_eid(int(arguments.get('element_id', 0))))
+            except Exception:
+                elem = None
+            elems = [elem] if elem is not None else []
+            if tool_name == 'rename_element':
+                return elems, {'Name': lambda e: elem_name(e)}
+            pname = arguments.get('parameter_name') or ''
+            return elems, {pname: lambda e: self._param_text(e, pname)}
+        if tool_name == 'bulk_set_parameter':
+            elems, _err = self._bulk_targets(doc, arguments)
+            pname = arguments.get('parameter_name') or ''
+            return elems or [], {pname: lambda e: self._param_text(e, pname)}
+        return self._text_note_targets(doc, uidoc, arguments), {
+            'Text': lambda e: getattr(e, 'Text', None)}
+
+    def _run_with_diff(self, doc, uidoc, tool_name, arguments, uiapp):
+        """Run a _DIFF_TOOLS tool inside a TransactionGroup and diff the fields
+        it may touch. dry_run: RollBack, then re-read to prove nothing changed.
+        Otherwise Assimilate (one undo step)."""
+        from Autodesk.Revit.DB import TransactionGroup
+        dry = bool(arguments.get('dry_run'))
+        if arguments.get('view_only') and uidoc is None:
+            # Never widen "this view" to the whole model.
+            return {'error': 'view_only needs an active view.', 'nothing_ran': True}
+        inner = dict((k, v) for k, v in arguments.items() if k != 'dry_run')
+        inner[self._DIFF_INNER] = True
+        elems, readers = self._diff_targets(doc, uidoc, tool_name, inner)
+
+        def snapshot():
+            out = {}
+            for e in elems:
+                try:
+                    out[eid_value(e.Id)] = dict((f, r(e)) for f, r in readers.items())
+                except Exception:
+                    continue
+            return out
+
+        before = snapshot()
+        tg = TransactionGroup(doc, 'T3Lab AI {}'.format(tool_name))
+        tg.Start()
+        try:
+            result = self._execute_tool_in_context(tool_name, inner, uiapp=uiapp,
+                                                   _target=(doc, uidoc))
+            after = snapshot()
+            if not isinstance(result, dict) or result.get('error'):
+                tg.RollBack()
+                return result
+            diff = []
+            for eid in sorted(after):
+                for field, value in after[eid].items():
+                    old = (before.get(eid) or {}).get(field)
+                    if old != value:
+                        diff.append({'element_id': eid, 'field': field,
+                                     'before': old, 'after': value})
+            if dry:
+                tg.RollBack()
+                result['verified_unchanged'] = snapshot() == before
+            else:
+                tg.Assimilate()
+        except Exception:
+            try:
+                if tg.HasStarted() and not tg.HasEnded():
+                    tg.RollBack()
+            except Exception:
+                pass
+            raise
+        result['dry_run'] = dry
+        result['applied'] = not dry
+        result['diff_total'] = len(diff)
+        result['diff'] = diff[:self.DIFF_ROWS]
+        if len(diff) > self.DIFF_ROWS:
+            result['diff_truncated'] = True
+        return result
+
     def _bulk_targets(self, doc, arguments):
         """(elements, error) bulk_set_parameter works on: ids, else category,
         else every instance."""
@@ -5697,6 +5842,46 @@ class T3LabAIServer(object):
         except Exception as e:
             return False, str(e)
 
+    def _text_note_targets(self, doc, uidoc, arguments):
+        """Text notes edit_text_notes works on: ids, else the active view's,
+        else the whole model's."""
+        from Autodesk.Revit.DB import FilteredElementCollector, TextNote
+        if arguments.get('element_ids') is not None:     # [] = none, never the whole model
+            ids = self._as_list(arguments['element_ids'])
+            notes = [doc.GetElement(make_eid(int(i))) for i in ids]
+            return [n for n in notes if isinstance(n, TextNote)]
+        if arguments.get('view_only') and uidoc is not None:
+            coll = FilteredElementCollector(doc, uidoc.ActiveView.Id)
+        else:
+            coll = FilteredElementCollector(doc)
+        return list(coll.OfClass(TextNote))
+
+    @staticmethod
+    def _replace_text(text, find, replace, match_case):
+        import re as _re
+        flags = _re.UNICODE | (0 if match_case else _re.IGNORECASE)
+        return _re.sub(_re.escape(find), lambda _m: replace, text or u'', flags=flags)
+
+    @staticmethod
+    def _replace_formatted(note, find, replace, match_case):
+        """Replace through FormattedText so bold/italic runs survive. False
+        when the API path failed and the caller should set Text instead."""
+        try:
+            ft = note.GetFormattedText()
+            start, done = 0, 0
+            while done < 1000:
+                rng = ft.Find(find, start, bool(match_case), False)
+                if rng is None or rng.Length == 0:
+                    break
+                ft.SetPlainText(rng, replace)
+                start = rng.Start + len(replace)
+                done += 1
+            if done:
+                note.SetFormattedText(ft)
+            return done > 0
+        except Exception:
+            return False
+
     def _execute_tool_in_context(self, tool_name, arguments, uiapp=None,
                                  expect_document=None, _target=None):
         """Execute a Revit tool directly (must be inside Revit context thread).
@@ -5747,7 +5932,7 @@ class T3LabAIServer(object):
             mismatch = self._pinned_document_error(doc, expect_document)
             if mismatch is not None:
                 target = self._background_target_for(doc, expect_document,
-                                                     tool_name, mismatch)
+                                                     tool_name, mismatch, arguments)
                 if target is None:
                     mismatch['tool'] = tool_name
                     return mismatch
@@ -5821,6 +6006,11 @@ class T3LabAIServer(object):
                              'opened it. Each tool commits its own '
                              'transaction.')}
 
+        # ── Dry run + diff ────────────────────────────────────────────────────
+        if (tool_name in self._DIFF_TOOLS and not arguments.get(self._DIFF_INNER)
+                and (arguments.get('dry_run') or tool_name == 'edit_text_notes')):
+            return self._run_with_diff(doc, uidoc, tool_name, arguments, uiapp)
+
         # ── Tools declared in core/tools/<domain>.py ─────────────────────────
         if tool_specs.get(tool_name) is not None:
             return tool_specs.run(tool_name, doc, arguments)
@@ -5828,7 +6018,7 @@ class T3LabAIServer(object):
         # What B4 could not do across several Executes, run_batch does inside
         # ONE: the group opens and closes in this same Execute.
         if tool_name == 'run_batch':
-            return self._run_batch(doc, arguments, uiapp)
+            return self._run_batch(doc, arguments, uiapp, uidoc)
 
         if tool_name == 'revit_get_active_view':
             view = doc.ActiveView
@@ -9772,6 +9962,42 @@ class T3LabAIServer(object):
                     return {'error': str(e)}
             except Exception as e:
                 return {'error': str(e)}
+
+        # ── edit_text_notes ──────────────────────────────────────────────────
+        elif tool_name == 'edit_text_notes':
+            from Snippets._compat import committed
+            find = arguments.get('find') or u''
+            if not find:
+                return {'error': 'find is required.', 'tool': tool_name}
+            replace = arguments.get('replace') or u''
+            match_case = bool(arguments.get('match_case'))
+            notes = self._text_note_targets(doc, uidoc, arguments)
+            changed, kept_format, errors = 0, 0, []
+            t = Transaction(doc, 'T3Lab AI Edit Text Notes')
+            t.Start()
+            try:
+                for note in notes:
+                    old = note.Text or u''
+                    new = self._replace_text(old, find, replace, match_case)
+                    if new == old:
+                        continue
+                    try:
+                        if self._replace_formatted(note, find, replace, match_case):
+                            kept_format += 1
+                        else:
+                            note.Text = new
+                        changed += 1
+                    except Exception as e:
+                        if len(errors) < 20:
+                            errors.append({'element_id': eid_value(note.Id), 'error': str(e)})
+                if not committed(t):
+                    return {'error': 'Revit rolled the change back; no note was edited.',
+                            'tool': tool_name}
+            except Exception as e:
+                t.RollBack()
+                return {'error': str(e), 'tool': tool_name}
+            return {'success': bool(changed or not errors), 'notes_checked': len(notes),
+                    'changed': changed, 'formatting_kept': kept_format, 'errors': errors}
 
         # ── create_text_note ─────────────────────────────────────────────────
         elif tool_name == 'create_text_note':

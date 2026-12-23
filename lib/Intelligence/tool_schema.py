@@ -240,7 +240,7 @@ ESSENTIAL_TOOL_NAMES = frozenset([
     "operate_element",   # hide / isolate / pin / halftone / select_similar / ...
     "edit_elements",     # mirror / change_type / group / ungroup
     "manage_view",       # scale / detail level / discipline / crop
-    "set_active_view", "create_text_note", "tag_elements",
+    "set_active_view", "create_text_note", "edit_text_notes", "tag_elements",
     "tag_all_rooms", "tag_all_walls", "move_elements", "delete_element",
     "create_sheet", "add_view_to_sheet", "duplicate_view",
     "manage_links", "manage_sheet", "manage_revision", "manage_material",

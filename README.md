@@ -16,7 +16,7 @@ flowchart LR
   T --> M["<b>Model & Datum</b><br/>CAD to Elements<br/>Point Cloud to Model<br/>View Sync · Finish Floors<br/>Tile Layout · Auto Join"]
   T --> RB["<b>Rebar & Assembly</b><br/>Cast Unit · Clone Drawing<br/>Rebar Check · BVBS Export<br/>Rebar Wizard"]
   T --> A["<b>Annotation & Data</b><br/>ManaDWG · ManaSelect<br/>ManaAnno · ManaSched<br/>ManaPara · Make Pattern<br/>Auto Dimension<br/>IFC-SG Suite"]
-  T --> V["<b>Views & Sheets</b><br/>SheetGen · PDF Import<br/>BatchOut<br/>ManaViews · ManaSheets"]
+  T --> V["<b>Views & Sheets</b><br/>SheetGen · PDF Import<br/>BatchOut<br/>ManaViews · View Template Transfer · ManaSheets"]
 ```
 
 Long batches (BatchOut, Model Auditor, ManaSheets, FamiGen …) show progress with **Pause** and **Stop**.

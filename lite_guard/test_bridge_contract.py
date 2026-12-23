@@ -127,8 +127,7 @@ check('confirm text is readable for a spec tool',
 
 # ── Lite differences ────────────────────────────────────────────────────────
 print('[lite]')
-check('transfer_view_templates is not registered (Lite ships no such window)',
-      'transfer_view_templates' not in specs and 'transfer_view_templates' in TS.SKIPPED)
+check('every spec tool has the files it needs', not TS.SKIPPED, TS.SKIPPED)
 check('no spec failed to load', not TS.LOAD_ERRORS, TS.LOAD_ERRORS)
 from core.tools import families as HF      # noqa: E402
 Result = types.SimpleNamespace

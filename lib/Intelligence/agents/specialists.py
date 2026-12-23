@@ -52,6 +52,7 @@ MODIFY_TOOLS = frozenset([
     "manage_links", "manage_revision", "manage_sheet",
     "manage_material", "create_detail_annotation", "manage_document",
     "set_active_view", "create_text_note", "tag_elements",
+    "edit_text_notes",      # without it "sửa text note" became a NEW note
     "tag_all_rooms", "tag_all_walls", "move_elements", "delete_element",
     "create_sheet", "add_view_to_sheet", "duplicate_view",
     # Everything the dispatcher's action keywords can send here must be

@@ -13,15 +13,14 @@ the read-only list, the Assistant subsets and prompt (`lib/Intelligence/`), the 
 (`lib/core/write_verify.py`) and the Vietnamese titles. Never hand-add such a tool to those lists.
 
 - `requires=(...)`: lib-relative files the tool needs. A spec whose files are missing is not
-  registered (`tool_specs.SKIPPED`). Lite ships no View Template Transfer, so
-  `transfer_view_templates` stays off.
+  registered (`tool_specs.SKIPPED`); Lite ships them all.
 - Every write tool has `dry_run` and a read-back mode; `ToolSpec.problems()` refuses one without.
 - The MCP server runs IronPython 2.7: `python lite_guard/audit_ipy_compat.py --quiet` checks every
   module it can import (no f-strings, `casefold`, `open(encoding=)`, `json.dumps` without
   `ensure_ascii=False`, `except OSError` around `open`, utf-8-sig writes; use `Snippets._compat.fold`,
   `replace_file`, `io.open`, `core.jsonsafe.dumps`).
 
-## Tools (23)
+## Tools (24)
 
 | Tool | From | Notes |
 |---|---|---|
@@ -31,6 +30,7 @@ the read-only list, the Assistant subsets and prompt (`lib/Intelligence/`), the 
 | `auto_join`, `room_to_floor`, `rehost_to_level`, `cut_wall_openings`, `create_door_thresholds` | Auto Join, Finish Floors, Wall Adjust Base, Wall Cut Profile | `room_to_floor` was hand-written in `server.py`; it is a spec now (same argument names, plus offset / structural / boundary) |
 | `build_from_point_cloud`, `cad_to_elements`, `auto_dimension` | Point Cloud, CAD to Elements, AutoDimension | Lite's server has no `detect_point_cloud_elements`: call `build_from_point_cloud` without `detections` and it detects itself |
 | `transfer_families`, `manage_groups`, `manage_worksets`, `smart_purge` | FamiTransfer, ManaGroup, ManaWorkset, Model Auditor | `transfer_families` can copy into several open projects in one call |
+| `transfer_view_templates` | View Template Transfer | several open projects in one call; `mode=overwrite` asks first |
 | `schedule_roundtrip`, `link_models`, `cad_imports` | ManaSched, BatchLink, ManaDWG | |
 | `open_tool_window` | — | MCP clients only: opens a T3Lab window for the person (`PostCommand`) |
 
@@ -40,6 +40,11 @@ refused before it reaches Revit (`bad_arguments`, "did you mean"). `core/tool_cl
 the bridge. Agents with a shell (Claude Code, Codex) list, read the help of, call and check these
 tools from the command line, and Tool Hub recipes run over MCP (`t3lab_recipe`): `docs/cli.md`.
 `t3lab_tasks` is the task board of Agent Studio: `docs/agent-studio.md`.
+
+`set_parameter`, `bulk_set_parameter`, `rename_element` and `edit_text_notes` (written in
+`server.py`) take `dry_run`: the edit runs in a TransactionGroup that is rolled back, and the result
+carries `diff` (before / after, 200 rows) and `verified_unchanged`. A real edit returns the diff only
+for `edit_text_notes`. Test: `lite_guard/test_dry_run_diff.py`.
 
 After a write, the server reads the model back and adds `verified` / `verification` to the result
 (`core/write_verify.py`); `success` is never changed.
@@ -59,7 +64,8 @@ Every Revit tool takes an optional `revit_document` (title, file name or .rvt pa
 - `send_code_to_revit` runs on a background model only when the code uses `doc` and no UI name.
 - Pinned calls to different models run at the same time in separate Revit windows; in one window
   Revit runs them in turn. Calls to one model keep their order; an unpinned call waits for them.
-- `run_batch` needs its model active. `t3lab_recipe` steps take no pin.
+- `run_batch` runs on a background model only when every step may; otherwise it is refused and
+  `steps_needing_active_document` names the steps. `t3lab_recipe` passes its pin to every step.
 - Code: `bridge._handle_pinned`, `_PinnedLanes`; `server._pinned_document_error`, `_pin_state`.
   Tests: `lite_guard/test_bridge_multi_session.py`, `lite_guard/test_mcp_background_doc.py`.
 - **Not run in Revit yet.** Check: two models in one window, `set_parameter` pinned to the one

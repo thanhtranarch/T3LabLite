@@ -1,0 +1,9 @@
+title: "Template\nTransfer"
+tooltip: "Copy view templates from another open project - or, with Include Revit links ticked, from a Revit link - into one or more projects. Links are read without opening their file."
+description: |
+  Source: any open project. Tick "Include Revit links" to also list every Revit link loaded in an open project (read in place, no need to open the linked file).
+  Lists every view template of the source with its view type, filter count and whether it already exists in the ticked target projects.
+  Tick one or more target projects; each one gets the transfer as a single undo step.
+  Templates already in a target can be skipped, or replaced with the source version - views and view types that use the old template switch to the new one.
+author: "T3Lab"
+version: "1.0.0"

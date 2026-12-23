@@ -199,6 +199,9 @@ Unified IFC-SG manager. **Subtype Assigner** loads mapping rules from Excel and 
 #### ManaViews
 Browse and filter all views, rename views in bulk with naming rules, update view templates across multiple views, and remove unused views.
 
+#### View Template Transfer
+Copy view templates from an open project, or from a Revit link, into one or more open projects. See which templates each project already has, skip or replace them, and undo each project in one step.
+
 #### ManaSheets
 Manage sheets in one unified interface — browse with live search, sync sheet data to/from Excel, place views on sheets, create sheet sets, and renumber sheets.
 

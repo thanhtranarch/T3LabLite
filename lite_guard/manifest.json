@@ -351,6 +351,7 @@
     "T3Lab.tab/Views & Sheets.panel/BatchOut.pushbutton",
     "T3Lab.tab/Views & Sheets.panel/ManaSheets.pushbutton",
     "T3Lab.tab/Views & Sheets.panel/ManaViews.pushbutton",
+    "T3Lab.tab/Views & Sheets.panel/ViewTemplateTransfer.pushbutton",
     "T3Lab.tab/Views & Sheets.panel/ViewTools.stack",
     "T3Lab.tab/Views & Sheets.panel/ViewTools.stack/PDF import.pushbutton",
     "T3Lab.tab/Views & Sheets.panel/ViewTools.stack/SheetGen.pushbutton"

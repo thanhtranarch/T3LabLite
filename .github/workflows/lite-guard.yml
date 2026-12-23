@@ -178,6 +178,9 @@ jobs:
           python3 lite_guard/test_progress_panel.py
           python3 lite_guard/test_t3dialog.py
           python3 lite_guard/test_family_transfer.py
+          python3 lite_guard/test_view_template_transfer.py
+          python3 lite_guard/test_transfer_view_templates.py
+          python3 lite_guard/test_dry_run_diff.py
           python3 lite_guard/test_mana_sheets.py
           python3 lite_guard/test_mana_views.py
       - name: Test the AI tools per domain (standards, rebar, views, data, model, create, launch)

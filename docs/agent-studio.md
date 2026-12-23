@@ -65,7 +65,7 @@ chạy trọn một task thật với hai chương trình này.
 ## Màu agent dùng chung với Agent Cursors
 
 Một nguồn: `lib/core/agent_faces.py` (tên + màu mặc định) và `%APPDATA%\T3LabAI\agent_colors.json`
-(màu bạn chọn). Đổi ở **Studio → Look** (cửa sổ Settings bỏ phần màu từ 2026-12-23).
+(màu bạn chọn). Đổi ở **Studio**: bấm vào agent, rồi bấm chấm màu trên thẻ của nó (cửa sổ Settings bỏ phần màu từ 2026-12-23).
 
 - Studio cập nhật trong khoảng 1 giây. Con trỏ trong Revit đổi ở **lời gọi kế tiếp** của agent.
 - File riêng, không nằm trong `mcp_paths.json`: Studio ghi từ process khác, ghi chung có thể làm mất
@@ -97,17 +97,22 @@ Test: `lite_guard/test_task_board.py`, `test_agent_studio.py`, `test_agent_runne
   `RevitTheme._DARK` (tối). Màu agent là **mảng nền** của thẻ, không bao giờ là thanh màu ở mép;
   chữ tự chọn đen hoặc trắng theo độ tương phản. Test: `LookTests` trong `lite_guard/test_agent_studio.py`.
 - 3D: vật liệu PBR (three.js r158 có sẵn), hoa văn gỗ / đá / ngói / lá vẽ ngay trong trang, không tải
-  ảnh ngoài. Bầu trời vẽ theo Day / Sunset / Night và dùng luôn làm ánh sáng phản chiếu.
-- Khung cửa sổ: thanh tiêu đề, rail icon (Agents · Tasks · Objects · Activity · Look), sân 3D, panel
-  phải. Icon lấy từ T3 Space Solid của stylesheet (có test so từng path).
-- Hai cảnh (Look > Scene), mỗi cảnh có đồ vật riêng:
+  ảnh ngoài. Ánh sáng tự theo giờ máy tính (ngày 6:30–17:00, bình minh / hoàng hôn
+  5:30–6:30 và 17:00–18:30, còn lại là đêm; không có nút chọn); bầu trời dùng luôn làm ánh sáng phản chiếu.
+- Khung cửa sổ: thanh tiêu đề, rail icon (Tasks · Objects · Activity), sân 3D chiếm hết chỗ còn lại. Panel phải
+  đóng sẵn, bấm icon thì mở, bấm lại hoặc bấm X thì đóng; không lặp lại điều sân 3D đã nói (chủ extension,
+  2026-12-23: bỏ trang Agents và Look). Icon lấy từ T3 Space Solid của stylesheet (có test so từng path).
+- Hai cảnh (nút cây / phòng trên thanh nút của sân 3D), mỗi cảnh có đồ vật riêng:
   - **Studio** (mặc định, theo ảnh mẫu của chủ extension 2026-12-23): phòng trắng nhìn từ trên. Agent đang
     dùng Revit ngồi vào bàn; có task thì đứng ở bảng trắng; đọc data hub thì ở két; chờ đồng ý thì ở cổng.
     Bảng Tasks và tường Model vẽ theo task và số lần sửa thật. Nhãn chỉ ghi điều biết chắc.
   - **Garden**: khu vườn tròn, chơi tuyết ở đây.
-- Kiểu agent mặc định là **Buddy**: dáng tròn mềm, cả thân một màu của agent; tai / búi / đầu cao để
-  phân biệt. Không dùng nhân vật có bản quyền.
-- Look > Trees > **Clear**: tán cây trong suốt, không có lá rời, cho máy yếu.
+- Agent chỉ có một kiểu (chủ extension chọn 2026-12-23; không còn trang Look): thú bông lông ngắn mang màu
+  agent, mắt miệng nằm thẳng trên lông, logo app ở bụng và lưng (`plush`, `furry`, `stroll`; thiết kế riêng, không chép nhân vật
+  của hãng khác). Mặt đổi theo việc: cười khi rảnh, mở mắt khi làm, "oh" và vẫy tay khi chờ bạn. Logo cũng là avatar trong panel. Logo thuộc về chủ của nó, chỉ dùng để cho biết app nào; hình vẽ từ `@lobehub/icons` (MIT).
+  App lạ dùng hình robot. Thêm app: thêm `<symbol id="g-app-<agent id>">`.
+- Trong sân 3D chỉ agent có thẻ. Các vị trí không có nhãn: rê chuột mới hiện tên, chấm đỏ = chỗ cần bạn.
+- Cây chỉ có một kiểu: tán trong suốt, không có lá rời, nhẹ cho card đồ họa (chủ extension, 2026-12-23).
 - Nhường GPU cho Revit: tối đa ~30 khung hình / giây; máy chậm thì `budget()` tự giảm độ phân giải
   và số lần vẽ bóng.
 - Tuyết: `docs/snow-theme.md`.

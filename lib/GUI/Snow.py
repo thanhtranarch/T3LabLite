@@ -12,6 +12,7 @@ Test: python lite_guard/test_snow.py. NOT verified in Revit.
 import io
 import json
 import os
+import random
 import time
 
 from core import paths
@@ -20,7 +21,8 @@ SINCE_ENV = 'T3LAB_SNOW_SINCE'      # one pile for the whole Revit session, T3La
 FULL_S = 20 * 60.0
 FIRST = 0.15                        # share of the full depth when the snow starts
 FRAME_RATE = 20
-# (tile size, seconds to fall one tile, opacity, [(x, y, radius)]); a flake stays inside its tile
+# (tile size, seconds to fall one tile, opacity, [(x, y, radius)]); a flake stays inside its tile.
+# scatter() gives every window its own places and speed.
 LAYERS = ((190, 17.0, 0.30, ((22, 30, 1.3), (88, 12, 1.0), (150, 58, 1.5), (52, 96, 1.1),
                              (118, 130, 1.4), (176, 160, 1.0), (18, 168, 1.2))),
           (260, 13.0, 0.45, ((40, 44, 2.4), (170, 24, 1.9), (228, 118, 2.6), (104, 150, 2.1),
@@ -93,6 +95,27 @@ def level(now=None):
     return min(1.0, FIRST + (1.0 - FIRST) * max(0.0, now - since) / FULL_S)
 
 
+def scatter(layer, rand=random):
+    """The same flakes in new places, at another speed."""
+    size, seconds, opacity, flakes = layer
+    return (size, seconds * rand.uniform(.8, 1.3), opacity, tuple(
+        (rand.uniform(r, size - 2 * r), rand.uniform(r, size - r), r) for _x, _y, r in flakes))
+
+
+def weather(rand=random, spells=8):
+    """[(second, strength 0..1)]: snow that comes and goes, light or heavy. The last point is
+    the first one again, so WPF can repeat it."""
+    first = rand.uniform(.5, 1.0)
+    points, at, now = [(0.0, first)], 0.0, first
+    for _ in range(spells):
+        at += rand.uniform(20, 80)              # this spell holds
+        points.append((at, now))
+        now = 0.0 if now and rand.random() < .45 else rand.uniform(.25, 1.0)
+        at += rand.uniform(6, 14)               # then changes slowly
+        points.append((at, now))
+    return points + [(at + 10, first)]
+
+
 def fall_xaml(colour, layer):
     size, _seconds, opacity, flakes = layer
     dots = ' '.join('M{0},{1} a{2},{2} 0 1 0 {3},0 a{2},{2} 0 1 0 -{3},0 Z'.format(
@@ -138,7 +161,7 @@ class _Overlay(object):
             self.piles.append(add(pile_xaml(fill, colour, height, drift),
                                   0 if edge == 'title' else rows - 1, 1, 900))
         if _can_animate():
-            for layer in LAYERS:
+            for layer in map(scatter, LAYERS):
                 self.falls.append((add(fall_xaml(colour, layer), 0, rows, 901), layer))
         self.parts[0].Loaded += self.start
         self.parts[0].Unloaded += self.stop
@@ -150,10 +173,11 @@ class _Overlay(object):
     def start(self, sender=None, e=None):
         try:
             from System import TimeSpan
-            from System.Windows import Duration
+            from System.Windows import Duration, UIElement
             from System.Windows.Media import ScaleTransform, TranslateTransform
-            from System.Windows.Media.Animation import (DoubleAnimation, RepeatBehavior,
-                                                        Timeline)
+            from System.Windows.Media.Animation import (
+                DoubleAnimation, DoubleAnimationUsingKeyFrames, KeyTime, LinearDoubleKeyFrame,
+                RepeatBehavior, Timeline)
 
             def run(target, prop, first, last, seconds, forever):
                 move = DoubleAnimation(first, last, Duration(TimeSpan.FromSeconds(seconds)))
@@ -168,17 +192,28 @@ class _Overlay(object):
             for part, (size, seconds, _opacity, _flakes) in self.falls:
                 run(part.Fill.Transform, TranslateTransform.YProperty, 0.0, float(size),
                     seconds, True)
+            spells = weather()
+            for part, (_size, _seconds, opacity, _flakes) in self.falls:
+                change = DoubleAnimationUsingKeyFrames()
+                for at, strength in spells:
+                    change.KeyFrames.Add(LinearDoubleKeyFrame(
+                        opacity * strength, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(at))))
+                change.RepeatBehavior = RepeatBehavior.Forever
+                Timeline.SetDesiredFrameRate(change, 2)
+                part.BeginAnimation(UIElement.OpacityProperty, change)
         except Exception:
             pass
 
     def stop(self, sender=None, e=None):
         """A forever animation keeps ticking on Revit's UI thread until it is taken off."""
         try:
+            from System.Windows import UIElement
             from System.Windows.Media import ScaleTransform, TranslateTransform
             for part in self.piles:
                 part.RenderTransform.BeginAnimation(ScaleTransform.ScaleYProperty, None)
             for part, _layer in self.falls:
                 part.Fill.Transform.BeginAnimation(TranslateTransform.YProperty, None)
+                part.BeginAnimation(UIElement.OpacityProperty, None)
         except Exception:
             pass
 

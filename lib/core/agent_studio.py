@@ -37,10 +37,7 @@ TOKENS_S = 10
 WISH_CHARS = 600
 SEEN_S = 8 * 3600               # an agent stays in the garden this long after a call
 ID_RE = re.compile(r'^[\w.@/-]{1,60}$')
-TREES = ('Detailed', 'Clear')      # Clear: see-through crowns, less work for the graphics card
 SCENES = ('Studio', 'Garden')
-SHAPES, LIGHTS = ('Buddy', 'Robot', 'Drone', 'Gardener'), ('Day', 'Sunset', 'Night')
-SHOWS = ('names', 'steps', 'paths', 'handoff', 'places', 'follow')
 
 ASSIGNABLE = ('claude-desktop', 'codex', 'antigravity', 'claude-code')
 
@@ -402,14 +399,8 @@ def _wish(text):
 
 def clean_look(data):
     """Only known keys and values reach the file and the page."""
-    show = data.get('show') if isinstance(data.get('show'), dict) else {}
-    scene = data.get('scene')
-    # a look saved before there were scenes starts with the new figures too
-    return {'scene': scene if scene in SCENES else SCENES[0],
-            'shape': data.get('shape') if scene and data.get('shape') in SHAPES else SHAPES[0],
-            'trees': data.get('trees') if data.get('trees') in TREES else TREES[0],
-            'light': data.get('light') if data.get('light') in LIGHTS else LIGHTS[0],
-            'show': dict((k, bool(show.get(k, k != 'follow'))) for k in SHOWS)}
+    return {'scene': data.get('scene') if data.get('scene') in SCENES else SCENES[0],
+            'follow': bool(data.get('follow'))}
 
 
 # ─── HTTP ────────────────────────────────────────────────────────────────────

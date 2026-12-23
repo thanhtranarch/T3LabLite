@@ -2826,18 +2826,29 @@
                                             <CheckBox x:Name="pdf_hide_unreferenced_tags" Content="Hide unreferenced view tags" Margin="0,4,0,16"/>
 
                                             <TextBlock Style="{StaticResource T3.BodyStrong}" Text="Output Settings" Foreground="{StaticResource T3.Ink}" Margin="0,0,0,12"/>
-                                            <TextBlock Style="{StaticResource T3.Caption}" Text="PDF Engine" Foreground="{StaticResource T3.TextSecondary}" Margin="0,0,0,4"/>
-                                            <ComboBox x:Name="pdf_engine" SelectedIndex="0"
-                                                      Style="{StaticResource T3.ComboBox}" Margin="0,0,0,4" HorizontalAlignment="Stretch"
-                                                      SelectionChanged="pdf_engine_changed"
-                                                      ToolTip="Revit (built-in) uses Revit's PDF export. PDF24 printer prints each sheet to the PDF24 Creator printer and saves it in the output folder.">
-                                                <ComboBoxItem Content="Revit (built-in)"/>
-                                                <ComboBoxItem Content="PDF24 printer"/>
-                                            </ComboBox>
-                                            <TextBlock Style="{StaticResource T3.Caption}" x:Name="pdf24_status" Foreground="{StaticResource T3.TextSecondary}"
-                                                       TextWrapping="Wrap" Margin="0,0,0,8" Visibility="Collapsed"/>
                                             <CheckBox x:Name="pdf_view_links_blue" Content="View links in blue" Margin="0,4"/>
                                             <CheckBox x:Name="combine_pdf" Content="Combine all sheets into single PDF" Margin="0,4"/>
+                                            <Expander x:Name="pdf_advanced" Header="Advanced" IsExpanded="False"
+                                                      Style="{StaticResource T3.Expander}" Margin="0,8,0,0">
+                                                <StackPanel Margin="0,8,0,0">
+                                                    <CheckBox x:Name="pdf_isolated" Margin="0,4"
+                                                              Content="Protect this Revit session (export in a second Revit)"
+                                                              ToolTip="Revit keeps working if a sheet crashes the export. Uses the last saved version of the model and needs memory for a second Revit."/>
+                                                    <CheckBox x:Name="pdf_optimise" Margin="0,4,0,8" IsChecked="True"
+                                                              Content="Make PDF files smaller (no loss of quality)"
+                                                              ToolTip="Removes repeated data from the PDF. Lines, text, images and layers stay as Revit wrote them; if a check fails, Revit's own file is kept."/>
+                                                    <TextBlock Style="{StaticResource T3.Caption}" Text="PDF Engine" Foreground="{StaticResource T3.TextSecondary}" Margin="0,0,0,4"/>
+                                                    <ComboBox x:Name="pdf_engine" SelectedIndex="0"
+                                                              Style="{StaticResource T3.ComboBox}" Margin="0,0,0,4" HorizontalAlignment="Stretch"
+                                                              SelectionChanged="pdf_engine_changed"
+                                                              ToolTip="Revit (built-in) uses Revit's PDF export. PDF24 printer prints each sheet to the PDF24 Creator printer and saves it in the output folder.">
+                                                        <ComboBoxItem Content="Revit (built-in)"/>
+                                                        <ComboBoxItem Content="PDF24 printer"/>
+                                                    </ComboBox>
+                                                    <TextBlock Style="{StaticResource T3.Caption}" x:Name="pdf24_status" Foreground="{StaticResource T3.TextSecondary}"
+                                                               TextWrapping="Wrap" Margin="0,0,0,8" Visibility="Collapsed"/>
+                                                </StackPanel>
+                                            </Expander>
                                         </StackPanel>
                                     </Grid>
                                 </Border>
@@ -2903,6 +2914,9 @@
                                                       ToolTip="Every line, fill and text keeps the color Revit shows in the view, including V/G overrides and filters. Turn off to use the DWG export setup exactly as saved."/>
                                             <CheckBox x:Name="cad_skip_image_references" Content="Skip image reference files" IsChecked="False" Margin="0,4"
                                                       ToolTip="Revit writes every image in a view or title block (logos) as a separate file next to the DWG. Turn on to export the DWG without images and without those files."/>
+                                            <CheckBox x:Name="dwg_isolated" Margin="0,4"
+                                                      Content="Protect this Revit session (export in a second Revit)"
+                                                      ToolTip="Revit keeps working if a sheet crashes the export. Uses the last saved version of the model and needs memory for a second Revit."/>
                                         </StackPanel>
                                     </Grid>
                                 </Border>
@@ -2932,7 +2946,12 @@
                                         BorderBrush="{StaticResource T3.Border}" BorderThickness="0,1,0,0"
                                         Padding="16,8" CornerRadius="0,0,4,4"
                                         Visibility="Collapsed">
-                                    <TextBlock Style="{StaticResource T3.Caption}" Text="Uses Revit's default DGN export settings. No additional configuration required." Foreground="{StaticResource T3.TextSecondary}" TextWrapping="Wrap"/>
+                                    <StackPanel>
+                                        <TextBlock Style="{StaticResource T3.Caption}" Text="Uses Revit's default DGN export settings. No additional configuration required." Foreground="{StaticResource T3.TextSecondary}" TextWrapping="Wrap"/>
+                                        <CheckBox x:Name="dgn_isolated" Margin="0,8,0,4"
+                                                  Content="Protect this Revit session (export in a second Revit)"
+                                                  ToolTip="Revit keeps working if a sheet crashes the export. Uses the last saved version of the model and needs memory for a second Revit."/>
+                                    </StackPanel>
                                 </Border>
                             </StackPanel>
                         </Border>
@@ -3331,6 +3350,9 @@
                                                                         <Trigger Property="Text" Value="Not exported">
                                                                             <Setter Property="Foreground" Value="{StaticResource T3.Danger.Text}"/>
                                                                         </Trigger>
+                                                                        <Trigger Property="Text" Value="Exported - check">
+                                                                            <Setter Property="Foreground" Value="{StaticResource T3.Warning.Text}"/>
+                                                                        </Trigger>
                                                                         <Trigger Property="Text" Value="Skipped">
                                                                             <Setter Property="Foreground" Value="{StaticResource T3.Warning.Text}"/>
                                                                         </Trigger>
@@ -3416,6 +3438,14 @@
 
                 <!-- Right: Action buttons -->
                 <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <Button x:Name="stop_button"
+                            Content="Stop"
+                            Style="{StaticResource T3.Button.Secondary}"
+                            Click="stop_export_clicked"
+                            ToolTip="Stop after the current sheet. Files already exported are kept."
+                            Margin="0,0,8,0"
+                            Visibility="Collapsed"/>
+
                     <Button x:Name="back_button"
                             Content="Back"
                             Style="{StaticResource T3.Button.Secondary}"

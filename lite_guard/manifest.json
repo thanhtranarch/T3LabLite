@@ -206,6 +206,21 @@
       "file": "lib/pyrevit_patches.py",
       "pattern": "^FIXED_IN = \\(7, 0\\)",
       "why": "the reload patch is for pyRevit before 7.0 only; without the version gate it edits pyRevit 7 installs"
+    },
+    {
+      "file": "startup.py",
+      "pattern": "^if run_batchout_worker\\(\\):",
+      "why": "a Revit started by BatchOut must run only the export, not the update check, dialogs, tracking or MCP server"
+    },
+    {
+      "file": "hooks/doc-opened.py",
+      "pattern": "not os\\.environ\\.get\\('T3LAB_BATCHOUT_JOB'\\)",
+      "why": "BatchOut's export process must not start an MCP server on the model copy"
+    },
+    {
+      "file": "hooks/doc-created.py",
+      "pattern": "not os\\.environ\\.get\\('T3LAB_BATCHOUT_JOB'\\)",
+      "why": "BatchOut's export process must not start an MCP server on the model copy"
     }
   ],
   "lite_only": [

@@ -293,6 +293,16 @@ doc.silent = set()
 print('[export_sheets tool]')
 from core import tool_specs as H       # noqa: E402
 from core import write_verify as W     # noqa: E402
+from Services import batchout_remote as BR
+_start, _poll, _seen = BR.start, BR.poll, []
+BR.start = lambda *a: _seen.append(a) or {'job_id': 'J1', 'phase': 'starting', 'done': False}
+BR.poll = lambda job_id: {'job_id': job_id, 'done': True}
+r = H.run('export_sheets', doc, {'format': 'pdf', 'all': True, 'isolated': True})
+check('isolated: starts the second Revit and returns its job', r['job_id'] == 'J1' and
+      not r['done'] and _seen[0][1] == 'pdf' and _seen[0][2][0]['number'], r)
+r = H.run('export_sheets', doc, {'job_id': 'J1'})
+check('job_id: only polls', r == {'job_id': 'J1', 'done': True} and len(_seen) == 1, r)
+BR.start, BR.poll = _start, _poll
 r = H.run('export_sheets', doc, {'format': 'pdf'})
 check('no selection -> error + sheet sets', 'Say which sheets' in r['error']
       and r['sheet_sets'][1]['name'] == 'Kết cấu')

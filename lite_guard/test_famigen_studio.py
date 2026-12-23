@@ -1555,7 +1555,8 @@ class IronPythonSourceTests(unittest.TestCase):
 
     def test_non_ascii_sources_declare_utf8(self):
         bad = []
-        for root, _dirs, files in os.walk(LIB):
+        for root, dirs, files in os.walk(LIB):
+            dirs[:] = [d for d in dirs if d != 'vendor']       # third-party, CPython only
             for name in files:
                 if not name.endswith('.py'):
                     continue

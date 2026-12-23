@@ -30,12 +30,15 @@ Paths
 All files live in ~/T3Lab_AI_Data/:
     task.json   — written by the AI agent
     result.json — written by Revit after execution
-    task.py     — plain-Python alternative (watched by mtime); result → result.txt
+    task.py     — plain-Python alternative (watched by mtime + size); result → result.txt
     result.txt  — plain-text result for task.py mode
 
 The watcher supports BOTH modes simultaneously:
   • JSON mode  (task.json  ↔ result.json)  — preferred; carries task_id
   • Simple mode (task.py   ↔ result.txt)   — for direct script testing
+
+task.py runs once it is not empty and unchanged for two polls (~1 s). A writer
+that pauses longer mid-file should write a temp file and rename it.
 
 Off by default
 --------------
@@ -302,7 +305,8 @@ class TaskFileWatcher(object):
         self._running       = False
         self._thread        = None
         self._last_task_id  = None      # JSON mode
-        self._last_py_mtime = None      # plain-Python mode
+        self._last_py_stamp = None      # plain-Python mode: last one handled
+        self._seen_py_stamp = None      # ... and the one the previous poll saw
         self._external_event = None
         self._event_handler  = None
         self._pending_task   = None
@@ -331,7 +335,8 @@ class TaskFileWatcher(object):
         # Baseline: a task left over from earlier is NOT run when the watcher
         # (re)starts -- only a task written from now on.
         self._last_task_id  = self._current_task_id()
-        self._last_py_mtime = self._current_py_mtime()
+        self._last_py_stamp = self._current_py_stamp()
+        self._seen_py_stamp = None
 
         self._running = True
         _flag_running(True)
@@ -360,9 +365,12 @@ class TaskFileWatcher(object):
             return None
 
     @staticmethod
-    def _current_py_mtime():
+    def _current_py_stamp():
+        """(mtime, size) of task.py, None without one. Size too: a truncate and
+        the write after it can share one mtime."""
         try:
-            return os.path.getmtime(TASK_PY_FILE)
+            st = os.stat(TASK_PY_FILE)
+            return (st.st_mtime, st.st_size)
         except OSError:
             return None
 
@@ -407,25 +415,32 @@ class TaskFileWatcher(object):
     # ── Plain-Python mode ──────────────────────────────────────────────────────
 
     def _check_plain_task(self):
-        if not os.path.isfile(TASK_PY_FILE):
+        # Writers truncate, then write: only a stamp seen by two polls in a row
+        # is a finished file (2026-12-23: empty code ran in between).
+        stamp = self._current_py_stamp()
+        settled = stamp == self._seen_py_stamp
+        self._seen_py_stamp = stamp
+        if stamp is None or stamp == self._last_py_stamp:
             return
-        try:
-            mtime = os.path.getmtime(TASK_PY_FILE)
-        except OSError:
+        mtime, size = stamp
+        if not size or not settled:
             return
 
-        if mtime == self._last_py_mtime:
-            return
-        self._last_py_mtime = mtime
-
-        task_id = 'plain_{}'.format(int(mtime * 1000))
+        code = None
         try:
             code = _read_text(TASK_PY_FILE)
         except UnicodeDecodeError:
+            pass
+        except Exception:
+            return      # e.g. locked by its writer: the next poll tries again
+        if self._current_py_stamp() != stamp:
+            return      # rewritten during the read
+        self._last_py_stamp = stamp
+
+        task_id = 'plain_{}'.format(int(mtime * 1000))
+        if code is None:
             self._write_result(task_id, error='task.py is not UTF-8: save it as '
                                               'UTF-8 and write it again.', plain=True)
-            return
-        except Exception:
             return
 
         task = {'task_id': task_id, 'code': code, '_plain': True}

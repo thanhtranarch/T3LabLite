@@ -24,6 +24,11 @@ COLUMNS = (
     ('file_kb', 'File Size (KB)'),
     ('model', 'Model'),
     ('exported_at', 'Exported At'),
+    ('source', 'Source'),
+    ('engine', 'Engine'),
+    ('safe_mode', 'Safe Mode'),
+    ('pdf_size', 'PDF Size'),
+    ('pdf_note', 'PDF Note'),
 )
 DEFAULT_COLUMNS = [key for key, _ in COLUMNS]
 _HEADERS = dict(COLUMNS)
@@ -88,8 +93,31 @@ def build_rows(items, reasons=None, model='', exported_at=None):
             'file_kb': _file_kb(path) if exported else '',
             'model': model or '',
             'exported_at': stamp,
+            'source': str(getattr(item, 'ModelSource', '') or ''),
+            'engine': str(getattr(item, 'Engine', '') or ''),
+            'safe_mode': str(getattr(item, 'SafeMode', '') or ''),
+            'pdf_size': str(getattr(item, 'PdfSize', '') or ''),
+            'pdf_note': str(getattr(item, 'PdfNote', '') or ''),
         })
     return rows
+
+
+def pdf_result(result):
+    """(size text, note text) for the report, from a pdf_post 'finish' result."""
+    def mb(value):
+        return '{:.1f} MB'.format(value / 1048576.0) if value >= 104858 \
+            else '{:.0f} KB'.format(value / 1024.0)
+    before, after = result.get('before'), result.get('after')
+    if not before or not after:
+        return '', result.get('error') or ''
+    notes = []
+    if after < before:
+        notes.append('Optimised: {} -> {}'.format(mb(before), mb(after)))
+    elif result.get('error') or result.get('note'):
+        notes.append('Not optimised: {}'.format(result.get('error') or result['note']))
+    if result.get('problems'):
+        notes.append('Check: {}'.format('; '.join(result['problems'])))
+    return mb(after), '. '.join(notes)
 
 
 def summarize(rows):

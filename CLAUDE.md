@@ -45,6 +45,20 @@ python lite_guard/test_batchout_refs.py
 python lite_guard/test_batchout_pdf24.py
 python lite_guard/test_batchout_sheet_sets.py
 python lite_guard/test_batchout_selection.py
+python lite_guard/test_batchout_delivery.py
+python lite_guard/test_batchout_job.py
+python lite_guard/test_batchout_worker.py
+python lite_guard/test_batchout_supervisor.py
+python lite_guard/test_batchout_snapshot.py
+python lite_guard/test_batchout_isolated.py
+python lite_guard/test_batchout_remote.py
+python lite_guard/test_batchout_native_exports.py
+python lite_guard/test_batchout_live_progress.py
+python lite_guard/test_batchout_summary.py
+python lite_guard/test_startup_worker_mode.py
+python lite_guard/test_pdf_post.py
+python lite_guard/test_pdf_rewrite.py
+python lite_guard/test_pdf_post_cli.py
 python lite_guard/test_clone_drawing_import.py
 python lite_guard/test_mcp_cad_clients.py
 python lite_guard/test_addin_installer.py
@@ -187,6 +201,8 @@ python dev/test_icons_t3gon.py
 9. **Frozen ribbon icons — never touch (owner's request, 2026-10-09):**
    - The 3 cloud-link icons (`Autodesk Forma.urlbutton`, `Autodesk Health.urlbutton`, `Bluebeam Status.urlbutton` in `Support.panel/CloudLinks.stack`, Bluebeam inside `PDFMarkup.splitbutton` since 2026-10-12 — moved with its bytes unchanged) and the `T3LabAssistant.pushbutton` icon stay exactly as they are — no edit, redraw, restyle, new variant or deletion, including during a full icon redesign.
    - Enforced by `dev/audit_icons.py` against the sha256 lock in `dev/icons/frozen_icons.json` (P0 on any change); `dev/build_icons.py` skips them through `iconlib.EXEMPT_BUNDLES`. Only the owner can lift the lock.
+
+   - **BatchOut PDF** (`docs/batchout-pdf.md`): one native call per sheet, then `Services/batchout_delivery.py` checks, shrinks (vendored pypdf in `lib/vendor`, `Services/pdf_post.py`) and combines. Protected export = a second Revit on a copy of the last saved file, started with env `T3LAB_BATCHOUT_JOB`: `startup.py` then runs only the export and `hooks/doc-*.py` start no MCP server there. Off by default (`batchout_job.ISOLATED_DEFAULT`) until tested in Revit. Never save, sync or pause / chunk an export inside the user's session.
 
 10. **A new AI tool = one `ToolSpec` in `lib/core/tools/<domain>.py`** (`docs/ai-tools.md`):
    - It feeds the MCP registry, dispatch, `_WRITE_TOOLS`, confirmation (`is_destructive` -> `core/mcp_policy.py`), the read-only list, Assistant subsets, read-back and titles. Never hand-add the tool to those lists. Test: `python lite_guard/test_tool_specs.py`.

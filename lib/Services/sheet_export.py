@@ -7,7 +7,7 @@ Assistant (CPython 3); BatchOut itself imports apply_revit_display_fidelity
 from here. Reuses BatchOut's Services: batchout_profiles (settings),
 batchout_refs (DWG image references), batchout_report (report file).
 Native-crash markers and safe mode stay in the BatchOut window.
-Doc: docs/agents/sheet-export.md. Test: lite_guard/test_sheet_export.py.
+Doc: docs/ai-tools.md. Test: lite_guard/test_sheet_export.py.
 """
 from __future__ import unicode_literals
 
@@ -100,6 +100,7 @@ def settings_from(profile=None, **overrides):
         'hide_scope_boxes': bool(p.get('PDFHideScopeBoxes', False)),
         'hide_crop_boundaries': bool(p.get('PDFHideCropBoundaries', False)),
         'hide_unreferenced_tags': bool(p.get('PDFHideUnreferencedTags', False)),
+        'view_links_blue': bool(p.get('PDFViewLinksBlue', False)),
         'dwg_version': p.get('DWGVersion') or 'AutoCAD 2013',
         'export_setup': p.get('CADExportSetup') or '',
         'match_display': bool(p.get('CADMatchRevitDisplay', True)),
@@ -302,14 +303,38 @@ def sheet_values(doc, sheet, pattern):
 
 # ─── Revit: options ───
 
-def pdf_options(stem, s):
+def paper_format(name):
+    """DB.ExportPaperFormat of a paper name ('A1', 'ISO_A1', 'ARCH E1'); Default when
+    the name is empty, 'Use Sheet Size' or unknown."""
+    text = '{}'.format(name or '').upper().strip().replace(' ', '_')
+    if re.match(r'^A[0-4]$', text):
+        text = 'ISO_' + text
+    # ARCH_E1 before ARCH_E, which it contains.
+    for member in ('ISO_A0', 'ISO_A1', 'ISO_A2', 'ISO_A3', 'ISO_A4', 'ANSI_A', 'ANSI_B',
+                   'ANSI_C', 'ANSI_D', 'ANSI_E', 'ARCH_A', 'ARCH_B', 'ARCH_C', 'ARCH_D',
+                   'ARCH_E1', 'ARCH_E'):
+        if member in text:
+            return getattr(DB.ExportPaperFormat, member)
+    return DB.ExportPaperFormat.Default
+
+
+def pdf_options(stem, s, paper=None, orientation=None, zoom=None):
+    """PDFExportOptions of one file. `paper` None or 'Use Sheet Size': the sheet's own
+    size, and orientation / zoom ('fit' or 100) do not apply."""
     o = DB.PDFExportOptions()
     o.Combine = True            # even for one sheet: with False Revit ignores FileName
     o.FileName = stem
     try:
-        o.PaperFormat = DB.ExportPaperFormat.Default       # the sheet's own size
-    except Exception:
-        pass
+        o.PaperFormat = paper_format(paper)
+        if o.PaperFormat != DB.ExportPaperFormat.Default:
+            o.PaperOrientation = getattr(DB.PageOrientationType, orientation or 'Landscape')
+            if zoom in (None, 'fit'):
+                o.ZoomType = DB.ZoomType.FitToPage
+            else:
+                o.ZoomType = DB.ZoomType.Zoom
+                o.ZoomPercentage = int(zoom)
+    except Exception as ex:
+        logger.debug("PDF paper setup not applied: {}".format(ex))
     rq = getattr(DB, 'RasterQualityType', None)
     for name in RASTER_LADDER:
         value = getattr(rq, name, None) if rq is not None else None
@@ -326,7 +351,8 @@ def pdf_options(stem, s):
     for prop, key in (('HideReferencePlane', 'hide_ref_planes'),
                       ('HideScopeBoxes', 'hide_scope_boxes'),
                       ('HideCropBoundaries', 'hide_crop_boundaries'),
-                      ('HideUnreferencedViewTags', 'hide_unreferenced_tags')):
+                      ('HideUnreferencedViewTags', 'hide_unreferenced_tags'),
+                      ('ViewLinksInBlue', 'view_links_blue')):
         try:
             setattr(o, prop, bool(s.get(key)))     # both ways: Revit's default may be True
         except Exception:

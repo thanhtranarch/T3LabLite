@@ -5356,9 +5356,9 @@ class T3LabAIServer(object):
         """(elements, error) bulk_set_parameter works on: ids, else category,
         else every instance."""
         from Autodesk.Revit.DB import FilteredElementCollector
-        ids = self._as_list(arguments.get('element_ids'))
-        if ids:
-            elements = [doc.GetElement(make_eid(int(i))) for i in ids]
+        ids = arguments.get('element_ids')
+        if ids is not None:         # [] = none, never the whole model
+            elements = [doc.GetElement(make_eid(int(i))) for i in self._as_list(ids)]
             return [e for e in elements if e is not None], None
         bic = None
         cat = arguments.get('category')

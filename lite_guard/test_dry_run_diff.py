@@ -178,6 +178,11 @@ _db.TextNote = _Elem
 check('element_ids=[] edits nothing, never the whole model',
       D._text_note_targets('doc', None, {'element_ids': []}) == []
       and len(D._text_note_targets('doc', None, {})) == 3)
+_db.FilteredElementCollector = lambda *a: types.SimpleNamespace(
+    WhereElementIsNotElementType=lambda: ELEMS)
+check('bulk_set_parameter: element_ids=[] changes nothing, never the whole model',
+      D._bulk_targets('doc', {'element_ids': []}) == ([], None)
+      and len(D._bulk_targets('doc', {})[0]) == 3)
 head, _d = CS.summarize('bulk_set_parameter', {'category': 'Walls', 'parameter_name': 'Mark',
                                                'value': 'A', 'dry_run': True})
 check('the question says a dry run changes nothing', head.startswith('Preview only'), head)

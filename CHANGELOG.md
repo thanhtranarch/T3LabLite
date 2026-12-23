@@ -19,6 +19,11 @@ Releasing a new version:
 
 ## [Unreleased]
 
+## [2.15.1] - 2026-12-23
+
+### Fixed
+- **AI parameter edits with an empty element list change nothing.** `bulk_set_parameter` with `element_ids=[]` and no category used to change every element in the model.
+
 ## [2.15.0] - 2026-12-23
 
 ### Added

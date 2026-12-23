@@ -1,0 +1,92 @@
+# Agent Studio: vườn 3D và bảng task chung
+
+Chủ extension yêu cầu 2026-12-23. Port từ t3lab_dev; phần khác bản dev ở mục cuối.
+**NEEDS VERIFICATION trong Revit**: mới chạy với Revit giả lập (`/health` + log) trong Chromium.
+
+## Mở
+
+- Revit: nút **Agent Studio** trên thanh Agent Cursors, **Settings → Agent Cursors → Open Agent Studio**,
+  hoặc **MCP Control → Agents → Open Agent Studio** (rồi đóng cửa sổ: cửa sổ modal giữ Revit).
+- Terminal: `python "%APPDATA%\T3LabAI\bridge.py" studio [--studio-port=N] [--no-open] [--idle-exit=<phút>]`
+
+Chạy trong process của bridge, ngoài Revit. Mở lần hai thì dùng lại Studio đang chạy. Mở từ Revit thì
+tự tắt sau 10 phút không có trang nào mở. Không tải gì từ internet.
+
+## Trang chỉ hiện điều biết chắc
+
+| Trong vườn | Nguồn |
+|---|---|
+| Ai đang trong nhà, ai xếp hàng ở cổng | `/health.queue` (`agent`, `tool`, `waiting_agents`) mỗi 0,6 s |
+| Ran / Failed, phần nhà mọc lên, số element | `studio\log`, ghi khi lời gọi **xong** (`lib/core/studio_log.py`) |
+| Thư viện | `t3lab_hub`; bridge ghi giờ đọc vào `reads.json` khi Studio đang mở |
+| Bàn của bạn, đèn đỏ | task cần bạn |
+| Hộp bay, cây trong luống | bảng task |
+
+Agent đang tự suy nghĩ thì T3Lab không biết: trang ghi "On task 3" hoặc "Free", không đoán.
+Server T3Lab bản cũ chưa gửi `waiting_agents` thì hàng chờ không hiện tên.
+
+## Bảng task: `t3lab_tasks` (`lib/core/task_board.py`)
+
+| action | Việc |
+|---|---|
+| `take` | task đang giữ → task giao cho mình → task chưa giao cho ai; kèm `results_before` |
+| `done` | `task`, `result`, `failed`; trả về task nào làm được tiếp |
+| `list` | cả bảng |
+| `add` | `tasks=[{title, detail, who, after, key, review}]`; `after` nhận số task hoặc `key` trong cùng lời gọi |
+
+- **App chat không tự thức dậy.** Studio hiện câu cần nhắn ("Take your next T3Lab task.") và nút Copy
+  cho agent có task đang sẵn sàng.
+- Trạng thái: `proposed → todo → working → review → done`, hoặc `failed` (chờ bạn).
+- Một agent giữ một task. App bị tắt giữa chừng: **Take back** trả task về `todo`.
+- Hai cửa sổ của **cùng một app** là một agent, nên cùng nhận một task.
+- **Bảng không cấp quyền.** Revit vẫn hỏi Allow / Deny như thường. Agent do Studio chạy (nút Start) chỉ được
+  **đề xuất** task: bạn bấm Accept thì agent khác mới nhận được.
+- Dữ liệu: `%APPDATA%\T3LabAI\studio\tasks.db` (SQLite, mỗi thay đổi một transaction, nhiều process
+  cùng ghi được). Tối đa 100 task mở, giữ 200 task đã xong.
+
+## Start: chạy agent dòng lệnh cho một task (`lib/core/agent_runner.py`)
+
+Task đang **Ready** và giao cho Claude Code hoặc GPT (Codex) có nút **Start**. Bấm thì Studio chạy
+`claude -p` hoặc `codex exec` một lần cho đúng task đó; **Stop** dừng cả cây process.
+
+- Chỉ người bấm mới chạy, mỗi agent một lần chạy, tối đa 60 phút. Dùng gói / credit của chính bạn.
+- Cần có lệnh `claude` / `codex` đã đăng nhập trên máy. Codex phải được Connect trong MCP Control trước.
+- Không ai ngồi xem cuộc chat đó, nên bridge từ chối `send_code_to_revit`, kể cả trong `run_batch`
+  (`code_not_allowed`, nhận biết qua env `T3LAB_TIER`). Allow / Deny trong Revit vẫn hiện như thường.
+- Claude Code: chỉ có server T3Lab, không có tool đọc file hay chạy lệnh. Codex: sandbox `read-only`;
+  các MCP server khác trong `config.toml` của bạn vẫn được nạp.
+- Prompt chỉ chứa **số task** và đi qua stdin; chữ agent khác viết không vào dòng lệnh.
+- Chạy xong mà chưa báo `done`: task về lại **To do**, trang hiện "What it said". Đóng Studio thì dừng
+  agent đang chạy; còn agent đang chạy thì Studio không tự tắt.
+
+**NEEDS VERIFICATION**: cờ dòng lệnh đã đối chiếu với `claude` 2.1.357 và `codex` 0.180.0, nhưng chưa
+chạy trọn một task thật với hai chương trình này.
+
+## Màu agent dùng chung với Agent Cursors
+
+Một nguồn: `lib/core/agent_faces.py` (tên + màu mặc định) và `%APPDATA%\T3LabAI\agent_colors.json`
+(màu bạn chọn). Đổi ở **Studio → Look** (cửa sổ Settings bỏ phần màu từ 2026-12-23).
+
+- Studio cập nhật trong khoảng 1 giây. Con trỏ trong Revit đổi ở **lời gọi kế tiếp** của agent.
+- File riêng, không nằm trong `mcp_paths.json`: Studio ghi từ process khác, ghi chung có thể làm mất
+  cài đặt khác. Mỗi lần ghi chỉ gộp agent vừa đổi.
+- Màu khó đọc vẫn chọn được: nền tag tự nhạt tới khi chữ đạt 4.5:1, mũi trỏ tự có viền khi màu gần
+  trùng nền. Màu mặc định không đổi (trừ mũi trỏ Copilot trên theme tối, vốn gần như vô hình).
+- "Waiting for your OK" (hổ phách) và lỗi (đỏ) là màu trạng thái, không đổi theo agent.
+
+## An toàn
+
+Chỉ nghe ở `127.0.0.1`. Mọi `/api` cần token của lần chạy (nằm sau `#` trong link, không gửi lên server),
+kiểm `Host` và `Origin`, CSP chặn mọi nguồn ngoài. Trang chỉ gọi được danh sách việc cố định trong
+`Studio.act`: bảng task, Start / Stop (lệnh cố định), giao diện. Chữ do agent viết chỉ đi qua `textContent`.
+
+## Khác bản t3lab_dev
+
+| | Lite | t3lab_dev |
+|---|---|---|
+| Duyệt thay đổi | Allow / Deny trong Revit; Studio không có mục duyệt | duyệt được trong Studio |
+| Log lời gọi | `%APPDATA%\T3LabAI\studio\log`, chỉ ghi khi Studio đang mở, giữ một ngày; không có tham số, code hay kết quả | audit log |
+| Hồ sơ agent / tier | không có | có |
+
+Test: `lite_guard/test_task_board.py`, `test_agent_studio.py`, `test_agent_runner.py`, `test_agent_faces.py`,
+`test_studio_log.py`.

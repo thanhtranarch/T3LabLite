@@ -10,11 +10,11 @@ runs against a stand-in `System.Windows` that records the tree it builds:
 bands (one colour block per agent, replay fill, sweep), feed, counts, legend,
 the cursor tag and what moves on a redraw are read back from that tree. The
 Settings window's logic (GUI/AgentCursorsDialog.py) runs on stand-in controls.
-The tests run with "On model" on, except test_bar_only (Lite's default).
 The stand-in accepts any member name, so real WPF names, layout and pixels
 are NOT checked: NEEDS VERIFICATION in Revit.
 """
 import ast
+import ctypes
 import os
 import shutil
 import sys
@@ -265,6 +265,13 @@ def finish(ov, agent, action, tool, failed=False, **kw):
 
 # ─── tests ───────────────────────────────────────────────────────────────────
 
+def drawn(ov):
+    """Everything on the views: in each view's layer (_layer) and straight on the canvas."""
+    holders = [layer['holder'] for layer in ov._layers.values()]
+    return ([n for layer in ov._layers.values() for n in layer['canvas'].Children._items]
+            + [n for n in ov.canvas.Children._items if not any(n is h for h in holders)])
+
+
 def test_running_band():
     print('[a running call: one block of its action colour]')
     AC.set_speed('calm')
@@ -510,6 +517,92 @@ def test_last_step_and_feed():
                                      AC.BAND_WASH['light']), brush(band.Background))
 
 
+class _Ev(object):
+    def __init__(self, offset, extent=0, viewport=0):
+        self.VerticalOffset, self.ExtentHeightChange, self.ViewportHeightChange = (
+            offset, extent, viewport)
+
+
+def scrollers(node):
+    return [n for n in walk(node) if kind(n) == 'ScrollViewer']
+
+
+def test_bar_only():
+    print('[bar only (On model off, the default): bands and motion on the bar, nothing on the views]')
+    AC.set_option('model', False)
+    try:
+        ov = new_overlay()
+        ov.working('claude-desktop', 'create', 'Creating wall', 'create_wall', RECT, canvas=RECT)
+        band = bands(ov)[0]
+        check('running: a block of the action colour, with its sweep',
+              brush(band.Background)[0] == AC.bar_tone(AC.action_style('create')[2], 'dark')
+              and 'Creating wall' in texts(band) and 'Create' in texts(band)
+              and len(sweeps_of(band)) == 1)
+        check('no cursor, canvas window hidden', ov._cursors == {} and ov.win.IsVisible is False)
+        finish(ov, 'claude-desktop', 'create', 'create_wall', failed=True)
+        band = bands(ov)[0]
+        check('failed step: red block that shakes',
+              brush(band.Background)[0] == AC.bar_tone(ov._c('bad'), 'dark')
+              and frames(moves(band, MOVE_X)) == [0.0, -6.0, 6.0, -4.0, 0.0])
+        check('still no cursor', ov._cursors == {} and ov._acting == {})
+        ov.waiting('codex', 'delete_element', 'Deleting element', True)
+        check('waiting: an amber block, no cursor made',
+              'Waiting' in texts(bands(ov)[0]) and ov._cursors == {})
+        ov.waiting('codex', 'delete_element', 'Deleting element', False)
+        ov.replay()
+        check('replay still fills its block', len(fills_of(bands(ov)[0])) == 1
+              and ov._cursors == {})
+        ov.hide()
+    finally:
+        AC.set_option('model', True)
+
+
+
+def test_scroll_history():
+    print('[history: every step and file stays reachable, a few rows show, the rest scroll]')
+    ov = new_overlay()
+    tools = ['list_views', 'create_wall', 'set_parameter', 'list_levels', 'move_element',
+             'tag_all_rooms', 'export_image', 'list_sheets']
+    for tool in tools:
+        action = AC.classify_action(tool)
+        ov.working('claude-desktop', action, AC.describe_call(tool), tool, RECT, canvas=RECT)
+        finish(ov, 'claude-desktop', action, tool)
+    found = scrollers(ov._full)
+    check('8 steps: the feed is one scroller as tall as FEED_SHOWN rows',
+          len(found) == 1 and found[0].MaxHeight == AC.FEED_SHOWN * OV.FEED_ROW_H, found)
+    rows = found[0].Content.Children._items if found else []
+    check('it holds every earlier step (not only 3)', len(rows) == len(tools) - 1, len(rows))
+    sv = found[0]
+    sv.ScrollChanged._handlers[-1](sv, _Ev(40.0))
+    check('scrolling back is remembered', ov._scroll.get('feed') == 40.0, ov._scroll)
+    sv.ScrollChanged._handlers[-1](sv, _Ev(0.0, extent=19.0))
+    check('a layout pass (extent change) does not reset it', ov._scroll.get('feed') == 40.0)
+    ov._refresh_hud()
+    check('a redraw keeps the offset', ov._scroll.get('feed') == 40.0)
+    ov.working('claude-desktop', 'read', 'Listing views', 'list_views', RECT, canvas=RECT)
+    finish(ov, 'claude-desktop', 'read', 'list_views')
+    check('a new step on top shifts the offset one row: the same rows stay in view',
+          ov._scroll.get('feed') == 40.0 + OV.FEED_ROW_H, ov._scroll)
+    for i in range(AC.FEED_SIZE + 10):
+        finish(ov, 'claude-desktop', 'read', 'list_views')
+    check('history is capped at FEED_SIZE', len(ov._feed) == AC.FEED_SIZE, len(ov._feed))
+
+    files = [{'document': 'MBSIR2_L{:02d}.rvt'.format(i), 'background': i > 0,
+              'agents': [('claude-desktop', 3, True)], 'shared': False} for i in range(12)]
+    ov.files(files)
+    ov._refresh_files()
+    check('12 files: a count line and a scroller with all 12',
+          '12 files · scroll for more' in texts(ov._files_panel)
+          and [len(s.Content.Children._items) for s in scrollers(ov._files_panel)] == [12],
+          texts(ov._files_panel))
+    ov.files(files[:3])
+    ov._refresh_files()
+    check('3 files: plain rows, no scroller', scrollers(ov._files_panel) == []
+          and len(ov._files_panel.Children._items) == 3)
+    ov.hide()
+    check('hide() forgets the scroll offsets', ov._scroll == {})
+
+
 def test_waiting():
     print('[waiting for the user: amber block, unless a card already asks]')
     ov = new_overlay()
@@ -609,8 +702,41 @@ def test_counts_drawer_and_folded():
           texts(ov._full))
     check('drawer: no motion control at all (owner, 2026-11-19: motion is not an option)',
           not any(w in words for w in ('Animation', 'Speed', 'Less motion', 'Calm', 'Fast')), words)
-    check('drawer: every option of OPTION_GROUPS as a switch row',
-          all(AC.OPTION_LABELS[n][0] in words for _g, names in AC.OPTION_GROUPS for n in names))
+    labels = [AC.OPTION_LABELS[n][0] for n, _k, _d in AC.OPTIONS]
+    check('drawer: the options of Settings, same names and order, nothing else on top',
+          [w for w in words if w in labels] == labels
+          and 'MODE' not in words, words)
+
+    def switches():
+        return [n for n in walk(ov._options_holder) if kind(n) == 'Border'
+                and n.__dict__.get('Width') == 28]
+
+    def flip(name):
+        k = [n for n, _k, _d in AC.OPTIONS].index(name)
+        switches()[k].MouseLeftButtonUp._handlers[-1](None, None)
+    flip('model')
+    check('a click on a switch saves it', AC.options()['model'] is False)
+    flip('model')
+    bar, ov = ov, new_overlay()
+    ov.working('codex', 'read', 'Listing views', 'list_views', RECT, canvas=RECT)
+    ov._toggle_drawer()
+    ov._refresh_hud()
+    flip('bar')
+    check('Show bar off: the bar hides at once, its panel with it',
+          AC.options()['bar'] is False and ov.hud.IsVisible is False and ov._drawer is False)
+    ov.working('codex', 'read', 'Listing views', 'list_views', RECT, canvas=RECT)
+    check('and a new call leaves it hidden', ov.hud.IsVisible is False)
+    ov.ask('r1', 'codex', 'delete_element', 'Deleting', 'Delete 3 walls?', '', '', '', RECT)
+    check('a question for the user still brings it up', ov.hud.IsVisible is True)
+    ov._answer('r1', True)
+    ov._on_tick(None, None)
+    check('answered: hidden again', ov.hud.IsVisible is False)
+    AC.set_option('bar', True)              # in Settings, by the other engine
+    ov._on_tick(None, None)
+    check('Show bar on in Settings: back within a tick', ov.hud.IsVisible is True)
+    ov = bar
+    ov._fill_options()
+    words = texts(ov._options_holder)
     legend = [n for n in walk(ov._options_holder) if kind(n) == 'WrapPanel'][-1]
     check('drawer: legend = icon + name per action, no colour swatch',
           'ACTIONS' in words and all(label in texts(legend) and glyph in texts(legend)
@@ -703,7 +829,7 @@ def test_call_always_ends():
 
     ov = new_overlay()
     ov.working('claude-desktop', 'create', 'Creating wall', 'create_wall', RECT, canvas=RECT,
-               targets=[(300.0, 200.0, 500.0, 300.0)])
+               targets=[{'box': (300.0, 200.0, 500.0, 300.0)}])
     frames_before = len(ov._focus.get('claude-desktop', []))
 
     def broken(*args, **kwargs):
@@ -718,196 +844,264 @@ def test_call_always_ends():
     check('drawing the running call fails: the bar still says Working',
           'Listing views' in texts(bands(ov)[0]) and len(sweeps_of(bands(ov)[0])) == 1)
 
-    AC.set_option('model', False)       # the default here: the bar only
-    try:
-        ov = new_overlay()
-        ov.working('codex', 'view', 'Closing document', 'close_document', RECT, canvas=RECT)
-        ov.done('codex', 'view', 'close_document', False)
-        check('bar only: done() ends the call, no cursor is made',
-              ov._working == {} and ov._cursors == {} and ov._actions == 1
-              and sweeps_of(bands(ov)[0]) == [] and ov.win.IsVisible is False)
-        ov.hide()
-    finally:
-        AC.set_option('model', True)
 
-
-def test_bar_only():
-    print('[bar only (On model off, the default): bands and motion on the bar, nothing on the views]')
-    AC.set_option('model', False)
-    try:
-        ov = new_overlay()
-        ov.working('claude-desktop', 'create', 'Creating wall', 'create_wall', RECT, canvas=RECT)
-        band = bands(ov)[0]
-        check('running: a block of the action colour, with its sweep',
-              brush(band.Background)[0] == AC.bar_tone(AC.action_style('create')[2], 'dark')
-              and 'Creating wall' in texts(band) and 'Create' in texts(band)
-              and len(sweeps_of(band)) == 1)
-        check('no cursor, canvas window hidden', ov._cursors == {} and ov.win.IsVisible is False)
-        finish(ov, 'claude-desktop', 'create', 'create_wall', failed=True)
-        band = bands(ov)[0]
-        check('failed step: red block that shakes',
-              brush(band.Background)[0] == AC.bar_tone(ov._c('bad'), 'dark')
-              and frames(moves(band, MOVE_X)) == [0.0, -6.0, 6.0, -4.0, 0.0])
-        check('still no cursor', ov._cursors == {} and ov._acting == {})
-        ov.waiting('codex', 'delete_element', 'Deleting element', True)
-        check('waiting: an amber block, no cursor made',
-              'Waiting' in texts(bands(ov)[0]) and ov._cursors == {})
-        ov.waiting('codex', 'delete_element', 'Deleting element', False)
-        ov.replay()
-        check('replay still fills its block', len(fills_of(bands(ov)[0])) == 1
-              and ov._cursors == {})
-        ov.hide()
-    finally:
-        AC.set_option('model', True)
-
-
-def test_effect_switches():
-    print('[Effects: Trail, Ripple and Labels each switch their own drawing off]')
+def test_effects():
+    print('[a create: path, click, frame, labels - always on with On model]')
     AC.set_speed('calm')
     wall = (300.0, 200.0, 500.0, 300.0)
-
-    def draw(**switches):
-        for name in ('trail', 'ripple', 'labels'):
-            AC.set_option(name, switches.get(name, True))
-        ov = new_overlay()
-        ov.working('claude-desktop', 'create', 'Creating wall', 'create_wall', RECT, canvas=RECT,
-                   targets=[wall])
-        box = {'id': 1, 'box': wall, 'size': '1200 x 300', 'label': 'Walls \u00b7 1200 x 300'}
-        ov.show('claude-desktop', 'create', 'create_wall', False, snap([box]),
-                changes=[(1, 'Mark: A \u2192 B')], created='Walls \u00d71 created', fresh=[1])
-        top = ov.canvas.Children._items
-        cur = ov._cursors['claude-desktop']
-        groups = [n for n in top if kind(n) == 'Canvas' and n is not cur['group']]
-        return {'lines': [n for n in top if kind(n) in ('Line', 'Polyline')],
-                'rings': [n for n in top if kind(n) == 'Ellipse'],
-                'chips': [n for n in top if kind(n) == 'Border'],
-                'badges': [c for g in groups for c in g.Children._items if kind(c) == 'Border'],
-                'frames': [c for g in groups for c in g.Children._items if kind(c) == 'Rectangle'],
-                'click': bool(moves(cur['press'], SCALE_X)), 'texts': [t for n in top for t in texts(n)]}
-    try:
-        on = draw()
-        check('all on: path to the target, click ring and squeeze, badge + created label + change',
-              on['lines'] and on['rings'] and on['click'] and len(on['badges']) == 1
-              and len(on['chips']) == 2 and 'Walls \u00d71 created' in on['texts']
-              and 'Mark: A \u2192 B' in on['texts'] and 'Walls \u00b7 1200 x 300' in on['texts'],
-              dict((k, len(v) if isinstance(v, list) else v) for k, v in on.items()))
-        off = draw(trail=False)
-        check('Trail off: no path, the rest stays',
-              not off['lines'] and off['rings'] and off['click'] and off['badges'] and off['chips'])
-        off = draw(ripple=False)
-        check('Ripple off: no ring and no click of the pointer, the rest stays',
-              not off['rings'] and not off['click'] and off['lines'] and off['badges'])
-        off = draw(labels=False)
-        check('Labels off: no badge, created label or changed value; the box itself stays',
-              not off['badges'] and not off['chips'] and off['frames'] and off['lines']
-              and off['rings'] and 'Walls \u00d71 created' not in off['texts'])
-        check('the bar still names the step and its change with Labels off',
-              ov_texts_have_change(), 'the change chip left the bar')
-    finally:
-        for name in ('trail', 'ripple', 'labels'):
-            AC.set_option(name, True)
-
-
-def ov_texts_have_change():
-    """Labels switches the model's labels only: the band keeps its change chips."""
-    AC.set_option('labels', False)
     ov = new_overlay()
-    ov.working('claude-desktop', 'modify', 'Setting parameter', 'set_parameter', RECT, canvas=RECT)
-    finish(ov, 'claude-desktop', 'modify', 'set_parameter', changes=[(1, 'Mark: A \u2192 B')])
-    return 'Mark: A \u2192 B' in texts(bands(ov)[0])
+    ov.working('claude-desktop', 'create', 'Creating wall', 'create_wall', RECT, canvas=RECT,
+               targets=[{'box': wall}])
+    box = {'id': 1, 'box': wall, 'size': '1200 x 300', 'label': 'Walls \u00b7 1200 x 300'}
+    ov.show('claude-desktop', 'create', 'create_wall', False, snap([box]),
+            changes=[(1, 'Mark: A \u2192 B')], created='Walls \u00d71 created', fresh=[1])
+    top = drawn(ov)
+    cur = ov._cursors['claude-desktop']
+    groups = [n for n in top if kind(n) == 'Canvas' and n is not cur['group']]
+    words = [t for n in top for t in texts(n)]
+    kinds = [kind(n) for n in top]
+    check('path to the target, click ring and squeeze, badge, created label, change',
+          ('Line' in kinds or 'Polyline' in kinds) and 'Ellipse' in kinds
+          and moves(cur['press'], SCALE_X) is not None
+          and [c for g in groups for c in g.Children._items if kind(c) == 'Border']
+          and 'Walls \u00d71 created' in words and 'Mark: A \u2192 B' in words
+          and 'Walls \u00b7 1200 x 300' in words, (kinds, words))
 
 
-def settings_window(options, enabled=False):
+def test_studio_button():
+    print('[Agent Studio button on the bar]')
+    called = []
+
+    def bar():
+        ov = new_overlay()
+        ov.host = types.SimpleNamespace(callbacks={'studio': lambda: called.append(1)})
+        ov.working('codex', 'read', 'Listing views', 'list_views', RECT, canvas=RECT)
+        finish(ov, 'codex', 'read', 'list_views')
+        return ov
+    ov = bar()
+    button = [n for n in walk(ov._full) if kind(n) == 'Border' and 'Agent Studio' in texts(n)
+              and n.__dict__.get('ToolTip') == AC.OPTION_LABELS['studio'][1]]
+    check('there, with its name', len(button) == 1)
+    button[0].MouseLeftButtonUp._handlers[-1](None, Fake())
+    check('a click asks agent_cursors to open it', called == [1])
+    AC.set_option('studio', False)
+    try:
+        check('switched off: gone', 'Agent Studio' not in texts(bar()._full))
+    finally:
+        AC.set_option('studio', True)
+    ov = new_overlay()
+    ov.host = types.SimpleNamespace(callbacks={'queue': lambda: [('codex', 'create_wall', 4)]})
+    ov.working('claude-desktop', 'read', 'Listing views', 'list_views', RECT, canvas=RECT)
+    check('calls that wait for Revit are named', 'Queued \u00b7 GPT 4 s' in texts(ov._full),
+          texts(ov._full))
+    ov.host = types.SimpleNamespace(callbacks={'queue': lambda: [('codex', 'create_wall', 6)]})
+    ov._on_tick(None, None)
+    check('the seconds run', 'Queued \u00b7 GPT 6 s' in texts(ov._full))
+    ov.host = types.SimpleNamespace(callbacks={'queue': lambda: []})
+    ov._on_tick(None, None)
+    check('nobody waits: gone', not any('Queued' in t for t in texts(ov._full)))
+
+
+def test_go_to_and_eye():
+    print('[a step goes to its elements; one agent hidden]')
+    ov, went = new_overlay(), []
+    ov.host = types.SimpleNamespace(callbacks={'goto': went.append})
+    target = (('A', 'a.rvt'), 7, [1])
+    box = {'id': 1, 'box': (300.0, 200.0, 500.0, 300.0), 'size': 'x', 'label': 'Walls'}
+    ov.show('codex', 'read', 'get_element', False, snap([box]), goto=target)
+    ov.show('claude-desktop', 'read', 'get_element', False, snap([box]))
+    links = [n for n in walk(ov._full) if n.__dict__.get('ToolTip') == 'Click to go to it in the model']
+    check('the step and its agent are links; a step without elements is not', len(links) == 2, len(links))
+    links[0].MouseLeftButtonUp._handlers[-1](None, None)
+    check('a click hands the target over', went == [target])
+    ov._toggle_agent('codex')
+    check('hidden: its cursor leaves, the other stays', list(ov._cursors) == ['claude-desktop'])
+    ov.working('codex', 'read', 'Listing views', 'list_views', RECT, canvas=RECT)
+    ov.show('codex', 'read', 'get_element', False, snap([box]))
+    check('its calls draw nothing, the bar still lists them',
+          list(ov._cursors) == ['claude-desktop'] and ov._feed[0]['agent'] == 'codex')
+    ov._toggle_agent('codex')
+    ov.show('codex', 'read', 'get_element', False, snap([box]))
+    check('shown again: back with its next call', 'codex' in ov._cursors)
+
+
+def geo_at(x0=0.0, y0=0.0, w=100.0, boxes=(), rect=RECT, vid=7, **more):
+    """A plan view with a camera (feet) on RECT (px)."""
+    h = w * (rect[3] - rect[1]) / (rect[2] - rect[0])
+    geo = {'id': vid, 'rect': rect, 'origin': (x0, y0, 0.0), 'right': (1.0, 0.0, 0.0),
+           'up': (0.0, 1.0, 0.0), 'dir': (0.0, 0.0, 1.0), 'w': w, 'h': h, 'boxes': list(boxes),
+           'gone': [], 'ghosts': [], 'offscreen': [], 'name': 'Level 1', 'ortho': True}
+    geo.update(more)
+    return geo
+
+
+def snap_at(geo):
+    return dict(snap(), views=[geo], active=geo, rect=geo['rect'])
+
+
+def test_follows_the_view():
+    print('[pan, zoom, another view: the drawing follows]')
+    box = {'id': 1, 'box': (300.0, 200.0, 500.0, 300.0), 'size': 'x', 'label': 'Walls'}
+
+    def step():
+        ov = new_overlay()
+        ov.show('codex', 'modify', 'move_element', False, snap_at(geo_at(boxes=[box])))
+        return ov, ov._cursors['codex'], ov._layers[7]
+    ov, cur, layer = step()
+    check('the boxes are in the layer of their view, the cursor above it',
+          any('Walls' in texts(n) for n in layer['canvas'].Children._items)
+          and cur['group'] in ov.canvas.Children._items)
+    x, y = cur['x'], cur['y']
+    px = (RECT[2] - RECT[0]) / 100.0            # px per foot; the fake runs at 100 %
+    ov.camera([geo_at(x0=10.0)])                # pan right by 10 ft
+    check('pan: layer and cursor move by the same px',
+          layer['canvas'].RenderTransform._args[:4] == (1.0, 0.0, 0.0, 1.0)
+          and abs(layer['canvas'].RenderTransform._args[4] + 10 * px) < 1e-6
+          and abs(cur['x'] - (x - 10 * px)) < 1e-6 and abs(cur['y'] - y) < 1e-6,
+          (layer['canvas'].RenderTransform._args, cur['x'], x))
+    ov.camera([geo_at(w=50.0)])
+    check('zoom in: scaled by 2, from where it was first drawn',
+          abs(layer['canvas'].RenderTransform._args[0] - 2.0) < 1e-9)
+    ov.camera([geo_at(x0=90.0)])
+    check('out of the view: the cursor hides', repr(cur['group'].Visibility) == 'Visibility.Hidden')
+    ov.camera([geo_at(vid=8)])
+    check('another view tab in front: the layer hides',
+          repr(layer['holder'].Visibility) == 'Visibility.Hidden')
+    ov.camera([geo_at()])
+    check('back: all as it was', repr(layer['holder'].Visibility) == 'Visibility.Visible'
+          and repr(cur['group'].Visibility) == 'Visibility.Visible' and abs(cur['x'] - x) < 1e-6)
+    turned = geo_at(right=(0.0, 1.0, 0.0), up=(-1.0, 0.0, 0.0))
+    ov.camera([turned])
+    check('orbit: hidden, never in the wrong place',
+          repr(layer['holder'].Visibility) == 'Visibility.Hidden'
+          and repr(cur['group'].Visibility) == 'Visibility.Hidden')
+    moved = dict(box, box=(400.0, 300.0, 600.0, 400.0))
+    ov.redraw([dict(turned, boxes=[moved])])
+    check('at rest: measured again, box and cursor back on the element',
+          any('Walls' in texts(n) for n in ov._layers[7]['canvas'].Children._items)
+          and repr(cur['group'].Visibility) == 'Visibility.Visible'
+          and (cur['x'], cur['y']) == (400.0, 300.0), (cur['x'], cur['y']))
+    ov._held['until'] = 0
+    ov.redraw([dict(turned, boxes=[moved])])
+    check('a box whose time is over does not come back', ov._layers == {})
+    ov.drop_views()
+    check('another file: nothing of this one stays', ov._cursors == {} and drawn(ov) == [])
+
+    ov, cur, layer = step()
+    ov.camera([geo_at(x0=10.0)])
+    ov.replay([geo_at(x0=10.0)])
+    cur = ov._cursors['codex']
+    check('Replay: at the element as the view is now', abs(cur['x'] - (x - 10 * px)) < 1e-6,
+          (cur['x'], x))
+    ov._stop_replay()
+    ov.replay([geo_at(vid=8)])
+    check('Replay in a view without them: no box', not any('Walls' in texts(n) for n in drawn(ov)))
+
+    ov, cur, layer = step()
+    real, down, now = OV._middle_button, [True], [OV.time.time()]
+    clock, OV.time = OV.time, types.SimpleNamespace(time=lambda: now[0])
+    OV._middle_button = lambda: down[0]
+    try:
+        ov._camera_at = 0.0
+        ov._on_pan_tick(None, None)
+        now[0] += 1.0
+        ov._on_pan_tick(None, None)
+        check('a drag Revit says nothing about: hidden', ov._dragged is True)
+        os.makedirs(os.path.join(_TMP, 'T3LabAI'), exist_ok=True)
+        open(os.path.join(_TMP, 'T3LabAI', 'camera_timing.on'), 'w').close()
+        down[0] = False
+        ov._on_pan_tick(None, None)
+        log = open(os.path.join(_TMP, 'T3LabAI', 'camera_times.log'), encoding='utf-8').read()
+        check('the drag is logged when asked for', 'NO camera update' in log, log)
+        ov.camera([geo_at(x0=10.0)])
+        check('the camera arrives: shown in place', ov._dragged is False
+              and repr(ov.canvas.Visibility) == 'Visibility.Visible')
+        down[0] = True
+        ov._on_pan_tick(None, None)
+        now[0] += 1.0
+        ov._camera_at = now[0] - 0.05
+        ov._on_pan_tick(None, None)
+        check('a drag that reports its camera stays in sight', ov._dragged is False)
+    finally:
+        OV._middle_button, OV.time = real, clock
+
+
+def settings_window(options, enabled=False, studio=lambda: None):
     """The window class on stand-in controls (the XAML itself needs WPF)."""
     import GUI.AgentCursorsDialog as SD
     win = SD.AgentCursorsSettingsWindow.__new__(SD.AgentCursorsSettingsWindow)
-    for name in ('chk_enabled', 'btn_ok', 'row_model', 'card_options', 'pnl_benefits',
-                 'pnl_drawbacks', 'details_body', 'details_arrow', 'opt_model', 'opt_follow',
-                 'opt_zoom', 'opt_tile', 'opt_select', 'opt_glow', 'opt_trail', 'opt_ripple',
-                 'opt_labels', 'opt_keep'):
+    for name in ['chk_enabled', 'btn_ok', 'card_options', 'studio_status'] + [
+            'opt_' + n for n, _k, _d in AC.OPTIONS]:
         setattr(win, name, Fake())
-    from System.Windows import WindowState
-    win.Height, win.WindowState = SD.HEIGHT, WindowState.Normal
+    win.opt_future = None
     win.Close = lambda: None
     win.FindResource = lambda key: key
-    win.chk_enabled.IsChecked = True
-    win._setup(enabled, options, AC.pros_cons_sections())
+    win._setup(enabled, options, AC.usable, studio)
     return SD, win
 
 
+def test_live_colour():
+    print('[a colour picked while Revit runs]')
+    ov = new_overlay()
+    cur = ov._cursor('codex')
+    AC.set_colors({'codex': '#FFFF00'})
+    try:
+        again = ov._cursor('codex')
+        check('the cursor on screen takes it on the next call, with an outline',
+              again is cur and cur['color'] == '#FFFF00' and cur['arrow'].StrokeThickness == 1.0)
+    finally:
+        AC.set_colors({'codex': None})
+    check('and goes back', ov._cursor('codex')['color'] == '#10A37F'
+          and cur['arrow'].StrokeThickness == 0.0)
+
+
 def test_settings_window():
-    print('[settings window: ticks in and out, what greys out, the folded card]')
-    options = dict((n, d) for n, _k, d in AC.OPTIONS if n != 'model')
-    options['glow'] = False
+    print('[settings window: ticks in and out, what greys out, Agent Studio]')
+    options = dict((n, d) for n, _k, d in AC.OPTIONS)
+    options['keep'] = False
     SD, win = settings_window(options)
     check('opened to turn it on: ticked, button says Turn On',
           win.chk_enabled.IsChecked is True and win.btn_ok.Content == 'Turn On')
     check('each option ticked as saved',
-          [(n, win._boxes[n].IsChecked) for n in sorted(options)]
-          == [(n, options[n]) for n in sorted(options)])
-    check('no "On model" option here: its row stays hidden, every box is live',
-          'Visibility' not in win.row_model.__dict__ and 'model' not in win._boxes
+          dict((n, b.IsChecked) for n, b in win._boxes.items()) == options
           and all(b.IsEnabled is True for b in win._boxes.values()))
     check('the card of a ticked feature is inked, like a ticked format in BatchOut',
           win.card_options.BorderBrush == 'T3.Ink')
-    shown = texts(win.pnl_benefits) + texts(win.pnl_drawbacks)
-    check('benefits left, drawbacks right: one bullet row per line',
-          [t for t in texts(win.pnl_benefits) if t in AC.PROS] == list(AC.PROS)
-          and [t for t in texts(win.pnl_drawbacks) if t in AC.CONS] == list(AC.CONS)
-          and shown.count('\uE73E') == len(AC.PROS) and shown.count('\uE7BA') == len(AC.CONS))
-
-    win.opt_follow.IsChecked = False
+    win.opt_bar.IsChecked = False
+    win.option_clicked(None, None)
+    check('Show bar unticked: what is on the bar greys out and keeps its tick',
+          [n for n in sorted(win._boxes) if not win._boxes[n].IsEnabled] == ['keep', 'studio']
+          and win.opt_studio.IsChecked is True)
     win.ok_clicked(None, None)
-    want = dict(options, follow=False, enabled=True)
+    want = dict(options, bar=False, enabled=True)
     check('Turn On returns every option and the switch', win.result == want, win.result)
-
     win.chk_enabled.IsChecked = False
-    win.enabled_clicked(None, None)
+    win.option_clicked(None, None)
     check('feature unticked: every option greys out and keeps its tick, the card loses its ink',
           all(b.IsEnabled is False for b in win._boxes.values())
-          and win.opt_zoom.IsChecked is True and win.card_options.BorderBrush == 'T3.Border')
+          and win.opt_model.IsChecked is options['model'] and win.card_options.BorderBrush == 'T3.Border')
     check('saving it unticked turns the feature off, options as they were',
           win.values() == dict(want, enabled=False))
     win.cancel_clicked(None, None)
     check('Cancel returns nothing', win.result is None)
 
-    check('the details card starts folded', 'Visibility' not in win.details_body.__dict__)
-    win.details_header_clicked(None, None)
-    check('header clicked: card open, arrow up, window grows',
-          repr(win.details_body.Visibility) == 'Visibility.Visible'
-          and win.details_arrow.Text == '\uE70E' and win.Height == SD.HEIGHT_OPEN)
-    win.details_header_clicked(None, None)
-    check('clicked again: folded, arrow down, window back',
-          repr(win.details_body.Visibility) == 'Visibility.Collapsed'
-          and win.details_arrow.Text == '\uE70D' and win.Height == SD.HEIGHT)
-
-    from System.Windows import WindowState
-    win.WindowState = WindowState.Maximized
-    win.details_header_clicked(None, None)
-    check('maximized: the card opens, the height it restores to is left alone',
-          repr(win.details_body.Visibility) == 'Visibility.Visible' and win.Height == SD.HEIGHT)
-
-    lite = dict(options, model=False, glow=True)        # T3LabLite: OPTIONS has 'model'
-    SD, win = settings_window(lite, enabled=True)
+    opened = []
+    SD, win = settings_window(options, True, lambda: opened.append(1))
     check('already on: the button says Save', win.btn_ok.Content == 'Save')
-    check('"On model" row shown when the option exists, the window taller by that row',
-          repr(win.row_model.Visibility) == 'Visibility.Visible'
-          and win.Height == SD.HEIGHT + SD.MODEL_ROW)
-    win.details_header_clicked(None, None)
-    win.details_header_clicked(None, None)
-    check('folding the details card again gives that height back',
-          win.Height == SD.HEIGHT + SD.MODEL_ROW)
-    check('"On model" off: what draws on the views greys out, Keep bar stays',
-          [n for n in sorted(win._boxes) if win._boxes[n].IsEnabled]
-          == ['keep', 'model'], dict((n, b.IsEnabled) for n, b in win._boxes.items()))
-    win.opt_model.IsChecked = True
-    win.model_clicked(None, None)
-    check('"On model" ticked: every option is live',
-          all(b.IsEnabled is True for b in win._boxes.values()))
+    win.open_studio_clicked(None, None)
+    check('Open Agent Studio starts it and says so', opened == [1]
+          and win.studio_status.Text.startswith('Agent Studio opens'))
+
+    def broken():
+        raise IOError('no Python')
+    SD, win = settings_window(options, True, broken)
+    win.open_studio_clicked(None, None)
+    check('it cannot start: the reason and what to do', 'no Python' in win.studio_status.Text
+          and 'MCP Control' in win.studio_status.Text)
     check('an option the XAML has no checkbox for is passed through untouched',
           settings_window(dict(options, future=True))[1].values()['future'] is True)
     try:
-        SD.ask(False, options)
+        SD.ask(False, options, AC.usable, broken)
         built = True
     except Exception:
         built = False
@@ -916,8 +1110,8 @@ def test_settings_window():
 
 
 def test_ironpython_syntax():
-    print('[both modules stay IronPython 2.7 syntax]')
-    for name in ('agent_cursors.py', 'agent_cursors_overlay.py'):
+    print('[the modules stay IronPython 2.7 syntax]')
+    for name in ('agent_cursors.py', 'agent_cursors_overlay.py', 'agent_cursors_camera.py'):
         with open(os.path.join(LIB, 'core', name), encoding='utf-8') as f:
             tree = ast.parse(f.read())
         bad = []
@@ -984,7 +1178,7 @@ def test_ui_route_sheets():
     ov.show('claude-desktop', 'create', 'create_sheet', False, snap(),
             followed=[(9, 'A101 - Plan', True)], created='Sheets \u00d71 created', fresh=[555],
             ui=[pane])
-    top = ov.canvas.Children._items
+    top = drawn(ov)
     check('"Sheets x1 created" is named at the browser row',
           any('Sheets \u00d71 created' in texts(n) for n in top))
     a = ov._local(RECT)
@@ -1004,7 +1198,7 @@ def test_ui_route_sheets():
                  when='after', point=(40.0, 200.0))
     box = {'id': 5, 'box': (500.0, 400.0, 560.0, 440.0), 'size': '1200 x 300', 'label': ''}
     ov.working('codex', 'modify', 'Setting Comments', 'set_parameter', RECT,
-               canvas=AC.union_rect([RECT, props['rect']]), targets=[box['box']], ui=[props])
+               canvas=AC.union_rect([RECT, props['rect']]), targets=[box], ui=[props])
     xs = frames(moves(ov._cursors['codex']['tx'], MOVE_X))
     (qx, _qy), _b = ov._ui_local(props)
     b = ov._local(box['box'])
@@ -1049,7 +1243,7 @@ def test_v3_cursors():
             created='Walls \u00d71 created', fresh=[1])
     check('P2: the tag names the thing it made, as Mila\'s do',
           cur['state'].Text == ' \u00b7 Wall 4000 \u00d7 200', cur['state'].Text)
-    along = [n for n in ov.canvas.Children._items if kind(n) == 'Line']
+    along = [n for n in drawn(ov) if kind(n) == 'Line']
     check('P5: a new wall is drawn along: a line from its start grows to its end',
           len(along) == 1 and (along[0].X1, along[0].Y1, along[0].X2, along[0].Y2)
           == (200.0, 160.0, 600.0, 160.0)
@@ -1059,13 +1253,6 @@ def test_v3_cursors():
     check('P5: the cursor visits start then end and rests on the end (straight, no arc)',
           xs[-1] == 600.0 and 200.0 in xs and all(abs(y - 160.0) < 1e-6 for y in ys[-12:]),
           (xs[-12:], ys[-12:]))
-    AC.set_option('trail', False)
-    ov2 = new_overlay()
-    ov2.show('claude-desktop', 'create', 'create_wall', False, snap([wall]))
-    check('P5: Trail off: no draw-along line',
-          not [n for n in ov2.canvas.Children._items if kind(n) == 'Line'])
-    AC.set_option('trail', True)
-
     ov.working('codex', 'modify', 'Moving wall', 'move_element', RECT, canvas=RECT)
     ov.show('codex', 'modify', 'move_element', False, snap([dict(wall, line=None)]))
     other = ov._cursors['codex']
@@ -1099,31 +1286,137 @@ def test_v3_cursors():
     ov.working('claude-desktop', 'read', 'Listing views', 'list_views', RECT, canvas=RECT)
     check('P8: the next call of the agent takes its helpers away',
           not [k for k in ov._cursors if AC.is_crew(k)])
-    AC.set_option('crew', False)
-    try:
+
+
+def test_outlines_and_dpi():
+    print('[v4: real outlines, aim points, monitor scaling]')
+    AC.set_speed('calm')
+    skew = {'id': 1, 'box': (300.0, 200.0, 500.0, 400.0), 'size': '5000 \u00d7 200',
+            'label': 'Walls', 'category': 'Walls', 'line': None, 'clip': RECT,
+            'aim': (420.0, 280.0),
+            'outline': [(300.0, 390.0), (490.0, 200.0), (500.0, 210.0), (310.0, 400.0)]}
+
+    def polygons(ov):
+        return [n for n in walk(ov.canvas) if kind(n) == 'Polygon']
+    ov = new_overlay()
+    ov.working('codex', 'modify', 'Moving', 'move_element', RECT, canvas=RECT, targets=[skew])
+    cur = ov._cursors['codex']
+    check('a running call frames the real outline and goes to the aim point',
+          len(polygons(ov)) == 1 and (cur['x'], cur['y']) == (320.0, 230.0), (cur['x'], cur['y']))
+    ov.show('codex', 'modify', 'move_element', False, snap([skew]))
+    shape = polygons(ov)[0]
+    check('the step draws it too, clipped to its view, with no box round it',
+          [p._args for p in shape.Points._items][0] == (200.0, 340.0)
+          and shape.Clip._args[0]._args == (0.0, 0.0, 1000.0, 800.0)
+          and not [n for n in walk(ov.canvas) if kind(n) == 'Rectangle'
+                   and n.__dict__.get('Width') == 200.0])
+    for action, geo in (('delete', {'gone': [skew]}),
+                        ('modify', {'ghosts': [(skew, dict(skew, aim=(700.0, 280.0)))]})):
         ov = new_overlay()
-        ov.show('claude-desktop', 'create', 'send_code_to_revit', False, snap([wall, door]))
-        check('P8: Crew off: one cursor visits both', list(ov._cursors) == ['claude-desktop'])
+        s = snap()
+        s['views'][0].update(geo)
+        ov.show('codex', action, action + '_element', False, s)
+        check('{}: the old place keeps the real outline'.format(action), len(polygons(ov)) == 1)
+    ov = new_overlay()
+    ov.show('codex', 'read', 'get_element', False, snap([dict(skew, outline=None)]))
+    check('no outline: a plain box as before', polygons(ov) == [])
+
+    # Revit goes from a 100 % to a 150 % monitor between two calls.
+    ov = new_overlay()
+    ov.show('codex', 'read', 'get_element', False, snap([skew]))
+    cur = ov._cursors['codex']
+    cur['tx'].X, cur['tx'].Y = cur['x'], cur['y']
+    scale = [1.0]
+
+    def dpi():
+        if not ov._scale:
+            ov._scale = scale[0]
+        return ov._scale
+    ov._dpi = dpi
+    import System
+    System.Object.ReferenceEquals = staticmethod(lambda a, b: a is b)
+    ov._scale, scale[0] = 1.0, 1.5
+    ov._place(RECT)
+    check('another scaling is noticed: the canvas covers the same px',
+          abs(ov.win.Width - 1000 / 1.5) < 1e-6 and abs(ov.win.Left - 100 / 1.5) < 1e-6)
+    check('... the cursor stays on the same px and old boxes go',
+          abs(cur['x'] * 1.5 + RECT[0] - 420.0) < 1e-6 and polygons(ov) == [], cur['x'])
+
+
+def test_capture():
+    print('[the marks stay out of screenshots, the bar does not]')
+    asked, build = [], [22631]
+
+    class Helper(object):
+        def __init__(self, window):
+            self.Handle = type(str('H'), (), {'ToInt64': lambda s: 77})()
+    names = ('System', 'System.Windows', 'System.Windows.Interop')
+    modules = dict((n, sys.modules.get(n)) for n in names)
+    interop = types.ModuleType(names[2])
+    sys.modules.update(dict((n, types.ModuleType(n)) for n in names[:2]))
+    sys.modules[names[2]] = interop
+    user32 = type(str('U'), (), {'SetWindowDisplayAffinity': staticmethod(
+        lambda hwnd, flag: asked.append((hwnd.value, flag)) or 1)})()
+    saved = modules, getattr(ctypes, 'windll', None), os.environ.get('APPDATA')
+    folder = os.path.join(_TMP, 'capture')
+    os.makedirs(os.path.join(folder, 'T3LabAI'))
+    interop.WindowInteropHelper = Helper
+    ctypes.windll = type(str('W'), (), {'user32': user32})()
+    sys.getwindowsversion = lambda: (10, 0, build[0], 2, '')
+    os.environ['APPDATA'] = folder
+    try:
+        check('Windows 10 2004 and later: excluded', OV._hide_from_capture(None)
+              and asked == [(77, 0x11)], asked)
+        build[0] = 18363
+        check('older Windows: not asked for (it would capture a black window)',
+              not OV._hide_from_capture(None) and len(asked) == 1)
+        build[0] = 22631
+        open(os.path.join(folder, 'T3LabAI', 'capture_cursors.on'), 'w').close()
+        check('capture_cursors.on: captured again', not OV._hide_from_capture(None)
+              and len(asked) == 1)
+        src = open(OV.__file__, encoding='utf-8').read()
+        check('only the window with the marks', src.count('_hide_from_capture(self.win)') == 1
+              and '_hide_from_capture(self.hud)' not in src)
     finally:
-        AC.set_option('crew', True)
+        for name, module in modules.items():
+            if module is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = module
+        del sys.getwindowsversion
+        if saved[1] is None:
+            del ctypes.windll
+        else:
+            ctypes.windll = saved[1]
+        if saved[2] is None:
+            os.environ.pop('APPDATA', None)
+        else:
+            os.environ['APPDATA'] = saved[2]
 
 
 if __name__ == '__main__':
     try:
+        test_capture()
         test_running_band()
+        test_bar_only()
         test_motion_on_change_only()
         test_several_agents()
         test_last_step_and_feed()
+        test_scroll_history()
         test_waiting()
         test_replay()
         test_counts_drawer_and_folded()
         test_call_always_ends()
-        test_bar_only()
-        test_effect_switches()
+        test_effects()
+        test_studio_button()
+        test_go_to_and_eye()
+        test_follows_the_view()
         test_ui_route_sheets()
         test_settings_window()
+        test_live_colour()
         test_ironpython_syntax()
         test_v3_cursors()
+        test_outlines_and_dpi()
     finally:
         shutil.rmtree(_TMP, ignore_errors=True)
     print()

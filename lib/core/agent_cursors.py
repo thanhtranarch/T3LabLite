@@ -32,12 +32,18 @@ lite_guard/test_agent_cursors_overlay.py.
 
 from __future__ import unicode_literals
 
-import io
-import json
 import numbers
 import os
 import re
+import sys
+import threading
 import time
+
+from core import agent_cursors_camera
+# Name and colour of an agent, shared with Agent Studio.
+from core.agent_faces import (      # noqa: F401
+    AGENTS, NAME_MAX, _SPARE, agent_key, agent_style, custom_colors, pickable, pretty_agent,
+    set_colors)
 
 SETTING_KEY = 'agent_cursors_enabled'
 MAX_TARGETS = 12            # bounding boxes per call: keeps a bulk edit cheap
@@ -51,44 +57,42 @@ BEND = 0.12                 # a hop arcs sideways by this share of its length...
 BEND_MAX = 48.0             # ...at most this many px (glide_path)
 GLIDE_SAMPLES = 10          # keyframes per hop along the arc
 PANE_CACHE_S = 4.0          # pane rects (Project Browser, Properties) reused this long
-FEED_SIZE = 5               # last steps listed on the HUD
+FEED_SIZE = 30              # steps kept on the HUD; older ones are a scroll away (owner, 2026-12-02)
 REPLAY_SIZE = 20            # steps the HUD can replay
 SUMMARY_S = 20              # idle summary card stays this long
 COLLAPSE_S = 10             # idle this long: the bar folds to one line (mouse over opens it)
-FEED_SHOWN = 3              # feed rows on the bar (the rest wait for Replay)
+FEED_SHOWN = 3              # feed rows visible on the bar; the rest scroll
 HUD_POS_KEY = 'agent_cursors_hud_pos'   # "dx,dy" DIP from the default spot, per user
 NARRATE_MAX = 90            # goal banner text
 PLAN_MAX = 8                # tasks in an agent's plan (t3lab_narrate tasks=[...])
 TASK_MAX = 60               # characters per task
-NAME_MAX = 16               # characters of an unknown agent's name on its tag
 TAG_MAX = 36                # characters of "what it does" on a cursor tag
 MAX_CAPTURE = 60            # added / modified ids kept per call (DocumentChanged)
 FRESH_HOLD_S = 7.0          # created / changed elements stay highlighted this long
 SCAN_RADIUS = 70.0          # px round the cursor a call with no element scans
-
-# name -> (mcp_paths.json key, default). The HUD toggles them live; a saved
-# choice wins. 'model' is the master switch, OFF by default (owner,
-# 2026-11-18): only the bar shows; no cursor, boxes or effects on the views,
-# and Follow / Zoom / Select / Tile / Glow do nothing. Turned on, the others
+# Several agents, several files.
+FILES_FRESH_S = 120         # an agent is "in" a file this long after its last call
+FILES_KEEP_S = 15 * 60      # then the file leaves the HUD
+FILES_MAX = 30              # files listed on the HUD (2026-12-02: many open files, 5 hid some)
+FILES_SHOWN = 5             # file rows visible; the rest scroll
 THINK_AFTER_S = 4           # after a call the cursor shows "thinking" (= BUSY_GAP_S)
 PARK_DIM = 0.55             # opacity of a parked cursor (agents idle)
 PARK_S = 20                 # parked cursors stay this long beside their work, then leave
 CREW_MAX = 3                # helper cursors one call fans out into (Crew)
 SPREAD_GAP = 22.0           # px two cursors keep between them on one target
-# apply as saved (all on by default, owner 2026-11-17).
+
+# name -> (mcp_paths.json key, default): the only choices, on the bar and in Settings
+# (owner, 2026-12-23: "only the parts I point at, the rest is on"). 'model' is the
+# master switch, OFF by default here (owner, 2026-11-18): the bar only, nothing in ACTS.
 OPTIONS = (
     ('model', 'agent_cursors_on_model', False),
-    ('follow', 'agent_cursors_follow_views', True),
-    ('zoom', 'agent_cursors_zoom', True),
-    ('select', 'agent_cursors_select', True),
-    ('tile', 'agent_cursors_tile_views', True),
-    ('glow', 'agent_cursors_glow', True),
-    ('trail', 'agent_cursors_trail', True),
-    ('ripple', 'agent_cursors_ripple', True),
-    ('labels', 'agent_cursors_labels', True),
-    ('crew', 'agent_cursors_crew', True),
+    ('bar', 'agent_cursors_show_bar', True),
     ('keep', 'agent_cursors_keep_bar', True),
+    ('studio', 'agent_cursors_studio_button', True),
 )
+# Always on with On model. A key an earlier Settings window saved for one of them is
+# ignored: there is no control left to turn it on again.
+ACTS = ('follow', 'zoom', 'select', 'tile', 'glow')
 # Animation (mcp_paths.json agent_cursors_speed): name -> time factor. 'off' =
 # no glides, ripples or sweeps, boxes and captions only. Motion is part of the
 # feature: no control on the bar or in Settings (owner, 2026-11-19), the key
@@ -99,62 +103,18 @@ SPEED_KEY = 'agent_cursors_speed'
 SPEEDS = (('off', 1.0), ('calm', 1.6), ('normal', 1.0), ('fast', 0.55))
 SPEED_DEFAULT = 'calm'      # owner, 2026-11-19
 OPTION_LABELS = {
-    'model': ('On model', 'Draw the cursor, element boxes and effects on the views and let the '
-                          'options below act. Off: the bar only, nothing on the model'),
-    'follow':('Follow', 'Open and switch to the views the agent works in'),
-    'zoom': ('Zoom', 'Zoom the view to targets that are off screen'),
-    'select': ('Select', "Select the agent's targets (replaces your selection)"),
-    'tile': ('Tile', 'Tile the open views when the agent opens another one'),
-    'glow': ('Glow', 'Experimental: outline touched elements inside the Revit view '
-                     '(DirectContext3D). Turn off if Revit misbehaves.'),
-    'trail': ('Trail', 'Draw the path the cursor takes to its next target, and join the '
-                       'elements a call created'),
-    'ripple': ('Ripple', 'A ring where the cursor lands on a target, and the click of '
-                         'the pointer'),
-    'labels': ('Labels', 'Name each target (category and size), say what a call created '
-                         'and show the values it changed'),
-    'crew': ('Crew', 'A call that works on several categories sends one helper cursor per '
-                     'category, named after the work ("Claude \u00b7 doors"), not a person'),
+    'model': ('On model', 'Draw the cursors and element boxes on the views, and follow the agent: '
+                          'open its views, zoom to and select its targets. Off: nothing on the model'),
+    'bar': ('Show bar', 'List each step on a bar at the bottom of the view. Off: the bar shows '
+                        'only while a question waits for your Allow or Deny; turn it on again in '
+                        'T3Lab ribbon > Settings > Agent Cursors'),
     'keep': ('Keep bar', 'Keep the bar (folded) on screen between calls instead of '
                          'fading out (the x on the bar turns Agent Cursors off)'),
+    'studio': ('Agent Studio', 'A button on the bar that opens Agent Studio in your browser: the '
+                               'agents at work, their tasks and their colours'),
 }
+NEEDS = {'keep': 'bar', 'studio': 'bar'}    # does nothing without the other one
 
-# agent id (bridge `t3lab/agent`) -> (tag, colour). Unknown agents get a
-# stable colour from _SPARE by name.
-AGENTS = {
-    'claude-desktop':  ('Claude', '#D97757'),
-    'claude-code':     ('Claude Code', '#B4532A'),
-    'codex':           ('GPT', '#10A37F'),
-    'chatgpt':         ('GPT', '#10A37F'),
-    'antigravity':     ('Antigravity', '#4285F4'),
-    'cursor':          ('Cursor', '#7C3AED'),
-    'github-copilot':  ('Copilot', '#24292F'),
-    'windows-copilot': ('Copilot', '#0078D4'),
-    'cli':             ('CLI', '#64748B'),
-    't3lab-assistant': ('T3Lab Assistant', '#EA680C'),
-    'mcp-client':      ('AI app', '#64748B'),      # no name sent at all
-}
-# MCP clientInfo names -> AGENTS key.
-_ALIASES = {
-    'claude-ai': 'claude-desktop', 'claude': 'claude-desktop',
-    'codex-mcp-client': 'codex', 'openai-codex': 'codex',
-    'gemini-cli-mcp-client': 'antigravity', 'gemini': 'antigravity',
-    'cursor-vscode': 'cursor',
-}
-# Client names that carry a suffix: first matching prefix wins. Never map a
-# name on a guess (2026-11-17: 'local-agent-mode-...' was mapped to Claude,
-# then to Antigravity, both unverified). The bridge names the app from
-# --agent or from the process that launched it (bridge.host_agent).
-_ALIAS_PREFIXES = (
-    ('claude-code', 'claude-code'),
-    ('claude', 'claude-desktop'), ('codex', 'codex'), ('chatgpt', 'chatgpt'),
-    ('openai', 'chatgpt'), ('gemini', 'antigravity'), ('antigravity', 'antigravity'),
-    ('cursor', 'cursor'),
-)
-_AGENT_NOISE = re.compile(r'([-_ ./]+(mcp|client|server|app|bridge|stdio))+$', re.I)
-_AGENT_VERSION = re.compile(r'[-_ /]+v?\d+(\.\d+)*$')
-_ACRONYMS = ('ai', 'api', 'bim', 'cli', 'gpt', 'ide', 'llm', 'mcp', 'qa')
-_SPARE = ('#E11D48', '#0EA5E9', '#22C55E', '#F59E0B', '#8B5CF6', '#14B8A6')
 _FT_TO_MM = 304.8
 # Views with no model geometry to box.
 _NO_BOXES = ('Schedule', 'ColumnSchedule', 'PanelSchedule', 'Report', 'CostReport',
@@ -172,38 +132,6 @@ ACTIONS = (
     ('code',   'Code',   '', '#D97706'),
 )
 _ACTION = dict((a[0], a) for a in ACTIONS)
-
-PROS = (
-    "See at a glance which AI app is working, what it does and on which elements.",
-    "The bar shows each step as a block of its action's colour with a plain-English caption, plus the agent's goal (t3lab_narrate) and a feed of the last steps.",
-    "One cursor per AI app moves to each target and clicks it; new or changed elements stay highlighted (\"Walls ×3 created\"), changed values show as \"Mark: A-101 → A-102\".",
-    "Long calls show \"Working 8 s\"; a call waiting for your OK pulses amber.",
-    "Two agents editing the same element flash red; targets off screen get an edge arrow.",
-    "When the agents go idle: a summary, Select touched and Replay.",
-)
-CONS = (
-    "By default only the bar shows. Turn on \"On model\" for the cursor, boxes and the options below; then each tool call does a little extra work (bounding boxes of up to {} elements, twice when the call names its elements).".format(MAX_TARGETS),
-    "Follow switches the active view, so a later tool that works on 'the active view' works on the view the agent opened.",
-    "Zoom and Select change your camera and selection while an agent works (with On model).",
-    "Boxes are a snapshot: pan or zoom while an agent works and they sit off until its next call; Replay uses the old positions.",
-    "Glow (on by default) is experimental: it draws inside Revit's 3D views and is not tested on every Revit version.",
-    "The overlay shows up in screenshots and recordings.",
-)
-
-
-def pros_cons_sections():
-    """[(heading, [line], glyph)] for the Settings dialog (T3Dialog sections)."""
-    return [('Benefits', list(PROS), '\uE73E'), ('Drawbacks', list(CONS), '\uE7BA')]
-
-
-def pros_cons_text():
-    """The same as plain text (TaskDialog fallback)."""
-    lines = ['Benefits']
-    lines += ['  + ' + p for p in PROS]
-    lines += ['', 'Drawbacks']
-    lines += ['  - ' + c for c in CONS]
-    return '\n'.join(lines)
-
 
 # ─── Settings ──────────────────────────────────────────────────────────────────
 
@@ -260,14 +188,17 @@ def options():
 
 
 def effective(opts):
-    """What actually acts: with 'model' off (the default) only 'keep' stays,
-    every option that draws on or moves the model is off."""
-    opts = dict(opts)
-    if not opts.get('model'):
-        for name in opts:
-            if name not in ('model', 'keep'):
-                opts[name] = False
-    return opts
+    """{name: bool} of ACTS + 'model': what the main thread does. Glow stays off for the
+    session once Revit refused to draw it."""
+    model = bool(opts.get('model'))
+    out = dict((name, model and name not in _session['refused']) for name in ACTS)
+    out['model'] = model
+    return out
+
+
+def usable(name, opts):
+    """False while the option this one needs is off: ticking it would do nothing."""
+    return bool(opts.get(NEEDS.get(name), True))
 
 
 def on_model():
@@ -275,12 +206,21 @@ def on_model():
 
 
 def set_option(name, value):
-    for opt, key, _default in OPTIONS:
-        if opt == name:
-            _save(key, bool(value))
-            _cache['mtime'] = None
-            return bool(value)
-    raise KeyError(name)
+    if name not in OPTION_LABELS:
+        raise KeyError(name)
+    set_options({name: value})
+    return bool(value)
+
+
+def set_options(values):
+    """Save the options that differ from now, in one write: all of them or none (raises).
+    The others stay unwritten, so a saved key always means a choice."""
+    now = options()
+    changed = dict((key, bool(values[name])) for name, key, _default in OPTIONS
+                   if name in values and bool(values[name]) != now[name])
+    if changed and _paths().set_settings(changed) is False:
+        raise IOError('mcp_paths.json could not be written (locked or read-only)')
+    _cache['mtime'] = None
 
 
 def speed():
@@ -356,53 +296,6 @@ def options_text():
 
 
 # ─── Pure helpers ──────────────────────────────────────────────────────────────
-
-def agent_key(agent):
-    key = (agent or '').strip().lower()
-    if key in _ALIASES:
-        return _ALIASES[key]
-    if key in AGENTS or '/' in key:
-        return key
-    for prefix, name in _ALIAS_PREFIXES:
-        if key == prefix or key.startswith(prefix + '-') or key.startswith(prefix + '_'):
-            return name
-    return key
-
-
-def pretty_agent(name):
-    """A raw MCP client id as a tag: 'acme-bot-mcp-client' -> 'Acme Bot'
-    (noise and version dropped, title case, at most NAME_MAX characters)."""
-    text = ' '.join('{}'.format(name or '').split())
-    for _ in range(3):
-        text = _AGENT_NOISE.sub('', _AGENT_VERSION.sub('', text))
-    words = [w for w in re.split(r'[-_./\s]+', text) if w]
-    if not words:
-        return 'Agent'
-    text = ' '.join(w.upper() if w.lower() in _ACRONYMS else w[0].upper() + w[1:]
-                    for w in words)
-    return text if len(text) <= NAME_MAX else text[:NAME_MAX - 1].rstrip() + '…'
-
-
-def agent_style(agent):
-    """(tag, '#RRGGBB') for a bridge agent id or MCP client name. An id
-    "claude-desktop/arch" (one chat of a client) is "Claude · arch" in a
-    colour of its own."""
-    key = agent_key(agent)
-    if key in AGENTS:
-        return AGENTS[key]
-    if not key:
-        return AGENTS['mcp-client']
-    total = 0
-    for ch in key:
-        total = (total * 31 + ord(ch)) % 1000003
-    color = _SPARE[total % len(_SPARE)]
-    if '/' in key:
-        base, alias = key.split('/', 1)
-        base = agent_key(base)
-        tag = AGENTS[base][0] if base in AGENTS else pretty_agent(base)
-        return (u'{} · {}'.format(tag, alias[:10]), color)
-    return (pretty_agent(agent), color)
-
 
 def action_style(action):
     """(label, glyph, colour) of an ACTIONS key; unknown -> modify."""
@@ -572,21 +465,10 @@ def project(point, origin, right, up, model_w, model_h, rect):
     return x, y
 
 
-def screen_box(corners, origin, right, up, model_w, model_h, rect):
-    """Screen bounds of 3D box corners, clipped to rect; None when outside."""
-    pts = [project(c, origin, right, up, model_w, model_h, rect) for c in corners]
-    x0 = min(p[0] for p in pts)
-    x1 = max(p[0] for p in pts)
-    y0 = min(p[1] for p in pts)
-    y1 = max(p[1] for p in pts)
-    left, top, r, bottom = rect
-    if x1 < left or x0 > r or y1 < top or y0 > bottom:
-        return None
-    return (max(x0, left), max(y0, top), min(x1, r), min(y1, bottom))
-
-
-def size_label(width_ft, height_ft):
-    """'1200 × 300' in mm, as the box badge."""
+def size_label(width_ft, height_ft=None):
+    """'1200 × 300' in mm, as the box badge; '1200' without a second size."""
+    if height_ft is None:
+        return '{}'.format(int(round(width_ft * _FT_TO_MM)))
     return '{} × {}'.format(int(round(width_ft * _FT_TO_MM)),
                                  int(round(height_ft * _FT_TO_MM)))
 
@@ -616,11 +498,6 @@ def union_rect(rects):
             max(r[2] for r in rects), max(r[3] for r in rects))
 
 
-def moved(old, new, tolerance=3.0):
-    """True when a screen box moved or resized by more than `tolerance` px."""
-    return any(abs(a - b) > tolerance for a, b in zip(old, new))
-
-
 def _round_all(value, digits):
     if value is None:
         return None
@@ -646,17 +523,21 @@ def overlap_px(a, b):
 
 
 def front_hides(front_is_revit, revit_minimized, front_rect, overlay_rect, min_px=16):
-    """Whether the topmost overlay must hide. It used to hide whenever Revit
-    was not the foreground app, so while the user typed in the AI app (the
-    normal MCP case) the cursors vanished and flashed back on every call.
-    Now it hides only when Revit is minimized or the app in front actually
-    covers the views the overlay draws over."""
+    """Whether the topmost overlay must hide: only when Revit is minimized or
+    the app in front covers the views it draws over (it used to hide whenever
+    Revit was not in front, so cursors flashed while the user typed in the AI
+    app)."""
     if revit_minimized:
         return True
     if front_is_revit or front_rect is None or overlay_rect is None:
         return False
     w, h = overlap_px(front_rect, overlay_rect)
     return w >= min_px and h >= min_px     # a window edge touching is not covering
+
+
+def moved(old, new, tolerance=3.0):
+    """True when a screen box moved or resized by more than `tolerance` px."""
+    return any(abs(a - b) > tolerance for a, b in zip(old, new))
 
 
 # First word of a tool / operation -> what the caption says the agent is doing.
@@ -1090,6 +971,37 @@ def current_task(plan):
     return 'Step {}/{} · {}'.format(step, len(tasks), tasks[step - 1])
 
 
+def track_files(files, agent, document, background=False, now=0.0):
+    """Count one call of `agent` in `document`.
+    files: {document: {'background': bool, 'agents': {agent: [calls, last call]}}}."""
+    document = u'{}'.format(document or '').strip()
+    if not document:
+        return
+    entry = files.setdefault(document, {'background': False, 'agents': {}})
+    entry['background'] = bool(background)
+    seen = entry['agents'].setdefault(agent_key(agent) or 'mcp-client', [0, 0.0])
+    seen[0] += 1
+    seen[1] = now
+
+
+def files_rows(files, now, limit=FILES_MAX):
+    """HUD rows, most recent file first: {'document', 'background',
+    'agents': [(agent, calls, active)], 'shared'}. active = a call in the
+    last FILES_FRESH_S; shared = two or more agents active in the file."""
+    rows = []
+    for document, entry in files.items():
+        agents = [(a, v[0], now - v[1] <= FILES_FRESH_S)
+                  for a, v in sorted(entry['agents'].items()) if now - v[1] <= FILES_KEEP_S]
+        if not agents:
+            continue
+        last = max(v[1] for v in entry['agents'].values())
+        rows.append((last, {'document': document, 'background': entry['background'],
+                            'agents': agents,
+                            'shared': len([a for a in agents if a[2]]) > 1}))
+    rows.sort(key=lambda r: (-r[0], r[1]['document']))
+    return [r[1] for r in rows[:limit]]
+
+
 def _short(value, limit=24):
     text = '{}'.format(value if value is not None else '')
     text = '""' if text == '' else text
@@ -1157,12 +1069,13 @@ def offscreen_markers(rect, points, margin=18.0):
     return out
 
 
-# ─── Cursor tags, parking, crew (v3; plan in t3lab-revit-api dev/plan/) ─────
+# ─── Cursor tags, parking, crew (v3, t3lab-revit-api dev/plan/agent-cursors-v3-study.md) ────
 
 _TAG_STATE = {'waiting': '#F59E0B', 'failed': '#DC2626'}
 _TAG_GROUND = {'light': '#FFFFFF', 'dark': '#1E2430'}
 _TAG_INK = {'light': '#1F2937', 'dark': '#F8FAFC'}
-TAG_WASH = {'light': 46, 'dark': 110}       # >= 4.5:1 with the ink for every colour
+TAG_WASH = {'light': 46, 'dark': 110}       # >= 4.5:1 with the ink for every AGENTS colour
+POINTER_MIN = 1.6           # weakest default on white is 2.1:1
 
 
 def tag_style(color, state='idle', theme='light'):
@@ -1172,7 +1085,22 @@ def tag_style(color, state='idle', theme='light'):
     (2026-11-25); this is 10:1 light, 6:1 dark. waiting = amber, failed = red."""
     theme = 'dark' if theme == 'dark' else 'light'
     base = _TAG_STATE.get(state, color)
-    return blend(base, _TAG_GROUND[theme], TAG_WASH[theme]), base, _TAG_INK[theme]
+    wash, ink = TAG_WASH[theme], _TAG_INK[theme]
+    fill = blend(base, _TAG_GROUND[theme], wash)
+    while contrast(ink, fill) < 4.5 and wash > 0:       # a colour the user picked
+        wash -= 10
+        fill = blend(base, _TAG_GROUND[theme], wash)
+    return fill, base, ink
+
+
+def pointer_edge(color, theme='light'):
+    """Outline of a pointer, '' = none (the default: owner, 2026-11-17). Only a colour
+    that would vanish gets one: on a white view, or on the dark theme."""
+    if contrast(color, '#FFFFFF') < POINTER_MIN:
+        return _TAG_INK['light']
+    if theme == 'dark' and contrast(color, _TAG_GROUND['dark']) < POINTER_MIN:
+        return _TAG_INK['dark']
+    return ''
 
 
 _SINGULAR = {'Furniture': 'Furniture', 'Casework': 'Casework', 'Topography': 'Topography',
@@ -1298,16 +1226,6 @@ HUD_PALETTES = {
               'faint': '#9CA3AF', 'accent': '#EA680C', 'on_accent': '#FFFFFF', 'ok': '#16A34A',
               'bad': '#DC2626', 'warn': '#B45309', 'info': '#2563EB', 'track': '#D1D5DB'},
 }
-
-# Options drawer (⚙): group -> option names, in OPTIONS terms.
-OPTION_GROUPS = (
-    ('Show', ('model',)),
-    ('View', ('follow', 'zoom', 'tile')),
-    ('Selection', ('select',)),
-    ('Effects', ('glow', 'trail', 'ripple', 'labels', 'crew')),
-    ('Bar', ('keep',)),
-)
-
 
 def hud_palette(theme):
     return HUD_PALETTES['light' if theme == 'light' else 'dark']
@@ -1634,20 +1552,6 @@ def project_perspective(point, cam, rect):
             bottom - (p[1] - v0) / (v1 - v0) * (bottom - top))
 
 
-def perspective_box(corners, cam, rect):
-    """Screen bounds of 3D box corners in a perspective view, clipped; None
-    when any corner is behind the eye or the box is off screen."""
-    pts = [project_perspective(c, cam, rect) for c in corners]
-    if any(p is None for p in pts):
-        return None
-    x0, x1 = min(p[0] for p in pts), max(p[0] for p in pts)
-    y0, y1 = min(p[1] for p in pts), max(p[1] for p in pts)
-    left, top, r, bottom = rect
-    if x1 < left or x0 > r or y1 < top or y0 > bottom:
-        return None
-    return (max(x0, left), max(y0, top), min(x1, r), min(y1, bottom))
-
-
 # ─── Revit snapshot (main thread) ──────────────────────────────────────────────
 
 def _xyz(p):
@@ -1738,19 +1642,97 @@ def _dimension_value(elem):
         return ''
 
 
+def _placed_views(doc, sheet):
+    """[(view, to_sheet, area)] of the model views on a sheet, the largest scale first.
+    to_sheet / area: agent_cursors_geometry.port_geo. A split crop gives one entry per
+    part. Schedules, legends and perspective views have no such map: left out."""
+    from Autodesk.Revit.DB import XYZ
+    out = []
+    for pid in list(sheet.GetAllViewports())[:MAX_PLACED]:
+        try:
+            port = doc.GetElement(pid)
+            view = doc.GetElement(port.ViewId)
+            if not view.HasViewTransforms() or getattr(view, 'IsPerspective', False):
+                continue
+            place = port.GetProjectionToSheetTransform()
+            edge = port.GetBoxOutline()
+            whole = (edge.MinimumPoint.X, edge.MinimumPoint.Y,
+                     edge.MaximumPoint.X, edge.MaximumPoint.Y)
+            for part in view.GetModelToProjectionTransforms():
+                flat = part.GetModelToProjectionTransform()
+
+                def to_sheet(p, flat=flat, place=place):
+                    q = place.OfPoint(flat.OfPoint(XYZ(*p)))
+                    return q.X, q.Y
+                loop, area = part.GetBoundary(), whole
+                if loop is not None:
+                    pts = [to_sheet(_xyz(c.GetEndPoint(k))) for c in loop for k in (0, 1)]
+                    area = (max(whole[0], min(p[0] for p in pts)),
+                            max(whole[1], min(p[1] for p in pts)),
+                            min(whole[2], max(p[0] for p in pts)),
+                            min(whole[3], max(p[1] for p in pts)))
+                out.append((view, to_sheet, area))
+        except Exception:
+            continue
+    out.sort(key=lambda v: v[0].Scale)
+    return out
+
+
+def _sheet_boxes(doc, geo, ids):
+    """_boxes() on a sheet: what is on the sheet itself, then each element once, in the
+    placed view that shows it largest. All of it moves with the sheet's camera."""
+    from core.agent_cursors_geometry import port_geo
+    out = _view_boxes(doc, geo, ids)
+    away = dict(geo['away'])
+    for view, to_sheet, area in _placed_views(doc, geo['view']):
+        found = set(b['id'] for b in out)
+        left = [i for i in ids if i not in found]
+        if not left or len(out) >= MAX_TARGETS:
+            break
+        port = port_geo(geo, to_sheet, area)
+        if port is None:
+            continue
+        port['view'] = view
+        out.extend(_view_boxes(doc, port, left)[:MAX_TARGETS - len(out)])
+        for i, point in port['away'].items():
+            away.setdefault(i, point)
+    found = set(b['id'] for b in out)
+    geo['offscreen'].extend(p for i, p in away.items() if i not in found)
+    return out
+
+
 def _boxes(doc, geo, ids):
-    """[{'id', 'box', 'size', 'label', 'category', 'line'}] of the ids shown
-    in one view (orthographic or perspective), at most MAX_TARGETS. line =
-    screen (start, end) of a line-based element, else None."""
+    """The ids shown in one view, at most MAX_TARGETS (see _view_boxes)."""
+    if not (geo.get('ortho') or geo.get('persp')) or not ids:
+        return []
+    geo.setdefault('offscreen', [])
+    if hasattr(geo['view'], 'GetAllViewports'):
+        return _sheet_boxes(doc, geo, ids)
+    out = _view_boxes(doc, geo, ids)
+    geo['offscreen'].extend(geo['away'].values())
+    return out
+
+
+def _view_boxes(doc, geo, ids):
+    """[{'id', 'box', 'size', 'label', 'category', 'line', 'outline', 'aim',
+    'clip'}] of the ids shown in one view (orthographic or perspective), at
+    most MAX_TARGETS. line = screen (start, end) of a line-based element, else
+    None. outline / aim: agent_cursors_geometry.on_screen; clip = the view, or its
+    area on a sheet. geo['away'] = {id: screen point} of those outside clip."""
     out = []
     persp = geo.get('persp')
-    if not (geo.get('ortho') or persp) or not ids:
-        return out
+    clip = geo.get('clip', geo['rect'])
     from Snippets._compat import make_eid
+    from core.agent_cursors_geometry import read_shape, true_size, on_screen
     view = geo['view']
     shown = _shown_in(doc, view, ids)
     right, up = (persp['right'], persp['up']) if persp else (geo['right'], geo['up'])
-    geo.setdefault('offscreen', [])
+
+    def to_px(p):
+        if persp:
+            return project_perspective(p, persp, geo['rect'])
+        return project(p, geo['origin'], right, up, geo['w'], geo['h'], geo['rect'])
+    away = geo['away'] = {}
     for i in ids:
         if i not in shown:
             continue
@@ -1768,27 +1750,25 @@ def _boxes(doc, geo, ids):
             if bb.Transform is not None and not bb.Transform.IsIdentity:
                 from Autodesk.Revit.DB import XYZ
                 pts = [_xyz(bb.Transform.OfPoint(XYZ(*p))) for p in pts]
-            if persp:
-                box = perspective_box(pts, persp, geo['rect'])
-            else:
-                box = screen_box(pts, geo['origin'], right, up, geo['w'], geo['h'], geo['rect'])
-            if box is None:
+            lo, hi = [tuple(pick(p[k] for p in pts) for k in range(3)) for pick in (min, max)]
+            shape = read_shape(elem, lo, hi)
+            seen = on_screen(shape, to_px, right, up, clip) if clip else None
+            if seen is None:
                 # In the view but off screen: an edge arrow points at it.
                 mid = tuple((lo_ + hi_) / 2.0 for lo_, hi_ in zip(pts[0], pts[-1]))
-                centre = (project_perspective(mid, persp, geo['rect']) if persp else
-                          project(mid, geo['origin'], right, up, geo['w'], geo['h'], geo['rect']))
+                centre = to_px(mid)
                 if centre is not None:
-                    geo['offscreen'].append(centre)
+                    away[i] = centre
                 continue
-            ext = (hi.X - lo.X, hi.Y - lo.Y, hi.Z - lo.Z)
-            w = abs(sum(ext[k] * abs(right[k]) for k in range(3)))
-            h = abs(sum(ext[k] * abs(up[k]) for k in range(3)))
             try:
                 cat = elem.Category.Name if elem.Category is not None else ''
             except Exception:
                 cat = ''
-            size = (_dimension_value(elem) if cat == 'Dimensions' else '') or size_label(w, h)
-            out.append({'id': i, 'box': box, 'size': size, 'label': badge_text(cat, size),
+            size = (_dimension_value(elem) if cat == 'Dimensions' else '') or size_label(
+                *true_size(shape, right, up))
+            out.append({'id': i, 'box': seen['box'], 'outline': seen['outline'],
+                        'aim': seen['aim'], 'clip': clip, 'port': 'clip' in geo,
+                        'size': size, 'label': badge_text(cat, size),
                         'category': cat, 'line': _line_ends(elem, geo, persp, right, up)})
         except Exception:
             continue
@@ -1859,6 +1839,7 @@ def _pre_snapshot(app, ids, views=None):
 
 # ─── Model interaction (main thread) ──────────────────────────────────────────
 
+MAX_PLACED = 30             # viewports read on one sheet
 _NOT_OPENABLE = ('Internal', 'ProjectBrowser', 'SystemBrowser', 'Undefined')
 
 
@@ -1918,6 +1899,26 @@ def _follow_views(uidoc, task, action, ids):
     return out
 
 
+def _sheet_corners(doc, sheet, ids):
+    """((l, b, 0), (r, t, 0)) ft on the sheet of the ids in the first placed view that
+    shows any, else None."""
+    from Snippets._compat import make_eid
+    for view, to_sheet, area in _placed_views(doc, sheet):
+        pts = []
+        for i in _shown_in(doc, view, ids):
+            elem = doc.GetElement(make_eid(i))
+            bb = elem.get_BoundingBox(view) if elem is not None else None
+            if bb is not None:
+                pts += [to_sheet((x, y, z)) for x in (bb.Min.X, bb.Max.X)
+                        for y in (bb.Min.Y, bb.Max.Y) for z in (bb.Min.Z, bb.Max.Z)]
+        if pts:
+            lo = [max(area[k], min(p[k] for p in pts)) for k in (0, 1)]
+            hi = [min(area[k + 2], max(p[k] for p in pts)) for k in (0, 1)]
+            if lo[0] < hi[0] and lo[1] < hi[1]:
+                return (lo[0], lo[1], 0.0), (hi[0], hi[1], 0.0)
+    return None
+
+
 def _zoom_to(uidoc, ids):
     """Zoom the active view to targets it shows but has off screen."""
     try:
@@ -1927,6 +1928,10 @@ def _zoom_to(uidoc, ids):
         view = doc.ActiveView
         shown = _shown_in(doc, view, ids)
         lo = hi = None
+        if not shown and hasattr(view, 'GetAllViewports'):
+            corners = _sheet_corners(doc, view, ids)
+            if corners is not None:
+                lo, hi = XYZ(*corners[0]), XYZ(*corners[1])
         for i in ids:
             if i not in shown:
                 continue
@@ -1938,7 +1943,8 @@ def _zoom_to(uidoc, ids):
             hi = bb.Max if hi is None else XYZ(max(hi.X, bb.Max.X), max(hi.Y, bb.Max.Y), max(hi.Z, bb.Max.Z))
         if lo is None:
             return False
-        pad = max(2.0, 0.25 * max(hi.X - lo.X, hi.Y - lo.Y, hi.Z - lo.Z))
+        least = 0.1 if hasattr(view, 'GetAllViewports') else 2.0        # ft of paper / of model
+        pad = max(least, 0.25 * max(hi.X - lo.X, hi.Y - lo.Y, hi.Z - lo.Z))
         lo = XYZ(lo.X - pad, lo.Y - pad, lo.Z - pad)
         hi = XYZ(hi.X + pad, hi.Y + pad, hi.Z + pad)
         for uv in uidoc.GetOpenUIViews():
@@ -1983,12 +1989,13 @@ def _tile(app):
 def _agent_of(task):
     agent = getattr(task, 'agent', None)
     audit = getattr(task, 'audit', None)
-    agent = agent or getattr(audit, 'agent', None)
+    # A stamped member (one chat of a client) gets a cursor of its own.
+    agent = getattr(audit, 'member', None) or agent or getattr(audit, 'agent', None)
     if agent:
         return agent
     source = getattr(task, 'source', None) or getattr(audit, 'source', '')
-    # No name at all: say "AI app", never guess one (2026-11-17: Antigravity
-    # was shown as Claude).
+    # No name at all: "AI app", never a guess (2026-11-17: Antigravity was
+    # shown as Claude).
     return 't3lab-assistant' if source == 'assistant' else 'mcp-client'
 
 
@@ -2009,18 +2016,21 @@ _PARAM_TOOLS = {
     'rename_element': ((), 'new_name'),
 }
 # Per Revit session: who edited what, the agents' goals, the select event.
-_session = {'touched': {}, 'goals': {}, 'plans': {}, 'select_event': None, 'select_cls': None,
-            'call': None, 'watch': None}
+_session = {'touched': {}, 'goals': {}, 'plans': {}, 'files': {}, 'select_event': None,
+            'select_cls': None, 'call': None, 'watch': None, 'refused': set()}
 _WATCH_KEY = 'T3Lab.AgentCursors.DocumentChanged'
 
 
 def _on_changed(sender, args):
     """DocumentChanged: ids the running call added / modified. Never raises."""
     call = _session.get('call')
-    if call is None:
-        return
     try:
         from Snippets._compat import eid_value
+        if call is None:                # the user, or another tool: move what is drawn
+            if _tracker.watching():
+                _tracker.changed(eid_value(e) for ids in (args.GetModifiedElementIds(),
+                                                          args.GetDeletedElementIds()) for e in ids)
+            return
         for kind, ids in (('added', args.GetAddedElementIds()),
                           ('modified', args.GetModifiedElementIds())):
             keep = call[kind]
@@ -2134,13 +2144,15 @@ def _hwnd(app):
 
 
 def _window_rect(hwnd):
-    """Screen rect (px) of a window handle, or None."""
+    """Screen px (l, t, r, b) of a window, None when it is minimized or gone."""
     try:
         import ctypes
         from ctypes import wintypes
         r = wintypes.RECT()
         h = hwnd.ToInt64() if hasattr(hwnd, 'ToInt64') else int(hwnd)
-        if ctypes.windll.user32.GetWindowRect(ctypes.c_void_p(h), ctypes.byref(r)):
+        user32 = ctypes.windll.user32
+        if (h and not user32.IsIconic(ctypes.c_void_p(h))
+                and user32.GetWindowRect(ctypes.c_void_p(h), ctypes.byref(r))):
             return (float(r.left), float(r.top), float(r.right), float(r.bottom))
     except Exception:
         pass
@@ -2296,6 +2308,36 @@ def _ui_stops(app, tool, args, action, shown_rects, categories=()):
         return []
 
 
+def _visible_geos(app):
+    """(document key, [geo]) of the views on screen, the active one first."""
+    doc, geos, active = _open_views(app)
+    if doc is None or active is None:
+        return None, []
+    return _doc_key(doc), [geos[i] for i in visible_views([g['rect'] for g in geos], active)]
+
+
+def _doc_key(doc):
+    return (doc.Title, doc.PathName)
+
+
+def _measure(app, ids):
+    snap = _snapshot(app, ids)
+    return snap['views'] if snap is not None else None
+
+
+def _send(name, *args):
+    if _state.get('overlay') is not None:
+        _state['overlay'].call(name, *args)
+
+
+def _drawn():
+    ov = _state.get('overlay')
+    return is_enabled() and ov is not None and ov.alive and ov.drawn
+
+
+_tracker = agent_cursors_camera.Tracker(_visible_geos, _measure, _send, _drawn)
+
+
 def before(app, task):
     """Ahead of the tool: show the agent working, remember the boxes a delete /
     move will change and the values an edit will overwrite. Never raises;
@@ -2315,7 +2357,7 @@ def before(app, task):
             doc, geos, active = views
             if active is not None:
                 # Elements the call names: framed while it runs, cursor on them.
-                # Bar only (the default): no boxes to measure.
+                # Bar only (On model off): nothing to measure.
                 boxes = []
                 model = on_model()
                 if model and ids and action in ('delete', 'modify'):
@@ -2324,14 +2366,14 @@ def before(app, task):
                 elif model and ids:
                     boxes = _boxes(doc, geos[active], ids)
                 shown = [geos[i]['rect'] for i in visible_views([g['rect'] for g in geos], active)]
-                # Project Browser / Properties on the way, like a person would
-                # (on the model only: the bar draws no cursor).
-                ui = task._cursor_ui = _ui_stops(app, tool, args, action, shown) if model else []
+                # Project Browser / Properties on the way, like a person would.
+                ui = task._cursor_ui = (_ui_stops(app, tool, args, action, shown)
+                                        if model else [])
                 agent = _agent_of(task)
                 _overlay(_hwnd(app)).call(
                     'working', agent, action, describe_call(tool, args, len(ids)), tool,
                     geos[active]['rect'], task_text=_task_text(task, agent),
-                    targets=[b['box'] for b in boxes[:MAX_STOPS]],
+                    targets=boxes[:MAX_STOPS],
                     canvas=union_rect(shown + [st['rect'] for st in ui]), ui=ui,
                     subject=object_caption([(b['category'], b['size']) for b in boxes]))
             elif _state.get('overlay') is not None:
@@ -2401,15 +2443,29 @@ def notify(app, task):
         failed = bool(getattr(task, 'exception', None)) or (
             isinstance(result, dict) and bool(result.get('error')))
         action = classify_action(tool, args, result)
-        ids = [] if failed else extract_ids(args, result)
+        # A call on a file that is open but not active: its ids are not the
+        # active document's, so nothing is boxed, followed or selected.
+        background = isinstance(result, dict) and bool(result.get('background_document'))
+        ids = [] if failed or background else extract_ids(args, result)
         agent = _agent_of(task)
         started = True
-        opts = effective(options())     # bar only: nothing below touches the model
+        opts = effective(options())     # On model off: nothing below touches the model
+        if agent_cursors_camera.user_busy(_tracker.user_moved, time.time()):
+            # The user is moving the view: never take it from them. Edge arrows point
+            # at what is off screen, and Go to (a step on the bar) gets there.
+            opts.update(follow=False, tile=False, zoom=False)
         uidoc = app.ActiveUIDocument
+        document = ''
+        try:
+            document = (result.get('document') if background
+                        else uidoc.Document.Title if uidoc is not None else '') or ''
+        except Exception:
+            pass
+        track_files(_session['files'], agent, document, background, time.time())
         # What Revit says the call added / modified (code returns no ids).
         call, _session['call'] = _session.get('call'), None
         fresh, label, touch, made = [], '', action, []
-        if call and not failed and uidoc is not None:
+        if call and not failed and not background and uidoc is not None:
             added = _real_elements(uidoc.Document, call['added'])
             changed = [] if ids or added else _real_elements(uidoc.Document, call['modified'])
             if added or changed:
@@ -2424,7 +2480,7 @@ def notify(app, task):
                 fresh = [i for i, _c in named]
         followed = []
         pre = getattr(task, '_cursor_pre', None)
-        if uidoc is not None and not failed:
+        if uidoc is not None and not failed and not background:
             if opts['follow']:
                 followed = _follow_views(uidoc, task, action, ids)
                 if followed:
@@ -2432,9 +2488,8 @@ def notify(app, task):
             if opts['select'] and ids and action != 'delete':
                 _select(uidoc, ids)
         if uidoc is None:
-            # No document: nothing to draw (finally: done). Before Glow, which
-            # cannot draw without one and would switch itself off for good.
-            return
+            return              # no document: nothing to draw (finally: done)
+        where = _doc_key(uidoc.Document)
         tiled = False
         if opts['tile'] and any(new for _v, _n, new in followed):
             if len(list(uidoc.GetOpenUIViews())) >= 2:
@@ -2446,9 +2501,9 @@ def notify(app, task):
             from core import agent_cursors_glow
             if opts['glow']:
                 if not agent_cursors_glow.update(app, sorted(_session['touched'])):
-                    # Revit refused the DirectContext3D server: switch Glow off
-                    # and say so, instead of failing on every call.
-                    set_option('glow', False)
+                    # Revit refused the DirectContext3D server: no Glow this session,
+                    # instead of failing on every call.
+                    _session['refused'].add('glow')
                     agent_cursors_glow.stop(app)
                     _overlay(_hwnd(app)).call(
                         'notice', 'Glow turned off: this Revit could not draw it.')
@@ -2460,6 +2515,7 @@ def notify(app, task):
         touched = len(_session['touched'])
         goal = _session['goals'].get(agent_key(agent) or 'mcp-client', '')
         task_text = _task_text(task, agent)
+        ui = getattr(task, '_cursor_ui', None)
 
         def finish():
             ended = False
@@ -2474,25 +2530,31 @@ def notify(app, task):
                 if (opts['zoom'] and ids and not snap['any_box'] and action != 'delete'
                         and uidoc is not None and _zoom_to(uidoc, ids)):
                     snap = _snapshot(app, ids) or snap
-                ui = getattr(task, '_cursor_ui', None)
-                if not ui and opts['model']:
+                stops = ui
+                if opts['model'] and not stops and not background:
                     # Code names no tool: what it made says where a person would go.
-                    ui = _ui_stops(app, tool, args, action,
-                                   [g['rect'] for g in snap['views']], sorted(set(made)))
+                    stops = _ui_stops(app, tool, args, action,
+                                      [g['rect'] for g in snap['views']], sorted(set(made)))
+                if opts['model']:
+                    _tracker.follow(app, where, snap['views'], agent, ids[:MAX_CAPTURE])
                 _overlay(_hwnd(app)).call(
                     'show', agent, action, tool, failed, snap, followed, args=args,
+                    goto=(where, snap['active']['id'], ids[:MAX_CAPTURE])
+                    if ids and action != 'delete' and not background else None,
                     n_targets=len(ids), changes=changes, clashes=clashes,
                     touched=touched, goal=goal, task_text=task_text,
-                    created=label, fresh=fresh, ui=ui or [])
+                    document=document if background else '', created=label, fresh=fresh,
+                    ui=stops or [])
                 ended = True
+                _overlay(_hwnd(app)).call('files', files_rows(_session['files'], time.time()))
             except Exception:
                 pass
             finally:
                 if not ended:
                     _done(task, agent, action, tool, failed, args)
 
-        # Opening views and the posted Tile land AFTER this event returns:
-        # measured now, every box and the cursor sat where the views used to
+        # Opened views and the posted Tile land AFTER this event returns:
+        # measured now, the boxes and the cursor sat where the views used to
         # be. Measure once Revit has laid the views out.
         handed = True
         if (followed or tiled) and _when_settled(app, finish):
@@ -2631,11 +2693,25 @@ def waiting(agent, tool, arguments=None, on=True):
     """A call waits for the user's OK (approval dialog): pulse the cursor.
     Any thread; never raises."""
     try:
-        if is_enabled() and _state.get('overlay') is not None:
-            _state['overlay'].call('waiting', agent or 'mcp-client', tool,
-                                   describe_call(tool, arguments), bool(on))
+        if not is_enabled():
+            return
+        rect = None
+        if on and _state.get('overlay') is None and sys.platform == 'cli':
+            # The first call of the session already asks (2026-12-23: nothing showed).
+            # No Revit API on this thread: the bar goes over Revit's own window.
+            hwnd = _main_window()
+            rect = _window_rect(hwnd)
+            if rect is not None:
+                _overlay(hwnd, theme=False)
+        _send('waiting', agent or 'mcp-client', tool, describe_call(tool, arguments), bool(on),
+              rect)
     except Exception:
         pass
+
+
+def _main_window():
+    from System.Diagnostics import Process
+    return Process.GetCurrentProcess().MainWindowHandle
 
 
 # ─── Select touched (HUD button -> ExternalEvent -> main thread) ──────────────
@@ -2661,11 +2737,7 @@ def _ensure_select_event():
                     actions, _session['ui_actions'] = _session.get('ui_actions') or [], []
                     for action in actions or ['select']:
                         try:
-                            if action == 'idle':        # agents went quiet: Glow off
-                                from core import agent_cursors_glow
-                                agent_cursors_glow.stop(uiapp)
-                            else:
-                                _select(uiapp.ActiveUIDocument, touched_ids())
+                            _run_ui(uiapp, action)
                         except Exception:
                             pass
 
@@ -2678,8 +2750,49 @@ def _ensure_select_event():
     return _session['select_event']
 
 
+def _run_ui(app, action):
+    """Main thread: one action the bar asked for (_raise_ui)."""
+    if action == 'idle':                # agents went quiet: Glow off
+        from core import agent_cursors_glow
+        agent_cursors_glow.stop(app)
+    elif action == 'replay':
+        doc, geos = _visible_geos(app)
+        light = [agent_cursors_camera.light(g) for g in geos]
+        _tracker.follow(app, doc, geos, '', ())
+        _send('replay', light)
+    elif isinstance(action, tuple):
+        problem = _go_to(app, *action)
+        if problem:
+            _send('notice', problem)
+    else:
+        _select(app.ActiveUIDocument, touched_ids())
+
+
+def _go_to(app, where, view_id, ids):
+    """Show the elements of one step: in the active view when it shows them, else in the
+    view the step was drawn in. The reason when that is not possible, else ''."""
+    from Snippets._compat import eid_value, make_eid
+    uidoc = app.ActiveUIDocument
+    if uidoc is None or _doc_key(uidoc.Document) != where:
+        return 'That step was in {}. Open that file first.'.format(where[0])
+    doc = uidoc.Document
+    ids = [i for i in ids if doc.GetElement(make_eid(i)) is not None]
+    if not ids:
+        return 'The elements of that step are no longer in the model.'
+    if not _zoom_to(uidoc, ids):
+        view = doc.GetElement(make_eid(view_id))
+        if view is None or eid_value(doc.ActiveView.Id) == view_id:
+            return 'This view does not show the elements of that step.'
+        uidoc.ActiveView = view
+        if not _zoom_to(uidoc, ids):
+            return 'No open view shows the elements of that step.'
+    _select(uidoc, ids)
+    return ''
+
+
 def _raise_ui(action):
-    """Run `action` ('select' | 'idle') on Revit's main thread. Any thread."""
+    """Run `action` ('select' | 'idle' | 'replay' | (document, view id, ids) to go to) on
+    Revit's main thread. Any thread. False before the first call: no event yet."""
     event = _session.get('select_event')
     if event is not None:
         try:
@@ -2694,6 +2807,55 @@ def _raise_ui(action):
 def select_touched():
     """HUD button: select every element the agents changed. Any thread."""
     return _raise_ui('select')
+
+
+def replay():
+    """HUD button: replay where the elements are on screen now."""
+    return _raise_ui('replay')
+
+
+def go_to(target):
+    """HUD: a click on a step of the feed (show(goto=))."""
+    return _raise_ui(tuple(target))
+
+
+def open_studio():
+    """HUD button, overlay thread: start Agent Studio in the browser."""
+    try:
+        from Services.mcp_agent_settings import open_studio as start
+        start()
+    except Exception as ex:
+        _send('notice', 'Agent Studio did not start: {}. Open it from MCP Control > Agents.'
+              .format(ex))
+
+
+def set_queue_source(fn):
+    """core.server: fn() -> conductor.snapshot(), for the Queued line on the bar."""
+    _state['queue'] = fn
+
+
+def queue_rows():
+    """[(agent, tool, seconds)] waiting for Revit, in start order. Any thread."""
+    fn = _state.get('queue')
+    try:
+        return queued(fn()) if fn is not None else []
+    except Exception:
+        return []
+
+
+def queued(snapshot):
+    """The tool calls of a conductor.snapshot() that wait for Revit."""
+    return [(t.get('agent') or 'mcp-client', t['tool'], int(t.get('waiting_s') or 0))
+            for t in snapshot.get('waiting') or ()
+            if t.get('tool') and '/' not in t['tool']]      # not tools/list, initialize
+
+
+def queue_text(rows, shown=3):
+    """'GPT 4 s · Cursor 1 s · +2 more', or ''."""
+    parts = ['{} {} s'.format(agent_style(a)[0], s) for a, _t, s in rows[:shown]]
+    if len(rows) > shown:
+        parts.append('+{} more'.format(len(rows) - shown))
+    return ' · '.join(parts)
 
 
 def agents_idle():
@@ -2817,7 +2979,8 @@ def offer(app, agent):
 
 # ─── Overlay (core/agent_cursors_overlay.py) ──────────────────────────────────
 
-_state = {'overlay': None, 'offered': False, 'theme': None}
+_overlay_lock = threading.Lock()
+_state = {'overlay': None, 'offered': False, 'theme': None, 'queue': None}
 
 
 def revit_theme():
@@ -2840,16 +3003,20 @@ def _sync_theme():
         _state['overlay'].call('set_theme', theme)
 
 
-def _overlay(hwnd):
+def _overlay(hwnd, theme=True):
     """The overlay host (its own UI thread under IronPython, see
-    agent_cursors_overlay.OverlayHost); .call(method, ...) posts to it."""
-    ov = _state.get('overlay')
-    if ov is None or not ov.alive:
-        from core.agent_cursors_overlay import OverlayHost
-        ov = OverlayHost(hwnd, {'select_touched': select_touched, 'answer': answer,
-                                'idle': agents_idle,
-                                'pause': set_paused})
-        _state['overlay'] = ov
-        _state['theme'] = None
-        _sync_theme()
+    agent_cursors_overlay.OverlayHost); .call(method, ...) posts to it.
+    theme False: not on Revit's thread, the next call reads the theme."""
+    with _overlay_lock:             # a call that waits for an OK comes from its own thread
+        ov = _state.get('overlay')
+        if ov is None or not ov.alive:
+            from core.agent_cursors_overlay import OverlayHost
+            ov = OverlayHost(hwnd, {'select_touched': select_touched, 'answer': answer,
+                                    'idle': agents_idle, 'replay': replay, 'goto': go_to,
+                                    'studio': open_studio, 'queue': queue_rows,
+                                    'pause': set_paused})
+            _state['overlay'] = ov
+            _state['theme'] = None
+            if theme:
+                _sync_theme()
     return ov

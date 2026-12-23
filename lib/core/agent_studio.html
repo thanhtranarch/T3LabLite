@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Agent Studio</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#151917);--ink:light-dark(#0a0a0a,#f3f5f2);--mute:light-dark(#59625c,#a9b3ac);--line:light-dark(#dde3de,#333b36);--soft:light-dark(#f1f5f0,#212723);--hot:light-dark(#c93a31,#ff8078);--ok:light-dark(#0d7a3d,#5fd28f)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 "Segoe UI",system-ui,sans-serif;display:grid;grid-template-columns:minmax(0,1fr) 372px;overflow:hidden}
+#stage{position:relative;overflow:hidden;background:#bfe3ee;touch-action:none}
+#stage canvas{display:block;width:100%;height:100%;cursor:grab}
+#tags{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+.tag{position:absolute;left:0;top:0;background:#fff;color:#0a0a0a;border-radius:6px;padding:3px 8px;font-size:13px;line-height:1.3;white-space:nowrap;border-left:4px solid var(--c);will-change:transform}
+.tag b{display:block;font-weight:600}.tag.place{background:#0a0a0ab8;color:#fff;border:0;font-size:13px;padding:2px 8px}
+header{position:absolute;left:16px;top:14px;right:16px;display:flex;gap:10px;align-items:flex-start;flex-wrap:wrap;pointer-events:none}
+header>*{pointer-events:auto}
+h1{font-size:19px;line-height:1.2;margin:0}
+.card{background:var(--bg);border-radius:8px;padding:9px 13px}
+.card p{margin:2px 0 0;font-size:13px;color:var(--mute)}
+#ctl{display:flex;gap:6px;margin-left:auto}
+button,select,input{font:inherit;color:inherit}
+button{min-height:36px;padding:0 13px;border:1px solid var(--line);border-radius:6px;background:var(--bg);cursor:pointer}
+button:hover{background:var(--soft)}
+button.main{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+:focus-visible{outline:2px solid var(--hot);outline-offset:2px}
+aside{display:flex;flex-direction:column;border-left:1px solid var(--line);overflow:hidden}
+nav{display:flex;border-bottom:1px solid var(--line);padding:0 8px;flex:none}
+nav button{border:0;border-radius:0;min-height:46px;border-bottom:3px solid transparent;background:none;color:var(--mute)}
+nav button[aria-selected=true]{color:var(--ink);border-color:var(--ink);font-weight:600}
+section{overflow:auto;padding:14px 16px 20px;flex:1}
+section[hidden]{display:none}
+h2{font-size:15px;margin:18px 0 8px}h2:first-child{margin-top:0}
+.task{padding:10px 0;border-bottom:1px solid var(--line)}
+.task .t{display:flex;gap:8px;justify-content:space-between}.task .t span:first-child{font-weight:600}
+.st{font-size:13px;white-space:nowrap;color:var(--mute)}.st.working{color:var(--ink)}.st.done{color:var(--ok)}.st.failed{color:var(--hot);font-weight:600}
+.task .m{display:flex;gap:8px;align-items:center;margin-top:5px;font-size:13px;color:var(--mute);flex-wrap:wrap}
+select,input[type=text]{height:36px;border:1px solid var(--line);border-radius:6px;background:var(--bg);padding:0 8px}
+.dot{width:12px;height:12px;border-radius:50%;background:var(--c);flex:none;box-shadow:0 0 0 1px var(--line)}
+.bar{height:6px;border-radius:3px;background:var(--soft);margin-top:7px;overflow:hidden}.bar i{display:block;height:100%;background:var(--c)}
+form{display:flex;gap:8px;margin-top:14px;flex-wrap:wrap}form input[type=text]{flex:1 1 100%}form select{flex:1 1 140px}
+.need{background:var(--soft);border-radius:8px;padding:11px 13px;margin-bottom:12px}.need p{margin:0 0 9px}.need>div{display:flex;gap:8px}.need ul{margin:0 0 9px;padding-left:18px;font-size:13px}.need input{width:100%;margin-bottom:9px}
+.text{white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;max-height:220px;overflow:auto}
+#msg{color:var(--hot);margin:0 0 12px}.call{display:flex;gap:10px;align-items:center;justify-content:space-between;font-size:14px;padding:8px 0;border-bottom:1px solid var(--line)}
+textarea{font:inherit;color:inherit;border:1px solid var(--line);border-radius:6px;background:var(--bg);padding:7px 8px;flex:1 1 100%;resize:vertical}
+button.link{border:0;padding:0 4px;color:var(--mute);text-decoration:underline;font-size:13px;background:none}button:disabled{opacity:.5}summary{cursor:pointer;font-size:13px;color:var(--mute);padding:4px 0}#done{margin-top:16px}
+.row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:center;padding:6px 0}
+input[type=color]{width:44px;height:36px;padding:2px;border:1px solid var(--line);border-radius:6px;background:var(--bg)}
+label.ck{display:flex;gap:10px;align-items:center;min-height:36px}input[type=checkbox]{width:18px;height:18px;accent-color:var(--ink)}
+.pick{display:flex;gap:6px;flex-wrap:wrap}.pick button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+ol{list-style:none;margin:0;padding:0}ol li{display:grid;grid-template-columns:44px 12px minmax(0,1fr);gap:9px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line);font-size:14px}ol time{color:var(--mute);font-size:13px;font-variant-numeric:tabular-nums}
+.note{font-size:13px;color:var(--mute);margin:14px 0 0}
+@media(max-width:760px){body{grid-template-columns:minmax(0,1fr);grid-template-rows:52% minmax(0,1fr)}aside{border-left:0;border-top:1px solid var(--line)}header{left:10px;right:10px;top:10px}.card p{display:none}button{min-height:44px}select,input[type=text]{height:44px;font-size:16px}#ctl button{padding:0 11px}}
+</style></head><body>
+<main id="stage"><div id="tags"></div>
+<header><div class="card"><h1>Agent Studio</h1><p id="line">Loading the garden…</p></div>
+<div id="ctl"><button id="b_view">Reset view</button></div></header></main>
+<aside><nav role="tablist"><button data-t="tasks" role="tab">Tasks</button><button data-t="look" role="tab">Look</button><button data-t="log" role="tab">Activity</button></nav>
+<section id="s_tasks"><p id="msg" role="alert" hidden></p><div id="needs"></div><div id="call"></div><div id="tasks"></div>
+<form id="f"><input type="text" id="f_t" maxlength="120" placeholder="Add a task" aria-label="New task"><textarea id="f_d" maxlength="2000" rows="2" placeholder="Details (optional)" aria-label="Details"></textarea><select id="f_a" aria-label="Who does it"></select><select id="f_after" aria-label="When it can start"></select><label class="ck"><input type="checkbox" id="f_r">I review the result</label><button class="main">Add</button></form><div id="f_sel" hidden></div><div id="done"></div></section>
+<section id="s_look" hidden><h2>Agents</h2><div id="cols"></div><p class="note" style="margin:8px 0">Agent Cursors in Revit uses the same colours.</p><button id="b_colors">Reset colours</button><h2>Shape</h2><div class="pick" id="shape"></div><h2>Light</h2><div class="pick" id="light"></div><h2>Show</h2><div id="shows"></div><p style="margin:16px 0 0"><button id="b_reset">Reset look</button></p></section>
+<section id="s_log" hidden><ol id="log"></ol></section></aside>
+<script src="/three.min.js"></script>
+<script>{
+/* Agent Studio (docs/agent-studio.md). Shows /api/state; every text from the
+   server goes through textContent. */
+const $=i=>document.getElementById(i), el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
+const V=(x,z,y=0)=>new THREE.Vector3(x,y,z);
+const still=matchMedia('(prefers-reduced-motion:reduce)').matches;
+let token='';try{token=location.hash.slice(1)||sessionStorage.t3studio||'';sessionStorage.t3studio=token}catch(e){token=location.hash.slice(1)}
+history.replaceState(null,'',location.pathname);
+const api=async(path,body)=>{const r=await fetch(path,{method:body?'POST':'GET',headers:{'X-T3Lab-Studio':token,...(body?{'Content-Type':'application/json'}:{})},body:body&&JSON.stringify(body)});return r.json()};
+/* ── state ── */
+let st=null,look={shape:'Robot',light:'Day',show:{names:true,steps:true,paths:true,handoff:true,places:true,follow:false}};
+const mine={};/* colours picked here, until the server has them */
+const agents=new Map();let holder=null,focus=null,known=null,lookReady=false;
+const face=id=>st&&st.agents.find(a=>a.id===id);
+const nameOf=id=>id==='you'?'You':(face(id)||{}).name||id||'Any agent';
+const colorOf=id=>mine[id]||(face(id)||{}).color||'#94a09a';
+/* ── scene ── */
+let R=null,scene,cam,sun,hemi,pieces=[],spots,parcels=[];
+const mat=(c,o={})=>new THREE.MeshLambertMaterial({color:c,...o});
+const mesh=(g,m,x=0,y=0,z=0,p=scene)=>{const o=new THREE.Mesh(g,m);o.position.set(x,y,z);o.castShadow=o.receiveShadow=true;p.add(o);return o};
+const box=(w,h,d,c,x,y,z,p)=>mesh(new THREE.BoxGeometry(w,h,d),typeof c==='object'?c:mat(c),x,y,z,p);
+let view={a:.62,e:.72,r:36,tx:-.6,tz:1};const VIEW={...view};
+const places=[['Data hub: read without Revit',-9.5,-2.5,3.4],['Model: one call at a time',0,0,5.9],['Task board',9.2,-3.6,3.5],['Your desk',8.6,6.2,2.1]];
+function tree(x,z,s,c){const g=new THREE.Group();mesh(new THREE.CylinderGeometry(.14,.2,1.2,7),mat('#7a5a3e'),0,.6,0,g);
+ mesh(new THREE.IcosahedronGeometry(.95,1),mat(c),0,1.8,0,g);mesh(new THREE.IcosahedronGeometry(.65,1),mat(c),.5,2.4,.2,g);g.position.set(x,0,z);g.scale.setScalar(s);scene.add(g)}
+function build(){
+ R=new THREE.WebGLRenderer({antialias:true});R.setPixelRatio(Math.min(devicePixelRatio,2));R.shadowMap.enabled=true;R.shadowMap.type=THREE.PCFSoftShadowMap;
+ $('stage').prepend(R.domElement);scene=new THREE.Scene();cam=new THREE.PerspectiveCamera(36,1,.1,200);
+ hemi=new THREE.HemisphereLight();sun=new THREE.DirectionalLight();sun.position.set(-14,22,10);sun.castShadow=true;sun.shadow.mapSize.set(2048,2048);
+ Object.assign(sun.shadow.camera,{left:-19,right:19,top:19,bottom:-19,far:60});sun.shadow.bias=-.0006;scene.add(hemi,sun);
+ mesh(new THREE.CylinderGeometry(15.5,14.2,1.4,56),mat('#7fb560'),0,-.7,0);mesh(new THREE.CylinderGeometry(14.2,8,4,40),mat('#96704e'),0,-3.4,0);
+ const stone=mat('#e7dfcd'),flat=(r0,r1,x=0,z=0,m=stone,y=.02)=>{const o=mesh(new THREE.RingGeometry(r0,r1,56),m,x,y,z);o.rotation.x=-Math.PI/2;o.castShadow=false;return o};
+ flat(5.7,7.1);flat(0,4.9,0,0,mat('#d5cfc0'),.03);flat(0,2.6,-9.5,-2.5);flat(0,2.2,9.2,-3.4);flat(0,1.9,8.6,6.2);
+ for(const [x,z,w,d,r] of [[0,5.3,1.7,1.8,0],[-7.4,-1.9,2,1.3,.26],[7.4,-2.7,1.8,1.3,-.3],[7,5,1.9,1.3,.62]]){const p=box(w,.05,d,stone,x,.02,z);p.rotation.y=-r;p.castShadow=false}
+ /* pond */const w=flat(0,2.1,-3.4,-10.6,new THREE.MeshLambertMaterial({color:'#4aa8c4'}),.04);w.scale.set(1.4,1,1);
+ for(let i=0;i<13;i++){const a=i/13*6.28;mesh(new THREE.DodecahedronGeometry(.28+.12*(i%3)),mat('#a9aaa2'),-3.4+3.05*Math.cos(a),.1,-10.6+2.2*Math.sin(a))}
+ /* library */for(const [dx,dz,ry] of [[-1.5,-1,.9],[0,-1.7,0],[1.5,-1,-.9]]){const g=new THREE.Group();box(1.7,2.3,.5,'#8a5f3c',0,1.15,0,g);const cs=['#ee5a51','#14363e','#e8b64c','#5a7983','#f4efe3'];
+  for(let r=0;r<3;r++)for(let k=0;k<7;k++)box(.16,.46,.12,cs[(k*3+r)%5],-.62+k*.2,.45+r*.68,.24,g);g.position.set(-9.5+dx,0,-2.5+dz);g.rotation.y=ry;scene.add(g)}
+ /* board */{const g=new THREE.Group();box(3.2,2,.14,'#f6f3ea',0,1.75,0,g);box(3.4,.14,.2,'#8a5f3c',0,2.8,0,g);for(const x of[-1.45,1.45])box(.14,2.8,.14,'#8a5f3c',x,1.4,-.1,g);
+  notes=[];for(let i=0;i<9;i++)notes.push(box(.7,.44,.05,'#cfd6d0',-1+(i%3),2.35-Math.floor(i/3)*.6,.1,g));g.position.set(9.2,0,-4.9);g.rotation.y=-.42;scene.add(g)}
+ /* your desk */box(2,.12,1,'#8a5f3c',8.9,.9,6.6).rotation.y=-.6;for(const [x,z] of[[8.1,6.2],[9.6,7.1]])box(.12,.9,.7,'#6f4b2e',x,.45,z).rotation.y=-.6;
+ lamp=mesh(new THREE.SphereGeometry(.3,20,14),new THREE.MeshBasicMaterial({color:'#ffd9a0'}),8.9,1.35,6.6);lamp.castShadow=false;
+ /* gate */for(const x of[-1,1])box(.24,2.1,.24,'#14363e',x,1.05,5);box(2.5,.24,.3,'#14363e',0,2.15,5);gate=box(1.5,.16,.34,mat('#18a558'),0,2.15,5.02);
+ for(let i=0;i<34;i++){const a=i/34*6.283;if(Math.abs(Math.atan2(Math.sin(a-1.571),Math.cos(a-1.571)))<.26)continue;mesh(new THREE.IcosahedronGeometry(.42,0),mat('#4f8f45'),5.25*Math.cos(a),.25,5.25*Math.sin(a))}
+ /* the model: level 1 stands, the job builds the rest */
+ const wall='#f8f5ee',glass='#8cc7dc',ink='#14363e',L=new THREE.Group();scene.add(L);
+ box(5.6,.22,4.2,'#bdb6a7',0,.14,0,L);for(const z of[-1.9,1.9])box(5.2,1.9,.2,wall,0,1.2,z,L);for(const x of[-2.5,2.5])box(.2,1.9,3.8,wall,x,1.2,0,L);
+ box(5.6,.2,4.2,'#d8d2c4',0,2.25,0,L);box(.8,1.45,.1,ink,0,.97,2.02,L);for(const x of[-1.6,1.6])box(1.1,.85,.1,glass,x,1.3,2.02,L);for(const z of[-.9,.9])box(.1,.85,1,glass,2.62,1.3,z,L);
+ const P=f=>{const g=new THREE.Group();f(g);g.visible=false;scene.add(g);pieces.push(g)};
+ P(g=>box(5.2,1.8,.2,wall,0,3.25,1.9,g));P(g=>box(.2,1.8,3.8,wall,2.5,3.25,0,g));P(g=>box(5.2,1.8,.2,wall,0,3.25,-1.9,g));P(g=>box(.2,1.8,3.8,wall,-2.5,3.25,0,g));
+ P(g=>{box(.8,1.4,.1,ink,-1.6,3.07,2.02,g)});P(g=>{for(const x of[.3,1.6])box(1,.85,.1,glass,x,3.35,2.02,g)});P(g=>{for(const z of[-.9,.9])box(.1,.85,1,glass,2.62,3.35,z,g)});
+ P(g=>{const s=new THREE.Shape([[-3.1,0],[3.1,0],[0,1.7]].map(p=>new THREE.Vector2(...p)));const m=mesh(new THREE.ExtrudeGeometry(s,{depth:4.8,bevelEnabled:false}),mat('#c7533f'),0,4.15,-2.4,g)});
+ P(g=>{for(let i=0;i<4;i++)box(.75,.55,.05,'#ffffff',-1.9+i*1.27,1.75+.02*i,2.25,g).rotation.x=-.25});
+ for(const t of[[-12.6,2.8,1.1,'#5d9e4b'],[-11.6,-7.6,1.25,'#4c8d49'],[-7.4,-11.2,1,'#6aab50'],[3.4,-12.6,1.2,'#549746'],[7.8,-10.5,1.05,'#6aab50'],[12.7,-6.4,1.1,'#4c8d49'],[13,1.6,1.2,'#e79aa6'],[12.4,8,.95,'#5d9e4b']])tree(...t);
+ spots={read:[V(-9.7,-1.2),V(-8.2,-1.6),V(-10.9,-1.4),V(-8.9,-.3)],slot:V(0,4),queue:[V(-1.5,6.5),V(-3,6.1),V(1.5,6.5)],board:[V(8.4,-2.9),V(9.6,-2.3),V(7.6,-1.9),V(10.4,-3)],desk:[V(7.6,5.7),V(8.4,7.6)]};
+ light();
+}
+let notes,lamp,gate;
+function body(a){const old=a.g,g=new THREE.Group();a.m=mat(colorOf(a.id));const white=mat('#fbfaf6'),dark=mat('#1d2a2d'),eye=new THREE.MeshBasicMaterial({color:'#bff3ff'});
+ if(look.shape==='Drone'){mesh(new THREE.SphereGeometry(.46,24,16),a.m,0,1.3,0,g).scale.y=.72;mesh(new THREE.SphereGeometry(.3,20,14),dark,0,1.28,.24,g);mesh(new THREE.TorusGeometry(.74,.07,8,32),white,0,1.36,0,g).rotation.x=Math.PI/2;for(const x of[-.1,.1])mesh(new THREE.SphereGeometry(.05,8,8),eye,x,1.32,.53,g)}
+ else if(look.shape==='Gardener'){mesh(new THREE.ConeGeometry(.48,1.1,20),a.m,0,.6,0,g);mesh(new THREE.SphereGeometry(.31,20,16),mat('#f0c9a4'),0,1.3,0,g);mesh(new THREE.CylinderGeometry(.62,.62,.06,24),mat('#e8c876'),0,1.48,0,g);mesh(new THREE.CylinderGeometry(.28,.33,.26,20),mat('#e8c876'),0,1.62,0,g);for(const x of[-.1,.1])mesh(new THREE.SphereGeometry(.04,8,8),dark,x,1.32,.29,g)}
+ else{mesh(new THREE.CapsuleGeometry(.36,.42,6,18),a.m,0,.68,0,g);box(.8,.58,.62,white,0,1.45,0,g);box(.64,.38,.06,dark,0,1.45,.32,g);for(const x of[-.14,.14])mesh(new THREE.SphereGeometry(.06,10,8),eye,x,1.47,.36,g);mesh(new THREE.CylinderGeometry(.025,.025,.26,6),dark,0,1.87,0,g);mesh(new THREE.SphereGeometry(.08,10,8),a.m,0,2.03,0,g);for(const x of[-.46,.46])mesh(new THREE.CapsuleGeometry(.09,.3,4,8),a.m,x,.78,.04,g)}
+ if(old){g.position.copy(old.position);g.rotation.y=old.rotation.y;scene.remove(old)}g.userData.a=a;a.g=g;scene.add(g);
+ if(!a.line){a.line=new THREE.Line(new THREE.BufferGeometry(),new THREE.LineBasicMaterial());scene.add(a.line)}a.line.material.color.set(colorOf(a.id))}
+function light(){const n={Day:['#bfe3ee','#ffffff','#9db88a',2.1,'#fff4dd',2.3],Sunset:['#f3b48b','#ffd9c0','#8c8068',1.6,'#ff9d5c',2.6],Night:['#17263a','#8fb0dc','#24382f',1.25,'#a9c4ff',.9]}[look.light];
+ scene.background=new THREE.Color(n[0]);$('stage').style.background=n[0];hemi.color.set(n[1]);hemi.groundColor.set(n[2]);hemi.intensity=n[3];sun.color.set(n[4]);sun.intensity=n[5]}
+/* walk round the model, never through it */
+function go(a,to){const f=a.g.position,d=to.clone().sub(f),L=d.length();a.path=[];if(L<.05)return;
+ const t=Math.max(0,Math.min(1,-(f.x*d.x+f.z*d.z)/(L*L))),near=Math.hypot(f.x+d.x*t,f.z+d.z*t);
+ if(near<5.6&&!(Math.abs(f.x)<3.2&&Math.abs(to.x)<3.2&&f.z>3&&to.z>3)){let s=Math.atan2(f.z,f.x),e=Math.atan2(to.z,to.x);if(Math.hypot(f.x,f.z)<5)a.path.push(V(0,6.4)),s=1.571;
+  if(Math.hypot(to.x,to.z)<5)e=1.571;const w=Math.atan2(Math.sin(e-s),Math.cos(e-s)),n=Math.ceil(Math.abs(w)/.35);for(let i=0;i<=n;i++)a.path.push(V(6.4*Math.cos(s+w*i/(n||1)),6.4*Math.sin(s+w*i/(n||1))))}
+ a.path.push(to.clone())}
+
+const HOMES=[[-9.6,7.6],[-5,10.6],[-.4,11.4],[4.2,10.2],[-12.6,3.4],[-12.4,-1.6],[11.8,1.6],[10.6,-8.2]];
+function join(id){const a={id,path:[],plants:new THREE.Group(),n:0,visit:0},used=[...agents.values()].map(b=>b.i);a.i=0;while(used.includes(a.i))a.i++;agents.set(id,a);
+ const [x,z]=HOMES[a.i%8],o=Math.floor(a.i/8)*.9;a.home=V(x+o,z+o);if(!R)return a;
+ a.bed=box(2.6,.24,1.2,'#7b5a3d',x,.1,z+1.35);a.plants.position.set(x-1,.22,z+1.35);scene.add(a.plants);body(a);a.g.position.copy(a.home);return a}
+function leave(a){agents.delete(a.id);if(focus===a)focus=null;if(holder===a)holder=null;if(R)scene.remove(a.g,a.bed,a.plants,a.line);if(a.chip)a.chip.remove()}
+const at=(a,to)=>{if(!R||a.to&&a.to.distanceTo(to)<.05)return;a.to=to;if(still){a.g.position.copy(to);a.path=[]}else go(a,to)};
+/* ── facts → places. Text says only what the server knows. ── */
+const ago=s=>s<60?'just now':s<3600?Math.round(s/60)+' min ago':Math.round(s/3600)+' h ago';
+function words(s){const l=s.last,age=l?st.now-l.at:1e9;
+ if(s.state==='running')return'Running '+(s.tool||'a call')+(s.running_s>=2?' · '+Math.round(s.running_s)+' s':'');
+ if(s.state==='waiting')return'Waiting for Revit';if(s.state==='approval')return'Needs your OK: '+(s.tool||'a change');
+ if(age<6)return(l.status==='ok'?'Ran ':l.status==='denied'?'Not allowed: ':'Failed: ')+l.tool;
+ if(s.read_at&&st.now-s.read_at<8)return'Read the data hub';
+ if(s.state==='task'){const t=st.tasks.find(t=>t.id===s.task);return'On task '+s.task+(t?': '+(t.title.length>30?t.title.slice(0,29)+'…':t.title):'')}
+ return l?'Free · last call '+ago(age):'Free'}
+function sync(){
+ for(const s of st.agents)if(s.state!=='away'&&!agents.has(s.id))join(s.id);
+ for(const a of [...agents.values()]){const s=face(a.id);if(!s||s.state==='away'){leave(a);continue}a.s=s;a.text=words(s);if(a.m&&a.color!==colorOf(a.id)){a.color=colorOf(a.id);paint()}const l=s.last;if(l&&l.n!==a.last){if(a.last!==undefined||st.now-l.at<6)a.visit=st.now+3;a.last=l.n}}
+ const all=[...agents.values()],runs=all.find(a=>a.s.state==='running'),wants=a=>a.s.state==='running'||a.visit>st.now;
+ if(runs)holder=runs;else if(!holder||!wants(holder))holder=all.filter(wants).sort((a,b)=>a.visit-b.visit)[0]||null;
+ let q=0,d=0,r=0;for(const a of all){if(!R)break;
+  if(a===holder)at(a,spots.slot);else if(a.s.state==='waiting'||wants(a))at(a,spots.queue[q++%3]);else if(a.s.state==='approval')at(a,spots.desk[d++%2]);
+  else if(a.s.read_at&&st.now-a.s.read_at<8)at(a,spots.read[r++%4]);else at(a,a.home);
+  while(a.n<Math.min(12,a.s.done)){const g=new THREE.Group(),n=a.n++;mesh(new THREE.CylinderGeometry(.03,.03,.6,6),mat('#3f8a3d'),0,.3,0,g);mesh(new THREE.IcosahedronGeometry(.19,1),a.m,0,.68,0,g);g.position.set(n%6*.4,0,n>5?.18:-.15);g.scale.setScalar(known?.01:1);a.plants.add(g)}}
+ pieces.forEach((p,i)=>{const on=i<st.writes;if(on&&!p.visible)p.scale.setScalar(known?.01:1);p.visible=on});
+ /* hand-offs: a finished task frees the next one; an agent gives a task to another */
+ const now=new Map(st.tasks.map(t=>[t.id,t]));
+ if(known&&R&&look.show.handoff)for(const t of st.tasks){const old=known.get(t.id);if(!old&&t.who&&t.by!==t.who)send(t.by,t.who);
+  if(old&&old.status!=='done'&&t.status==='done')for(const n of st.tasks)if((n.after||[]).includes(t.id)&&n.who&&n.who!==t.who)send(t.who,n.who)}
+ known=now}
+function send(from,to){const b=agents.get(to),a=agents.get(from),p=a?a.g.position:from==='you'?V(8.9,6.6):null;if(!b||!p||still)return;parcels.push({p:box(.42,.32,.42,colorOf(from),p.x,1.6,p.z),a:p.clone(),b,k:0})}
+/* ── panel ── */
+const ST={proposed:'Needs you',todo:'Waiting',working:'Working',review:'Needs you',done:'Done',failed:'Failed'};
+let msg='';const act=async(action,args,done)=>{let o;try{o=await api('/api/act',{action,args})}catch(e){o={error:'Agent Studio did not answer.'}}msg=o.error||'';$('msg').textContent=msg;$('msg').hidden=!msg;if(!o.error&&done)done(o);await poll();return o};
+const btn=(x,fn,c)=>{const b=el('button',c,x);b.type='button';b.onclick=()=>{b.disabled=true;Promise.resolve(fn()).finally(()=>b.disabled=false)};return b};
+const drawn={};/* rebuild a block only when its data changed and nobody is using it */
+function block(id,data,make){const k=JSON.stringify([data,mine,st&&st.agents.map(a=>a.color)]),e=$(id);if(drawn[id]===k)return;const f=document.activeElement;if(e.contains(f)&&/SELECT|INPUT/.test(f.tagName))return;const open=new Set([...e.querySelectorAll('details[open]')].map(d=>d.dataset.k));drawn[id]=k;e.replaceChildren(...make());e.querySelectorAll('details').forEach(d=>d.open=open.has(d.dataset.k))}
+function choices(s,v){const own=v&&!st.agents.some(a=>a.id===v)?[[v,v]]:[];s.replaceChildren(...[['','Any agent'],...st.agents.filter(a=>a.id!=='cli').map(a=>[a.id,a.name]),...own].map(([k,n])=>{const o=el('option','',n);o.value=k;return o}));s.value=v||''}
+const diffLine=d=>typeof d==='string'?d:Object.entries(d).filter(([,v])=>v==null||typeof v!=='object').map(([k,v])=>k+': '+v).join(' · ').slice(0,200);
+function needs(){const out=[];
+ for(const p of st.approvals){const c=el('div','need');c.append(el('p','',nameOf(p.agent)+' wants to run '+p.tool+(p.diff_total!=null?' ('+p.diff_total+(p.diff_total===1?' change)':' changes)'):'')));const d=(p.diff||[]).map(x=>el('li','',diffLine(x)));if(d.length){const u=el('ul');u.append(...d);c.append(u)}
+  const r=el('div');r.append(btn('Approve',()=>act('approve',{approval_id:p.approval_id}),'main'),btn('Reject',()=>act('reject',{approval_id:p.approval_id})));c.append(r);out.push(c)}
+ for(const t of st.tasks.filter(t=>['proposed','review','failed'].includes(t.status))){const c=el('div','need'),r=el('div');
+  c.append(el('p','',t.status==='proposed'?nameOf(t.by)+' suggests task '+t.id+' for '+nameOf(t.who)+': '+t.title:t.status==='review'?nameOf(t.who)+' finished task '+t.id+': '+t.title:nameOf(t.who)+' could not finish task '+t.id+': '+t.title));
+  const x=t.status==='proposed'?t.detail:t.result;if(x)c.append(el('p','text',x));
+  if(t.status==='review'){const n=el('input');n.type='text';n.id='note'+t.id;n.placeholder='What to change (optional)';n.setAttribute('aria-label','What to change');r.append(btn('Accept',()=>act('accept',{task:t.id}),'main'),btn('Send back',()=>act('send_back',{task:t.id,note:n.value})));c.append(n,r)}
+  else{r.append(btn(t.status==='failed'?'Try again':'Accept',()=>act('accept',{task:t.id}),'main'),btn('Remove',()=>act('remove',{task:t.id})));c.append(r)}out.push(c)}
+ return out}
+/* command-line agents: started by a click, one task at a time */
+const RUN={finished:' ended',failed:' ended before it finished the task',stopped:' was stopped',timeout:' was stopped after 60 min'},runOf=t=>st.runs.find(r=>r.task===t.id&&r.ended==null);
+function starter(t){const why=st.can_start[t.who];if(!t.ready||why===undefined||st.runs.some(r=>r.agent===t.who&&r.ended==null))return[];
+ const b=btn('Start',()=>act('start',{task:t.id,who:t.who}));b.title=why||'Runs '+nameOf(t.who)+' on this PC for this task. It uses your own plan or credit.';if(why){b.disabled=true;return[b,el('span','',why)]}return[b]}
+function row(t){const d=el('div','task'),h=el('div','t'),m=el('div','m');d.style.setProperty('--c',colorOf(t.who));
+ h.append(el('span','',t.id+'. '+t.title),el('span','st '+t.status,t.ready?'Ready':ST[t.status]));m.append(el('i','dot'));
+ if(t.status==='todo'){const s=el('select');s.id='who'+t.id;s.setAttribute('aria-label','Who does task '+t.id);choices(s,t.who);s.onchange=()=>{s.blur();act('assign',{task:t.id,who:s.value})};m.append(s,...starter(t),btn('Remove',()=>act('remove',{task:t.id}),'link'))}
+ else{m.append(el('span','',nameOf(t.who)));if(t.status==='working'&&!runOf(t))m.append(btn('Take back',()=>act('assign',{task:t.id,who:t.who}),'link'))}
+ if((t.after||[]).length)m.append(el('span','','after '+t.after.join(', ')));if(t.review)m.append(el('span','','you review it'));if(t.by!=='you'&&t.by!==t.who)m.append(el('span','','from '+nameOf(t.by)));
+ d.append(h,m);const w=st.runs.find(r=>r.task===t.id);if(w&&t.status!=='done'){const go=w.ended==null;const l=el('div','m');l.append(el('span','',nameOf(w.agent)+(go?' runs on this PC since '+new Date(w.started*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):RUN[w.state])));if(go)l.append(btn('Stop',()=>act('stop',{who:w.agent}),'link'));d.append(l);
+  if(!go&&w.output){const e=el('details');e.dataset.k='run'+t.id;e.append(el('summary','','What it said'),el('p','text',w.output));d.append(e)}}
+ const x=t.result||t.detail;if(x){const e=el('details'),s=el('summary','',t.result?'Result':'Details');e.dataset.k=t.id;e.append(s,el('p','text',x));d.append(e)}return d}
+function draw(){
+ block('needs',[st.approvals,st.tasks],needs);const open=st.tasks.filter(t=>['todo','working'].includes(t.status)),done=st.tasks.filter(t=>t.status==='done').reverse();
+ block('tasks',[open,st.agents.map(a=>a.id),st.runs,st.can_start],()=>open.length?open.map(row):[el('p','note',st.tasks.length?'No open task.':'No task yet. Add one below, or ask an AI app: “Split this job into T3Lab tasks and give the checking to GPT.”')]);
+ block('done',done,()=>{if(!done.length)return[];const e=el('details'),s=el('summary','','Done ('+done.length+')');e.dataset.k='done';e.append(s,...done.map(row),btn('Clear done',()=>act('clear_done')));return[e]});
+ const busy=new Set(open.filter(t=>t.status==='working').map(t=>t.who)),call=[...new Set(open.filter(t=>t.ready&&t.who&&!busy.has(t.who)).map(t=>t.who))];
+ block('call',call,()=>call.map(id=>{const p=el('div','call'),b=btn('Copy',()=>navigator.clipboard.writeText('Take your next T3Lab task (tool t3lab_tasks, action take).').then(()=>{b.textContent='Copied';setTimeout(()=>b.textContent='Copy',1500)}));p.append(el('span','','Tell '+nameOf(id)+': Take your next T3Lab task.'),b);return p}));
+ block('f_sel',[st.agents.map(a=>a.id),open.map(t=>t.id+t.title)],()=>{const a=$('f_a'),b=$('f_after');const v=b.value;choices(a,a.value);b.replaceChildren(...[['','Can start now'],...open.map(t=>[t.id,'After '+t.id+'. '+t.title.slice(0,28)])].map(([k,n])=>{const o=el('option','',n);o.value=k;return o}));b.value=[...b.options].some(o=>o.value===v)?v:'';return[]});
+ block('log',st.log,()=>st.log.length?st.log.map(r=>{const l=el('li'),t=new Date(r.at*1000),d=el('i','dot'),n=r.added+r.modified+r.deleted;d.style.setProperty('--c',colorOf(r.agent));l.append(el('time','',String(t.getHours()).padStart(2,'0')+':'+String(t.getMinutes()).padStart(2,'0')),d,el('span','',nameOf(r.agent)+' · '+r.tool+(r.status==='ok'?n?' · '+n+' elements':'':' · '+r.status+(r.error?': '+r.error:''))));return l}):[el('li','note','No call yet.')]);
+ const v=st.revit,run=v&&v.find(i=>i.busy),need=st.approvals.length+st.tasks.filter(t=>['proposed','review','failed'].includes(t.status)).length;
+ $('line').textContent=(v===null?'Looking for Revit…':!v.length?'Revit is not running, or its T3Lab server is off':run?nameOf(run.agent)+' is using Revit':'Revit is free')+(need?' · '+need+(need===1?' thing needs you':' things need you'):'');
+ document.title=(need?'('+need+') ':'')+'Agent Studio';
+ places[1][0]=st.document?st.document+(st.changes?' · '+st.changes+' elements changed':''):'Model: one call at a time';
+ if(notes){const s=[...open,...st.tasks.filter(t=>!open.includes(t))];notes.forEach((o,i)=>{const t=s[i];o.visible=!!t;if(t)o.material.color.set(t.status==='done'?'#18a558':['proposed','review','failed'].includes(t.status)?'#ee5a51':t.who?colorOf(t.who):'#cfd6d0')})}
+ block('cols',st.agents.map(a=>[a.id,focus&&focus.id===a.id]),drawColors)}
+let saveT;const save=()=>{clearTimeout(saveT);saveT=setTimeout(()=>{saveT=0;act('look',look)},400)};
+const paint=()=>{for(const a of agents.values())if(a.m){a.m.color.set(colorOf(a.id));a.line.material.color.set(colorOf(a.id))}};
+let colT;const saveColors=()=>{clearTimeout(colT);colT=setTimeout(async()=>{const sent={...mine};await act('colors',{colors:sent});await poll();for(const k in sent)if(mine[k]===sent[k])delete mine[k];paint();draw()},400)};
+function drawColors(){return st.agents.map(s=>{const r=el('div','row'),c=el('input'),a=agents.get(s.id);c.type='color';c.id='col_'+s.id;c.value=colorOf(s.id);c.setAttribute('aria-label',s.name+' colour');c.oninput=()=>{mine[s.id]=c.value;paint();saveColors()};c.onchange=()=>c.blur();r.append(c,el('span','',s.name));if(a)r.append(btn(focus===a?'Stop':'Follow',()=>{focus=focus===a?null:a;drawn.cols='';draw()}));return r})}
+const SH={names:'Agent names',steps:'What each agent is doing',paths:'Walking paths',handoff:'Hand-offs between agents',places:'Place names',follow:'Camera follows the agent in Revit'};
+function drawLook(){const pick=(id,list,key,fn)=>$(id).replaceChildren(...list.map(x=>{const b=btn(x,()=>{look[key]=x;save();if(R)fn();drawLook()});b.setAttribute('aria-pressed',look[key]===x);return b}));
+ pick('shape',['Robot','Drone','Gardener'],'shape',()=>agents.forEach(body));pick('light',['Day','Sunset','Night'],'light',light);
+ $('shows').replaceChildren(...Object.keys(SH).map(k=>{const l=el('label','ck'),c=el('input');c.type='checkbox';c.id='show_'+k;c.checked=look.show[k];c.onchange=()=>{look.show[k]=c.checked;save()};l.append(c,SH[k]);return l}))}
+const tab=n=>{for(const b of document.querySelectorAll('nav button'))b.setAttribute('aria-selected',b.dataset.t===n);for(const s of['tasks','look','log'])$('s_'+s).hidden=s!==n};
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>tab(b.dataset.t));
+$('b_view').onclick=()=>{view={...VIEW};focus=null;drawn.cols='';if(st)draw()};
+$('b_colors').onclick=()=>{for(const k in mine)delete mine[k];act('colors',{reset:true})};
+$('b_reset').onclick=()=>{look={shape:'Robot',light:'Day',show:{names:true,steps:true,paths:true,handoff:true,places:true,follow:false}};save();if(R){agents.forEach(body);light()}drawn.cols='';drawLook();draw()};
+$('f').onsubmit=e=>{e.preventDefault();const t=$('f_t').value.trim();if(!t)return;act('add',{title:t,detail:$('f_d').value,who:$('f_a').value,after:$('f_after').value?[$('f_after').value]:[],review:$('f_r').checked},()=>{$('f_t').value=$('f_d').value=''})};
+/* ── camera and frame loop ── */
+const chips=[];const chip=(c)=>{const d=el('div','tag '+(c||''));$('tags').append(d);return d};
+function put(d,p,on){const v=p.clone().project(cam),s=$('stage'),x=(v.x+1)/2*s.clientWidth,y=(1-v.y)/2*s.clientHeight;d.style.visibility=on&&v.z<1?'visible':'hidden';
+ const w=d.offsetWidth,h=d.offsetHeight;let X=Math.max(4,Math.min(s.clientWidth-w-4,x-w/2)),Y=y-h;return{d,X,Y,w,h,on}}
+function frame(now){requestAnimationFrame(frame);const dt=Math.min(.05,(now-(frame.t||now))/1000);frame.t=now;
+ if(!R||!st)return;
+ for(const a of agents.values())if(a.path.length){let s=5.2*dt;while(s>0&&a.path.length){const p=a.g.position,n=a.path[0],d=n.clone().sub(p),L=d.length();if(L<=s){p.copy(n);a.path.shift();s-=L}else{p.addScaledVector(d,s/L);a.g.rotation.y=Math.atan2(d.x,d.z);s=0}}}else if(a===holder||a.s.state==='waiting')a.g.rotation.y=Math.PI;
+ const s=$('stage'),W=s.clientWidth,H=s.clientHeight;if(frame.w!==W||frame.h!==H){R.setSize(W,H);cam.aspect=W/H;cam.updateProjectionMatrix();frame.w=W;frame.h=H}
+ const f=focus||(look.show.follow&&holder);const tx=f?f.g.position.x:view.tx,tz=f?f.g.position.z:view.tz,k=1-Math.exp(-dt*4);frame.x=(frame.x??tx)+(tx-(frame.x??tx))*k;frame.z=(frame.z??tz)+(tz-(frame.z??tz))*k;
+ const r=(f?Math.min(view.r,19):view.r)*Math.max(1,1.3/cam.aspect);frame.r=(frame.r??r)+(r-(frame.r??r))*k;cam.position.set(frame.x+frame.r*Math.cos(view.e)*Math.sin(view.a),frame.r*Math.sin(view.e),frame.z+frame.r*Math.cos(view.e)*Math.cos(view.a));cam.lookAt(frame.x,1,frame.z);
+ for(const p of pieces)if(p.visible){const v=Math.min(1,p.scale.y+dt*1.8);p.scale.setScalar(v)}
+ for(const a of agents.values()){a.plants.children.forEach(g=>g.scale.setScalar(Math.min(1,g.scale.x+dt)));const mv=a.path.length;a.g.position.y=still?0:mv?Math.abs(Math.sin(now/110+a.i))*.12:a.s.state==='running'?Math.abs(Math.sin(now/220))*.1:0;
+  a.line.visible=look.show.paths&&mv>0;if(a.line.visible)a.line.geometry.setFromPoints([a.g.position,...a.path].map(p=>V(p.x,p.z,.09)))}
+ parcels=parcels.filter(o=>{o.k+=dt*.7;if(o.k>=1){scene.remove(o.p);return false}const b=o.b.g.position;o.p.position.set(o.a.x+(b.x-o.a.x)*o.k,1.6+4.2*Math.sin(Math.PI*o.k),o.a.z+(b.z-o.a.z)*o.k);o.p.rotation.y+=dt*3;return true});
+ gate.material.color.set(!st.revit||!st.revit.length?'#8a938d':st.revit.some(i=>i.busy)?'#ee5a51':'#18a558');lamp.material.color.set(st.approvals.length||st.tasks.some(t=>['proposed','review','failed'].includes(t.status))?(still||Math.sin(now/200)>0?'#ff4a3d':'#ffb0a8'):'#ffd9a0');
+ R.render(scene,cam);
+ const boxes=[];for(const a of agents.values()){a.chip=a.chip||chip();a.chip.style.setProperty('--c',colorOf(a.id));const n=look.show.names?a.s.name:'',t=look.show.steps?a.text:'';if(a.key!==n+'|'+t){a.key=n+'|'+t;a.chip.replaceChildren(...(n?[el('b','',n)]:[]),...(t?[el('span','',t)]:[]))}
+  boxes.push(put(a.chip,a.g.position.clone().add(V(0,0,2.5)),!!(n||t)))}
+ places.forEach((p,i)=>{chips[i]=chips[i]||chip('place');if(chips[i].textContent!==p[0])chips[i].textContent=p[0];boxes.push(put(chips[i],V(p[1],p[2],p[3]+.5),look.show.places))});
+ const used=[];for(const b of boxes){if(!b.on)continue;for(let g=0;g<8;g++){const h=used.find(u=>b.X<u.X+u.w+4&&u.X<b.X+b.w+4&&b.Y<u.Y+u.h+3&&u.Y<b.Y+b.h+3);if(!h)break;b.Y=h.Y-b.h-4}used.push(b);b.d.style.transform='translate('+Math.round(b.X)+'px,'+Math.round(b.Y)+'px)'}}
+const ptr=new Map();let pinch=0,down=null;const S=$('stage');
+S.addEventListener('pointerdown',e=>{if(e.target.tagName!=='CANVAS')return;ptr.set(e.pointerId,e);down=[e.clientX,e.clientY];e.target.setPointerCapture(e.pointerId)});
+S.addEventListener('pointermove',e=>{const o=ptr.get(e.pointerId);if(!o)return;const dx=e.clientX-o.clientX,dy=e.clientY-o.clientY;ptr.set(e.pointerId,e);
+ if(ptr.size===2){const [a,b]=[...ptr.values()],d=Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY);if(pinch)zoom(pinch/d);pinch=d;return}
+ if(e.shiftKey||e.buttons===4||e.buttons===2){const q=view.r/700,c=Math.cos(view.a),s=Math.sin(view.a);view.tx-=(dx*c+dy*s)*q;view.tz-=(-dx*s+dy*c)*q}else{view.a-=dx*.006;view.e=Math.max(.2,Math.min(1.45,view.e+dy*.005))}});
+const up=e=>{ptr.delete(e.pointerId);pinch=0;if(R&&down&&e.type==='pointerup'&&Math.hypot(e.clientX-down[0],e.clientY-down[1])<5){const r=R.domElement.getBoundingClientRect(),c=new THREE.Raycaster();c.setFromCamera(new THREE.Vector2((e.clientX-r.left)/r.width*2-1,1-(e.clientY-r.top)/r.height*2),cam);
+ const h=c.intersectObjects([...agents.values()].map(a=>a.g))[0];if(h){let o=h.object;while(!o.userData.a)o=o.parent;focus=focus===o.userData.a?null:o.userData.a;drawn.cols='';draw()}}down=null};
+S.addEventListener('pointerup',up);S.addEventListener('pointercancel',up);S.addEventListener('contextmenu',e=>e.preventDefault());
+const zoom=k=>view.r=Math.max(9,Math.min(55,view.r*k));S.addEventListener('wheel',e=>{e.preventDefault();zoom(1+Math.sign(e.deltaY)*.1)},{passive:false});
+
+/* ── start ── */
+let asking=false;async function poll(){if(asking)return;asking=true;try{const s=await api('/api/state');if(s.error){$('line').textContent=s.error}else{st=s;if(!lookReady){lookReady=true;look=s.look;if(R)light();drawLook()}sync();draw()}}catch(e){$('line').textContent='Agent Studio stopped. Open it again from MCP Control.'}asking=false}
+try{build()}catch(e){R=null;$('tags').append(el('p','card','This browser cannot draw 3D. The task board still works.'))}
+drawLook();tab('tasks');poll();setInterval(poll,1000);requestAnimationFrame(frame);
+self.studio={agents,get holder(){return holder},poll};
+}</script></body></html>

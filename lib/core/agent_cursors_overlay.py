@@ -6,26 +6,34 @@ visible views and a HUD bar. Engine-agnostic (IronPython 2.7 + CPython 3).
 
 from __future__ import unicode_literals
 
+import io
 import os
 import sys
 import time
 
 from core.agent_cursors import (
-    ACTIONS, BAND_STRIPE, BAR_W, BEND, BOX_HOLD_S, COUNT_BAR_W, DWELL_MS, FEED_SHOWN,
-    FEED_SIZE, FRESH_HOLD_S, IDLE_HIDE_S, MAX_STOPS, MOVE_MS, OPTION_GROUPS, OPTION_LABELS,
-    REPLAY_SIZE, STATES, SUMMARY_S, SWEEP_W, TAG_MAX, action_style, agent_style, ago_text,
+    ACTIONS, BAND_STRIPE, BAR_W, BEND, BOX_HOLD_S, COUNT_BAR_W, DWELL_MS, FEED_SHOWN, FEED_SIZE,
+    FILES_SHOWN,
+    FRESH_HOLD_S, IDLE_HIDE_S, MAX_STOPS, MOVE_MS, NEEDS, OPTIONS, OPTION_LABELS, REPLAY_SIZE,
+    STATES, SUMMARY_S, SWEEP_W, TAG_MAX, action_style, agent_style, ago_text,
     band_motion, band_rows, band_style, band_wash, bar_tone, classify_action,
     cluster_stops, compact_line, count_bar, count_items, describe_call, fill_width,
-    footer_text, front_hides, glide_path, hop_ms, hud_offset, hud_palette, hud_place,
-    hud_state, motion_keyframes, motion_off, offscreen_markers, on_model, options,
-    place_tags, plan_progress, scan_points, set_enabled, set_hud_offset,
-    set_option, short_text, should_collapse, speed_factor, status_text, tour_schedule,
-    union_box, union_rect,
+    footer_text, front_hides, glide_path, hop_ms, hud_offset, hud_palette, hud_place, hud_state,
+    motion_off, motion_keyframes, offscreen_markers, on_model, options, place_tags, plan_progress,
+    scan_points,
+    set_enabled, set_hud_offset, set_option, short_text, should_collapse, speed_factor,
+    status_text, tour_schedule, union_box, union_rect,
     PARK_DIM, PARK_S, THINK_AFTER_S, crew_groups, crew_key, crew_style, home_slot,
-    is_crew, last_step_text, object_caption, spread_point, tag_style)
+    is_crew, last_step_text, object_caption, pointer_edge, spread_point, tag_style,
+    queue_text, usable)
+from core.agent_cursors_camera import (
+    camera_delta, camera_key, drag_report, hide_while_dragging, inside, light, local_matrix, move_geo,
+    move_point)
 
 
 OPTIONS_LINGER_MS = 1500   # ⚙ panel stays this long without the mouse on it
+FEED_ROW_H = 19.0          # px of one feed row (_feed_row): FEED_SHOWN of them show, the rest scroll
+FILE_ROW_H = 20.0          # px of one file row (_refresh_files)
 OPTIONS_FADE_MS = 300
 
 
@@ -55,6 +63,11 @@ class OverlayHost(object):
     @property
     def alive(self):
         return self._ov is not None and self._ov.alive
+
+    @property
+    def drawn(self):
+        """Cursors are on the views. Any thread."""
+        return self._ov is not None and bool(self._ov._cursors)
 
     def _start_thread(self):
         import threading
@@ -123,6 +136,29 @@ ICON_FONTS = 'Segoe Fluent Icons, Segoe MDL2 Assets'
 CURSOR_PATH = 'M1,1 L1,14 L5,10.2 L12,9.8 Z'
 
 
+_EXCLUDE_FROM_CAPTURE = 0x11
+_CAPTURE_BUILD = 19041      # Windows 10 2004; before it the same flag captures a black window
+
+
+def _hide_from_capture(window):
+    """Keep the marks on the model out of screenshots, recordings and shared screens; the
+    bar stays in them. %APPDATA%/T3LabAI/capture_cursors.on (read at Revit start) puts the
+    marks back. Best effort: refused, they are captured as before."""
+    try:
+        import ctypes
+        import os
+        import sys
+        from System.Windows.Interop import WindowInteropHelper
+        if (sys.getwindowsversion()[2] < _CAPTURE_BUILD or os.path.exists(os.path.join(
+                os.environ.get('APPDATA', ''), 'T3LabAI', 'capture_cursors.on'))):
+            return False
+        hwnd = WindowInteropHelper(window).Handle.ToInt64()
+        return bool(ctypes.windll.user32.SetWindowDisplayAffinity(
+            ctypes.c_void_p(hwnd), _EXCLUDE_FROM_CAPTURE))
+    except Exception:
+        return False
+
+
 def _set_exstyle(window, bits):
     """Add extended window styles (click-through / no focus); best effort."""
     try:
@@ -162,6 +198,7 @@ class _Overlay(object):
         self._owner = owner_hwnd
         self._goals = {}            # agent -> goal banner text
         self._plans = {}            # agent -> {'tasks': [...], 'step': n} (t3lab_narrate)
+        self._files = []            # agent_cursors.files_rows: who works in which file
         self._asks = []             # consent questions on the bar: dicts, oldest first
         self._working = {}          # agent -> (started, caption)
         self._waiting = {}          # agent -> caption
@@ -175,12 +212,22 @@ class _Overlay(object):
         self._replay = None         # [records, index] while replaying
         self._summary = None        # time the idle summary card appeared
         self._touched = 0
-        self._marks = []            # off-screen arrows of the last call
-        self._fx = {}               # Effects switches of the call being drawn (_effects)
+        self._layers = {}           # view id -> {'holder', 'canvas', 'geo'}: what is drawn in it
+        self._into = None           # the canvas _put draws into; None = straight on the canvas
+        self._home = {}             # id(item) -> the view geometry it belongs to (_draw_step)
+        self._now = {}              # view id -> its camera now (camera)
+        self._held = None           # the last step, to draw its boxes again (redraw)
+        self._camera_at = 0.0       # when a camera last arrived
+        self._down_at = None        # the middle button is down since (_on_pan_tick)
+        self._seen = []             # cameras that arrived during this drag
+        self._dragged = False       # the canvas is hidden for the drag
+        self._hidden = set()        # agents whose cursor the user hid
+        self._queue_label = None
         self._cursors = {}          # agent -> dict(group, tx, ...): one cursor per agent
         self._counts = {}           # agent -> {action: n}
         self._views = []            # [(view id, name)] the agents worked in
         self._feed = []             # last steps, newest first (HUD)
+        self._scroll = {}           # 'feed' / 'files' -> offset the person scrolled to
         self._actions = 0
         self._last = 0.0
         self._scale = None
@@ -203,8 +250,9 @@ class _Overlay(object):
         self.win.Content = self.canvas
         self._own(self.win)
         self._hook(self.win, 'SourceInitialized',
-                   lambda s, e: _set_exstyle(self.win, _WS_EX_TRANSPARENT |
-                                             _WS_EX_TOOLWINDOW | _WS_EX_NOACTIVATE))
+                   lambda s, e: (_set_exstyle(self.win, _WS_EX_TRANSPARENT |
+                                              _WS_EX_TOOLWINDOW | _WS_EX_NOACTIVATE),
+                                 _hide_from_capture(self.win)))
         self._hook(self.win, 'Closed', lambda s, e: setattr(self, 'alive', False))
 
         self._theme = 'dark'                # set_theme() follows Revit
@@ -242,6 +290,9 @@ class _Overlay(object):
         self._hook(self._timer, 'Tick', self._on_tick)
         self._replay_timer = DispatcherTimer()
         self._hook(self._replay_timer, 'Tick', self._on_replay_tick)
+        self._pan_timer = DispatcherTimer()
+        self._pan_timer.Interval = TimeSpan.FromMilliseconds(60)
+        self._hook(self._pan_timer, 'Tick', self._on_pan_tick)
         if not owner_hwnd:
             # Own thread: no Win32 owner (a cross-thread owner ties input
             # queues to Revit's busy thread), so stay on top while Revit is
@@ -284,13 +335,15 @@ class _Overlay(object):
                                               int(h[2:4], 16), int(h[4:6], 16)))
 
     def _dpi(self):
+        """Screen px per DIP; read again by _place, since Revit can move to a
+        monitor with another scaling."""
         if self._scale:
             return self._scale
         try:
             from System.Windows import PresentationSource
             from System.Windows.Interop import WindowInteropHelper
-            # The window may not be shown yet (Revit covered): create its
-            # handle so the scale is real, not the 1.0 fallback.
+            # Not shown yet (Revit covered): create the handle so the scale
+            # is real, not the 1.0 fallback.
             WindowInteropHelper(self.win).EnsureHandle()
             src = PresentationSource.FromVisual(self.win)
             self._scale = float(src.CompositionTarget.TransformToDevice.M11) or 1.0
@@ -303,6 +356,13 @@ class _Overlay(object):
         s = self._dpi()
         ox, oy = self._origin
         return ((box[0] - ox) / s, (box[1] - oy) / s, (box[2] - ox) / s, (box[3] - oy) / s)
+
+    def _aim(self, item):
+        """Canvas DIP point the cursor goes to on an element: its aim point,
+        else the middle of its box."""
+        aim = item.get('aim')
+        b = self._local((aim[0], aim[1], aim[0], aim[1]) if aim else item['box'])
+        return ((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0)
 
     @staticmethod
     def _text(text, size=11, bold=True, color='#FFFFFF', glyph=False):
@@ -434,10 +494,20 @@ class _Overlay(object):
             ((0.0, delay_ms), (1.0, delay_ms + 180), (1.0, delay_ms + 180 + hold_ms),
              (0.0, delay_ms + 780 + hold_ms)), done))
 
+    def _put(self, element, over=False):
+        """Draw `element` in the current view's layer, under what is there or over it."""
+        children = (self._into or self.canvas).Children
+        if over:
+            children.Add(element)
+        else:
+            children.Insert(0, element)
+
     def _remover(self, element):
+        parent = self._into or self.canvas
+
         def remove(s, e):
             try:
-                self.canvas.Children.Remove(element)
+                parent.Children.Remove(element)
             except Exception:
                 pass
         return remove
@@ -454,11 +524,11 @@ class _Overlay(object):
     # ── HUD ───────────────────────────────────────────────────────────────────
     # One bar at the bottom of the view (owner, 2026-11-17 redesign):
     #   header   cursor-mark avatars · title · status pill · ⏸ ⚙ — ✕ (drag to move)
-    #   drawer   options (⚙), grouped switches + speed
+    #   drawer   options (⚙), the switches and what each icon means
     #   goal     goal + "Step k/n" + progress bar per agent with a plan
     #   bands    what runs now, one colour block per agent (band_rows), else the
     #            last step + before→after chips; a replay fills its block to k / n
-    #   feed     last FEED_SHOWN steps: action stripe, ✓ / ✕, how long ago
+    #   feed     last FEED_SIZE steps, FEED_SHOWN visible, the rest scroll: action stripe, ✓ / ✕, how long ago
     #   agents   one row per agent with its counts as a stacked bar (2+ agents, or idle)
     #   footer   "12 actions · 1 failed · 2 views" · Select touched · Replay
     # Folded (— or idle COLLAPSE_S): one line, mouse over opens it again.
@@ -480,6 +550,8 @@ class _Overlay(object):
         col.Children.Add(self._full)
         self._compact = StackPanel()
         col.Children.Add(self._compact)
+        self._files_panel = StackPanel()        # file -> agents working in it
+        self._files_panel.Margin = Thickness(0, 6, 0, 0)
         self.hud.Content = self._bar
         self._hook(self.hud, 'MouseEnter', lambda s, e: self._set_hover(True))
         self._hook(self.hud, 'MouseLeave', lambda s, e: self._set_hover(False))
@@ -552,10 +624,16 @@ class _Overlay(object):
         holder.Height = size
         arrow = Path()
         arrow.Data = Geometry.Parse(CURSOR_PATH)
-        arrow.Fill = self._brush(color)
+        self._paint_pointer(arrow, color)
         arrow.RenderTransform = ScaleTransform(size / 15.0, size / 15.0)
         holder.Children.Add(arrow)
         return holder
+
+    def _paint_pointer(self, arrow, color):
+        arrow.Fill = self._brush(color)
+        edge = pointer_edge(color, self._theme)
+        arrow.Stroke = self._brush(edge) if edge else None
+        arrow.StrokeThickness = 1.0 if edge else 0.0
 
     def _icon_button(self, glyph, tip, action, active=False):
         from System.Windows import Thickness, CornerRadius, HorizontalAlignment, VerticalAlignment
@@ -650,8 +728,9 @@ class _Overlay(object):
         track.Padding = Thickness(2)
         track.Background = self._brush(self._c('accent') if on else self._c('track'))
         track.Child = knob
-        track.Cursor = Cursors.Hand
-        self._hook(track, 'MouseLeftButtonUp', flip, transient=True)
+        if flip is not None:
+            track.Cursor = Cursors.Hand
+            self._hook(track, 'MouseLeftButtonUp', flip, transient=True)
         return track
 
     def _line_row(self, left, right=None, margin_top=0):
@@ -671,6 +750,26 @@ class _Overlay(object):
             grid.Children.Add(right)
         grid.Margin = Thickness(0, margin_top, 0, 0)
         return grid
+
+    def _scroller(self, content, max_height, key):
+        """`content` in a vertical scroller of at most `max_height` px that keeps the
+        offset the person scrolled to (self._scroll[key]) across HUD rebuilds."""
+        from System.Windows.Controls import ScrollViewer, ScrollBarVisibility
+        sv = ScrollViewer()
+        sv.MaxHeight = max_height
+        sv.VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+        sv.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+        sv.Content = content
+
+        def changed(s, e, key=key):
+            # Only the person's scrolling counts; a rebuild's layout pass reports
+            # extent / viewport changes and would reset the offset to 0.
+            if e.ExtentHeightChange == 0 and e.ViewportHeightChange == 0:
+                self._scroll[key] = e.VerticalOffset
+        self._hook(sv, 'ScrollChanged', changed, transient=True)
+        if self._scroll.get(key):
+            sv.ScrollToVerticalOffset(self._scroll[key])
+        return sv
 
     def _tone(self, action):
         """The action's colour as this bar draws it (agent_cursors.bar_tone)."""
@@ -909,6 +1008,8 @@ class _Overlay(object):
             except Exception:       # one block must never cost the feed and the footer
                 band = self._text(row['caption'], 12.5, color=self._c('text'))
                 band.Margin = Thickness(0, 10, 0, 0)
+            if row['state'] == 'done' and on_band:
+                self._goes_to(band, on_band.get('goto'))
             full.Children.Add(band)
         if more:
             extra = self._text(u'+{} more'.format(more), 11, bold=False,
@@ -916,18 +1017,32 @@ class _Overlay(object):
             extra.Margin = Thickness(BAND_STRIPE + 9, 3, 0, 0)
             full.Children.Add(extra)
 
+        # calls that wait for Revit's one slot (core/conductor.py)
+        drawn['queue'] = self._queue()
+        self._queue_label = None
+        if drawn['queue']:
+            self._queue_label = self._text(drawn['queue'], 11.5, bold=False, color=self._c('text2'))
+            self._queue_label.Margin = Thickness(BAND_STRIPE + 9, 4, 0, 0)
+            self._queue_label.ToolTip = 'Revit runs one call at a time; these start next'
+            full.Children.Add(self._queue_label)
+
         # feed (without the step a band already shows)
         shown = [s for s in self._feed
-                 if s.get('kind') != 'goal' and s is not on_band][:FEED_SHOWN]
+                 if s.get('kind') != 'goal' and s is not on_band]
         top = (shown[0].get('t'), shown[0]['caption']) if shown else None
         if shown:
             feed = StackPanel()
-            feed.Margin = Thickness(0, 6, 0, 0)
             for k, step in enumerate(shown):
                 row = self._feed_row(step, len(agents) > 1)
                 if k == 0 and top != drawn.get('feed'):     # it drops in from the band
                     self._motion(self._slide_in, row, -6.0)
                 feed.Children.Add(row)
+            if len(shown) > FEED_SHOWN:
+                if top != drawn.get('feed') and self._scroll.get('feed'):
+                    # A new step on top: the rows the person scrolled back to stay in view.
+                    self._scroll['feed'] += FEED_ROW_H
+                feed = self._scroller(feed, FEED_SHOWN * FEED_ROW_H, 'feed')
+            feed.Margin = Thickness(0, 6, 0, 0)
             full.Children.Add(feed)
         drawn['feed'] = top
 
@@ -937,12 +1052,26 @@ class _Overlay(object):
                 tag, color = agent_style(agent)
                 mark = self._mark(color, 14)
                 mark.Margin = Thickness(0, 0, 8, 0)
-                row = self._line_row(self._row(mark, self._text(tag, 12.5, bold=False,
-                                                                color=self._c('text'))),
+                name = self._row(mark, self._text(tag, 12.5, bold=False, color=self._c('text')))
+                self._goes_to(name, next((st['goto'] for st in self._feed if st.get('goto')
+                                          and st['agent'] == agent), None))
+                if len(agents) > 1 and self._model():
+                    off = agent in self._hidden
+                    eye = self._icon_button(
+                        u'\uE7B3', 'Show its cursor on the next call' if off else
+                        'Hide its cursor on the model; its steps stay on the bar',
+                        lambda agent=agent: self._toggle_agent(agent))
+                    eye.Opacity = 0.45 if off else 1.0
+                    name = self._row(name, eye)
+                row = self._line_row(name,
                                      self._counts_row(agent, self._counts.get(agent, {})), 6)
                 full.Children.Add(row)
 
         drawn['counts'], drawn['plan'] = drawn.pop('counts_now'), drawn.pop('plan_now')
+
+        # files (2+ files / shared / background)
+        self._refresh_files()
+        full.Children.Add(self._files_panel)
 
         # footer
         from System.Windows.Controls import Border
@@ -961,12 +1090,16 @@ class _Overlay(object):
         foot_text = self._text(note, 11.5, bold=False, color=self._c('muted'))
         if note_tip:
             foot_text.ToolTip = note_tip
-        actions = self._row(
+        parts = [
             self._button(u'', 'Select touched',
                          'Select every element the agents changed (no model change)',
                          self._select_touched),
             self._button(u'', 'Replay', 'Replay the last {} steps'.format(REPLAY_SIZE),
-                         self.replay))
+                         self._replay_clicked)]
+        if self._option('studio'):
+            parts.append(self._button(u'\uE774', 'Agent Studio', OPTION_LABELS['studio'][1],
+                                      lambda: self._host('studio')))
+        actions = self._row(*parts)
         full.Children.Add(self._line_row(foot_text, actions))
 
     def _progress_bar(self, progress, agent=''):
@@ -1139,10 +1272,23 @@ class _Overlay(object):
                          color=self._c('faint'))
         row = self._line_row(self._row(*parts), ago, 3)
         row.ToolTip = step.get('tool') or ''
+        self._goes_to(row, step.get('goto'))
         return row
 
+    def _goes_to(self, element, target):
+        """A click zooms to the elements of that step (agent_cursors.go_to)."""
+        if not target:
+            return
+        from System.Windows.Input import Cursors
+        element.Cursor = Cursors.Hand
+        element.ToolTip = u'Click to go to it in the model'
+        if element.Background is None:
+            element.Background = self._brush(self._c('bg'), 1)      # hit-testable
+        self._hook(element, 'MouseLeftButtonUp', lambda s, e: self._host('goto', target),
+                   transient=True)
+
     def _options_drawer(self):
-        """⚙: the options as switches in groups and what each icon means."""
+        """⚙: the options as switches, the same as in Settings, and what each icon means."""
         from System.Windows import Thickness, CornerRadius
         from System.Windows.Controls import Border, StackPanel
         box = Border()
@@ -1153,23 +1299,25 @@ class _Overlay(object):
         col = StackPanel()
         box.Child = col
         opts = options()
-        for group, names in OPTION_GROUPS:
-            head = self._text(group.upper(), 10.5, bold=False, color=self._c('faint'))
-            head.Margin = Thickness(0, 6, 0, 2)
-            col.Children.Add(head)
-            for name in names:
-                label, tip = OPTION_LABELS[name][:2]
+        for name, _key, _default in OPTIONS:
+            label, tip = OPTION_LABELS[name][:2]
 
-                def flip(s, e, name=name):
-                    try:
-                        set_option(name, not options()[name])
-                        self._fill_options()
-                        self._refresh_hud()
-                    except Exception:
-                        pass
-                text = self._text(label, 12.5, bold=False, color=self._c('text'))
-                text.ToolTip = tip
-                col.Children.Add(self._line_row(text, self._switch(opts[name], flip), 3))
+            def flip(s, e, name=name):
+                try:
+                    set_option(name, not options()[name])
+                    self._fill_options()
+                    self._refresh_hud()
+                    self._sync_bar()
+                except Exception:
+                    pass
+            text = self._text(label, 12.5, bold=False, color=self._c('text'))
+            text.ToolTip = tip
+            live = usable(name, opts)
+            line = self._line_row(text, self._switch(opts[name], flip if live else None), 3)
+            line.Opacity = 1.0 if live else 0.45
+            if name in NEEDS:
+                text.Margin = Thickness(16, 0, 0, 0)
+            col.Children.Add(line)
         head = self._text('ACTIONS', 10.5, bold=False, color=self._c('faint'))
         head.Margin = Thickness(0, 6, 0, 2)
         col.Children.Add(head)
@@ -1308,6 +1456,58 @@ class _Overlay(object):
         if self.hud.IsVisible:
             self._refresh_hud()
 
+    def _refresh_files(self):
+        """One row per file: name, (background), a chip per agent with its
+        call count (dim once it has been quiet), 'shared' when two are in it."""
+        from System.Windows import Thickness
+        from System.Windows.Controls import StackPanel
+        self._files_panel.Children.Clear()
+        rows = []
+        # One agent in the active file is the normal case: nothing to say.
+        if len(self._files) < 2 and not any(
+                f['shared'] or f['background'] or len(f['agents']) > 1 for f in self._files):
+            return
+        for item in self._files:
+            parts = [self._glyph_label('\uE8A5', item['document'], self._c('text'), 11)]
+            if item['background']:
+                note = self._text(u'  background', 10.5, bold=False, color=self._c('muted'))
+                note.ToolTip = 'Open in Revit but not the active document'
+                parts.append(note)
+            for agent, calls, active in item['agents']:
+                tag, color = agent_style(agent)
+                chip = self._pill(self._text(u'{} {}'.format(tag, calls), 10), color, radius=2,
+                                  alpha=255 if active else 110)
+                chip.Margin = Thickness(6, 0, 0, 0)
+                chip.ToolTip = u'{}: {} call{} in this file{}'.format(
+                    tag, calls, '' if calls == 1 else 's', '' if active else ' (quiet now)')
+                parts.append(chip)
+            if item['shared']:
+                shared = self._pill(self._text('shared', 10), '#B45309', radius=2)
+                shared.Margin = Thickness(6, 0, 0, 0)
+                shared.ToolTip = 'Two or more agents are working in this file right now'
+                parts.append(shared)
+            row = self._row(*parts)
+            row.Margin = Thickness(0, 1, 0, 1)
+            rows.append(row)
+        if len(rows) <= FILES_SHOWN:
+            for row in rows:
+                self._files_panel.Children.Add(row)
+            return
+        head = self._text(u'{} files · scroll for more'.format(len(rows)), 10.5, bold=False,
+                          color=self._c('muted'))
+        head.Margin = Thickness(0, 0, 0, 2)
+        self._files_panel.Children.Add(head)
+        inner = StackPanel()
+        for row in rows:
+            inner.Children.Add(row)
+        self._files_panel.Children.Add(self._scroller(inner, FILES_SHOWN * FILE_ROW_H, 'files'))
+
+    def files(self, rows):
+        """agent_cursors.notify: who is working in which file."""
+        self._files = list(rows or ())
+        if self.hud.IsVisible:
+            self._refresh_files()
+
     def notice(self, text):
         self._feed.insert(0, {'agent': '', 'action': 'read', 'tool': '', 'failed': False,
                               'kind': 'note', 't': time.time(), 'caption': text})
@@ -1325,6 +1525,10 @@ class _Overlay(object):
         style = (tag, colour) for a crew cursor; at = where it starts."""
         cur = self._cursors.get(agent)
         if cur is not None:
+            color = (style or agent_style(agent))[1]
+            if color != cur['color']:           # picked meanwhile (Settings, Agent Studio)
+                cur['color'] = color
+                self._paint_pointer(cur['arrow'], color)
             if action:
                 self._accent(cur, action)
             return cur
@@ -1339,7 +1543,7 @@ class _Overlay(object):
         group = Canvas()
         arrow = Path()
         arrow.Data = Geometry.Parse(CURSOR_PATH)
-        arrow.Fill = self._brush(color)            # no outline (owner, 2026-11-17)
+        self._paint_pointer(arrow, color)
         shadow = DropShadowEffect()
         shadow.BlurRadius, shadow.ShadowDepth, shadow.Opacity = 2, 0.5, 0.3
         arrow.Effect = shadow
@@ -1383,6 +1587,7 @@ class _Overlay(object):
         elif bounds is not None:
             x, y = home_slot(bounds, slot)
         cur = {'group': group, 'tx': tx, 'press': press, 'spin': spin, 'pill': pill,
+               'arrow': arrow,
                'glyph': glyph, 'name': name, 'state': state, 'color': color, 'tag': tag,
                'caption': '', 'x': x, 'y': y, 'action': None, 'new': True,
                'shown_at': None, 'thinking': False}
@@ -1393,8 +1598,9 @@ class _Overlay(object):
         return cur
 
     def _wake(self, cur):
-        """Full opacity; a cursor shown for the first time fades in and its
+        """In sight at full opacity; a cursor shown for the first time fades in and its
         tag grows out of the tip."""
+        cur['group'].Visibility = _visibility('Visible')
         cur['group'].BeginAnimation(_opacity_property(), None)
         cur['group'].Opacity = 1.0
         if cur.pop('new', False):
@@ -1516,7 +1722,7 @@ class _Overlay(object):
         line.X1, line.Y1, line.X2, line.Y2 = p0[0], p0[1], p1[0], p1[1]
         line.Stroke = self._brush(color, 220)
         line.StrokeThickness = 3
-        self.canvas.Children.Insert(0, line)
+        self._put(line)
         ms = max(1, int(ms))
         self._scale_anim(line, p0[0], p0[1], ((0.0, 0), (0.0, start_ms), (1.0, start_ms + ms)))
         end = start_ms + ms + hold_ms
@@ -1530,7 +1736,6 @@ class _Overlay(object):
         call as one; the helpers only split what it touched."""
         acolor = action_style(action)[2]
         reduce = self._reduce()
-        fx = self._effects()
         for k, (cat, items) in enumerate(groups, 1):
             key = crew_key(agent, cat)
             cur = self._cursor(key, action, style=crew_style(agent, cat, k), at=here)
@@ -1538,15 +1743,17 @@ class _Overlay(object):
                 [(i.get('category'), i['size']) for i in items]))
             cur['shown_at'] = None          # helpers never "think"
             boxes = [self._local(i['box']) for i in items[:MAX_STOPS]]
-            pts = [((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0) for b in boxes]
+            pts = [self._aim(i) for i in items[:MAX_STOPS]]
             sched = self._ui_schedule(['box'] * len(pts), pts)
             for b, item, st in zip(boxes, items, sched):
+                self._enter(item)
                 self._draw_box(b[0], b[1], b[2], b[3], item.get('label') or item['size'],
-                               action, st[2], fresh=True)
-            if not reduce and fx['trail']:
+                               action, st[2], fresh=True, item=item)
+            if not reduce:
                 self._trail(here[0], here[1], pts[0][0], pts[0][1], acolor, -BEND)
             self._tour(cur, sched, seed=k)
-            if not reduce and fx['ripple']:
+            self._anchor(cur, items[len(sched) - 1])
+            if not reduce:
                 for x, y, arrive, _leave in sched:
                     self._ripple(x, y, acolor, arrive)
                 self._press(cur, [st[2] for st in sched])
@@ -1658,7 +1865,7 @@ class _Overlay(object):
         dash.Add(3)
         line.StrokeDashArray = dash
         line.Opacity = 0
-        self.canvas.Children.Insert(0, line)
+        self._put(line)
         line.BeginAnimation(_opacity_property(), self._anim(
             ((0.0, 0), (0.9, 120), (0.9, MOVE_MS), (0.0, MOVE_MS + 700)),
             self._remover(line)))
@@ -1675,7 +1882,7 @@ class _Overlay(object):
         ring.Opacity = 0
         Canvas.SetLeft(ring, x - size / 2.0)
         Canvas.SetTop(ring, y - size / 2.0)
-        self.canvas.Children.Add(ring)
+        self._put(ring, True)
         self._scale_anim(ring, size / 2.0, size / 2.0,
                          ((0.1, delay_ms), (0.1, delay_ms), (1.0, delay_ms + 520)))
         ring.BeginAnimation(_opacity_property(), self._anim(
@@ -1701,12 +1908,59 @@ class _Overlay(object):
         Canvas.SetTop(frame, y0)
         return frame
 
-    def _draw_focus(self, agent, b, color):
+    def _shape(self, item, b, color, dashed=False, thickness=1.0, fill_alpha=18):
+        """(frame, corners) of one element: its real outline when it has one,
+        cut at the edge of its view (that side stays open), else its box `b`."""
+        outline = (item or {}).get('outline')
+        if not outline:
+            frame = self._frame(b[0], b[1], b[2], b[3], color, dashed, thickness, fill_alpha)
+            return frame, [(b[0], b[1]), (b[2], b[1]), (b[0], b[3]), (b[2], b[3])]
+        from System.Windows import Point, Rect
+        from System.Windows.Media import DoubleCollection, PointCollection, RectangleGeometry
+        from System.Windows.Shapes import Polygon
+        pts = [self._local((x, y, x, y))[:2] for x, y in outline]
+        c = self._local(item['clip'])
+        frame = Polygon()
+        points = PointCollection()
+        for x, y in pts:
+            points.Add(Point(x, y))
+        frame.Points = points
+        frame.Stroke = self._brush(color)
+        frame.StrokeThickness = thickness
+        frame.Fill = self._brush(color, fill_alpha)
+        if dashed:
+            dash = DoubleCollection()
+            dash.Add(4)
+            dash.Add(3)
+            frame.StrokeDashArray = dash
+        frame.Clip = RectangleGeometry(Rect(c[0], c[1], c[2] - c[0], c[3] - c[1]))
+        inside = [p for p in pts if c[0] <= p[0] <= c[2] and c[1] <= p[1] <= c[3]]
+        return frame, inside if len(pts) <= 8 else []       # a curve has no corners
+
+    def _clip_to(self, element, item):
+        """Show `element` only inside the item's outline (no outline: all of it)."""
+        outline = (item or {}).get('outline')
+        if not outline:
+            return
+        from System.Windows import Point
+        from System.Windows.Media import LineSegment, PathFigure, PathGeometry
+        pts = [self._local((x, y, x, y))[:2] for x, y in outline]
+        figure = PathFigure()
+        figure.StartPoint = Point(pts[0][0], pts[0][1])
+        figure.IsClosed = True
+        for x, y in pts[1:]:
+            figure.Segments.Add(LineSegment(Point(x, y), False))
+        shape = PathGeometry()
+        shape.Figures.Add(figure)
+        element.Clip = shape
+
+    def _draw_focus(self, agent, item, color):
         """What a running call names: a soft frame that breathes until the
         call ends (_clear_focus), so the work shows on the model meanwhile."""
-        frame = self._frame(b[0] - 2, b[1] - 2, b[2] + 2, b[3] + 2, color,
-                            thickness=1.5, fill_alpha=28)
-        self.canvas.Children.Insert(0, frame)
+        b = self._local(item['box'])
+        frame, _corners = self._shape(item, (b[0] - 2, b[1] - 2, b[2] + 2, b[3] + 2), color,
+                                      thickness=1.5, fill_alpha=28)
+        self._put(frame)
         self._focus.setdefault(agent, []).append(frame)
         if not self._reduce():
             from System.Windows.Media.Animation import RepeatBehavior
@@ -1732,7 +1986,7 @@ class _Overlay(object):
         chip.Opacity = 0
         Canvas.SetLeft(chip, max(b[0], 4))
         Canvas.SetTop(chip, b[1] - 26 if b[1] >= 30 else b[3] + 26)
-        self.canvas.Children.Add(chip)
+        self._put(chip, True)
         self._pulse(chip, delay_ms, hold_ms, self._remover(chip))
 
     def _build_trail(self, sched, color, hold_ms):
@@ -1754,7 +2008,7 @@ class _Overlay(object):
             dash.Add(3)
             line.StrokeDashArray = dash
             line.Opacity = 0
-            self.canvas.Children.Insert(0, line)
+            self._put(line)
             line.BeginAnimation(_opacity_property(), self._anim(
                 ((0.0, at - 120), (1.0, at), (1.0, end + hold_ms), (0.0, end + hold_ms + 600)),
                 self._remover(line)))
@@ -1786,7 +2040,7 @@ class _Overlay(object):
         Canvas.SetLeft(chip, b[0] + 6)
         Canvas.SetTop(chip, b[1] + 6)
         group.Children.Add(chip)
-        self.canvas.Children.Insert(0, group)
+        self._put(group)
         return group
 
     def _hold_pane(self, agent, stop, color, delay_ms):
@@ -1813,10 +2067,12 @@ class _Overlay(object):
             t = arrive + dwell
         return out
 
-    def _draw_box(self, x0, y0, x1, y1, size, action, delay_ms, fresh=False):
+    def _draw_box(self, x0, y0, x1, y1, size, action, delay_ms, fresh=False, item=None,
+                  still_s=None):
         """One target box with the action's effect; `size` is the badge text
         (category · size). fresh = just created / changed: a soft highlight
-        that stays FRESH_HOLD_S."""
+        that stays FRESH_HOLD_S. still_s = drawn again after the view moved: no
+        effect, and gone after that long."""
         from System.Windows import Thickness
         from System.Windows.Controls import Canvas
         from System.Windows.Shapes import Rectangle, Shape
@@ -1824,25 +2080,28 @@ class _Overlay(object):
         label, glyph, color = action_style(action)
         group = Canvas()
         group.Opacity = 0
-        frame = self._frame(x0, y0, x1, y1, color, dashed=(action == 'code' and not fresh),
-                            thickness=1.5 if fresh else 1.0, fill_alpha=52 if fresh else 18)
+        frame, corners = self._shape(item, (x0, y0, x1, y1), color,
+                                     dashed=(action == 'code' and not fresh),
+                                     thickness=1.5 if fresh else 1.0,
+                                     fill_alpha=52 if fresh else 18)
         group.Children.Add(frame)
-        for hx, hy in ((x0, y0), (x1, y0), (x0, y1), (x1, y1)):
+        for hx, hy in corners:
             handle = Rectangle()
             handle.Width = handle.Height = 4
             handle.Fill = self._brush(color)       # solid corner, no white (owner)
             Canvas.SetLeft(handle, hx - 2)
             Canvas.SetTop(handle, hy - 2)
             group.Children.Add(handle)
-        if self._fx.get('labels', True):
-            badge = self._pill(self._glyph_label(glyph, size, '#FFFFFF'), color, radius=2)
-            badge.Padding = Thickness(4, 1, 4, 1)
-            Canvas.SetLeft(badge, max(x0, (x0 + x1) / 2.0 - 60))
-            Canvas.SetTop(badge, y1 + 4)
-            group.Children.Add(badge)
-        self.canvas.Children.Insert(0, group)    # under the cursors
+        badge = self._pill(self._glyph_label(glyph, size, '#FFFFFF'), color, radius=2)
+        badge.Padding = Thickness(4, 1, 4, 1)
+        Canvas.SetLeft(badge, max(x0, (x0 + x1) / 2.0 - 60))
+        Canvas.SetTop(badge, y1 + 4)
+        group.Children.Add(badge)
+        self._put(group)    # under the cursors
         hold = int((FRESH_HOLD_S if fresh else BOX_HOLD_S) * 1000 * speed_factor())
-        fx = None if self._reduce() else ('create' if fresh and action == 'code' else action)
+        if still_s is not None:
+            hold = int(still_s * 1000)
+        fx = None if still_s is not None or self._reduce() else ('create' if fresh and action == 'code' else action)
         start = delay_ms + 180
 
         if fx == 'create':
@@ -1863,7 +2122,10 @@ class _Overlay(object):
             Canvas.SetTop(line, y0)
             tt = TranslateTransform()
             line.RenderTransform = tt
-            group.Children.Add(line)
+            holder = Canvas()               # still, so the outline can clip the moving line
+            holder.Children.Add(line)
+            self._clip_to(holder, item)
+            group.Children.Add(holder)
             h = max(y1 - y0 - 2, 0)
             tt.BeginAnimation(TranslateTransform.YProperty, self._anim(
                 ((0.0, start), (h, start + 700), (0.0, start + 1400))))
@@ -1881,43 +2143,48 @@ class _Overlay(object):
                 ((0.0, start), (-28.0, start + 900))))
         self._pulse(group, delay_ms, hold, self._remover(group))
 
-    def _draw_gone(self, x0, y0, x1, y1, delay_ms):
+    def _draw_gone(self, x0, y0, x1, y1, delay_ms, item=None):
         """A deleted element: red frame with a cross that shrinks away."""
         from System.Windows.Controls import Canvas
         from System.Windows.Shapes import Line
         _l, _g, color = action_style('delete')
         group = Canvas()
         group.Opacity = 0
-        group.Children.Add(self._frame(x0, y0, x1, y1, color, dashed=True, fill_alpha=40))
+        group.Children.Add(self._shape(item, (x0, y0, x1, y1), color, dashed=True,
+                                       fill_alpha=40)[0])
+        if (item or {}).get('outline'):     # a small cross on it, not across its box
+            cx, cy = self._aim(item)
+            x0, y0, x1, y1 = cx - 8, cy - 8, cx + 8, cy + 8
         for ax, ay, bx, by in ((x0, y0, x1, y1), (x0, y1, x1, y0)):
             line = Line()
             line.X1, line.Y1, line.X2, line.Y2 = ax, ay, bx, by
             line.Stroke = self._brush(color, 200)
             line.StrokeThickness = 1.5
             group.Children.Add(line)
-        self.canvas.Children.Insert(0, group)
+        self._put(group)
         hold = 900
         self._scale_anim(group, (x0 + x1) / 2.0, (y0 + y1) / 2.0,
                          ((1.0, delay_ms + 180 + hold), (0.15, delay_ms + 780 + hold)))
         self._pulse(group, delay_ms, hold, self._remover(group))
 
     def _draw_ghost(self, old, new, color, delay_ms):
-        """Where a moved element was, with an arrow to where it is now."""
+        """Where a moved element was, with an arrow to where it is now.
+        old / new = the element's items (_boxes)."""
         from System.Windows.Controls import Canvas
         from System.Windows.Shapes import Line
         group = Canvas()
         group.Opacity = 0
-        group.Children.Add(self._frame(old[0], old[1], old[2], old[3], color,
-                                       dashed=True, fill_alpha=0))
+        group.Children.Add(self._shape(old, self._local(old['box']), color,
+                                       dashed=True, fill_alpha=0)[0])
         line = Line()
-        line.X1, line.Y1 = (old[0] + old[2]) / 2.0, (old[1] + old[3]) / 2.0
-        line.X2, line.Y2 = (new[0] + new[2]) / 2.0, (new[1] + new[3]) / 2.0
+        line.X1, line.Y1 = self._aim(old)
+        line.X2, line.Y2 = self._aim(new)
         line.Stroke = self._brush(color, 190)
         line.StrokeThickness = 1.5
         group.Children.Add(line)
         head = self._ripple_dot(line.X2, line.Y2, color)
         group.Children.Add(head)
-        self.canvas.Children.Insert(0, group)
+        self._put(group)
         self._pulse(group, delay_ms, int(BOX_HOLD_S * 1000), self._remover(group))
 
     def _ripple_dot(self, x, y, color):
@@ -1944,7 +2211,7 @@ class _Overlay(object):
         Canvas.SetLeft(chip, x0 + 12)
         Canvas.SetTop(chip, y0 + 12)
         group.Children.Add(chip)
-        self.canvas.Children.Insert(0, group)
+        self._put(group)
         self._pulse(group, 0, 1600, self._remover(group))
 
     # ── public ────────────────────────────────────────────────────────────────
@@ -1962,19 +2229,19 @@ class _Overlay(object):
             if self._front_ok:
                 self.win.Width = self.win.Height = 1
                 self.win.Show()
+        # Put the window on the monitor first: its scale is known only there.
+        was = self._dpi()
+        self.win.Left, self.win.Top = left / was, top / was
+        self._scale = None
         scale = self._dpi()
-        if self._origin != (left, top):
-            dx = (self._origin[0] - left) / scale
-            dy = (self._origin[1] - top) / scale
+        if self._origin != (left, top) or scale != was:
             self._clear_effects()
             for cur in self._cursors.values():
-                # From where it is now (mid-glide too), not from where its
-                # last tour ends: that made the cursor jump ahead.
-                try:
-                    x, y = float(cur['tx'].X), float(cur['tx'].Y)
-                except Exception:
-                    x, y = cur['x'], cur['y']
-                cur['x'], cur['y'] = x + dx, y + dy
+                # From where it is now (mid-glide too), not where its last
+                # tour ends: that made the cursor jump ahead.
+                x, y = self._at(cur)
+                cur['x'] = (x * was + self._origin[0] - left) / scale
+                cur['y'] = (y * was + self._origin[1] - top) / scale
                 cur['tx'].BeginAnimation(_translate_x(), None)
                 cur['tx'].BeginAnimation(_translate_y(), None)
                 cur['tx'].X, cur['tx'].Y = cur['x'], cur['y']
@@ -1996,7 +2263,216 @@ class _Overlay(object):
         except Exception:
             pass
         self._focus = {}
-        self._marks = []
+        self._layers = {}
+        self._into = None
+
+    def _wipe(self):
+        """Nothing left on the views."""
+        self.canvas.Children.Clear()
+        self._cursors = {}
+        self._focus = {}
+        self._layers = {}
+        self._into = self._held = None
+
+    # ── following the view (core/agent_cursors_camera.py) ─────────────────────
+
+    def _enter(self, item=None, geo=None):
+        """Draw in the layer of the view `item` is in, or of `geo`. Neither: straight on
+        the canvas, for what belongs to no view (panes, edge arrows)."""
+        geo = geo or self._home.get(id(item))
+        self._into = self._layer(geo) if geo is not None else None
+
+    def _layer(self, geo):
+        layer = self._layers.get(geo['id'])
+        if layer is not None and camera_key(layer['geo']) == camera_key(geo):
+            return layer['canvas']
+        self._drop_layer(geo['id'])
+        from System.Windows.Controls import Canvas
+        holder, canvas = Canvas(), Canvas()     # the holder clips, the canvas moves
+        holder.Children.Add(canvas)
+        self.canvas.Children.Insert(0, holder)
+        self._layers[geo['id']] = {'holder': holder, 'canvas': canvas, 'geo': light(geo)}
+        return canvas
+
+    def _drop_layer(self, view_id):
+        layer = self._layers.pop(view_id, None)
+        if layer is not None:
+            self.canvas.Children.Remove(layer['holder'])
+
+    def _anchor(self, cur, item, geo=None):
+        """The cursor stands on `item` (None: on that spot of `geo`) from now on."""
+        geo = geo or self._home.get(id(item))
+        s, (ox, oy) = self._dpi(), self._origin
+        cur['at'] = {'geo': light(geo), 'item': (item or {}).get('id'),
+                     'px': (cur['x'] * s + ox, cur['y'] * s + oy)} if geo is not None else None
+
+    def camera(self, geos):
+        """A view was panned, zoomed, turned, resized, opened or covered: move what is
+        drawn. geos = the views on screen now."""
+        self._camera_at = time.time()
+        if self._down_at is not None:
+            self._seen.append(self._camera_at)
+        self._now = dict((g['id'], g) for g in geos)
+        self._undrag()
+        if not self._cursors:
+            return
+        self._into = None
+        holders = [layer['holder'] for layer in self._layers.values()]
+        groups = [cur['group'] for cur in self._cursors.values()]
+        for child in list(self.canvas.Children):        # edge arrows, pane marks
+            if not any(child is k or child == k for k in holders + groups):
+                self.canvas.Children.Remove(child)
+        if geos:
+            rect, c = union_rect([g['rect'] for g in geos]), self._canvas_px
+            if c is None or not (inside(rect[:2], c) and inside(rect[2:], c)):
+                self._place(rect)
+        for view_id, layer in self._layers.items():
+            self._move_layer(layer, self._now.get(view_id))
+        for cur in self._cursors.values():
+            self._move_cursor(cur)
+        self._layout_tags()
+
+    def _move_layer(self, layer, now):
+        from System.Windows import Rect
+        from System.Windows.Media import MatrixTransform, RectangleGeometry
+        delta = camera_delta(layer['geo'], now) if now is not None else None
+        layer['holder'].Visibility = _visibility('Hidden' if delta is None else 'Visible')
+        if delta is None:
+            return
+        sx, sy, dx, dy = local_matrix(delta, self._origin, self._dpi())
+        layer['canvas'].RenderTransform = MatrixTransform(sx, 0.0, 0.0, sy, dx, dy)
+        b = self._local(now['rect'])
+        layer['holder'].Clip = RectangleGeometry(Rect(b[0], b[1], b[2] - b[0], b[3] - b[1]))
+
+    def _move_cursor(self, cur):
+        at = cur.get('at')
+        if at is None:                      # on a pane, or never sent anywhere
+            return
+        now = self._now.get(at['geo']['id'])
+        delta = camera_delta(at['geo'], now) if now is not None else None
+        point = move_point(delta, at['px']) if delta is not None else None
+        shown = point is not None and inside(point, now['rect'])
+        cur['group'].Visibility = _visibility('Visible' if shown else 'Hidden')
+        if shown:
+            self._put_cursor(cur, self._local(point + point)[:2])
+
+    def _put_cursor(self, cur, point):
+        cur['x'], cur['y'] = point
+        cur['tx'].BeginAnimation(_translate_x(), None)      # a glide ends here
+        cur['tx'].BeginAnimation(_translate_y(), None)
+        cur['tx'].X, cur['tx'].Y = point
+
+    def redraw(self, geos):
+        """The camera rests: the elements measured again (agent_cursors._measure). Boxes
+        come back at their own line width and text size for the time they had left."""
+        if not self._cursors:
+            return
+        self._now = dict((g['id'], g) for g in geos)
+        self._into = None
+        for view_id in list(self._layers):
+            self._drop_layer(view_id)
+        held = self._held
+        left = held['until'] - time.time() if held is not None else 0
+        if left > 0.3:
+            color = action_style(held['action'])[2]
+            for geo in geos:
+                items = [i for i in geo['boxes'] if i['id'] in held['ids']]
+                if not items:
+                    continue
+                self._enter(geo=geo)
+                boxes = [self._local(i['box']) for i in items]
+                if cluster_stops(len(items)):
+                    text = u'\u00d7{} \u00b7 {}'.format(len(items), action_style(held['action'])[0])
+                    boxes, items = [union_box(boxes)], [{'label': text, 'fresh': any(
+                        i['id'] in held['fresh'] for i in items)}]
+                for b, item in zip(boxes, items):
+                    self._draw_box(b[0], b[1], b[2], b[3], item['label'], held['action'], 0,
+                                   fresh=item.get('fresh') or item.get('id') in held['fresh'],
+                                   item=item, still_s=left)
+            self._into = None
+            if geos:
+                self._draw_offscreen(self._local(geos[0]['rect']), geos[0].get('offscreen') or (),
+                                     color)
+        for agent, cur in self._cursors.items():
+            at = cur.get('at')
+            if at is None or at['item'] is None:
+                continue
+            own = [g for g in geos if g['id'] == at['geo']['id']]
+            found = [(g, i) for g in own + [g for g in geos if g not in own]
+                     for i in g['boxes'] if i['id'] == at['item']]
+            if not found:
+                continue                    # camera() has placed or hidden it
+            geo, item = found[0]
+            self._put_cursor(cur, spread_point(self._aim(item), self._others(agent)))
+            self._anchor(cur, item, geo)
+            cur['group'].Visibility = _visibility('Visible')
+        self._layout_tags()
+
+    def drop_views(self):
+        """Another file came to the front: these drawings are not about it."""
+        self._wipe()
+
+    def _on_pan_tick(self, sender, e):
+        """Revit may raise no Idling while the mouse drags a view (not known, 2026-12-23):
+        then hide the drawing until the camera arrives, never show it in the wrong place."""
+        try:
+            if not self._cursors:
+                self._pan_timer.Stop()
+                self._down_at = None
+                self._undrag()
+                return
+            now = time.time()
+            if _middle_button():
+                if self._down_at is None:
+                    self._down_at, self._seen = now, []
+                if hide_while_dragging(now - self._down_at, now - self._camera_at):
+                    self._dragged = True
+                    self.canvas.Visibility = _visibility('Hidden')
+            elif self._down_at is not None:
+                self._log_drag(self._down_at, now)
+                self._down_at, self._up_at = None, now
+            elif self._dragged and now - self._up_at >= 0.5:    # it never moved
+                self._undrag()
+        except Exception:
+            pass
+
+    def _log_drag(self, down, up):
+        """Off unless %APPDATA%/T3LabAI/camera_timing.on exists. Never raises."""
+        try:
+            folder = os.path.join(os.environ.get('APPDATA', ''), 'T3LabAI')
+            if up - down < 0.3 or not os.path.exists(os.path.join(folder, 'camera_timing.on')):
+                return
+            line = drag_report(down, up, self._seen, self._dpi())
+            with io.open(os.path.join(folder, 'camera_times.log'), 'a', encoding='utf-8') as f:
+                f.write(line + u'\n')
+        except Exception:
+            pass
+
+    def _undrag(self):
+        if self._dragged:
+            self._dragged = False
+            self.canvas.Visibility = _visibility('Visible')
+
+    # ── one agent's cursor, hidden or shown ───────────────────────────────────
+
+    def _toggle_agent(self, agent):
+        if agent in self._hidden:
+            self._hidden.discard(agent)     # back with its next call
+            return
+        self._hidden.add(agent)
+        self._drop_crew(agent)
+        self._clear_focus(agent)
+        cur = self._cursors.pop(agent, None)
+        if cur is not None:
+            cur['group'].BeginAnimation(_opacity_property(), None)
+            self.canvas.Children.Remove(cur['group'])
+        if self._held is not None and self._held['agent'] == agent:
+            self._held = None
+            for view_id in list(self._layers):
+                self._drop_layer(view_id)
+
+    def _draws(self, agent):
+        return self._model() and agent not in self._hidden
 
     def _show_hud(self, rect):
         """rect = the active view (screen px); None = a call with no view to
@@ -2009,7 +2485,8 @@ class _Overlay(object):
                 self._canvas_px = tuple(rect)   # bar only: the view the bar sits in
         if self._view_dip is None:
             return
-        if not self.hud.IsVisible and (self._front_ok or self._asks):
+        self._wanted = True
+        if not self.hud.IsVisible and self._bar_on() and (self._front_ok or self._asks):
             self.hud.Show()
         self._refresh_hud()             # places it too (_place_hud)
         self._timer.Start()
@@ -2018,7 +2495,7 @@ class _Overlay(object):
                 targets=(), canvas=None, ui=(), subject=''):
         """A call has started: spin, say "Working", count the seconds. With a
         plan, the cursor names the current task and the call goes underneath.
-        targets = screen boxes of the elements the call names: framed until
+        targets = _boxes() items of the elements the call names: framed until
         it ends, the cursor goes to the first. None: the cursor stays where
         it last worked. rect None = no view to draw in: the bar only.
         subject = what the targets are ("Wall 3450 × 200", object_caption):
@@ -2030,8 +2507,8 @@ class _Overlay(object):
         self._working[agent] = (time.time(), caption)
         self._acting[agent] = action
         if not self._model():
-            self._bar_only()            # the default: the bar, nothing on the model
-        elif rect is not None:
+            self._bar_only()            # On model off: the bar, nothing on the model
+        elif rect is not None and agent not in self._hidden:
             try:
                 self._draw_working(agent, action, subject or caption, rect, targets, canvas,
                                    ui)
@@ -2047,6 +2524,8 @@ class _Overlay(object):
         if canvas or not self.win.IsVisible or self._origin == (0.0, 0.0):
             self._place(canvas or rect)
         self._drop_crew(agent)
+        self._into = None
+        self._pan_timer.Start()
         cur = self._cursor(agent, action)
         self._cursor_state(cur, 'working', caption)
         self._wake(cur)
@@ -2059,11 +2538,11 @@ class _Overlay(object):
                 points.append(self._ui_local(st)[0])
                 panes.append((len(points) - 1, st))
         if targets:
-            boxes = [self._local(b) for b in targets]
-            for b in boxes:
-                self._draw_focus(agent, b, acolor)
+            self._into = None               # no camera moves while Revit runs the call
+            for item in targets:
+                self._draw_focus(agent, item, acolor)
             kinds.append('box')
-            points.append(((boxes[0][0] + boxes[0][2]) / 2.0, (boxes[0][1] + boxes[0][3]) / 2.0))
+            points.append(self._aim(targets[0]))
         for st in ui:
             if st.get('when') == 'after':
                 kinds.append('ui')
@@ -2077,25 +2556,25 @@ class _Overlay(object):
             for k, st in panes:
                 self._hold_pane(agent, st, acolor, sched[k][2])
             start = self._at(cur)
-            if not reduce and self._effects()['trail']:
+            if not reduce:
                 self._trail(start[0], start[1], points[0][0], points[0][1], acolor,
                             BEND if seed % 2 == 0 else -BEND)
             self._tour(cur, sched, seed=seed)
             clicks = [sched[k][2] for k, _st in panes]
             if clicks and not reduce:
                 self._press(cur, clicks)
-                if self._effects()['ripple']:
-                    for k, _st in panes:
-                        self._ripple(sched[k][0], sched[k][1], acolor, sched[k][2], size=28)
+                for k, _st in panes:
+                    self._ripple(sched[k][0], sched[k][1], acolor, sched[k][2], size=28)
         self._layout_tags(agent)
 
-    def waiting(self, agent, tool_name, caption, on):
-        """The call waits for the user's OK: an amber, pulsing pill."""
+    def waiting(self, agent, tool_name, caption, on, rect=None):
+        """The call waits for the user's OK: an amber, pulsing pill. rect = where the bar
+        goes when it was never up (agent_cursors.waiting)."""
         cur = self._cursors.get(agent)
         if on:
             self._waiting[agent] = caption
             self._acting.setdefault(agent, classify_action(tool_name))
-            if cur is None and self.win.IsVisible and self._model():
+            if cur is None and self.win.IsVisible and self._draws(agent):
                 cur = self._cursor(agent, classify_action(tool_name))
                 self._wake(cur)
             if cur is not None:
@@ -2110,7 +2589,9 @@ class _Overlay(object):
         if cur is not None:
             self._layout_tags(agent)
         self._last = time.time()
-        if self.hud.IsVisible:
+        if on and not self.hud.IsVisible:
+            self._show_hud(rect if self._view_dip is None else None)
+        elif self.hud.IsVisible:
             self._refresh_hud()
 
     def narrate(self, agent, goal, plan=None):
@@ -2245,17 +2726,6 @@ class _Overlay(object):
             except Exception:
                 pass
 
-    def _effects(self):
-        """The Effects switches for the call being drawn, read once per call:
-        {'trail', 'ripple', 'labels', 'crew'} (agent_cursors.OPTIONS; on when unreadable).
-        Glow is the main thread's (agent_cursors_glow)."""
-        try:
-            opts = options()
-        except Exception:
-            opts = {}
-        self._fx = dict((name, bool(opts.get(name, True))) for name in ('trail', 'ripple', 'labels', 'crew'))
-        return self._fx
-
     def _reduce(self):
         """Animation is Off (agent_cursors.motion_off)."""
         try:
@@ -2267,10 +2737,11 @@ class _Overlay(object):
 
     def show(self, agent, action, tool_name, failed, snap, followed=(),
              args=None, n_targets=0, changes=(), clashes=(), touched=0, goal='',
-             record=True, task_text='', created='', fresh=(), ui=()):
+             record=True, task_text='', document='', created='', fresh=(), ui=(), goto=None):
         """created = 'Walls ×3 created' (agent_cursors.work_label), fresh =
         the ids it is about: those boxes stay highlighted longer. record =
-        False is a replayed step: it is drawn, not counted or listed again."""
+        False is a replayed step: it is drawn, not counted or listed again. goto =
+        (document, view id, ids) a click on the step goes to."""
         self._end_summary()
         if record:
             self._stop_replay()         # a live call wins over a replay
@@ -2282,23 +2753,26 @@ class _Overlay(object):
         if goal and agent not in self._goals:
             self._goals[agent] = goal
         label, _glyph, acolor = action_style(action)
-        caption, detail = self._step_text(tool_name, args, n_targets, failed, task_text)
+        caption, detail = self._step_text(tool_name, args, n_targets, failed, task_text, document)
         self._working.pop(agent, None)
         self._waiting.pop(agent, None)
         self._acting.pop(agent, None)
         for vid, name, is_new in followed:
             if vid not in [v[0] for v in self._views]:
                 self._views.append((vid, name))
-        if self._model():
+        if record:
+            self._now = dict((g['id'], light(g)) for g in snap['views'])
+        if not self._model():
+            self._bar_only()            # On model off: the bar, nothing on the model
+        elif agent not in self._hidden:
             try:
                 self._draw_step(agent, action, failed, snap, followed, n_targets, changes,
                                 clashes, created, fresh, caption, label, acolor, ui)
             except Exception:
                 self._clear_focus(agent)    # decoration: the bar still gets the step
-        else:
-            self._bar_only()            # the default: the bar, nothing on the model
+            self._into = None
         self._log_step(agent, action, tool_name, failed, caption, detail, changes, clashes,
-                       record)
+                       record, goto)
         self._show_hud(snap['active']['rect'])
 
     @staticmethod
@@ -2341,11 +2815,30 @@ class _Overlay(object):
         if self._cursors or self.canvas.Children.Count:
             for cur in self._cursors.values():
                 cur['group'].BeginAnimation(_opacity_property(), None)
-            self.canvas.Children.Clear()
-            self._cursors = {}
-            self._focus = {}
+            self._wipe()
         if self.win.IsVisible:
             self.win.Hide()
+
+    def _option(self, name):
+        try:
+            return bool(options().get(name, True))
+        except Exception:
+            return name != 'keep'
+
+    def _bar_on(self):
+        """The bar may show: Show bar is on, or a question needs its Allow / Deny."""
+        return bool(self._asks) or self._option('bar')
+
+    def _sync_bar(self):
+        """Show bar was switched (here, or in Settings by another engine)."""
+        if not self._bar_on():
+            if self.hud.IsVisible:
+                self._close_options(fade=False, refresh=False)
+                self.hud.Hide()
+        elif (not self.hud.IsVisible and self._wanted and self._front_ok
+                and self._view_dip is not None):
+            self.hud.Show()
+            self._refresh_hud()
 
     def _model(self):
         try:
@@ -2355,36 +2848,42 @@ class _Overlay(object):
 
     def _draw_step(self, agent, action, failed, snap, followed, n_targets, changes,
                    clashes, created, fresh, caption, label, acolor, ui=()):
-        """The step on the model (On model): cursor tour (through the pane a
-        person would use first, then the model), boxes, effects."""
+        """The step: cursor tour (through the pane a person would use first,
+        then the model), boxes, effects."""
         self._place(union_rect([snap['rect']] + [st['rect'] for st in ui]) if ui
                     else snap['rect'])
         f = speed_factor()
         reduce = self._reduce()
-        fx = self._effects()
+        active = snap['active']
+        self._home = {}
+        self._into = None
+        self._pan_timer.Start()
         self._drop_crew(agent)
         cur = self._cursor(agent, action)
         self._clear_focus(agent)
         self._cursor_state(cur, 'failed' if failed else 'idle', caption)
         if followed:
             first = followed[0]
+            self._enter(geo=active)
             self._flash_view(snap['active'], '{} · {}'.format(
                 'Opened' if first[2] else 'Switched to', first[1]), action_style('view')[2])
 
         # Stops: every box / deleted box, visited in order (move, click, next).
         stops, ghosts = [], []
         for geo in snap['views']:
+            for item in geo['boxes'] + geo['gone'] + [new for _old, new in geo['ghosts']]:
+                self._home[id(item)] = geo
             for item in geo['boxes']:
-                b = self._local(item['box'])     # the tip lands on the element
-                stops.append((((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0), 'box', b, item))
+                b = self._local(item['box'])
+                stops.append((self._aim(item), 'box', b, item))   # the tip lands on the element
             for item in geo['gone']:
                 b = self._local(item['box'])
-                stops.append((((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0), 'gone', b, item))
+                stops.append((self._aim(item), 'gone', b, item))
             ghosts.extend(geo['ghosts'])
         # Crew (P8): a call on several categories sends a helper per further
         # category; this cursor keeps the first.
         crew = []
-        if fx['crew'] and not failed and action in ('create', 'modify', 'delete'):
+        if not failed and action in ('create', 'modify', 'delete'):
             groups = crew_groups([st[3] for st in stops if st[1] == 'box'])
             if len(groups) > 1:
                 mine = set(id(i) for i in groups[0][1])
@@ -2398,6 +2897,8 @@ class _Overlay(object):
                 self._cursor_state(cur, 'idle', subject)
         boxes = [st for st in stops if st[1] == 'box']
         fresh_ids = set(fresh)
+        self._held = {'agent': agent, 'action': action, 'fresh': fresh_ids,
+                      'ids': set(st[3].get('id') for st in boxes), 'until': 0}
         fresh_boxes = [st[2] for st in boxes if st[3].get('id') in fresh_ids]
         if cluster_stops(len(boxes)):
             # Many targets: one frame round them all and one stop, not a box each.
@@ -2416,7 +2917,7 @@ class _Overlay(object):
             head, head_pts = head[1:], head_pts[1:]
         # Draw-along (P5): a new wall / beam / grid is visited start then end,
         # straight, with a line growing behind the cursor.
-        along = action == 'create' and not failed and not reduce and fx['trail']
+        along = action == 'create' and not failed and not reduce
         lines, arrive_at = [], []
         if stops:
             points = []
@@ -2449,6 +2950,9 @@ class _Overlay(object):
         ui_sched, sched_all = sched[:len(head_pts)], sched
         sched = sched[len(head_pts):] or sched_all[-1:]     # the model part of the tour
         hold = int(FRESH_HOLD_S * 1000 * f)
+        self._held['until'] = (time.time() + sched[-1][2] / 1000.0 +
+                               (FRESH_HOLD_S if fresh_ids else BOX_HOLD_S) * f)
+        self._into = None
         for (x, y, arrive, _leave), st in zip(ui_sched, head):
             self._draw_pane(st, acolor, arrive, hold)
         change_by_id = dict(changes)
@@ -2456,35 +2960,38 @@ class _Overlay(object):
         for k, (_pt, kind, b, item) in enumerate(stops):
             at = arrive_at[k] if k < len(arrive_at) else len(sched) - 1
             arrive = sched[min(at, len(sched) - 1)][2]
+            self._enter(item, None if id(item) in self._home else active)
             if kind == 'box':
                 self._draw_box(b[0], b[1], b[2], b[3], item.get('label') or item['size'],
                                action, arrive,
-                               fresh=item.get('fresh') or item.get('id') in fresh_ids)
-                if fx['labels'] and item.get('id') in change_by_id:
+                               fresh=item.get('fresh') or item.get('id') in fresh_ids,
+                               item=item)
+                if item.get('id') in change_by_id:
                     self._draw_chip(b[0], b[3] + 24, change_by_id[item['id']], acolor, arrive)
                 if item.get('id') in clash_ids:
-                    self._flash_clash(b, arrive)
+                    self._flash_clash(b, arrive, item)
             else:
-                self._draw_gone(b[0], b[1], b[2], b[3], arrive)
+                self._draw_gone(b[0], b[1], b[2], b[3], arrive, item)
         for old, new in ghosts:
-            self._draw_ghost(self._local(old['box']), self._local(new['box']),
-                             acolor, sched[0][2])
+            self._enter(new)
+            self._draw_ghost(old, new, acolor, sched[0][2])
+        self._into = None
         self._draw_offscreen(active_local, snap.get('offscreen') or (), acolor)
-        if created and ui and not fresh_boxes and not failed and fx['labels']:
+        if created and ui and not fresh_boxes and not failed:
             # Sheets / views have no box in the model: name them at the row
             # of the browser they were made in ("Sheets ×3 created").
             (px, py), b = self._ui_local(ui[0])
             arrive = (ui_sched[0] if ui_sched else sched_all[-1])[2]
             self._draw_label((b[0] + 4, py - 10, b[2] - 4, py + 10), created, action,
                              arrive, hold)
+        self._enter(geo=active)
         if created and fresh_boxes and not failed:
             # What the call made or changed, named once above it; it stays.
-            if fx['labels']:
-                self._draw_label(union_box(fresh_boxes), created, action, sched[-1][2], hold)
-            if not reduce and fx['trail'] and len(fresh_boxes) > 1 and len(stops) == len(boxes) > 1:
+            self._draw_label(union_box(fresh_boxes), created, action, sched[-1][2], hold)
+            if not reduce and len(fresh_boxes) > 1 and len(stops) == len(boxes) > 1:
                 self._build_trail(sched, acolor, hold)
         seed = self._actions
-        if not reduce and fx['trail']:
+        if not reduce:
             self._trail(here[0], here[1], all_pts[0][0], all_pts[0][1], acolor,
                         BEND if seed % 2 == 0 else -BEND)
         for ia, a, b in lines:
@@ -2493,7 +3000,15 @@ class _Overlay(object):
                 self._draw_along(a, b, acolor, start, sched[ia + 1][2] - start, hold)
         straight = set(len(head_pts) + ia + 1 for ia, _a, _b in lines)
         self._tour(cur, sched_all, shake=failed and not reduce, seed=seed, straight=straight)
-        if not reduce and fx['ripple']:
+        if stops:
+            last = stops[min(len(stops), MAX_STOPS) - 1][3]
+            geo = self._home.get(id(last), active)
+            self._anchor(cur, last if last.get('id') is not None else (boxes or stops)[0][3], geo)
+        elif points and ui:
+            self._anchor(cur, None, active)     # in the view it opened
+        elif ui:
+            cur['at'] = None                    # on a pane
+        if not reduce:
             ring = '#DC2626' if failed else acolor
             for x, y, arrive, _leave in sched_all:
                 self._ripple(x, y, ring, arrive)
@@ -2504,10 +3019,10 @@ class _Overlay(object):
         self._layout_tags(agent)
 
     def _log_step(self, agent, action, tool_name, failed, caption, detail, changes, clashes,
-                  record):
+                  record, goto=None):
         """The step on the bar: feed row, counts, changed values."""
         step = {'agent': agent, 'action': action, 'caption': caption, 'tool': detail,
-                'failed': failed, 't': time.time()}
+                'failed': failed, 't': time.time(), 'goto': goto}
         self._last_changes = [text for _i, text in changes]
         if record:                  # a replay neither counts nor lists a step twice
             self._feed.insert(0, step)
@@ -2540,18 +3055,18 @@ class _Overlay(object):
         chip.Opacity = 0
         Canvas.SetLeft(chip, x)
         Canvas.SetTop(chip, y)
-        self.canvas.Children.Add(chip)
+        self._put(chip, True)
         self._pulse(chip, delay_ms, int(BOX_HOLD_S * 1000 * speed_factor()) + 1500,
                     self._remover(chip))
 
-    def _flash_clash(self, b, delay_ms):
+    def _flash_clash(self, b, delay_ms, item=None):
         """Two agents edited this element: a thick red frame flashes."""
         from System.Windows.Controls import Canvas
         group = Canvas()
         group.Opacity = 0
-        group.Children.Add(self._frame(b[0] - 4, b[1] - 4, b[2] + 4, b[3] + 4, '#DC2626',
-                                       thickness=3, fill_alpha=30))
-        self.canvas.Children.Insert(0, group)
+        group.Children.Add(self._shape(item, (b[0] - 4, b[1] - 4, b[2] + 4, b[3] + 4),
+                                       '#DC2626', thickness=3, fill_alpha=30)[0])
+        self._put(group)
         frames = [(0.0, delay_ms)]
         for k in range(3):
             frames += [(1.0, delay_ms + 150 + 400 * k), (0.2, delay_ms + 350 + 400 * k)]
@@ -2582,27 +3097,31 @@ class _Overlay(object):
             Canvas.SetTop(badge, y - 22)
             group.Children.Add(badge)
             group.ToolTip = '{} target{} off screen'.format(count, '' if count == 1 else 's')
-            self.canvas.Children.Add(group)
+            self._put(group, True)
             self._pulse(group, 200, int(BOX_HOLD_S * 1000), self._remover(group))
 
     # ── replay and the idle summary ─────────────────────────────────────────
 
-    def replay(self):
-        """Play the last steps again (screen positions as they were then).
-        Not while a call runs: it would clear that call's cursor."""
+    def _replay_clicked(self):
+        if not self._host('replay'):        # it comes back as replay() with the cameras
+            self.replay()
+
+    def replay(self, now=None):
+        """Play the last steps again, where their elements are on screen now (now = the
+        views' geometry). Not while a call runs: it would clear that call's cursor."""
         if not self._history or self._replay is not None:
             return
         if self._working:
             self._note = u'Replay waits until the running call ends'
             return
         from System import TimeSpan
+        if now is not None:
+            self._now = dict((g['id'], g) for g in now)
         self._end_summary()
         self._note = ''
         for cur in self._cursors.values():
             cur['group'].BeginAnimation(_opacity_property(), None)
-        self.canvas.Children.Clear()
-        self._cursors = {}
-        self._focus = {}
+        self._wipe()
         self._replay = [list(self._history), 0]
         self._replay_timer.Interval = TimeSpan.FromMilliseconds(int(1500 * speed_factor()))
         self._replay_timer.Start()
@@ -2621,12 +3140,22 @@ class _Overlay(object):
             rec = records[k]
             self._replay[1] = k + 1
             # show() redraws the bar: its band carries the step and fills to k / n.
-            self.show(rec[0], rec[1], rec[2], rec[3], rec[4], rec[5], args=rec[6],
+            self.show(rec[0], rec[1], rec[2], rec[3], self._snap_now(rec[4]), rec[5], args=rec[6],
                       n_targets=rec[7], changes=rec[8], clashes=rec[9], touched=rec[10],
                       goal=rec[11], record=False, task_text=rec[12], created=rec[13],
                       fresh=rec[14], ui=rec[15])
         except Exception:
             self._stop_replay()
+
+    def _snap_now(self, snap):
+        """A recorded snapshot with the cameras of now; views not on screen are left out."""
+        views = [move_geo(g, self._now[g['id']]) for g in snap['views'] if g['id'] in self._now]
+        if not views:
+            views = [move_geo(snap['active'], None)]
+            if self._now:
+                views = [dict(views[0], **list(self._now.values())[0])]
+        return dict(snap, views=views, active=views[0], rect=union_rect([g['rect'] for g in views]),
+                    offscreen=views[0].get('offscreen') or [])
 
     def _stop_replay(self, note=''):
         """End a replay (done, failed, or a live call arrived); `note` goes
@@ -2639,10 +3168,7 @@ class _Overlay(object):
         self._note = note
 
     def _keep(self):
-        try:
-            return bool(options().get('keep'))
-        except Exception:
-            return False
+        return self._option('keep')
 
     def _enter_summary(self, keep=False):
         """Agents idle: boxes, effects and Glow leave at once; each cursor
@@ -2657,6 +3183,7 @@ class _Overlay(object):
         if fn is not None:
             fn()                        # Glow off the model (main thread)
         self._drop_crew()
+        self._into = None
         if not self._cursors:
             self._leave()
             return
@@ -2670,6 +3197,8 @@ class _Overlay(object):
             else:
                 child.BeginAnimation(_opacity_property(), self._anim(
                     ((1.0, 0), (0.0, 420)), self._remover(child)))
+        self._layers = {}
+        self._held = None
         for cur in self._cursors.values():
             self._park(cur)
 
@@ -2696,9 +3225,7 @@ class _Overlay(object):
         self._leaving = None
         for cur in self._cursors.values():
             cur['group'].BeginAnimation(_opacity_property(), None)
-        self.canvas.Children.Clear()
-        self._cursors = {}
-        self._focus = {}
+        self._wipe()
         self.win.Hide()
         self.canvas.BeginAnimation(_opacity_property(), None)
         self.canvas.Opacity = 1.0
@@ -2712,10 +3239,13 @@ class _Overlay(object):
             self._summary = None
             self._resting = False
 
+    def _host(self, name, *args):
+        """Call back into agent_cursors (it moves to Revit's thread itself)."""
+        fn = (self.host.callbacks if self.host is not None else {}).get(name)
+        return fn(*args) if fn is not None else None
+
     def _select_touched(self):
-        fn = (self.host.callbacks if self.host is not None else {}).get('select_touched')
-        if fn is not None:
-            fn()
+        self._host('select_touched')
 
     def hide(self):
         for item in list(self._asks):          # closing the bar answers No
@@ -2723,12 +3253,11 @@ class _Overlay(object):
         self._timer.Stop()
         for cur in self._cursors.values():
             cur['group'].BeginAnimation(_opacity_property(), None)
-        self.canvas.Children.Clear()
-        self._cursors = {}
-        self._focus = {}
+        self._wipe()
         self._counts = {}
         self._views = []
         self._feed = []
+        self._scroll = {}
         self._actions = 0
         self._transient = []
         self._working = {}
@@ -2736,9 +3265,11 @@ class _Overlay(object):
         self._acting = {}
         self._goals = {}
         self._plans = {}
+        self._files = []
         self._failed = 0
         self._last_changes = []
         self._note = ''
+        self._hidden = set()
         self._close_options(fade=False, refresh=False)
         self._folded = False
         self._replay = None
@@ -2754,6 +3285,12 @@ class _Overlay(object):
     def _on_tick(self, sender, e):
         try:
             now = time.time()
+            self._sync_bar()
+            queue = self._queue()
+            if bool(queue) != bool(self._drawn.get('queue')) and self.hud.IsVisible:
+                self._refresh_hud()
+            elif queue and self._queue_label is not None:
+                self._queue_label.Text = queue
             if self._working and self._status_label is not None:
                 self._status_label.Text = status_text('working', self._seconds())
             if self._working or self._waiting or self._asks or self._replay is not None:
@@ -2784,6 +3321,11 @@ class _Overlay(object):
                     self.hide()
         except Exception:
             pass
+
+    def _queue(self):
+        """'Queued · GPT 4 s' for the calls that wait for Revit, or ''."""
+        text = queue_text(self._host('queue') or ())
+        return u'Queued \u00b7 ' + text if text else ''
 
     def _stale_hud(self):
         """The status pill or a "last step … ago" text would read differently
@@ -2824,6 +3366,9 @@ class _Overlay(object):
                     if not window.IsVisible:
                         window.Visibility = _visibility('Visible')
                     continue                # a question waits: stay in sight
+                if window is self.hud and not self._bar_on():
+                    window.Visibility = _visibility('Hidden')
+                    continue
                 if not ok and window.IsVisible:
                     window.Visibility = _visibility('Hidden')
                 elif ok and self._wanted and not window.IsVisible and (
@@ -2831,6 +3376,16 @@ class _Overlay(object):
                     window.Visibility = _visibility('Visible')
         except Exception:
             pass
+
+
+def _middle_button():
+    """The mouse button that pans and orbits a view is down."""
+    try:
+        import ctypes
+        return bool(ctypes.windll.user32.GetAsyncKeyState(4) & 0x8000)
+    except Exception:
+        return False
+
 
 def _swallow(sender, e):
     e.Handled = True

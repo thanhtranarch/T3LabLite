@@ -39,6 +39,7 @@ this computer; a call with a missing required argument, or a name one typo away 
 refused before it reaches Revit (`bad_arguments`, "did you mean"). `core/tool_cli.py` deploys next to
 the bridge. Agents with a shell (Claude Code, Codex) list, read the help of, call and check these
 tools from the command line, and Tool Hub recipes run over MCP (`t3lab_recipe`): `docs/cli.md`.
+`t3lab_tasks` is the task board of Agent Studio: `docs/agent-studio.md`.
 
 After a write, the server reads the model back and adds `verified` / `verification` to the result
 (`core/write_verify.py`); `success` is never changed.

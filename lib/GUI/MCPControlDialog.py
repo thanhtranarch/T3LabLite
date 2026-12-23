@@ -428,6 +428,9 @@ class MCPControlWindow(T3WPFWindow):
             self._turbo_on_btn.Click += self._on_turbo_on
         if self._turbo_remove_btn:
             self._turbo_remove_btn.Click += self._on_turbo_remove
+        studio_btn = self.FindName('studio_btn')
+        if studio_btn:
+            studio_btn.Click += self._on_open_studio
         if self.turbo_grid:
             self.turbo_grid.SelectionChanged += self._on_turbo_selection
 
@@ -1118,6 +1121,19 @@ class MCPControlWindow(T3WPFWindow):
         self._set_dot(self._agents_dot, tone)
         if self._agents_status is not None:
             self._agents_status.Text = text
+
+    def _on_open_studio(self, sender, e):
+        if agent_settings is None:
+            self._refresh_agents()              # says why
+            return
+        try:
+            agent_settings.open_studio()
+        except Exception as ex:
+            self._agents_say('Agent Studio did not start: {} — click Connect on the first '
+                             'tab, then try again.'.format(ex), 'T3.Danger.Accent')
+            return
+        self._agents_say('Agent Studio opens in your browser. Close this window so the '
+                         'agents can use Revit.', 'T3.Success.Accent')
 
     @staticmethod
     def _selected_rows(grid):

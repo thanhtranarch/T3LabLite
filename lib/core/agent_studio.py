@@ -1,0 +1,519 @@
+# -*- coding: utf-8 -*-
+"""Agent Studio: a 3D garden in the browser where the AI agents work
+(docs/agent-studio.md).
+
+`bridge.py studio` serves agent_studio.html on 127.0.0.1, outside Revit. It shows
+what is known, nothing guessed: /health (who holds Revit, who waits), the audit log
+(calls that finished), the task board, pending approvals and the agents it started
+(agent_runner.py). It changes only the board, approvals and its own look. Text written by agents is sent as JSON and shown
+with textContent. Test: lite_guard/test_agent_studio.py.
+"""
+import collections
+import glob
+import hmac
+import json
+import os
+import re
+import threading
+import time
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+
+DEFAULT_PORT = 48871            # 48880 = MCP router, 48884-48892 = Revit servers
+PORT_TRIES = 8
+PAGE_FILE, THREE_FILE = 'agent_studio.html', 'three.min.js'
+RUNNING_FILE = 'studio.json'    # {port, token} of the Studio that is up
+READS_FILE = 'reads.json'       # agent -> time of its last data hub read
+LOOK_FILE = 'look.json'
+TOKEN_HEADER = 'X-T3Lab-Studio'
+LOCAL_HOSTS = ('127.0.0.1', 'localhost', '[::1]', '::1')
+MAX_BODY = 256 * 1024
+POLL_S = 0.6                    # /health of the Revit windows found
+SCAN_S = 6                      # all ports: a refused connect takes ~2 s on Windows
+SLEEP_AFTER_S = 15              # no page asked: stop probing Revit
+TAIL_BYTES = 1024 * 1024
+LOG_KEPT, LOG_SENT = 2000, 60
+SEEN_S = 8 * 3600               # an agent stays in the garden this long after a call
+ID_RE = re.compile(r'^[\w.@/-]{1,60}$')
+SHAPES, LIGHTS = ('Robot', 'Drone', 'Gardener'), ('Day', 'Sunset', 'Night')
+SHOWS = ('names', 'steps', 'paths', 'handoff', 'places', 'follow')
+
+ASSIGNABLE = ('claude-desktop', 'codex', 'antigravity', 'claude-code')
+
+
+def _load_faces():
+    """core.agent_faces, or its copy next to the deployed bridge."""
+    try:
+        from core import agent_faces
+        return agent_faces
+    except ImportError:
+        import importlib.util
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'agent_faces.py')
+        spec = importlib.util.spec_from_file_location('agent_faces', path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+
+faces = _load_faces()
+
+
+def studio_dir():               # = core/task_board.studio_dir
+    base = os.environ.get('APPDATA') or os.path.expanduser('~')
+    return os.environ.get('T3LAB_STUDIO_DIR') or os.path.join(base, 'T3LabAI', 'studio')
+
+
+def audit_dir():                # = core/t3lab_audit.audit_dir, never created here
+    base = os.environ.get('LOCALAPPDATA') or os.path.join(os.path.expanduser('~'), '.t3lab')
+    return os.environ.get('T3LAB_AUDIT_DIR') or os.path.join(base, 'T3Lab', 'audit')
+
+
+def _read_json(path):
+    try:
+        with open(path, encoding='utf-8') as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _write_json(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = '{}.{}.tmp'.format(path, uuid.uuid4().hex[:8])
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(data, f, ensure_ascii=False)
+    os.replace(tmp, path)
+
+
+def note_read(agent, folder=None, now=time.time):
+    """A data hub read, which never reaches Revit or its audit log. Kept only while a
+    Studio is up; never fails the call."""
+    folder = folder or studio_dir()
+    try:
+        if os.path.isfile(os.path.join(folder, RUNNING_FILE)):
+            path = os.path.join(folder, READS_FILE)
+            _write_json(path, dict(_read_json(path), **{agent or 'mcp-client': now()}))
+    except Exception:
+        pass
+
+
+# ─── Audit log tail ──────────────────────────────────────────────────────────
+
+class AuditTail(object):
+    """New `call` records of the audit log, read by offset."""
+
+    def __init__(self, folder=None):
+        self._folder = folder
+        self._offsets = {}
+        self.calls = collections.deque(maxlen=LOG_KEPT)
+        self._n = 0
+
+    def _files(self):
+        paths = glob.glob(os.path.join(self._folder or audit_dir(), 'audit-*.jsonl'))
+        stamped = []
+        for path in paths:
+            try:
+                stamped.append((os.path.getmtime(path), path))
+            except OSError:
+                pass
+        return [p for _m, p in sorted(stamped)[-2:]]        # the day may have just turned
+
+    def poll(self):
+        for path in self._files():
+            try:
+                size = os.path.getsize(path)
+                start = self._offsets.get(path)
+                first = start is None
+                if first:
+                    start = max(0, size - TAIL_BYTES)
+                if size <= start:
+                    continue
+                with open(path, 'rb') as f:
+                    f.seek(start)
+                    data = f.read()
+            except OSError:
+                continue
+            end = data.rfind(b'\n') + 1             # a half written line waits
+            self._offsets[path] = start + end
+            lines = data[:end].split(b'\n')
+            for line in lines[1:] if first and start else lines:
+                self._add(line)
+
+    def _add(self, line):
+        try:
+            rec = json.loads(line.decode('utf-8'))
+        except ValueError:
+            return
+        if not isinstance(rec, dict) or rec.get('event') != 'call':
+            return
+        changes = rec.get('changes') or {}
+        numbers = [int(changes.get(k) or 0) for k in ('added', 'modified', 'deleted')]
+        self._n += 1
+        self.calls.append({
+            'n': self._n, 'at': _epoch(rec.get('ts')),
+            'agent': rec.get('agent') or ('t3lab-assistant' if rec.get('source') == 'assistant'
+                                          else 'mcp-client'),
+            'tool': rec.get('tool') or '', 'status': rec.get('status') or '',
+            'task': rec.get('task'), 'document': rec.get('doc_title') or '',
+            'added': numbers[0], 'modified': numbers[1], 'deleted': numbers[2],
+            'exec_ms': rec.get('exec_ms') or 0,
+            'error': '{}'.format(rec.get('error') or '')[:200]})
+
+
+def _epoch(ts):
+    """'2026-12-23T06:00:00.123Z' -> seconds; 0 when unreadable."""
+    try:
+        import calendar
+        return calendar.timegm(time.strptime(ts[:19], '%Y-%m-%dT%H:%M:%S'))
+    except (TypeError, ValueError):
+        return 0
+
+
+# ─── Studio: what the page shows and may change ──────────────────────────────
+
+class Studio(object):
+
+    def __init__(self, board, health, ports, approve, approvals, folder=None, audit=None,
+                 token=None, clock=time.time, runner=None):
+        self.board, self._health, self._ports = board, health, list(ports)
+        self._approve, self._approvals = approve, approvals
+        self.runner = runner            # None: no agent can be started from the page
+        self.folder = folder or studio_dir()
+        self.token = token or uuid.uuid4().hex + uuid.uuid4().hex
+        self._tail = AuditTail(audit)
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._revit = None              # None until the first scan
+        self._scanned = 0.0
+        self.last_request = clock()
+
+    # ── Revit, off the request thread ───────────────────────────────────
+    def probe(self):
+        """One look at Revit: known windows, or every port when it is time."""
+        now = self._clock()
+        full = self._revit is None or now - self._scanned >= SCAN_S
+        ports = self._ports if full else [i['port'] for i in self._revit]
+        found = []
+        if ports:
+            with ThreadPoolExecutor(max_workers=len(ports)) as pool:
+                for port, info in zip(ports, pool.map(self._health, ports)):
+                    if info is not None:
+                        queue = info.get('queue') or {}
+                        found.append({'port': port, 'revit': info.get('revit'),
+                                      'busy': bool(queue.get('busy')),
+                                      'agent': queue.get('agent'), 'tool': queue.get('tool'),
+                                      'running_s': queue.get('running_s'),
+                                      'waiting': queue.get('waiting') or 0,
+                                      'waiting_agents': queue.get('waiting_agents') or []})
+        if full:
+            self._scanned = now
+        self._revit = found
+        return found
+
+    def watch(self, stop):
+        while not stop.wait(POLL_S):
+            if self._clock() - self.last_request < SLEEP_AFTER_S:
+                try:
+                    self.probe()
+                except Exception:
+                    pass
+
+    # ── state ───────────────────────────────────────────────────────────
+    def look(self):
+        return clean_look(_read_json(os.path.join(self.folder, LOOK_FILE)))
+
+    def state(self):
+        now = self._clock()
+        with self._lock:
+            self._tail.poll()
+            calls = list(self._tail.calls)
+        data = self.board.read()
+        tasks = [dict(self.board.view(data, t), detail=t['detail'], by=t['by'],
+                      review=t['review'], result=t['result'], started=t.get('started'),
+                      ended=t.get('ended')) for t in data['tasks']]
+        approvals = self._approvals()
+        revit = self._revit
+        reads = _read_json(os.path.join(self.folder, READS_FILE))
+        recent = [c for c in calls if now - c['at'] < SEEN_S]
+        agents = {}
+
+        def add(agent):
+            if agent and agent not in agents:
+                agents[agent] = {'id': agent, 'state': 'free',
+                                 'last': None, 'read_at': reads.get(agent), 'done': 0}
+            return agents.get(agent)
+        for call in recent:
+            add(call['agent'])['last'] = {k: call[k] for k in ('n', 'at', 'tool', 'status')}
+        for agent, at in reads.items():
+            if isinstance(at, (int, float)) and now - at < SEEN_S:
+                add(agent)
+        for task in tasks:
+            if task['status'] != 'done' or now - (task['ended'] or 0) < SEEN_S:
+                entry = add(task.get('who'))
+                if entry and task['status'] == 'done':
+                    entry['done'] += 1
+                if entry and task['status'] == 'working':
+                    entry.update(state='task', task=task['id'])
+        # Strongest fact last: waiting for the person, for Revit, holding Revit.
+        for item in approvals:
+            add(item.get('agent') or 'mcp-client').update(state='approval', tool=item.get('tool'))
+        for window in revit or []:
+            for agent in window['waiting_agents']:
+                add(agent)['state'] = 'waiting'
+        for window in revit or []:
+            if window['busy']:
+                add(window['agent'] or 'mcp-client').update(
+                    state='running', tool=window['tool'], running_s=window['running_s'])
+        writes = [c for c in recent if c['status'] == 'ok'
+                  and c['added'] + c['modified'] + c['deleted']]
+        for agent in ASSIGNABLE:
+            if agent not in agents:
+                agents[agent] = {'id': agent, 'state': 'away',
+                                 'last': None, 'read_at': None, 'done': 0}
+        for agent, entry in agents.items():
+            entry['name'], entry['color'] = faces.agent_style(agent)
+        return {'now': now, 'agents': sorted(agents.values(), key=lambda a: a['id']),
+                'revit': revit, 'tasks': tasks, 'approvals': approvals, 'look': self.look(),
+                'log': calls[-LOG_SENT:][::-1],
+                'changes': sum(c['added'] + c['modified'] + c['deleted'] for c in writes),
+                'writes': len(writes),
+                'runs': self.runner.views() if self.runner else [],
+                'can_start': self.runner.available() if self.runner else {},
+                'document': next((c['document'] for c in reversed(recent) if c['document']), '')}
+
+    # ── actions of the person ───────────────────────────────────────────
+    def act(self, action, args=None):
+        args = args if isinstance(args, dict) else {}
+        board = self.board
+        if action == 'add':
+            return {'added': board.add('you', [args])}
+        if action == 'assign':
+            return board.assign(args.get('task'), args.get('who'))
+        if action in ('accept', 'send_back'):
+            return board.decide(args.get('task'), action == 'accept', args.get('note'))
+        if action == 'remove':
+            return board.remove(args.get('task'))
+        if action == 'clear_done':
+            return board.clear_done()
+        if action in ('approve', 'reject'):
+            return self._approve(action, '{}'.format(args.get('approval_id') or ''))
+        if action in ('start', 'stop') and self.runner:
+            who = '{}'.format(args.get('who') or '')
+            return self.runner.start(who, args.get('task')) if action == 'start' \
+                else self.runner.stop(who)
+        if action == 'colors':          # shared with Agent Cursors; None = its default
+            colors = args.get('colors') if isinstance(args.get('colors'), dict) else {}
+            if args.get('reset'):
+                colors = dict.fromkeys(faces.custom_colors())
+            return {'colors': faces.set_colors(dict((k, v) for k, v in colors.items()
+                                                    if ID_RE.match(k)))}
+        if action == 'look':
+            look = clean_look(args)
+            _write_json(os.path.join(self.folder, LOOK_FILE), look)
+            return look
+        return {'error': 'Unknown action.', 'error_code': 'bad_arguments'}
+
+
+def clean_look(data):
+    """Only known keys and values reach the file and the page."""
+    show = data.get('show') if isinstance(data.get('show'), dict) else {}
+    return {'shape': data.get('shape') if data.get('shape') in SHAPES else SHAPES[0],
+            'light': data.get('light') if data.get('light') in LIGHTS else LIGHTS[0],
+            'show': dict((k, bool(show.get(k, k != 'follow'))) for k in SHOWS)}
+
+
+# ─── HTTP ────────────────────────────────────────────────────────────────────
+
+def _asset(name):
+    """Next to this file when deployed; three.min.js lives in FamiGen Studio here."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    for path in (os.path.join(here, name),
+                 os.path.join(here, '..', 'FamilyGen', 'studio', 'vendor', name)):
+        if os.path.isfile(path):
+            with open(path, 'rb') as f:
+                return f.read()
+    return None
+
+
+def make_handler(studio):
+    from http.server import BaseHTTPRequestHandler
+    from urllib.parse import urlparse
+
+    class StudioHandler(BaseHTTPRequestHandler):
+        protocol_version = 'HTTP/1.1'
+        server_version = 'T3LabAgentStudio'
+
+        def log_message(self, fmt, *args):
+            pass
+
+        def _send(self, code, body, kind='application/json'):
+            if not isinstance(body, bytes):
+                body = json.dumps(body, ensure_ascii=False).encode('utf-8')
+            self.send_response(code)
+            self.send_header('Content-Type', kind + '; charset=utf-8')
+            self.send_header('Content-Length', str(len(body)))
+            self.send_header('Cache-Control', 'no-store')
+            self.send_header('X-Content-Type-Options', 'nosniff')
+            self.send_header('Referrer-Policy', 'no-referrer')
+            self.send_header('Content-Security-Policy',
+                             "default-src 'none'; connect-src 'self'; script-src 'self' "
+                             "'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; "
+                             "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _refusal(self):
+            """Why this request is not from the person's own browser, or ''."""
+            host = (self.headers.get('Host') or '').rsplit(':', 1)[0].lower()
+            if host not in LOCAL_HOSTS:         # DNS rebinding
+                return 'Host not allowed.'
+            origin = self.headers.get('Origin')
+            if origin and (urlparse(origin).hostname or '') not in ('127.0.0.1', 'localhost',
+                                                                   '::1'):
+                return 'Origin not allowed.'
+            return ''
+
+        def _authorized(self):
+            given = self.headers.get(TOKEN_HEADER) or ''
+            return hmac.compare_digest(given.encode('utf-8'), studio.token.encode('utf-8'))
+
+        def do_GET(self):
+            path = urlparse(self.path).path
+            refusal = self._refusal()
+            if refusal:
+                return self._send(403, {'error': refusal})
+            if path in ('/', '/' + THREE_FILE):
+                body = _asset(PAGE_FILE if path == '/' else THREE_FILE)
+                if body is None:
+                    return self._send(500, {'error': 'A Studio file is missing. Open MCP '
+                                                     'Control in Revit once.'})
+                return self._send(200, body, 'text/html' if path == '/' else 'text/javascript')
+            if path != '/api/state':
+                return self._send(404, {'error': 'Not found'})
+            if not self._authorized():
+                return self._send(401, {'error': 'Open Agent Studio from MCP Control again.'})
+            studio.last_request = studio._clock()
+            try:
+                self._send(200, studio.state())
+            except Exception as ex:
+                self._send(200, {'error': '{}: {}'.format(type(ex).__name__, ex)})
+
+        def do_POST(self):
+            self.close_connection = True        # a refused body is never parsed as a request
+            refusal = self._refusal()
+            if refusal:
+                return self._send(403, {'error': refusal})
+            if not self._authorized():
+                return self._send(401, {'error': 'Open Agent Studio from MCP Control again.'})
+            if urlparse(self.path).path != '/api/act':
+                return self._send(404, {'error': 'Not found'})
+            try:
+                length = int(self.headers.get('Content-Length') or 0)
+                if not 0 <= length <= MAX_BODY:
+                    return self._send(413, {'error': 'Request too large.'})
+                body = json.loads(self.rfile.read(length).decode('utf-8') or '{}')
+                if not isinstance(body, dict):
+                    raise ValueError('not an object')
+            except ValueError:
+                return self._send(400, {'error': 'The request body is not a JSON object.'})
+            try:
+                out = studio.act(body.get('action'), body.get('args'))
+            except Exception as ex:             # BoardError carries a payload
+                out = getattr(ex, 'payload', None) or {
+                    'error': '{}: {}'.format(type(ex).__name__, ex)}
+            self._send(200, out)
+
+    return StudioHandler
+
+
+def make_server(studio, port=None):
+    """On `port`, or on the first free of DEFAULT_PORT.. when None."""
+    from http.server import ThreadingHTTPServer
+
+    class Server(ThreadingHTTPServer):
+        daemon_threads = True
+        # Windows: SO_REUSEADDR would let two Studios share one port.
+        allow_reuse_address = os.name != 'nt'
+
+    ports = [port] if port is not None else range(DEFAULT_PORT, DEFAULT_PORT + PORT_TRIES)
+    error = None
+    for candidate in ports:
+        try:
+            return Server(('127.0.0.1', candidate), make_handler(studio))
+        except OSError as ex:
+            error = ex
+    raise error
+
+
+def running_url(folder):
+    """URL of a Studio already up, or ''."""
+    info = _read_json(os.path.join(folder, RUNNING_FILE))
+    try:
+        from urllib.request import ProxyHandler, Request, build_opener
+        base = 'http://127.0.0.1:{}/'.format(int(info['port']))
+        request = Request(base + 'api/state', headers={TOKEN_HEADER: info['token']})
+        with build_opener(ProxyHandler({})).open(request, timeout=3) as response:
+            return base + '#' + info['token'] if response.status == 200 else ''
+    except Exception:
+        return ''
+
+
+def serve(studio, port=None, open_browser=True, say=None, idle_exit_min=None):
+    """Blocks until Ctrl+C, or idle_exit_min without a page. Exit code for the CLI."""
+    say = say or (lambda text: None)
+
+    def browse(url):
+        if open_browser:
+            import webbrowser
+            try:
+                webbrowser.open(url)
+            except Exception:
+                pass
+
+    url = running_url(studio.folder)
+    if url:
+        say('Agent Studio is already running: {}'.format(url))
+        browse(url)
+        return 0
+    try:
+        httpd = make_server(studio, port)
+    except OSError as ex:
+        say('Agent Studio could not listen: {}. Pass --studio-port=<free port>.'.format(ex))
+        return 1
+    # The token travels after '#': it is never sent to a server or kept in a log.
+    url = 'http://127.0.0.1:{}/#{}'.format(httpd.server_address[1], studio.token)
+    running = os.path.join(studio.folder, RUNNING_FILE)
+    try:
+        _write_json(running, {'port': httpd.server_address[1], 'token': studio.token})
+    except OSError:
+        pass                    # a second start then opens its own Studio
+    stop = threading.Event()
+    threading.Thread(target=studio.watch, args=(stop,), daemon=True).start()
+
+    def idle_watch():
+        while not stop.wait(15):
+            if studio.runner and studio.runner.busy():
+                continue                # the page may be closed while an agent works
+            if studio._clock() - studio.last_request > idle_exit_min * 60:
+                httpd.shutdown()
+                return
+    if idle_exit_min:
+        threading.Thread(target=idle_watch, daemon=True).start()
+    say('Agent Studio: {}'.format(url))
+    say('Only this PC can open it. Ctrl+C stops it.')
+    browse(url)
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        stop.set()
+        if studio.runner:
+            studio.runner.stop_all()
+        httpd.server_close()
+        if _read_json(running).get('token') == studio.token:
+            try:
+                os.remove(running)
+            except OSError:
+                pass
+    return 0

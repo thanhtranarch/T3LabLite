@@ -17,6 +17,7 @@ import os
 import re
 import shutil
 import sys
+import types
 import tempfile
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -200,11 +201,6 @@ def test_perspective():
     x, y = AC.project_perspective((10, 20, 0), cam, rect)
     check('twice as far, half the offset', abs(x - 150.0) < 1e-9, x)
     check('behind the eye -> None', AC.project_perspective((0, -5, 0), cam, rect) is None)
-    corners = [(a, b, c) for a in (-1, 1) for b in (9, 11) for c in (-1, 1)]
-    box = AC.perspective_box(corners, cam, rect)
-    check('box around the centre', box is not None and box[0] < 100 < box[2], box)
-    check('box behind the eye -> None',
-          AC.perspective_box([(0, -1, 0)] * 8, cam, rect) is None)
 
 
 def test_narrate_and_glow():
@@ -257,22 +253,13 @@ def test_views():
 
 
 def test_projection():
-    print('[project / screen_box]')
+    print('[project]')
     rect = (100.0, 50.0, 500.0, 350.0)          # 400 x 300 px
     origin, right, up = (0, 0, 0), (1, 0, 0), (0, 1, 0)
     x, y = AC.project((0, 0, 0), origin, right, up, 40.0, 30.0, rect)
     check('model min -> bottom-left', (x, y) == (100.0, 350.0), (x, y))
     x, y = AC.project((40, 30, 9), origin, right, up, 40.0, 30.0, rect)
     check('model max -> top-right, z ignored in plan', (x, y) == (500.0, 50.0), (x, y))
-    corners = [(a, b, c) for a in (10, 20) for b in (10, 20) for c in (0, 3)]
-    box = AC.screen_box(corners, origin, right, up, 40.0, 30.0, rect)
-    check('box', box == (200.0, 150.0, 300.0, 250.0), box)
-    far = [(a, b, 0) for a in (100, 110) for b in (100, 110)]
-    check('outside the view -> None',
-          AC.screen_box(far, origin, right, up, 40.0, 30.0, rect) is None)
-    edge = [(a, b, 0) for a in (-5, 5) for b in (5, 10)]
-    box = AC.screen_box(edge, origin, right, up, 40.0, 30.0, rect)
-    check('clipped to the view', box is not None and box[0] == 100.0, box)
     # Section: right = +X, up = +Z
     x, y = AC.project((20, 7, 15), origin, (1, 0, 0), (0, 0, 1), 40.0, 30.0, rect)
     check('section uses Z for up', (x, y) == (300.0, 200.0), (x, y))
@@ -391,7 +378,7 @@ def test_visible_work():
     before = acsrc.split('def before(app, task):', 1)[1].split('\ndef ', 1)[0]
     check('before(): capture starts, named elements go to working()',
           "_session['call'] = {'added': [], 'modified': []}" in before
-          and 'targets=[b[\'box\'] for b in boxes[:MAX_STOPS]]' in before)
+          and 'targets=boxes[:MAX_STOPS]' in before)
     notify = acsrc.split('def notify(app, task):', 1)[1].split('\ndef ', 1)[0]
     check('notify(): capture ends, created label + fresh ids go to show()',
           "call, _session['call'] = _session.get('call'), None" in notify
@@ -400,7 +387,7 @@ def test_visible_work():
           'finally:\n        if started and not handed:\n            _done(' in notify
           and 'finally:\n                if not ended:\n                    _done(' in notify
           and notify.index('started = True') < notify.index("call, _session['call']")
-          and notify.index("'show', agent") < notify.index('ended = True\n            except')
+          and notify.index("'show', agent") < notify.rindex('ended = True')
           and notify.index('handed = True') < notify.index('_when_settled(app, finish)'))
     check('before(): no view to draw in, the bar still says Working once it is up',
           "elif _state.get('overlay') is not None:" in before
@@ -487,25 +474,28 @@ def test_visible_work():
     check('tags laid out after every move',
           osrc.count('self._layout_tags(agent)') >= 3 and 'place_tags(items, self._bounds(),' in osrc
           and 'avoid=self._hud_local()' in osrc)
-    # The drawing part of show() (On model) lives in _draw_step.
-    show = osrc.split('    def _draw_step(self, agent,', 1)[1].split('\n    def ', 1)[0]
-    check('show(): scan near the cursor, label + build trail for fresh elements',
-          "scan_points((cur['x'], cur['y'])" in show and 'review_points' not in osrc
-          and 'self._draw_label(' in show and 'self._build_trail(' in show
-          and 'self._clear_focus(agent)' in show)
-    trail = show.split('self._draw_label(', 1)[1].split('self._tour(', 1)[0]
+    def body(name):
+        return osrc.split('    def {}('.format(name), 1)[1].split('\n    def ', 1)[0]
+    draw = body('_draw_step')
+    check('_draw_step(): scan near the cursor, label + build trail for fresh elements',
+          "scan_points((cur['x'], cur['y'])" in draw and 'review_points' not in osrc
+          and 'self._draw_label(' in draw and 'self._build_trail(' in draw
+          and 'self._clear_focus(agent)' in draw)
+    trail = draw.split('self._draw_label(', 1)[1].split('self._tour(', 1)[0]
     check('Less motion: no build trail', 'if not reduce and' in trail)
-    working = osrc.split('    def working(self, agent,', 1)[1].split('\n    def ', 1)[0]
+    show = body('show')
+    check('show(): the drawing on the model is guarded, the bar always gets the step',
+          'elif agent not in self._hidden:\n            try:\n                self._draw_step(' in show
+          and 'if not self._model():\n            self._bar_only()' in show
+          and show.index('self._working.pop(agent, None)') < show.index('self._draw_step(')
+          < show.index('self._log_step(') < show.index('self._show_hud('))
+    working = body('working')
     check('working(): the bar says Working first, then the guarded drawing',
           working.index('self._working[agent] = ') < working.index('self._draw_working(')
-          < working.index('self._show_hud(rect)') and 'elif rect is not None:' in working)
-    drawing = osrc.split('    def _draw_working(self, agent,', 1)[1].split('\n    def ', 1)[0]
+          < working.index('self._show_hud(rect)') and 'elif rect is not None and agent not in self._hidden:' in working)
     check('_draw_working(): frames what the call names and goes there',
-          'self._draw_focus(agent, b, acolor)' in drawing and 'self._tour(cur,' in drawing)
-    shown = osrc.split('    def show(self, agent,', 1)[1].split('\n    def ', 1)[0]
-    check('show(): the drawing on the model is guarded, the bar always gets the step',
-          shown.index('self._working.pop(agent, None)') < shown.index('self._draw_step(')
-          < shown.index('self._log_step(') < shown.index('self._show_hud('))
+          'self._draw_focus(agent, item, acolor)' in body('_draw_working')
+          and 'self._tour(cur,' in body('_draw_working'))
     check('caption capped on the tag', 'short_text(text, TAG_MAX)' in osrc and AC.TAG_MAX <= 40)
 
 
@@ -529,22 +519,11 @@ def test_setting():
                     if l[:1] != '#')
         used = set(c.upper() for c in _re.findall(r'\\u(E[0-9A-Fa-f]{3})', osrc))
         check('every bar glyph is in Segoe MDL2', used <= known, sorted(used - known))
-    check('options default: bar only (owner, 2026-11-18), the rest on for On model',
-          opts == {'model': False, 'follow': True, 'zoom': True, 'select': True, 'tile': True,
-                   'glow': True, 'trail': True, 'ripple': True, 'labels': True, 'crew': True,
-                   'keep': True},
-          opts)
-    check('Effects: Glow, the three the overlay already drew, and Crew (v3), one switch each',
-          dict(AC.OPTION_GROUPS)['Effects'] == ('glow', 'trail', 'ripple', 'labels', 'crew'))
+    check('options: On model off (owner, 2026-11-18: the bar only), the bar on',
+          opts == {'model': False, 'bar': True, 'keep': True, 'studio': True}, opts)
     check('Less motion is no option any more: Animation Off replaced it',
           'reduce' not in opts and 'reduce' not in AC.OPTION_LABELS
           and 'agent_cursors_reduce_motion' not in [k for _n, k, _d in AC.OPTIONS])
-    eff = AC.effective(opts)
-    check('bar only: nothing touches the model, Keep bar stays',
-          eff['keep'] and not any(eff[n] for n in ('follow', 'zoom', 'select', 'tile', 'glow',
-                                                   'trail', 'ripple', 'labels')))
-    check('On model: the saved options act',
-          AC.effective(dict(opts, model=True)) == dict(opts, model=True))
     src = open(os.path.join(LIB, 'core', 'agent_cursors_overlay.py'), encoding='utf-8').read()
     tick = src.split('    def _on_tick(self, sender, e):', 1)[1].split('    def ', 1)[0]
     check('keep bar: never auto-hidden after the summary',
@@ -553,7 +532,7 @@ def test_setting():
     leave = src.split('    def _leave(self):', 1)[1].split('\n    def ', 1)[0]
     check('idle: cursors and boxes always leave (Keep bar keeps only the bar)',
           'if not keep:' not in summary and 'self._leave()' in summary
-          and 'self.canvas.Children.Clear()' in leave and 'self.win.Hide()' in leave)
+          and 'self._wipe()' in leave and 'self.win.Hide()' in leave)
     check('idle: Glow taken off the model through the main thread',
           ".get('idle')" in summary and "'idle': agents_idle" in open(
               os.path.join(LIB, 'core', 'agent_cursors.py'), encoding='utf-8').read())
@@ -595,15 +574,11 @@ def test_setting():
           and AC.next_speed('fast') == 'off' and AC.next_speed('off') == 'calm')
     AC.set_speed('nonsense')
     check('unknown speed -> the default', AC.speed() == AC.SPEED_DEFAULT == 'calm')
-    AC.set_option('tile', True)
-    check('option saved', AC.options()['tile'] is True)
-    AC.set_option('tile', False)
-    check('options text', AC.options_text().startswith('On model off · Follow on'),
+    AC.set_option('keep', False)
+    check('option saved', AC.options()['keep'] is False)
+    check('options text', AC.options_text().startswith('On model off · Show bar on · Keep bar off'),
           AC.options_text())
-    text = AC.pros_cons_text()
-    check('notice lists benefits and drawbacks',
-          'Benefits' in text and 'Drawbacks' in text
-          and all(p in text for p in AC.PROS) and all(c in text for c in AC.CONS))
+    AC.set_option('keep', True)
 
     class Task(object):
         tool_name = 'set_parameter'
@@ -622,18 +597,18 @@ def test_setting():
 def test_failed_save_is_reported():
     print('[setting: a locked mcp_paths.json raises, the button shows it]')
     from core import paths
-    real = paths.set_setting
-    paths.set_setting = lambda key, value: False
+    real = paths.save_settings
+    paths.save_settings = lambda data: False
     try:
         for name, fn in (('set_enabled', lambda: AC.set_enabled(True)),
-                         ('set_option', lambda: AC.set_option(AC.OPTIONS[0][0], True))):
+                         ('set_option', lambda: AC.set_option('model', not AC.options()['model']))):
             try:
                 fn()
                 check('{} raises'.format(name), False)
             except IOError:
                 check('{} raises'.format(name), True)
     finally:
-        paths.set_setting = real
+        paths.save_settings = real
 
 
 def test_server_hook():
@@ -746,6 +721,68 @@ def test_agent_stamp():
     check('--agent from Connect wins over the self-declared clientInfo',
           "arg.startswith('--agent=')" in bsrc and "current['agent_explicit'] = True" in bsrc
           and "if current.get('agent_explicit'):" in bsrc)
+def test_files_hud():
+    """Several agents, several files."""
+    import types
+    print('[agents and files on the HUD]')
+
+    tag, colour = AC.agent_style('claude-desktop/Arch')
+    check('a chat of a client has its own tag', tag == 'Claude · arch', tag)
+    check('and its own colour', colour != AC.agent_style('claude-desktop')[1]
+          and colour != AC.agent_style('claude-desktop/mep')[1], colour)
+    check('unknown platform member reads as a name',
+          AC.agent_style('console-qa')[0] == 'Console QA')
+
+    audit = types.SimpleNamespace(agent='claude-desktop', member='claude-desktop/arch',
+                                  task='s1/a', task_title='Fix marks', source='external')
+    task = types.SimpleNamespace(audit=audit, tool_name='set_parameter')
+    check('cursor is the stamped member', AC._agent_of(task) == 'claude-desktop/arch')
+    check('no plan step -> no task text', AC._task_text(task, 'claude-desktop/arch') == '')
+    AC.narrate('claude-desktop/arch', 'goal', tasks=['one', 'two'])
+    check('the agent\'s own plan step wins', AC._task_text(task, 'claude-desktop/arch')
+          == 'Step 1/2 · one')
+    plain = types.SimpleNamespace(audit=types.SimpleNamespace(agent='codex'), tool_name='x')
+    check('no member, no task -> plain agent', AC._agent_of(plain) == 'codex'
+          and AC._task_text(plain, 'codex') == '')
+
+    files = {}
+    AC.track_files(files, 'claude-desktop', 'A.rvt', False, 1000.0)
+    AC.track_files(files, 'claude-desktop', 'A.rvt', False, 1010.0)
+    AC.track_files(files, 'codex', 'A.rvt', False, 1020.0)
+    AC.track_files(files, 'console-qa', 'B.rvt', True, 1030.0)
+    AC.track_files(files, 'codex', '', False, 1040.0)
+    rows = AC.files_rows(files, 1050.0)
+    check('files: most recent first', [r['document'] for r in rows] == ['B.rvt', 'A.rvt'], rows)
+    check('files: background flag', rows[0]['background'] and not rows[1]['background'])
+    check('files: calls per agent', rows[1]['agents'] == [('claude-desktop', 2, True),
+                                                          ('codex', 1, True)], rows[1])
+    check('files: two agents in one file = shared', rows[1]['shared'] and not rows[0]['shared'])
+    later = AC.files_rows(files, 1020.0 + AC.FILES_FRESH_S + 5)
+    a_row = [r for r in later if r['document'] == 'A.rvt'][0]
+    check('files: quiet agents are dimmed, not shared',
+          not a_row['shared'] and [a[2] for a in a_row['agents']] == [False, False], a_row)
+    check('files: old files leave', AC.files_rows(files, 1040.0 + AC.FILES_KEEP_S + 1) == [])
+    check('files: capped', len(AC.files_rows(
+        dict(('F{}.rvt'.format(i), {'background': False, 'agents': {'a': [1, 5.0]}})
+             for i in range(AC.FILES_MAX + 5)), 6.0)) == AC.FILES_MAX)
+    check('files: many open files fit (2026-12-02: 5 hid some), a few rows show, the rest scroll',
+          AC.FILES_MAX >= 30 and AC.FILES_SHOWN == 5 and AC.FEED_SIZE >= 30
+          and AC.FEED_SHOWN == 3)
+
+    def read(*parts):
+        with open(os.path.join(LIB, *parts), encoding='utf-8') as f:
+            return f.read()
+    src, osrc, ssrc = read('core', 'agent_cursors.py'), read('core', 'agent_cursors_overlay.py'), \
+        read('core', 'server.py')
+    check('a background-document call boxes nothing',
+          "ids = [] if failed or background else extract_ids(args, result)" in src)
+    check('notify sends the file rows', "call('files', files_rows(" in src)
+    check('overlay draws files',
+          all(part in osrc for part in ('def _refresh_files', 'def files(self, rows)')))
+    for name in ('agent_cursors.py', 'agent_cursors_overlay.py'):
+        text = read('core', name)
+        check('{} stays IronPython 2.7 syntax (no f-strings)'.format(name),
+              not re.search(r"""\bf['"]""", text))
 
 
 def test_settings_dialog():
@@ -753,25 +790,20 @@ def test_settings_dialog():
     btn = open(os.path.join(REPO, *BUTTON.split('/')), encoding='utf-8').read()
     check('the button opens the settings window and saves what it returns',
           'from GUI.AgentCursorsDialog import ask' in btn
-          and 'ask(on, agent_cursors.options(), agent_cursors.pros_cons_sections())' in btn
-          and 'agent_cursors.set_option(name, value)' in btn)
+          and 'ask(on, agent_cursors.options(), agent_cursors.usable, open_studio)' in btn
+          and 'agent_cursors.set_options(values)' in btn)
     check('window cannot be built: the plain checkbox dialog, which says why',
           'confirm_options(' in btn and "'(settings window unavailable: {})'.format(ex)" in btn
           and 'for name, _key, _default in agent_cursors.OPTIONS' in btn
           and "('enabled', 'Show agent cursors'" in btn)
     check('no motion row: motion is not an option (owner, 2026-11-19)',
           'animate' not in btn.lower() and 'set_speed' not in btn and 'Less motion' not in btn)
-    sections = AC.pros_cons_sections()
-    check('sections: Benefits / Drawbacks, every line, a T3 glyph each',
-          [(h, lines) for h, lines, _g in sections]
-          == [('Benefits', list(AC.PROS)), ('Drawbacks', list(AC.CONS))]
-          and [g for _h, _l, g in sections] == ['\uE73E', '\uE7BA'])
     xaml = open(os.path.join(LIB, 'GUI', 'Tools', 'AgentCursorsSettings.xaml'),
                 encoding='utf-8').read()
     body = xaml.split('</Window.Resources>', 1)[1]
     names = re.findall(r'x:Name="opt_(\w+)"', body)
     check('every option has its checkbox (a new option fails here until it gets one)',
-          set(n for n, _k, _d in AC.OPTIONS) <= set(names) and len(names) == len(set(names)),
+          set(n for n, _k, _d in AC.OPTIONS) == set(names) and len(names) == len(set(names)),
           (sorted(names), [n for n, _k, _d in AC.OPTIONS]))
     import xml.etree.ElementTree as ET
     ui, xname = '{http://schemas.microsoft.com/winfx/2006/xaml/presentation}', \
@@ -783,9 +815,8 @@ def test_settings_dialog():
         elif node.tag == ui + 'CheckBox' and (node.get(xname) or '').startswith('opt_'):
             groups.setdefault(group, []).append(node.get(xname)[4:])
             boxes[node.get(xname)[4:]] = (node.get('Content'), node.get('ToolTip'))
-    check("the bar's own groups, in its order, each with the same options (owner, 2026-11-19)",
-          [(g, groups.get(g)) for g, _n in AC.OPTION_GROUPS]
-          == [(g, list(names)) for g, names in AC.OPTION_GROUPS], groups)
+    check('On model, then what belongs to the bar', groups == {None: ['model'],
+          'Bar': ['bar', 'keep', 'studio']}, groups)
     root = ET.fromstring(xaml.encode('utf-8'))
     parent = dict((child, node) for node in root.iter() for child in node)
     named = dict((node.get(xname), node) for node in root.iter() if node.get(xname))
@@ -794,16 +825,14 @@ def test_settings_dialog():
         return float((value or '0').split(',')[0])
     check('checkboxes line up: the on/off box sits where the option boxes do (owner, 2026-11-19)',
           left(parent[named['chk_enabled']].get('Margin')) == left(named['options_body'].get('Padding'))
-          and all(left(named['opt_' + n].get('Margin')) == 0 for n in boxes),
+          and all(left(named['opt_' + n].get('Margin')) == (24 if n in AC.NEEDS else 0)
+                  for n in boxes),
           (parent[named['chk_enabled']].get('Margin'), named['options_body'].get('Padding')))
-    check('the folded card starts on the same line',
-          left(named['details_header'][0].get('Margin')) == left(named['details_body'].get('Padding')))
     check('each checkbox is called what its switch is called on the bar',
-          [(n, boxes.get(n, ('', ''))[0]) for n, _k, _d in AC.OPTIONS]
-          == [(n, AC.OPTION_LABELS[n][0]) for n, _k, _d in AC.OPTIONS], boxes)
-    check('and says what it does: the same text as on the bar (tooltip; "On model" spells it out)',
-          all(boxes.get(n, ('', ''))[1] == AC.OPTION_LABELS[n][1] if n != 'model'
-              else AC.OPTION_LABELS[n][1] in body for n, _k, _d in AC.OPTIONS))
+          all(boxes[n][0] == AC.OPTION_LABELS[n][0] for n in boxes), boxes)
+    check('and says what it does: the same text as on the bar (tooltip)',
+          all(boxes[n][1] == AC.OPTION_LABELS[n][1] for n in boxes))
+
     def title_bar(text):
         bar = text.split('<Border Grid.Row="0" Style="{StaticResource T3.TitleBar}">', 1)[1]
         bar = bar.split('<!-- ══════════════════ ROW 1', 1)[0]
@@ -829,18 +858,10 @@ def test_settings_dialog():
     check('the three window buttons are handled by the base window',
           all('def {}(self, sender=None, e=None):'.format(h) in dsrc0 for h in (
               'minimize_button_clicked', 'maximize_button_clicked', 'close_button_clicked')))
-    check('BatchOut card: sunken header with the checkbox, two columns and a rule between',
-          'x:Name="chk_enabled"' in body and body.count('{StaticResource T3.SurfaceSunken}') == 2
-          and body.count('<ColumnDefinition Width="32"/>') == 2
-          and len(re.findall(r'<Border [^>]*Width="1"\s+Background="\{StaticResource T3\.Border\}"',
-                             body)) == 2)
-    check('benefits card is folded until its header is clicked',
-          'MouseLeftButtonUp="details_header_clicked"' in body
-          and re.search(r'x:Name="details_body"[^>]*Visibility="Collapsed"', body) is not None
-          and 'x:Name="pnl_benefits"' in body and 'x:Name="pnl_drawbacks"' in body)
-    check('"On model" row is there for T3LabLite and hidden until OPTIONS has it',
-          re.search(r'x:Name="row_model"[^>]*Visibility="Collapsed"', body) is not None
-          and 'x:Name="opt_model"' in body)
+    check('BatchOut card: sunken header with the checkbox',
+          'x:Name="chk_enabled"' in body and body.count('{StaticResource T3.SurfaceSunken}') == 1)
+    check('nothing else to choose: no benefits card, colours or modes (owner, 2026-12-23)',
+          not re.search(r'pnl_|mode_|details_', body) and 'x:Name="btn_studio"' in body)
     check('all user-facing text is ASCII English',
           all(ord(c) < 128 for t in re.findall(r'(?:Text|Content|ToolTip)="([^"&]*)"', body)
               for c in t))
@@ -970,8 +991,7 @@ def test_action_band():
     check('Animation Off = no motion', 'return motion_off()' in osrc
           and "options().get('reduce')" not in osrc)
     check('no motion control on the bar (owner, 2026-11-19): the key is the only switch',
-          'set_speed' not in osrc and 'SPEEDS' not in osrc
-          and [g for g, _n in AC.OPTION_GROUPS] == ['Show', 'View', 'Selection', 'Effects', 'Bar'])
+          'set_speed' not in osrc and 'SPEEDS' not in osrc)
     check('bar motion is decoration: skipped when off, never fatal',
           'def _motion(self, fn, *args):' in osrc
           and 'if self._reduce():\n            return\n        try:\n            fn(*args)' in osrc)
@@ -1012,9 +1032,6 @@ def test_hud_redesign():
         check('palette ' + theme + ' complete',
               set(pal) == set(AC.HUD_PALETTES['dark']) and all(pal[k] for k in AC.STATES.values()
                                                               for k in [k[1]]))
-    grouped = [n for _g, names in AC.OPTION_GROUPS for n in names]
-    check('options drawer lists every option once',
-          sorted(grouped) == sorted(n for n, _k, _d in AC.OPTIONS) and len(grouped) == len(set(grouped)))
     AC.set_paused(False)
     check('not paused: nothing held', AC.paused_refusal('set_parameter', True) is None)
     AC.set_paused(True)
@@ -1033,7 +1050,7 @@ def test_hud_redesign():
           and 'def _cursor_state(self, cur, state, caption=None):' in osrc)
     check('avatar on the bar is the cursor', 'def _mark(self, color, size=16):' in osrc
           and 'Geometry.Parse(CURSOR_PATH)' in osrc.split('def _mark(', 1)[1].split('    def ', 1)[0])
-    check('options drawer replaces the chips', 'for group, names in OPTION_GROUPS' in osrc
+    check('options drawer replaces the chips', 'def _options_drawer(self):' in osrc
           and 'WrapPanel()\n        self._toggles' not in osrc)
     check('header: pause, options, fold, close', all(t in osrc for t in (
         "'Pause: hold model changes", "'Options'", "'Fold to one line", "'Turn agent cursors off")))
@@ -1048,7 +1065,7 @@ def test_hud_redesign():
     check('buttons never start a drag', osrc.count("'MouseLeftButtonDown', _swallow") >= 2)
     check('theme follows Revit', 'def set_theme(self, theme):' in osrc)
     acsrc = open(os.path.join(LIB, 'core', 'agent_cursors.py'), encoding='utf-8').read()
-    check('glow switches itself off when Revit refuses it', "set_option('glow', False)" in acsrc)
+    check('glow switches itself off when Revit refuses it', "_session['refused'].add('glow')" in acsrc)
     ssrc = open(os.path.join(REPO, *SERVER.split('/')), encoding='utf-8').read()
     gate = ssrc.index('agent_cursors.paused_refusal(task.tool_name, is_write)')
     check('server holds writes before they run',
@@ -1086,138 +1103,6 @@ class _FakeApp(object):
         for h in list(self.Idling.handlers):
             h(self, args)
         return args
-
-
-def test_stability():
-    print('[stability: front rule, settle before drawing, glow redraw]')
-    view = (0, 0, 1000, 800)
-    fh = AC.front_hides
-    check('Revit in front: shown', not fh(True, False, None, view))
-    check('AI app beside Revit / other screen: shown',
-          not fh(False, False, (1000, 0, 1900, 800), view)
-          and not fh(False, False, (2000, 0, 3000, 900), view))
-    check('app over the views: hidden', fh(False, False, (200, 100, 900, 700), view))
-    check('a sliver of overlap is not covering', not fh(False, False, (995, 0, 1900, 800), view))
-    check('Revit minimized: hidden even if in front', fh(True, True, None, view))
-    check('unknown front window or canvas: shown',
-          not fh(False, False, None, view) and not fh(False, False, (0, 0, 9, 9), None))
-
-    g1 = [{'id': 5, 'rect': (0, 0, 800, 600), 'origin': (1.0, 2.0, 0.0), 'w': 10.0, 'h': 8.0}]
-    g2 = [dict(g1[0], rect=(0, 0, 400, 600))]
-    check('layout key: same layout equal, tiled differs',
-          AC.layout_key(g1, 0) == AC.layout_key([dict(g1[0])], 0)
-          and AC.layout_key(g1, 0) != AC.layout_key(g2, 0)
-          and AC.layout_key(g1, 0) != AC.layout_key(g1, None))
-
-    layouts = [(None, [], None)]
-    saved = AC._open_views
-    AC._open_views = lambda app: layouts[-1]
-    try:
-        shown = []
-        app = _FakeApp()
-        layouts.append((None, g1, 0))
-        check('deferred: hooked on Idling', AC._when_settled(app, lambda: shown.append('a')))
-        args = app.idle()
-        check('deferred: not drawn while the layout is new', shown == [] and args.no_delay == 1)
-        layouts.append((None, g2, 0))           # Tile lands
-        app.idle()
-        check('deferred: not drawn while views still move', shown == [])
-        app.idle()                              # same layout twice: settled
-        check('deferred: drawn once settled, handler removed',
-              shown == ['a'] and app.Idling.handlers == [])
-        app2 = _FakeApp()
-        AC._when_settled(app2, lambda: shown.append('b'))
-        AC._flush_pending()                     # the next call starts
-        check('next call flushes the pending show first',
-              shown == ['a', 'b'] and app2.Idling.handlers == [])
-        app3 = _FakeApp()
-        AC._when_settled(app3, lambda: shown.append('c'))
-        for _ in range(AC.SETTLE_MAX_TICKS):
-            layouts.append((None, [dict(g1[0], w=float(len(layouts)))], 0))   # never settles
-            app3.idle()
-        check('never settles: drawn after SETTLE_MAX_TICKS', shown[-1] == 'c')
-    finally:
-        AC._open_views = saved
-        AC._flush_pending()
-
-    acsrc = open(os.path.join(LIB, 'core', 'agent_cursors.py'), encoding='utf-8').read()
-    notify = acsrc.split('def notify(app, task):', 1)[1].split('\ndef ', 1)[0]
-    check('notify: tile decided before measuring, show deferred after follow / tile',
-          notify.index('tiled = _tile(app)') < notify.index('def finish():')
-          and '(followed or tiled) and _when_settled(app, finish)' in notify)
-    before = acsrc.split('def before(app, task):', 1)[1].split('\ndef ', 1)[0]
-    check('before: flushes the previous show', '_flush_pending()' in before)
-    gsrc = open(os.path.join(LIB, 'core', 'agent_cursors_glow.py'), encoding='utf-8').read()
-    check('glow: no full view redraw when nothing new is outlined',
-          'if not same:\n' in gsrc.split('def update(app, ids):', 1)[1])
-    osrc = open(os.path.join(LIB, 'core', 'agent_cursors_overlay.py'), encoding='utf-8').read()
-    place = osrc.split('    def _place(self, rect):', 1)[1].split('\n    def ', 1)[0]
-    check('overlay: no Show() while Revit is covered (no flash per call)',
-          'if self._front_ok:' in place and 'self._clear_effects()' in place)
-    check('overlay: hides by covering, not by focus', 'front_hides(' in osrc
-          and '_process_in_front' not in osrc)
-
-
-def test_bar_only():
-    print('[bar only by default: no cursor, boxes or effects on the model]')
-    acsrc = open(os.path.join(LIB, 'core', 'agent_cursors.py'), encoding='utf-8').read()
-    notify = acsrc.split('def notify(app, task):', 1)[1].split('\ndef ', 1)[0]
-    check('notify: options pass through effective()', 'opts = effective(options())' in notify
-          and "_snapshot(app, ids if opts['model'] else [], pre)" in notify)
-    before = acsrc.split('def before(app, task):', 1)[1].split('\ndef ', 1)[0]
-    check('before: no boxes measured without On model',
-          'model and ids and action in' in before and 'elif model and ids:' in before)
-    check('before: no UI walk measured without On model',
-          '_ui_stops(app, tool, args, action, shown) if model else []' in before)
-    check('notify: no UI walk measured without On model', "if not ui and opts['model']:" in notify)
-    osrc = open(os.path.join(LIB, 'core', 'agent_cursors_overlay.py'), encoding='utf-8').read()
-
-    def body(name):
-        return osrc.split('    def {}('.format(name), 1)[1].split('\n    def ', 1)[0]
-    show = body('show')
-    check('show: draws on the model only with On model, the bar always',
-          'if self._model():\n            try:\n                self._draw_step(' in show
-          and 'self._bar_only()' in show
-          and 'self._log_step(' in show and 'self._show_hud(' in show
-          and 'self._cursor(' not in show and 'self._place(' not in show)
-    working = body('working')
-    check('working: no cursor or canvas without On model, the bar always',
-          'if not self._model():\n            self._bar_only()' in working
-          and 'elif rect is not None:\n            try:\n                self._draw_working(' in working
-          and 'self._cursor(' not in working and 'self._place(' not in working
-          and 'self._show_hud(rect)' in working
-          and 'self._cursor(' in body('_draw_working'))
-    check('ask: no canvas without On model', 'if self._model():\n            self._place(rect)'
-          in body('ask'))
-    check('waiting: no cursor made without On model',
-          'self.win.IsVisible and self._model()' in body('waiting'))
-    check('bar only: canvas hidden, front tick never brings it back',
-          'self.win.Hide()' in body('_bar_only')
-          and 'if window is self.win and not model:' in body('_on_front_tick'))
-    groups = dict(AC.OPTION_GROUPS)
-    check('options drawer: On model first', AC.OPTION_GROUPS[0] == ('Show', ('model',))
-          and 'model' in AC.OPTION_LABELS and groups)
-
-
-def test_task_text():
-    """The cursor names the agent's own plan step (t3lab_narrate), nothing else."""
-    import types
-    print('[task text on the cursor]')
-    task = types.SimpleNamespace(agent='claude-desktop', source='mcp', tool_name='set_parameter')
-    check('cursor is the calling agent', AC._agent_of(task) == 'claude-desktop')
-    check('no plan -> no task text', AC._task_text(task, 'claude-desktop') == '')
-    AC.narrate('claude-desktop', 'goal', tasks=['one', 'two'])
-    check('the agent\'s own plan step', AC._task_text(task, 'claude-desktop') == 'Step 1/2 · one')
-    anon = types.SimpleNamespace(source='assistant', tool_name='x')
-    check('no name: the Assistant, else "AI app"', AC._agent_of(anon) == 't3lab-assistant'
-          and AC._agent_of(types.SimpleNamespace(tool_name='x')) == 'mcp-client')
-    tag, colour = AC.agent_style('console-qa')
-    check('unknown agent: its own name and a stable colour', tag == 'Console QA'
-          and colour == AC.agent_style('console-qa')[1], (tag, colour))
-    tag, colour = AC.agent_style('claude-desktop/Arch')
-    check('a chat of a client has its own tag', tag == 'Claude · arch', tag)
-    check('and its own colour', colour != AC.agent_style('claude-desktop')[1]
-          and colour != AC.agent_style('claude-desktop/mep')[1], colour)
 
 
 def test_ui_route_and_motion():
@@ -1287,7 +1172,228 @@ def test_ui_route_and_motion():
           and "canvas=union_rect(shown + [st['rect'] for st in ui]), ui=ui" in before)
     check('notify(): reuses them, or asks what the code made',
           "getattr(task, '_cursor_ui', None)" in notify and 'sorted(set(made))' in notify
-          and 'ui=ui or []' in notify)
+          and 'ui=stops or []' in notify)
+
+
+def test_stability():
+    print('[stability: front rule, settle before drawing, glow redraw]')
+    view = (0, 0, 1000, 800)
+    fh = AC.front_hides
+    check('Revit in front: shown', not fh(True, False, None, view))
+    check('AI app beside Revit / other screen: shown',
+          not fh(False, False, (1000, 0, 1900, 800), view)
+          and not fh(False, False, (2000, 0, 3000, 900), view))
+    check('app over the views: hidden', fh(False, False, (200, 100, 900, 700), view))
+    check('a sliver of overlap is not covering', not fh(False, False, (995, 0, 1900, 800), view))
+    check('Revit minimized: hidden even if in front', fh(True, True, None, view))
+    check('unknown front window or canvas: shown',
+          not fh(False, False, None, view) and not fh(False, False, (0, 0, 9, 9), None))
+
+    g1 = [{'id': 5, 'rect': (0, 0, 800, 600), 'origin': (1.0, 2.0, 0.0), 'w': 10.0, 'h': 8.0}]
+    g2 = [dict(g1[0], rect=(0, 0, 400, 600))]
+    check('layout key: same layout equal, tiled differs',
+          AC.layout_key(g1, 0) == AC.layout_key([dict(g1[0])], 0)
+          and AC.layout_key(g1, 0) != AC.layout_key(g2, 0)
+          and AC.layout_key(g1, 0) != AC.layout_key(g1, None))
+
+    layouts = [(None, [], None)]
+    saved = AC._open_views
+    AC._open_views = lambda app: layouts[-1]
+    try:
+        shown = []
+        app = _FakeApp()
+        layouts.append((None, g1, 0))
+        check('deferred: hooked on Idling', AC._when_settled(app, lambda: shown.append('a')))
+        args = app.idle()
+        check('deferred: not drawn while the layout is new', shown == [] and args.no_delay == 1)
+        layouts.append((None, g2, 0))           # Tile lands
+        app.idle()
+        check('deferred: not drawn while views still move', shown == [])
+        app.idle()                              # same layout twice: settled
+        check('deferred: drawn once settled, handler removed',
+              shown == ['a'] and app.Idling.handlers == [])
+        app2 = _FakeApp()
+        AC._when_settled(app2, lambda: shown.append('b'))
+        AC._flush_pending()                     # the next call starts
+        check('next call flushes the pending show first',
+              shown == ['a', 'b'] and app2.Idling.handlers == [])
+        app3 = _FakeApp()
+        AC._when_settled(app3, lambda: shown.append('c'))
+        for _ in range(AC.SETTLE_MAX_TICKS):
+            layouts.append((None, [dict(g1[0], w=float(len(layouts)))], 0))   # never settles
+            app3.idle()
+        check('never settles: drawn after SETTLE_MAX_TICKS', shown[-1] == 'c')
+    finally:
+        AC._open_views = saved
+        AC._flush_pending()
+
+    acsrc = open(os.path.join(LIB, 'core', 'agent_cursors.py'), encoding='utf-8').read()
+    notify = acsrc.split('def notify(app, task):', 1)[1].split('\ndef ', 1)[0]
+    check('notify: tile decided before measuring, show deferred after follow / tile',
+          notify.index('tiled = _tile(app)') < notify.index('def finish():')
+          and '(followed or tiled) and _when_settled(app, finish)' in notify)
+    before = acsrc.split('def before(app, task):', 1)[1].split('\ndef ', 1)[0]
+    check('before: flushes the previous show', '_flush_pending()' in before)
+    osrc = open(os.path.join(LIB, 'core', 'agent_cursors_overlay.py'), encoding='utf-8').read()
+    place = osrc.split('    def _place(self, rect):', 1)[1].split('\n    def ', 1)[0]
+    check('overlay: no Show() while Revit is covered (no flash per call)',
+          'if self._front_ok:' in place and 'self._clear_effects()' in place
+          and 'x, y = self._at(cur)' in place)
+    check('overlay: hides by covering, not by focus', 'front_hides(' in osrc
+          and '_process_in_front' not in osrc and 'EnsureHandle()' in osrc)
+
+
+def test_glow_skips_redraw():
+    print('[glow: no full view redraw when nothing new is outlined]')
+    import core.agent_cursors_glow as G
+    import Snippets._compat as C
+
+    class BB(object):
+        def __init__(self, n):
+            self.Min = type('P', (), {'X': n, 'Y': 0.0, 'Z': 0.0})()
+            self.Max = type('P', (), {'X': n + 1.0, 'Y': 1.0, 'Z': 1.0})()
+
+    class Elem(object):
+        def __init__(self, n):
+            self.n = n
+
+        def get_BoundingBox(self, view):
+            return BB(self.n)
+
+    class Doc(object):
+        Title = 'Model A'
+
+        def GetElement(self, eid):
+            return Elem(float(eid))
+
+    class UIDoc(object):
+        def __init__(self):
+            self.Document = Doc()
+            self.refreshed = 0
+
+        def RefreshActiveView(self):
+            self.refreshed += 1
+
+    class App(object):
+        def __init__(self):
+            self.ActiveUIDocument = UIDoc()
+
+    saved = (C.make_eid, G._register, dict(G._state))
+    C.make_eid = lambda v: v
+    G._register = lambda: G._state.__setitem__('server', object())
+    G._state.update(server=None, boxes=[], doc=None)
+    try:
+        app = App()
+        ui = app.ActiveUIDocument
+        check('first outline: drawn', G.update(app, [1, 2]) and ui.refreshed == 1)
+        check('same elements again (a read): no redraw',
+              G.update(app, [1, 2]) and ui.refreshed == 1, ui.refreshed)
+        check('a new element: redrawn', G.update(app, [1, 2, 3]) and ui.refreshed == 2)
+        ui.Document.Title = 'Model B'
+        check('another document, same ids: redrawn',
+              G.update(app, [1, 2, 3]) and ui.refreshed == 3)
+        G._state['server'] = None           # server gone (stop / Revit refused)
+        check('boxes but no server yet: redrawn', G.update(app, [1, 2, 3])
+              and ui.refreshed == 4)
+    finally:
+        C.make_eid, G._register = saved[0], saved[1]
+        G._state.clear()
+        G._state.update(saved[2])
+
+
+def test_on_model_switch():
+    print('[On model: one switch for everything drawn on the model]')
+    check('On model is off by default in Lite', AC.options()['model'] is False)
+    AC.set_option('model', True)
+    opts = AC.options()
+    eff = AC.effective(dict(opts, model=False))
+    check('off: nothing touches the model', not any(eff.values()))
+    check('on: everything acts, whatever an older Settings window saved',
+          all(AC.effective(opts).values()) and set(AC.effective(opts)) == set(AC.ACTS) | {'model'})
+    AC._session['refused'].add('glow')
+    check('Glow refused by Revit: off for this session, nothing saved',
+          AC.effective(opts)['glow'] is False and AC.options() == opts)
+    AC._session['refused'].clear()
+    check('Keep bar and Agent Studio need the bar',
+          not AC.usable('keep', dict(opts, bar=False)) and not AC.usable('studio', dict(opts, bar=False))
+          and AC.usable('model', dict(opts, bar=False)))
+    acsrc = open(os.path.join(LIB, 'core', 'agent_cursors.py'), encoding='utf-8').read()
+    notify = acsrc.split('def notify(app, task):', 1)[1].split('\ndef ', 1)[0]
+    check('notify: options pass through effective()', 'opts = effective(options())' in notify
+          and "_snapshot(app, ids if opts['model'] else [], pre)" in notify)
+    before = acsrc.split('def before(app, task):', 1)[1].split('\ndef ', 1)[0]
+    check('before: no boxes or pane walk measured without On model',
+          'model and ids and action in' in before and 'elif model and ids:' in before
+          and 'if model else []' in before)
+    osrc = open(os.path.join(LIB, 'core', 'agent_cursors_overlay.py'), encoding='utf-8').read()
+
+    def body(name):
+        return osrc.split('    def {}('.format(name), 1)[1].split('\n    def ', 1)[0]
+    working = body('working')
+    check('working: no cursor or canvas without On model, the bar always',
+          'if not self._model():\n            self._bar_only()' in working
+          and 'self._show_hud(rect)' in working)
+    check('ask: no canvas without On model',
+          'if self._model():\n            self._place(rect)' in body('ask'))
+    check('waiting: no cursor made without On model',
+          'self.win.IsVisible and self._draws(agent)' in body('waiting'))
+    check('bar only: canvas hidden, front tick never brings it back',
+          'self.win.Hide()' in body('_bar_only')
+          and 'if window is self.win and not model:' in body('_on_front_tick'))
+    AC.set_option('model', False)
+
+
+def test_task_text():
+    """The cursor names the agent's own plan step (t3lab_narrate), nothing else."""
+    import types
+    print('[task text on the cursor]')
+    task = types.SimpleNamespace(agent='claude-desktop', source='mcp', tool_name='set_parameter')
+    check('cursor is the calling agent', AC._agent_of(task) == 'claude-desktop')
+    check('no plan -> no task text', AC._task_text(task, 'claude-desktop') == '')
+    AC.narrate('claude-desktop', 'goal', tasks=['one', 'two'])
+    check('the agent\'s own plan step', AC._task_text(task, 'claude-desktop') == 'Step 1/2 · one')
+    anon = types.SimpleNamespace(source='assistant', tool_name='x')
+    check('no name: the Assistant, else "AI app"', AC._agent_of(anon) == 't3lab-assistant'
+          and AC._agent_of(types.SimpleNamespace(tool_name='x')) == 'mcp-client')
+    tag, colour = AC.agent_style('console-qa')
+    check('unknown agent: its own name and a stable colour', tag == 'Console QA'
+          and colour == AC.agent_style('console-qa')[1], (tag, colour))
+    tag, colour = AC.agent_style('claude-desktop/Arch')
+    check('a chat of a client has its own tag', tag == 'Claude · arch', tag)
+    check('and its own colour', colour != AC.agent_style('claude-desktop')[1]
+          and colour != AC.agent_style('claude-desktop/mep')[1], colour)
+
+
+def test_options_written_once():
+    print('[options: one write, only what changed]')
+    AC.set_options(dict(model=False, bar=True, keep=True, studio=True))
+    saved = AC.options()
+    from core import paths
+    writes, real = [], paths.save_settings
+    paths.save_settings = lambda data: writes.append(dict(data)) or real(data)
+    try:
+        AC.set_options(dict(saved, keep=False, studio=False, enabled=True, unknown=1))
+        check('two options, one write', len(writes) == 1 and AC.options()['keep'] is False
+              and AC.options()['studio'] is False and 'agent_cursors_on_model' not in writes[0]
+              and 'unknown' not in writes[0], writes)
+        AC.set_options(AC.options())
+        check('nothing changed: nothing written', len(writes) == 1)
+    finally:
+        paths.save_settings = real
+        AC.set_options(saved)
+
+
+def test_queue_and_go_to():
+    print('[queued calls, go to]')
+    rows = AC.queued({'waiting': [{'agent': 'codex', 'tool': 'create_wall', 'waiting_s': 4.2},
+                                  {'agent': 'cursor', 'tool': 'tools/list', 'waiting_s': 1},
+                                  {'tool': 'list_views'}]})
+    check('tool calls only, in order', rows == [('codex', 'create_wall', 4), ('mcp-client', 'list_views', 0)], rows)
+    check('text', AC.queue_text([('codex', 'x', 4)]) == 'GPT 4 s' and AC.queue_text([]) == ''
+          and AC.queue_text([('codex', 'x', 4)] * 5).endswith('+2 more'))
+    app = types.SimpleNamespace(ActiveUIDocument=None)
+    check('go to: another file in front says which one', 'Tower.rvt' in AC._go_to(app, ('Tower.rvt', ''), 7, [1]))
+    check('no call yet: no event to raise', AC.go_to((('a', 'b'), 7, [1])) is False)
 
 
 def test_v3_helpers():
@@ -1298,6 +1404,14 @@ def test_v3_helpers():
                 for c in colours for fill, _e, ink in [AC.tag_style(c, state, theme)])
     check('P1: every agent / spare colour, every state, both themes: tag text >= 4.5:1',
           worst >= 4.5, round(worst, 2))
+    odd = ('#FFFF00', '#FFFFFF', '#000000', '#00FF00', '#FF00FF')
+    worst = min(AC.contrast(ink, fill) for theme in ('light', 'dark') for c in odd
+                for fill, _e, ink in [AC.tag_style(c, 'idle', theme)])
+    check('any colour the user picks: tag text >= 4.5:1', worst >= 4.5, round(worst, 2))
+    check('pointer: no outline for the default colours on a light theme, one where it would vanish',
+          not any(AC.pointer_edge(c) for c in colours) and AC.pointer_edge('#FFFF00')
+          and AC.pointer_edge('#FFFFFF', 'dark') and AC.pointer_edge('#1E2430', 'dark')
+          and not AC.pointer_edge('#4285F4', 'dark'))
     check('P1: the white-on-solid tag it replaces failed for most colours',
           sum(1 for c in colours if AC.contrast('#FFFFFF', c) < 4.5) >= 8)
     check('P1: border = the agent colour; waiting amber, failed red',
@@ -1356,10 +1470,8 @@ def test_v3_helpers():
           and AC.crew_style('claude-desktop', 'Doors', 2)[1] != colour
           and AC.is_crew(AC.crew_key('claude-desktop', 'Doors'))
           and not AC.is_crew('claude-desktop'))
-    check('P8: Crew is an option of its own, on by default, in Effects',
-          AC.options()['crew'] is True and 'crew' in dict(AC.OPTION_GROUPS)['Effects'])
     src = open(os.path.join(LIB, 'core', 'agent_cursors.py'), encoding='utf-8').read()
-    boxes = src.split('def _boxes(doc, geo, ids):', 1)[1].split('\ndef ', 1)[0]
+    boxes = src.split('def _view_boxes(doc, geo, ids):', 1)[1].split('\ndef ', 1)[0]
     check('P2/P5: _boxes gives the category, the dimension value and the line ends',
           "'category': cat" in boxes and "'line': _line_ends(" in boxes
           and '_dimension_value(elem)' in boxes)
@@ -1383,13 +1495,17 @@ if __name__ == '__main__':
         test_failed_save_is_reported()
         test_server_hook()
         test_agent_stamp()
+        test_ui_route_and_motion()
+        test_files_hud()
         test_settings_dialog()
         test_action_band()
         test_hud_redesign()
         test_stability()
-        test_bar_only()
         test_task_text()
-        test_ui_route_and_motion()
+        test_glow_skips_redraw()
+        test_options_written_once()
+        test_queue_and_go_to()
+        test_on_model_switch()
         test_v3_helpers()
     finally:
         shutil.rmtree(_TMP, ignore_errors=True)

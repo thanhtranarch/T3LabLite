@@ -216,67 +216,51 @@ Supports combined PDF, custom naming patterns, sheet ordering, and revision trac
 
 ### Agent Cursors
 
-**Support ▸ Settings ▸ Agent Cursors** turns on a live overlay of what each AI
-app does in Revit through MCP (off by default; the button lists the benefits
-and drawbacks before you switch).
+**Support ▸ Settings ▸ Agent Cursors** shows live what each AI app does in
+Revit through MCP. Off by default; the first time an AI app works in Revit,
+T3Lab offers to turn it on.
 
-- **One cursor per AI app** — a small pointer in the app's colour with one
-  tag: the app and what it does ("Claude · Moving 12 walls"); the left edge
-  of the tag takes the colour of the action (Read, Create, Modify…). A dot
-  pulses in the tag while the call runs, the tag turns amber while it waits
-  for your OK and red when it fails. Near the edge of the view the tag flips
-  to the other side of its pointer, and tags never cover each other.
-- **Move, click, next** — elements a call names are framed while it runs.
-  Then the cursor visits each element the call worked on; a box with the
-  category and size ("Walls · 1200 × 300") appears as it arrives. New
-  elements grow in, edits pulse, deletes show a red cross, moves leave a
-  dashed ghost. More targets than the cursor visits get one frame round them
-  all ("×48 · Modify"). A call with no element scans next to where the
-  cursor last worked.
-- **Created and changed elements stay in sight** — what the AI made or
-  changed (also from code it runs) is highlighted for a few seconds with a
-  chip ("Walls ×3 created") and a dotted line joining new elements in the
-  order they were made.
-- **Goal, tasks and changes** — an AI app shows its goal and its list of
-  tasks over the model with the MCP tool `t3lab_narrate` ("Renumber the
-  doors on Level 2": 1 Read the doors · 2 Number them · 3 Check). The bar
-  ticks the tasks off, and while a task runs the cursor names it ("Step 2/3 ·
-  Number them") instead of the tool. Code an AI runs is named by its
-  description or by the code itself ("Editing stairs"), not "Running code".
-  Changed values show under the box: `Comments: "" → Checked`.
-- **Your OK on the bar** — when an AI app needs your OK (code, deletes,
-  sync…), the question appears on the bar with **Allow** / **Deny** (and
-  **Details** for the code) instead of a Revit dialog, so Revit stays free;
-  it stays in sight even while the AI app is in front. With the cursors off,
-  the Revit dialog is used as before. The first time an AI app works in
-  Revit while the cursors are off, T3Lab offers to turn them on (once per
-  session; "Don't ask again" stops it).
-- **While it works** — long calls say "Working 8 s"; a call waiting for your
-  OK pulses amber. Two AI apps editing the same element flash it red.
-  Targets outside the view get an edge arrow with a count.
-- **The bar** at the bottom of the view: each AI app (its pointer is its
-  avatar), a status (Working 8 s · Waiting for your OK · Paused · Idle), the
-  goal with "Step 2/5" and a progress bar, what runs now with the values it
-  changed, the last 3 steps (✓ / ✕, how long ago), and Select touched /
-  Replay. It follows Revit's light or dark theme. Drag it anywhere
-  (double-click puts it back); **—** folds it to one line, and it folds by
-  itself after 10 s without a call (the mouse opens it; a question for your
-  OK shows Allow / Deny on that line).
-- **⏸ Pause** holds every model change (the AI app is told it is paused and
-  to try later); read-only tools still run. **▶** resumes.
-- **⚙ Options**: **Follow** opens the views the AI works in, **Zoom** brings
-  off-screen targets into view; **Select**, **Tile**, **Less motion**,
-  **Speed** (Calm / Normal / Fast) and **Glow** (experimental: outlines the
-  touched elements inside 3D views; it turns itself off if Revit cannot draw
-  it). Every option is on until you turn it off; Settings › Agent Cursors has
-  the same switches.
-- **When the AI goes idle** — the counts per AI app, **Select touched**
-  (selects every element the AI changed; no model change) and **Replay** of
-  the last 20 steps. **Keep bar** keeps the bar (folded) on screen between calls; the cursors, boxes and Glow leave when the AI app stops. The **X** on the bar turns the cursors off.
+| Setting | Default | What it does |
+|---|---|---|
+| On model | off | Also draws one cursor per AI app and the elements it works on, over the views |
+| Show bar | on | The bar at the bottom of the view |
+| Keep bar | on | The bar stays, folded, between calls |
+| Agent Studio | on | A button on the bar that opens [Agent Studio](#agent-studio) |
 
-Each tool call does a little extra work (bounding boxes of up to 12
-elements), Follow switches the active view, and the overlay shows up in
-screenshots and screen recordings.
+**The bar**
+- Each AI app: status (Working 8 s · Waiting for your OK · Queued · Idle), its
+  goal and tasks (MCP tool `t3lab_narrate`), what runs now and the values it
+  changed.
+- Your OK (code, deletes, sync…) is asked here with **Allow** / **Deny**, so
+  Revit stays free. With Show bar off it still appears for that question.
+- **Pause** holds every model change; read-only tools still run.
+- Click a step to go to its elements. **Select touched** selects every element
+  the AI changed; **Replay** shows the last 20 steps.
+- Drag it anywhere, double-click puts it back. The **X** turns the cursors off.
+
+**On model**
+- Boxes and cursors move with the model when you pan or zoom, also inside the
+  viewports of a sheet. They hide while you orbit or switch view.
+- The views the AI works in open by themselves, but not for 5 s after you move
+  a view yourself.
+- The drawing is left out of screenshots and screen recordings (Windows 10
+  2004 or later); the bar stays in them. To capture the drawing too, create the
+  file `%APPDATA%\T3LabAI\capture_cursors.on` and restart Revit.
+
+### Agent Studio
+
+A page on this computer that shows the AI apps as characters in a 3D garden:
+who works in Revit, who waits, what finished. Open it from the Agent Cursors
+bar, **Settings ▸ Agent Cursors** or **MCP Control ▸ Agents**.
+
+- **Task board** — write tasks, give each to an AI app and set which one comes
+  first. The apps take and finish them with the MCP tool `t3lab_tasks`.
+- **Start** runs one task with Claude Code or Codex (needs `claude` or `codex`
+  on this PC, uses your own plan). An agent started this way cannot run code.
+- **Look** — the colour of each AI app, shared with Agent Cursors.
+- The board gives no permission: Revit still asks for your OK as usual.
+
+More: [Agent Studio](agent-studio.md).
 
 ### MCP for other Autodesk apps
 
@@ -367,6 +351,7 @@ choose **Allow** in the question Revit shows once (see
 | MCP Server | `127.0.0.1:48884`–`48894` only (never reachable from the network), bearer token from `%APPDATA%\T3LabAI\mcp_token.txt` | Only while the MCP server is running |
 | Other Autodesk apps (MCP Control → Connect) | None — writes the AI app's local config file only; the add-in bridge talks to its app on this computer | User clicks Connect |
 | Agent Cursors | None — drawn locally over Revit | Only while turned on |
+| Agent Studio | `127.0.0.1` only, one-time token; the page loads nothing from the internet. **Start** runs `claude` / `codex`, which talk to their own provider | Only while the page is open |
 | Usage tracking | `t3lab.space/api/revit/tracking` — a random install ID made on this computer, Revit version, a salted code of the model title (not the title), ribbon button or MCP tool name, result and redacted arguments; the server also sees the sender's IP address. This is still personal data (pseudonymous). Never sent: code, secrets, full paths, prompts and other free text, e-mails, phone numbers, user names. See [docs/PRIVACY.md](PRIVACY.md) | Revit start, ribbon click, MCP tool call — **only after you choose Allow** (asked once on the first Revit start). Withdraw with `"tracking_enabled": false` in `%APPDATA%\T3LabAI\mcp_paths.json` |
 | ManaFami (Cloud) | User-configured Vercel URL in `~/.t3lab/family_loader_config.json` | User opens the cloud family catalogue |
 | Feedback | None — opens a `mailto:` link in the default email client | User sends feedback |

@@ -188,7 +188,12 @@ def get_setting(key, default_fn):
 
 def set_setting(key, value):
     """Explicitly set/override `key` in mcp_paths.json. False = not saved."""
+    return set_settings({key: value})
+
+
+def set_settings(values):
+    """set_setting for several keys in one write: all of them or none. False = not saved."""
     with _LOCK:
         data = load_settings()
-        data[key] = value
+        data.update(values)
         return save_settings(data)

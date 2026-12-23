@@ -118,7 +118,9 @@
           <!-- ══════════════════ 2 · TYPE ══════════════════ -->
           <FontFamily x:Key="T3.Font">Inter, Segoe UI Variable Text, Segoe UI</FontFamily>
           <FontFamily x:Key="T3.Font.Display">Barlow Condensed, Bahnschrift SemiCondensed, Segoe UI</FontFamily>
-          <FontFamily x:Key="T3.Font.Mono">JetBrains Mono, Cascadia Mono, Consolas</FontFamily>
+          <!-- Không dùng font đi kèm app Store (Cascadia Mono của Windows Terminal): app tự cập nhật
+               là file font bị dời, WPF ném FileNotFoundException và Revit văng (2026-12-23). -->
+          <FontFamily x:Key="T3.Font.Mono">JetBrains Mono, Consolas</FontFamily>
           <sys:Double x:Key="T3.Size.Display">28</sys:Double>
           <sys:Double x:Key="T3.Size.Title">15</sys:Double>
           <sys:Double x:Key="T3.Size.Body">13</sys:Double>

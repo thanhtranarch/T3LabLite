@@ -19,6 +19,13 @@ Releasing a new version:
 
 ## [Unreleased]
 
+### Changed
+- **Annotation Manager opens faster** on models with thousands of dimensions. Types mode uses the full width, and a new KIND column tells types with the same name apart.
+
+### Fixed
+- **Revit crashed, or a tool failed with "Unable to find the specified file"**, after Windows Terminal updated itself while Revit was open. T3Lab windows no longer use its font.
+- **Auto Dimension created nothing** in buildings that are not parallel to the project axes, and could not use straight grids in Revit 2026.
+
 ## [2.13.0] - 2026-12-22
 
 ### Changed

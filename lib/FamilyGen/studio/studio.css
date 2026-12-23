@@ -32,7 +32,7 @@
   --grid-minor: #EBEBEB;     /* T3.Border */
   --font: Inter, "Segoe UI Variable Text", "Segoe UI", sans-serif;                 /* T3.Font */
   --display: "Barlow Condensed", "Bahnschrift SemiCondensed", "Segoe UI", sans-serif; /* T3.Font.Display */
-  --mono: "JetBrains Mono", "Cascadia Mono", Consolas, monospace;                  /* T3.Font.Mono */
+  --mono: "JetBrains Mono", Consolas, monospace;                  /* T3.Font.Mono */
   --fs-display: 28px; --fs-wintitle: 19.5px; --fs-title: 15px; --fs-body: 13px; --fs-caption: 12px; --fs-label: 11px; --fs-mono: 12px;
   --h-row: 32px; --h-control: 30px; --h-sm: 24px; --h-action: 30px; --h-bar: 52px; --h-foot: 48px;
   --r-window: 14px; --r-card: 10px; --r-button: 15px; --r-seg: 13px; --r-control: 7px; --r-pill: 4px;

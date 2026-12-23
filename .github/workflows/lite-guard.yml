@@ -162,6 +162,9 @@ jobs:
         run: |
           python3 lite_guard/test_annotation_data_fixes.py
           python3 lite_guard/test_assembly_rules.py
+          python3 lite_guard/test_auto_dimension_frame.py
+          python3 lite_guard/test_mana_anno_import_safety.py
+          python3 lite_guard/test_store_fonts.py
           python3 lite_guard/test_assistant_turns.py
           python3 lite_guard/test_auto_join_embedded.py
           python3 lite_guard/test_bg_theme.py

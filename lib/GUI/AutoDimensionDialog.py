@@ -611,8 +611,9 @@ class AutoDimensionWindow(T3WPFWindow):
                 failure_detail = "\n\nFirst error:\n" + dim_failures[0]
             elif dim_attempts[0] == 0:
                 failure_detail = (
-                    "\n\nNo dimension was attempted — all ref_pos lists had < 2 refs.\n"
-                    "Likely cause: grid references could not be obtained."
+                    "\n\nNothing here could be measured. A string needs two parallel "
+                    "straight grids, or a ticked element parallel to a grid beside it.\n"
+                    "Tick Grid overall, or choose a view that shows those elements."
                 )
             self._set_status("Done — 0 dimensions. See dialog for details.")
             show_warning("No dimensions were created across {} view(s).\n\n"

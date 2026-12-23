@@ -572,7 +572,8 @@ class ToolCallTests(unittest.TestCase):
         self.calls = []
         self.agents = []
 
-        def fake_execute(name, arguments, confirm=None, agent=None):
+        def fake_execute(name, arguments, confirm=None, agent=None,
+                         expect_document=None):
             self.calls.append((name, arguments, confirm))
             self.agents.append(agent)
             return {'error': 'boom'} if name == 'create_grid' else {'ok': name}
@@ -1302,7 +1303,8 @@ class ToolsetTests(unittest.TestCase):
         self.s = _server()
         self.calls = []
 
-        def fake_execute(name, arguments, confirm=None, agent=None):
+        def fake_execute(name, arguments, confirm=None, agent=None,
+                         expect_document=None):
             self.calls.append(name)
             return {'ok': name}
         self.s._execute_tool = fake_execute

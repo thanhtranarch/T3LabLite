@@ -44,6 +44,27 @@ tools from the command line, and Tool Hub recipes run over MCP (`t3lab_recipe`):
 After a write, the server reads the model back and adds `verified` / `verification` to the result
 (`core/write_verify.py`); `success` is never changed.
 
+## Several models open (`revit_document`)
+
+Every Revit tool takes an optional `revit_document` (title, file name or .rvt path; from
+`list_revit_instances`). Without it a call goes to the active model, as before.
+
+| The named model is | Result |
+|---|---|
+| active in some Revit window | runs there; the default window does not change |
+| open but not active, tool needs only the document (`server._BACKGROUND_DOC_TOOLS`) | runs on it without switching; the result says `background_document: true` |
+| open but not active, tool needs the view, selection or UI | refused, `nothing_ran`; `switch_active_document` first |
+| not open, or the name fits several | refused, `nothing_ran` |
+
+- `send_code_to_revit` runs on a background model only when the code uses `doc` and no UI name.
+- Pinned calls to different models run at the same time in separate Revit windows; in one window
+  Revit runs them in turn. Calls to one model keep their order; an unpinned call waits for them.
+- `run_batch` needs its model active. `t3lab_recipe` steps take no pin.
+- Code: `bridge._handle_pinned`, `_PinnedLanes`; `server._pinned_document_error`, `_pin_state`.
+  Tests: `lite_guard/test_bridge_multi_session.py`, `lite_guard/test_mcp_background_doc.py`.
+- **Not run in Revit yet.** Check: two models in one window, `set_parameter` pinned to the one
+  behind; a pinned delete (the question names the model); a view tool pinned to it (refused).
+
 ## What Lite's security settings do with them (MCP Control > Security)
 
 - Read-only mode blocks every write tool above.

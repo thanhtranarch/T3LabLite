@@ -34,6 +34,10 @@ own server on the first free port in 48884-48894. The bridge tracks a
                              Revit window, the bridge switches its current
                              port to that instance; every subsequent tool
                              call then targets that window.
+  - revit_document pin    -> (argument of any Revit tool) the call runs in the
+                             window holding that model or nowhere; the default
+                             target does not move. Pinned calls to different
+                             models run at the same time (_PinnedLanes).
   - any other call        -> forwarded to the current port; if that instance
                              is gone (connection refused, or it stopped
                              answering /health — hung zombie socket, foreign
@@ -63,10 +67,12 @@ instances | verify | skill`. A CLI call takes the same path as an MCP
 tools/call (_answer).
 """
 
+import copy
 import sys
 import os
 import json
 import re
+import threading
 import time
 import urllib.request
 import urllib.error
@@ -172,8 +178,35 @@ SERVER_INSTRUCTIONS = (
     'new lasting convention the user states with t3lab_memory_save.\n'
     '7. FamiGen: a request that mentions FamiGen is in FamiGen Studio in Revit, '
     'not in past chats. Call famigen_wait_for_message, do what the messages ask '
-    'on the family it returns, then call it again until the user says stop.')
+    'on the family it returns, then call it again until the user says stop.\n'
+    '8. Several models open: pass revit_document="<title>" on every call, so a '
+    'call reaches that model or is refused, never another one.')
 
+# ─── Per-call pins (several chats sharing this bridge) ───
+PIN_DOCUMENT = 'revit_document'
+PIN_PORT = 'revit_port'
+# Sent in params._meta, which older servers ignore, so they do not reject it
+# as an unknown argument.
+EXPECT_META_KEY = 't3lab/expect_document'
+FEATURE_EXPECT = 'expect_document'      # advertised in GET /health 'features'
+# Added to every forwarded tool (~100x per manifest), so one short property;
+# list_revit_instances explains it. revit_port is accepted but not advertised:
+# rare escape hatch (same document in two windows, open_document into one).
+PIN_PROPERTIES = {
+    PIN_DOCUMENT: {
+        'type': 'string',
+        'description': 'Document title; view/UI tools need it active.',
+    },
+}
+# Tools that do not act on the active document: the server (_DOCLESS_TOOLS) and
+# the bridge's fallback check skip the document check; a pin only picks the window.
+ROUTE_ONLY_TOOLS = frozenset([
+    'say_hello', 'list_open_documents', 'switch_active_document',
+    'open_document', 'close_document', 'list_recent_documents',
+    'show_assistant_pane', 'file_watcher_status', 'famigen_get_schema',
+    'famigen_get_studio_state', 'famigen_validate_family', 'famigen_patch_family',
+    'famigen_list_templates', 'famigen_wait_for_message',
+])
 HUB_TOOL, HUB_PUBLISH_TOOL = 't3lab_hub', 'hub_publish'     # docs/data-hub.md
 
 # Tools implemented by the bridge itself (multi-instance control lives here —
@@ -183,6 +216,9 @@ VERIFY_TOOL = 't3lab_verify'      # exported files on this computer (core/tool_c
 VERIFY_MAX_FILES = 2000
 TASKS_TOOL = 't3lab_tasks'         # shared task board (core/task_board.py)
 
+# Bridge tools: a pin on them is their own argument (t3lab_hub) or meaningless.
+PINLESS_TOOLS = frozenset([HUB_TOOL, TASKS_TOOL, VERIFY_TOOL, 't3lab_recipe'])
+
 BRIDGE_TOOLS = [
     {
         'name': 'list_revit_instances',
@@ -190,13 +226,18 @@ BRIDGE_TOOLS = [
                         'process hosting its own T3Lab server on a port in {}-{}; this reports '
                         'every alive instance, the documents open in it, and which instance '
                         'tool calls currently target. Use switch_revit_instance (by port) or '
-                        'switch_active_document (by document) to retarget.'
+                        'switch_active_document (by document) to retarget. To stay on one '
+                        'model while others are open, pass revit_document="<title>" on EVERY '
+                        'tool call: it runs in the window holding that model, even when '
+                        'another one is active there; view/selection tools need it active '
+                        '(refused otherwise, nothing runs). Any tool also accepts '
+                        'revit_port=<port>.'
                         ).format(PORT_MIN, PORT_MAX),
         'inputSchema': {'type': 'object', 'properties': {}, 'required': []},
     },
     {
         'name': 'switch_revit_instance',
-        'description': ('Point ALL subsequent tool calls at another running Revit instance '
+        'description': ('Point ALL subsequent tool calls without revit_document at another running Revit instance '
                         '(separate Revit window/process). Pass port from list_revit_instances, '
                         'or document (a title/file name open in the target instance) — the '
                         'by-document form also activates that document\'s window, like '
@@ -1042,9 +1083,26 @@ def _handle_tools_list(request, current, token):
             'result': {'tools': _annotate_large_results(_with_bridge_tools(tools))}}
 
 
+def _add_pin_arguments(tools):
+    """Add revit_document to Revit-served tools (not bridge tools). Runs after
+    caching, so the cache stays the verbatim server manifest."""
+    for tool in tools:
+        if not isinstance(tool, dict):
+            continue
+        schema = tool.get('inputSchema')
+        if not isinstance(schema, dict):
+            schema = tool['inputSchema'] = {'type': 'object', 'required': []}
+        props = schema.get('properties')
+        if not isinstance(props, dict):
+            props = schema['properties'] = {}
+        for key, spec in PIN_PROPERTIES.items():
+            props.setdefault(key, dict(spec))
+    return tools
+
+
 def _with_bridge_tools(tools):
     """Server tools + the bridge's own, as tools/list shows them."""
-    return list(tools) + BRIDGE_TOOLS + ([RECIPE_TOOL_DEF] if _recipe_rows() else [])
+    return _add_pin_arguments(copy.deepcopy(list(tools))) + BRIDGE_TOOLS + ([RECIPE_TOOL_DEF] if _recipe_rows() else [])
 
 
 def _annotate_large_results(tools):
@@ -1098,7 +1156,9 @@ def _handle_instances(request, current, token):
         'current_port': current['port'],
         'note': ('Tool calls go to the instance marked is_current. Retarget with '
                  'switch_revit_instance (by port) or switch_active_document (by '
-                 'document — re-routes across instances automatically).'),
+                 'document — re-routes across instances automatically). When several '
+                 'models are open, pass revit_document="<title>" on every call instead: '
+                 'it reaches that model or is refused, never another one.'),
     }
     if current['port'] not in ports:
         payload['warning'] = ('The instance the bridge last targeted (port {}) is gone — '
@@ -1164,6 +1224,221 @@ def _handle_switch_instance(request, current, token):
                    'arguments': {'path_or_title': document}},
     }
     return _handle_switch(synthetic, current, token)
+
+
+# ─── Pinned calls (revit_document / revit_port) ───
+
+def _take_pins(request):
+    """(request without pins, document, port, error) for a tools/call. The
+    server refuses undeclared arguments; error describes an unusable pin."""
+    params = request.get('params') or {}
+    args = params.get('arguments')
+    if not isinstance(args, dict) or (PIN_DOCUMENT not in args and PIN_PORT not in args):
+        return request, None, None, None
+    args = dict(args)
+    document = args.pop(PIN_DOCUMENT, None)
+    port = args.pop(PIN_PORT, None)
+    stripped = dict(request)
+    stripped['params'] = dict(params, arguments=args)
+    if document is not None and not isinstance(document, str):
+        return stripped, None, None, ('revit_document must be a document title, '
+                                      'file name or .rvt path.')
+    document = (document or '').strip() or None
+    if port in (None, ''):
+        port = None
+    else:
+        try:
+            port = int(port)
+        except (TypeError, ValueError):
+            return stripped, None, None, ('revit_port must be an integer port from '
+                                          'list_revit_instances.')
+    return stripped, document, port, None
+
+
+def _with_expect(request, document):
+    """Copy of the request with the expect-document meta (EXPECT_META_KEY)."""
+    params = dict(request.get('params') or {})
+    meta = params.get('_meta')
+    meta = dict(meta) if isinstance(meta, dict) else {}
+    meta[EXPECT_META_KEY] = document
+    params['_meta'] = meta
+    out = dict(request)
+    out['params'] = params
+    return out
+
+
+def _mismatch(reason, query, port, active=None, titles=None, candidates=None):
+    """Mismatch payload in the server's shape, so the model sees one answer
+    whoever checked."""
+    if reason == 'not_open':
+        error = ('Pinned document "{}" is not open in the Revit window on port {} '
+                 '— nothing was run.').format(query, port)
+        hint = ('Call list_revit_instances to see which window holds it; it may have '
+                'been closed. Do not retry without the pin.')
+    elif reason == 'not_active':
+        error = ('"{}" is open in the Revit window on port {} but is not its active '
+                 'document (active: "{}") — nothing was run.').format(query, port, active)
+        hint = ('Another chat or the user switched documents in that window. If nobody '
+                'else is working in "{}", call switch_active_document with '
+                'path_or_title and revit_document both set to "{}", then retry. Do not '
+                'retry without the pin.').format(active, query)
+    elif reason == 'ambiguous':
+        error = ('Pinned document "{}" matches several documents in the Revit window '
+                 'on port {} — nothing was run.').format(query, port)
+        hint = 'Pin the exact title or the full .rvt path.'
+    else:   # 'unverified'
+        error = ('Could not check which document is active in the Revit window on '
+                 'port {} — nothing was run.').format(port)
+        hint = ('It is busy (maybe running a tool for another chat) or runs an older '
+                'T3Lab build that cannot list its documents. Retry shortly; restart '
+                'that Revit window if it keeps happening.')
+    payload = {'error': error, 'document_mismatch': True, 'reason': reason,
+               'expected_document': query, 'instance_port': port,
+               'nothing_ran': True, 'hint': hint}
+    if active is not None:
+        payload['active_document'] = active
+    if titles is not None:
+        payload['open_documents'] = titles
+    if candidates:
+        payload['candidates'] = candidates
+    return payload
+
+
+def _document_check(docs, query, port):
+    """Pin check for servers without FEATURE_EXPECT: None if `query` names
+    exactly one document in `docs` and it is active, else a mismatch."""
+    active = next((d.get('title') for d in docs if d.get('is_active')), None)
+    titles = [d.get('title') for d in docs]
+    ranked = [(t, d) for t, d in ((_match_tier(d, query), d) for d in docs)
+              if t is not None]
+    if not ranked:
+        return _mismatch('not_open', query, port, active, titles)
+    best = min(t for t, _ in ranked)
+    hits = [d for t, d in ranked if t == best]
+    if len(hits) > 1:
+        return _mismatch('ambiguous', query, port, active, titles,
+                         [d.get('title') for d in hits])
+    if not hits[0].get('is_active'):
+        return _mismatch('not_active', query, port, active, titles)
+    return None
+
+
+def _resolve_document(query, token):
+    """(port, None) for the one Revit window holding `query`; (None, payload)
+    when none or several do; (None, None) when no Revit runs at all."""
+    ports = _alive_ports()
+    if not ports:
+        return None, None
+    docs_map = _documents_map(ports, token, raw=True)
+    matches = [(tier, port, d)
+               for port in ports for d in docs_map.get(port) or []
+               for tier in [_match_tier(d, query)] if tier is not None]
+    if matches:
+        best = min(m[0] for m in matches)
+        found = sorted({p for t, p, _ in matches if t == best})
+        if len(found) == 1:
+            return found[0], None
+        return None, {
+            'error': ('Pinned document "{}" matches documents in several Revit windows '
+                      '— nothing was run.').format(query),
+            'document_mismatch': True, 'reason': 'ambiguous',
+            'expected_document': query, 'nothing_ran': True,
+            'candidates': [{'instance_port': p, 'title': d.get('title'),
+                            'path': d.get('path')}
+                           for t, p, d in matches if t == best],
+            'hint': 'Pin the exact title or full path, or add revit_port.',
+        }
+    payload = {
+        'error': 'No Revit window has "{}" open — nothing was run.'.format(query),
+        'document_mismatch': True, 'reason': 'not_open',
+        'expected_document': query, 'nothing_ran': True,
+        'open_documents_by_port': {str(p): [d.get('title') for d in docs_map[p]]
+                                   for p in ports if docs_map.get(p) is not None},
+        'hint': ('Pin a document that is open. To open this one first, call '
+                 'open_document pinned with revit_port (the window to open it in) — '
+                 'not revit_document, which only finds documents already open.'),
+    }
+    busy = [p for p in ports if docs_map.get(p) is None]
+    if busy:
+        payload['busy_ports'] = busy
+        payload['hint'] = ('The Revit window(s) on port {} did not answer in time (busy, '
+                           'maybe running a tool for another chat) — the document may be '
+                           'there. Retry shortly.').format(', '.join(str(p) for p in busy))
+    return None, payload
+
+
+def _handle_pinned(request, document, port, current, token, retry=True):
+    """Run a pinned call where pinned, or nowhere (no default, no failover).
+    A document-only pin is remembered in current['routes']; when that window
+    no longer holds it, the route is dropped and resolved again, once."""
+    rid = request.get('id')
+    name = (request.get('params') or {}).get('name')
+    routes = current.setdefault('routes', {})
+    key = document.lower() if document and port is None else None
+    from_route = False
+
+    if key:
+        port = routes.get(key)
+        info = _health_info(port, TARGET_PROBE_TIMEOUT) if port else None
+        from_route = info is not None
+        if not from_route:
+            routes.pop(key, None)
+            port, error = _resolve_document(document, token)
+            if port is None:
+                return _tool_response(rid, error) if error else _revit_down_response(rid)
+            routes[key] = port
+            info = _health_info(port, TARGET_PROBE_TIMEOUT)
+    else:
+        info = _health_info(port, TARGET_PROBE_TIMEOUT)
+
+    if info is None:
+        alive = _alive_ports()
+        if not alive:
+            return _revit_down_response(rid)
+        return _tool_response(rid, {
+            'error': ('The pinned Revit instance on port {} is not running — nothing '
+                      'was run.').format(port),
+            'nothing_ran': True,
+            'alive_ports': alive,
+            'hint': ('That Revit window was closed or restarted (ports are handed out '
+                     'again on restart). Call list_revit_instances and pin again — '
+                     'revit_document follows the document to its window.'),
+        })
+
+    if document and name not in ROUTE_ONLY_TOOLS:
+        if FEATURE_EXPECT in (info.get('features') or []):
+            request = _with_expect(request, document)
+        else:
+            docs = _fetch_documents(port, token)
+            problem = (_mismatch('unverified', document, port) if docs is None
+                       else _document_check(docs, document, port))
+            if problem is not None:
+                if from_route and retry and problem['reason'] == 'not_open':
+                    routes.pop(key, None)
+                    return _handle_pinned(request, document, None, current, token,
+                                          retry=False)
+                return _tool_response(rid, problem)
+
+    try:
+        resp = _post_mcp(port, request, token)
+    except Exception as e:
+        if not _is_conn_refused(e):
+            raise
+        if key:
+            routes.pop(key, None)
+        return _tool_response(rid, {
+            'error': ('The pinned Revit instance on port {} closed before the call '
+                      'reached it — nothing was run.').format(port),
+            'nothing_ran': True,
+            'hint': 'Call list_revit_instances, then retry with the pin.',
+        })
+
+    payload = _tool_payload(resp)
+    if (from_route and retry and isinstance(payload, dict)
+            and payload.get('document_mismatch') and payload.get('reason') == 'not_open'):
+        routes.pop(key, None)
+        return _handle_pinned(request, document, None, current, token, retry=False)
+    return resp
 
 
 def _revit_down_response(request_id):
@@ -1550,7 +1825,16 @@ def _hub_publish(request, current, token, hub, args):
                      if args.get(k) not in (None, '', []))
     call = {'jsonrpc': '2.0', 'id': rid, 'method': 'tools/call',
             'params': {'name': HUB_PUBLISH_TOOL, 'arguments': call_args}}
-    resp = _forward(_stamp_agent(call, current), current, token)
+    if args.get(PIN_DOCUMENT) or args.get(PIN_PORT) not in (None, ''):
+        call['params']['arguments'].update(
+            (k, args[k]) for k in (PIN_DOCUMENT, PIN_PORT) if k in args)
+    call, document, port, pin_error = _take_pins(_stamp_agent(call, current))
+    if pin_error:
+        return _hub_response(rid, _hub_error(pin_error, 'bad_arguments', nothing_ran=True))
+    if document or port is not None:
+        resp = _handle_pinned(call, document, port, current, token)
+    else:
+        resp = _forward(call, current, token)
     payload = _tool_payload(resp)
     if not isinstance(payload, dict) or not payload.get('published'):
         return resp
@@ -1687,9 +1971,6 @@ CLI_COMMANDS = ('call', 'instances', 'tools', 'help', 'verify', 'skill', 'copilo
 SKILL_LITE = (
     ('- `B capabilities` - your tier, skills, the open documents.\n',
      '- `B call list_open_documents` - the models open in this Revit window.\n'),
-    ('- Pin the document on edits: `--revit_document="<title>"`.\n',
-     '- Edits go to the active model: `B call switch_active_document '
-     '--path_or_title="<title>"` first.\n'),
     ('- Cut results carry `result_id`: `B call t3lab_result --result_id=<id> --key=<list> '
      '--offset=<n>`,\n  or `--action=export --format=csv` to write the whole list to a file '
      'instead of reading it.\n',
@@ -1998,9 +2279,16 @@ def _dispatch(request, current, token):
                 return _handle_instances(request, current, token)
             if name == 'switch_revit_instance':
                 return _handle_switch_instance(request, current, token)
-            if name == 'list_open_documents':
+            request, document, port, pin_error = (
+                _take_pins(request) if name not in PINLESS_TOOLS
+                else (request, None, None, None))
+            if pin_error:
+                return _tool_response(request.get('id'),
+                                      {'error': pin_error, 'nothing_ran': True})
+            pinned = bool(document) or port is not None
+            if name == 'list_open_documents' and not pinned:
                 return _handle_list(request, current, token)
-            if name == 'switch_active_document':
+            if name == 'switch_active_document' and not pinned:
                 return _handle_switch(request, current, token)
             if name == HUB_TOOL:
                 if _as is not None:
@@ -2021,6 +2309,8 @@ def _dispatch(request, current, token):
             refused = _arg_error(name, args)
             if refused is not None:
                 return _tool_response(request.get('id'), refused)
+            if pinned:
+                return _handle_pinned(_stamp_wait(request), document, port, current, token)
             return _forward(_stamp_wait(request), current, token)
         except Exception as e:
             if _is_conn_refused(e):
@@ -2034,6 +2324,62 @@ def _dispatch(request, current, token):
     return _rpc_error(request.get('id'),
                       'Method not supported by the T3Lab Revit bridge: {}'.format(method),
                       code=-32601)
+
+
+_OUT_LOCK = threading.Lock()
+
+
+def _respond(request, current, token):
+    line = json.dumps(_answer(request, current, token)) + '\n'
+    with _OUT_LOCK:
+        sys.stdout.write(line)
+        sys.stdout.flush()
+
+
+class _PinnedLanes(object):
+    """Pinned calls of the stdio loop: one thread per model, so a long call on
+    one model does not hold up another (Revit windows are separate processes;
+    inside one window the conductor still takes turns). Calls on the same model
+    keep their order, and every unpinned tool call waits for the pinned ones
+    before it: switch, then edit must not overtake each other."""
+
+    MAX_LANES = 16
+
+    def __init__(self, respond):
+        self._respond = respond
+        self._lanes, self._pending = {}, []
+
+    @staticmethod
+    def key(request):
+        """The lane of a pinned tools/call, None when it runs in the loop."""
+        params = request.get('params')
+        if request.get('method') != 'tools/call' or not isinstance(params, dict) \
+                or params.get('name') in PINLESS_TOOLS:
+            return None
+        _request, document, port, error = _take_pins(request)
+        if error or not (document or port is not None):
+            return None
+        return document.lower() if document else 'port:{}'.format(port)
+
+    def submit(self, key, *args):
+        self._pending = [f for f in self._pending if not f.done()]
+        lane = self._lanes.get(key)
+        if lane is None:
+            if len(self._lanes) >= self.MAX_LANES:
+                self.drain()
+                self.close()
+            lane = self._lanes[key] = ThreadPoolExecutor(max_workers=1)
+        self._pending.append(lane.submit(self._respond, *args))
+
+    def drain(self):
+        for future in self._pending:
+            future.exception()          # waits; _respond answers errors itself
+        self._pending = []
+
+    def close(self):
+        for lane in self._lanes.values():
+            lane.shutdown(wait=True)
+        self._lanes = {}
 
 
 def main():
@@ -2081,6 +2427,7 @@ def main():
     except Exception:
         pass
 
+    lanes = _PinnedLanes(_respond)
     while True:
         line = sys.stdin.readline()
         if not line:
@@ -2096,9 +2443,14 @@ def main():
         if not isinstance(request, dict) or 'id' not in request:
             continue
 
-        response = _answer(request, current, token)
-        sys.stdout.write(json.dumps(response) + '\n')
-        sys.stdout.flush()
+        lane = lanes.key(request)
+        if lane is not None:
+            lanes.submit(lane, request, current, token)
+            continue
+        if request.get('method') == 'tools/call':
+            lanes.drain()
+        _respond(request, current, token)
+    lanes.close()       # a client that closes stdin still gets its last answers
 
 
 if __name__ == '__main__':

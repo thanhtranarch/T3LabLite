@@ -97,6 +97,17 @@ jobs:
         run: python3 lite_guard/test_agent_cursors.py
       - name: Test the Agent Cursors bar and Settings dialog on a fake WPF (bands, motion)
         run: python3 lite_guard/test_agent_cursors_overlay.py
+      - name: Test Agent Cursors view tracking, agent names and colours
+        run: |
+          python3 lite_guard/test_agent_cursors_camera.py
+          python3 lite_guard/test_agent_cursors_geometry.py
+          python3 lite_guard/test_agent_faces.py
+      - name: Test Agent Studio (task board, page server, Start, call log)
+        run: |
+          python3 lite_guard/test_task_board.py
+          python3 lite_guard/test_agent_studio.py
+          python3 lite_guard/test_agent_runner.py
+          python3 lite_guard/test_studio_log.py
       - name: Test consent on the Agent Cursors bar (Allow / Deny, offer)
         run: python3 lite_guard/test_cursor_consent.py
       - name: Test the opt-in tool open timing log

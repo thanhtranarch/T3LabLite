@@ -1,0 +1,237 @@
+# -*- coding: utf-8 -*-
+"""Agent Studio server (core/agent_studio.py): state from known facts, locked to this PC."""
+import http.client
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+import threading
+import time
+import unittest
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+LIB = os.path.join(REPO, 'lib')
+sys.path.insert(0, os.path.join(LIB, 'core'))
+sys.path.insert(0, LIB)
+import agent_studio as A    # noqa: E402
+import task_board as T      # noqa: E402
+
+
+def record(agent, tool, status='ok', ts='2026-12-23T06:00:00.000Z', **extra):
+    return json.dumps(dict({'event': 'call', 'ts': ts, 'agent': agent, 'tool': tool,
+                            'status': status}, **extra)) + '\n'
+
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        old = os.environ.get('APPDATA')         # agent_colors.json
+        os.environ['APPDATA'] = self.dir
+        self.addCleanup(lambda: os.environ.pop('APPDATA') if old is None
+                        else os.environ.__setitem__('APPDATA', old))
+        self.now = A._epoch('2026-12-23T06:00:10')
+        self.health, self.asked, self.approvals, self.decided = {}, [], [], []
+        self.board = T.Board(self.dir, clock=lambda: self.now)
+
+        def health(port):
+            self.asked.append(port)
+            return self.health.get(port)
+
+        def approve(action, approval_id):
+            self.decided.append((action, approval_id))
+            return {'ok': True}
+        self.studio = A.Studio(self.board, health, [1, 2, 3], approve,
+                               lambda: self.approvals, folder=self.dir, audit=self.dir,
+                               token='secret', clock=lambda: self.now)
+
+    def log(self, text):
+        with open(os.path.join(self.dir, 'audit-2026-12-23.jsonl'), 'a',
+                  encoding='utf-8') as f:
+            f.write(text)
+
+    def agent(self, name):
+        return [a for a in self.studio.state()['agents'] if a['id'] == name][0]
+
+
+class StateTests(Case):
+    def test_nothing_running(self):
+        state = self.studio.state()
+        self.assertIsNone(state['revit'])
+        self.studio.probe()
+        state = self.studio.state()
+        self.assertEqual((state['revit'], state['tasks'], state['log']), ([], [], []))
+        self.assertEqual(set(a['state'] for a in state['agents']), {'away'})
+        self.assertFalse(os.path.exists(self.board.path))
+
+    def test_who_runs_waits_and_works(self):
+        self.board.add('you', [{'title': 'a', 'who': 'codex'}, {'title': 'b', 'who': 'cursor'}])
+        self.board.take('codex')
+        self.board.take('cursor')
+        self.health[2] = {'revit': '2025', 'queue': {
+            'busy': True, 'agent': 'codex', 'tool': 'set_parameter', 'running_s': 3,
+            'waiting': 1, 'waiting_agents': ['my_bot']}}
+        self.studio.probe()
+        self.assertEqual((self.agent('codex')['state'], self.agent('codex')['tool']),
+                         ('running', 'set_parameter'))
+        self.assertEqual(self.agent('cursor')['state'], 'task')
+        self.assertEqual((self.agent('my_bot')['state'], self.agent('my_bot')['name']),
+                         ('waiting', 'My Bot'))
+
+    def test_older_server_without_queue(self):
+        self.health[1] = {'status': 'ok'}
+        self.studio.probe()
+        self.assertFalse(self.studio.state()['revit'][0]['busy'])
+
+    def test_only_known_ports_between_scans(self):
+        self.health[2] = {}
+        self.studio.probe()
+        del self.asked[:]
+        self.now += 1
+        self.studio.probe()
+        self.assertEqual(self.asked, [2])
+        self.now += A.SCAN_S
+        self.studio.probe()
+        self.assertEqual(sorted(self.asked), [1, 2, 2, 3])
+
+    def test_audit_tail(self):
+        self.log(record('codex', 'create_wall', changes={'added': 3, 'modified': 1},
+                        doc_title='Tower'))
+        self.log('{"event": "dropped"}\nnot json\n' + record(None, 'x', 'error', error='bad')[:-1])
+        state = self.studio.state()
+        self.assertEqual([c['tool'] for c in state['log']], ['create_wall'])
+        self.assertEqual((state['changes'], state['writes'], state['document']), (4, 1, 'Tower'))
+        self.assertEqual(self.agent('codex')['last']['tool'], 'create_wall')
+        self.log('\n')                          # the half written line is now whole
+        state = self.studio.state()
+        self.assertEqual((state['log'][0]['agent'], state['log'][0]['error']),
+                         ('mcp-client', 'bad'))
+        self.assertEqual(state['writes'], 1)
+
+    def test_hub_reads(self):
+        A.note_read('codex', self.dir, lambda: self.now)
+        self.assertEqual(self.agent('codex')['state'], 'away')      # no Studio: nothing kept
+        A._write_json(os.path.join(self.dir, A.RUNNING_FILE), {})
+        A.note_read('codex', self.dir, lambda: self.now)
+        self.assertEqual((self.agent('codex')['state'], self.agent('codex')['read_at']),
+                         ('free', self.now))
+
+    def test_look_keeps_only_known_values(self):
+        look = self.studio.act('look', {'shape': 'Tank', 'light': 'Night',
+                                        'show': {'names': False, 'zz': 1}, 'evil': 1})
+        self.assertEqual((look['shape'], look['light'], look['show']['names']),
+                         ('Robot', 'Night', False))
+        self.assertEqual(self.studio.state()['look'], look)
+        self.assertEqual(set(look), {'shape', 'light', 'show'})
+
+    def test_colours_are_the_ones_of_agent_cursors(self):
+        from core import agent_cursors
+        self.log(record('my_bot-mcp', 'x'))
+        self.assertEqual((self.agent('my_bot-mcp')['name'], self.agent('my_bot-mcp')['color']),
+                         agent_cursors.agent_style('my_bot-mcp'))
+        self.studio.act('colors', {'colors': {'codex': '#112233', 'x<': '#112233',
+                                              'cursor': 'red;}', 'my_bot-mcp': '#445566'}})
+        self.assertEqual(agent_cursors.agent_style('codex'), ('GPT', '#112233'))
+        self.assertEqual(agent_cursors.agent_style('my_bot-mcp')[1], '#445566')
+        agent_cursors.set_colors({'antigravity': '#ABCDEF'})        # picked in Revit
+        self.assertEqual(self.agent('antigravity')['color'], '#ABCDEF')
+        self.studio.act('colors', {'reset': True})
+        self.assertEqual(agent_cursors.custom_colors(), {})
+
+    def test_same_paths_as_the_modules_it_mirrors(self):
+        from core import t3lab_audit
+        self.assertEqual(A.studio_dir(), T.studio_dir())
+        os.environ['T3LAB_AUDIT_DIR'] = self.dir
+        self.addCleanup(os.environ.pop, 'T3LAB_AUDIT_DIR')
+        self.assertEqual(A.audit_dir(), t3lab_audit.audit_dir())
+
+
+class HttpTests(Case):
+    def setUp(self):
+        Case.setUp(self)
+        self.httpd = A.make_server(self.studio, 0)
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        self.addCleanup(self.httpd.server_close)
+        self.addCleanup(self.httpd.shutdown)
+
+    def ask(self, path, body=None, token='secret', **headers):
+        conn = http.client.HTTPConnection('127.0.0.1', self.httpd.server_address[1], timeout=5)
+        self.addCleanup(conn.close)
+        headers = dict((k.replace('_', '-'), v) for k, v in headers.items())
+        if token:
+            headers[A.TOKEN_HEADER] = token
+        conn.request('POST' if body is not None else 'GET', path,
+                     None if body is None else body if isinstance(body, bytes)
+                     else json.dumps(body).encode(), headers)
+        response = conn.getresponse()
+        data = response.read()
+        return response, json.loads(data) if 'json' in response.getheader('Content-Type') else data
+
+    def test_only_this_pc_with_the_token(self):
+        self.assertEqual(self.ask('/api/state')[0].status, 200)
+        self.assertEqual(self.ask('/api/state', token='')[0].status, 401)
+        self.assertEqual(self.ask('/api/state', token='s\xe9')[0].status, 401)
+        self.assertEqual(self.ask('/api/act', {'action': 'clear_done'}, token='')[0].status, 401)
+        self.assertEqual(self.ask('/api/state', Host='evil.example:80')[0].status, 403)
+        self.assertEqual(self.ask('/api/act', {}, Origin='https://evil.example')[0].status, 403)
+        self.assertEqual(self.ask('/task_board.py')[0].status, 404)
+        self.assertEqual(self.ask('/../bridge.py')[0].status, 404)
+        self.assertEqual(self.ask('/api/act', b'[1]')[0].status, 400)
+        self.assertEqual(self.ask('/api/act', b'{}', Content_Length='99999999')[0].status, 413)
+
+    def test_page_and_three_are_local(self):
+        response, page = self.ask('/', token='')
+        self.assertEqual(response.status, 200)
+        self.assertIn("default-src 'none'", response.getheader('Content-Security-Policy'))
+        self.assertNotIn(b'secret', page)
+        text = page.decode('utf-8')
+        self.assertIsNone(re.search(r'innerHTML|insertAdjacentHTML|document\.write|https?://',
+                                    text))
+        self.assertGreater(len(self.ask('/three.min.js', token='')[1]), 500000)
+
+    def test_board_and_approvals(self):
+        def act(action, **args):
+            return self.ask('/api/act', {'action': action, 'args': args})[1]
+        self.assertEqual(act('add', title='Walls', who='codex')['added'][0]['id'], 1)
+        self.board.take('codex')
+        self.board.done('codex', 1, 'no', failed=True)
+        self.assertEqual(act('accept', task=1)['status'], 'todo')
+        self.assertEqual(act('assign', task=1, who='cursor')['who'], 'cursor')
+        self.assertEqual(act('accept', task=1)['error_code'], 'task_not_ready')
+        self.assertEqual(act('remove', task=1), {'removed': 1})
+        act('approve', approval_id='a1')
+        act('reject', approval_id='a2')
+        self.assertEqual(self.decided, [('approve', 'a1'), ('reject', 'a2')])
+        self.assertIn('error', act('send_code_to_revit', code='x'))
+
+
+class ServeTests(Case):
+    def test_second_start_reuses_the_first_and_idle_stops(self):
+        said = []
+        self.studio._clock = time.time
+        th = threading.Thread(target=A.serve, args=(self.studio, 0, False, said.append))
+        th.daemon = True
+        th.start()
+        for _ in range(100):
+            url = A.running_url(self.dir)
+            if url:
+                break
+            time.sleep(0.05)
+        self.assertTrue(url.endswith('/#secret'))
+        other = A.Studio(self.board, None, [], None, None, folder=self.dir)
+        self.assertEqual(A.serve(other, open_browser=False, say=said.append), 0)
+        self.assertIn('already running', said[-1])
+
+    def test_started_from_mcp_control(self):
+        from Services import mcp_agent_settings as M
+        got = []
+        M.open_studio('py', 'bridge.py', lambda args, **kw: got.append(args))
+        self.assertEqual(got, [['py', 'bridge.py', 'studio', '--idle-exit=10']])
+        with open(os.path.join(LIB, 'GUI', 'MCPControlDialog.py'), encoding='utf-8') as f:
+            self.assertIn('agent_settings.open_studio()', f.read())
+
+
+if __name__ == '__main__':
+    unittest.main()

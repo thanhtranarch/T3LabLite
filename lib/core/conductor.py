@@ -229,7 +229,8 @@ class Conductor(object):
         running = snap['running'] or {}
         return {'busy': bool(snap['running']), 'agent': running.get('agent'),
                 'tool': running.get('tool'), 'running_s': running.get('running_s'),
-                'waiting': len(snap['waiting'])}
+                'waiting': len(snap['waiting']),
+                'waiting_agents': [t.get('agent') for t in snap['waiting'] if t.get('agent')]}
 
 
 def busy_result(info):

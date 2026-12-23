@@ -221,6 +221,16 @@
       "file": "hooks/doc-created.py",
       "pattern": "not os\\.environ\\.get\\('T3LAB_BATCHOUT_JOB'\\)",
       "why": "BatchOut's export process must not start an MCP server on the model copy"
+    },
+    {
+      "file": "lib/core/agent_cursors.py",
+      "pattern": "^    \\('model', 'agent_cursors_on_model', False\\),",
+      "why": "On model ships off in Lite (owner, 2026-11-18); t3lab_dev ships it on"
+    },
+    {
+      "file": "lib/core/server.py",
+      "pattern": "^\\s+studio_log\\.end\\(app, task, started\\)",
+      "why": "Agent Studio in Lite reads core/studio_log.py: Lite has no audit log"
     }
   ],
   "lite_only": [

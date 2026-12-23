@@ -16,9 +16,12 @@ import os
 import time
 import uuid
 
+from core import jsonsafe
+from Snippets._compat import replace_file
+
 TURBO_DOCS_FILE = 'turbo_docs.json'     # = core/turbo.py DOCS_FILE
 # Agent the bridge would otherwise read from Revit's environment.
-_CHILD_ENV_DROP = ('PYTHONPATH', 'PYTHONHOME', 'T3LAB_AGENT')
+_CHILD_ENV_DROP = ('PYTHONPATH', 'PYTHONHOME', 'T3LAB_AGENT', 'T3LAB_TIER')
 _CREATE_NO_WINDOW = 0x08000000
 # The MCP Control button expires turbo so a forgotten file does not stay in turbo
 # (covers an overnight run).
@@ -42,26 +45,17 @@ def _read_json(path):
         return None
 
 
-def _replace(src, dst):
-    try:
-        os.replace(src, dst)
-    except AttributeError:      # IronPython 2.7: no os.replace
-        if os.path.exists(dst):
-            os.remove(dst)
-        os.rename(src, dst)
-
-
 def _write_json_atomic(path, data):
     """Unique tmp + replace: readers (bridge, Revit main thread) never see half a file."""
     folder = os.path.dirname(path)
     if not os.path.isdir(folder):
         os.makedirs(folder)
     tmp = '{}.{}.tmp'.format(path, uuid.uuid4().hex[:16])
-    text = json.dumps(data, indent=2, ensure_ascii=True)
+    text = jsonsafe.dumps(data, indent=2)
     try:
         with io.open(tmp, 'wb') as f:
             f.write(text.encode('utf-8'))
-        _replace(tmp, path)
+        replace_file(tmp, path)
     finally:
         if os.path.exists(tmp):
             os.remove(tmp)
@@ -199,6 +193,26 @@ class BridgeJob(object):
 
 def start_bridge(args, python=None, bridge=None):
     return BridgeJob(args, python=python, bridge=bridge)
+
+
+STUDIO_IDLE_EXIT_MIN = 10       # started from Revit it has no terminal to stop it
+
+
+def open_studio(python=None, bridge=None, popen=None):
+    """Start Agent Studio (docs/agent-studio.md) detached. It opens the browser
+    itself, on the Studio already running if there is one."""
+    import subprocess
+    if python is None or bridge is None:
+        from Services import mcp_service
+        python = python or mcp_service._find_python_executable()
+        bridge = bridge or mcp_service._get_bridge_path()
+    env = dict((k, v) for k, v in os.environ.items() if k not in _CHILD_ENV_DROP)
+    env['PYTHONIOENCODING'] = 'utf-8'
+    kwargs = {'creationflags': _CREATE_NO_WINDOW} if os.name == 'nt' else {}
+    with io.open(os.devnull, 'wb') as sink:
+        return (popen or subprocess.Popen)(
+            [python, bridge, 'studio', '--idle-exit={}'.format(STUDIO_IDLE_EXIT_MIN)],
+            stdout=sink, stderr=sink, env=env, **kwargs)
 
 
 # ─── Windows Copilot (core/ms_copilot.py, `bridge.py copilot windows`) ───

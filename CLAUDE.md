@@ -65,6 +65,13 @@ python lite_guard/test_addin_installer.py
 python lite_guard/test_routes_guard.py
 python lite_guard/test_agent_cursors.py
 python lite_guard/test_agent_cursors_overlay.py
+python lite_guard/test_agent_cursors_camera.py
+python lite_guard/test_agent_cursors_geometry.py
+python lite_guard/test_agent_faces.py
+python lite_guard/test_agent_studio.py
+python lite_guard/test_agent_runner.py
+python lite_guard/test_task_board.py
+python lite_guard/test_studio_log.py
 python lite_guard/test_cursor_consent.py
 python lite_guard/test_open_timing.py
 python lite_guard/test_lite_user.py

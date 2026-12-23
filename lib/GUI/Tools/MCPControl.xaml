@@ -3069,11 +3069,15 @@
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto"/>
                                 <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
                             <Border x:Name="agents_status_dot" Grid.Column="0" Style="{StaticResource T3.StatusDot}"/>
                             <TextBlock x:Name="agents_status_label" Grid.Column="1"
                                        Text="Select a row to remove it."
                                        Style="{StaticResource T3.Caption}" TextWrapping="Wrap"/>
+                            <Button x:Name="studio_btn" Grid.Column="2" Content="Open Agent Studio"
+                                    Style="{StaticResource T3.Button.Soft}" Margin="12,0,0,0"
+                                    ToolTip="Watch the AI agents work in a 3D garden and share tasks between them. Opens in your browser"/>
                         </Grid>
                     </Grid>
                 </TabItem>

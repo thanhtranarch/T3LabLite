@@ -33,6 +33,7 @@ except Exception:
     pass
 
 from core import agent_cursors
+from Services.mcp_agent_settings import open_studio
 from GUI.T3Dialog import confirm_options, show_info, show_error
 
 
@@ -54,7 +55,7 @@ def _ask(on):
     checkbox dialog, which says why, so the setting is never out of reach."""
     try:
         from GUI.AgentCursorsDialog import ask
-        return ask(on, agent_cursors.options(), agent_cursors.pros_cons_sections())
+        return ask(on, agent_cursors.options(), agent_cursors.usable, open_studio)
     except Exception as ex:
         why = '(settings window unavailable: {})'.format(ex)
     if on:
@@ -64,7 +65,7 @@ def _ask(on):
                    'working in Revit through MCP?')
     return confirm_options(message, _option_rows(on), title='Agent Cursors',
                            ok_text='Save' if on else 'Turn On', cancel_text='Cancel',
-                           details=agent_cursors.pros_cons_text() + '\n\n' + why)
+                           details=why)
 
 
 def main():
@@ -74,15 +75,14 @@ def main():
         return
     enable = values.pop('enabled', True)
     try:
-        for name, value in values.items():
-            agent_cursors.set_option(name, value)
+        agent_cursors.set_options(values)
         if enable != on:
             agent_cursors.set_enabled(enable)
     except Exception as ex:
         show_error(
             'Could not save the Agent Cursors setting.',
             title='Agent Cursors',
-            details='{}\nCheck that %APPDATA%\\T3LabAI\\mcp_paths.json is writable, '
+            details='{}\nCheck that files in %APPDATA%\\T3LabAI are writable, '
                     'then try again.'.format(ex))
         return
     if not enable:
@@ -95,9 +95,9 @@ def main():
                     'Tick "On model" to also draw a cursor per agent and the elements it '
                     'visits on the views. Long calls say "Working"; a '
                     'call waiting for your OK pulses amber. When the agents go idle the '
-                    'bar shows a summary with Select touched and Replay. The same options '
-                    'and what each icon means are on the bar; its X turns the cursors off '
-                    'again.\n\n'
+                    'bar shows a summary with Select touched and Replay; click a step to go '
+                    'to its elements. The same options and what each icon means are on '
+                    'the bar; its X turns the cursors off again.\n\n'
                     'Options: {}'.format(agent_cursors.options_text()))
 
 

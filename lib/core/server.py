@@ -26,6 +26,7 @@ from core import mcp_prompts
 from core import mcp_wiki
 from core import agent_cursors
 from core import conductor as _conductor
+from core import studio_log
 from core import tool_specs
 
 try:
@@ -439,6 +440,7 @@ try:
                 except Exception:
                     pass
                 started = time.time()
+                studio_log.begin(app)
                 try:
                     if task.agent and _doc_turbo(app, task.agent):
                         # Owner turned turbo on for this document (MCP Control >
@@ -484,6 +486,7 @@ try:
                         except Exception:
                             pass
                     task.done.set()
+                studio_log.end(app, task, started)     # only while Agent Studio is open
                 # After the caller has its result; off unless the user turned
                 # it on (Settings > Agent Cursors).
                 try:
@@ -535,6 +538,7 @@ class _ThreadedHTTPServer(ThreadingMixIn, HTTPServer):
 # a call stamped with a wait budget that cannot start in time gets revit_busy
 # and never runs late.
 _CONDUCTOR = _conductor.Conductor()
+agent_cursors.set_queue_source(_CONDUCTOR.snapshot)     # "Queued" on the bar
 
 # The port range every T3Lab server and bridge.py agree on.
 PORT_MIN = 48884

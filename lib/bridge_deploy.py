@@ -25,12 +25,20 @@ BRIDGE = 'bridge.py'
 # (lib/core name, deployed name). skills.json -> t3lab_capabilities;
 # mcp_providers.py -> external providers; hub_store.py -> t3lab_hub; tool_cli.py ->
 # the argument check, t3lab_verify and the CLI (docs/cli.md); toolhub_recipes.py ->
-# t3lab_recipe; ms_copilot.py -> `bridge.py copilot windows`. A missing source is skipped: the bridge runs without it, feature off.
+# t3lab_recipe; ms_copilot.py -> `bridge.py copilot windows`.
+# task_board.py -> t3lab_tasks; agent_studio.* + agent_runner.py + agent_faces.py +
+# three.min.js -> `bridge.py studio`. A missing source is skipped: feature off.
 COMPANIONS = (('skills_registry.json', 'skills.json'),
               ('mcp_providers.py', 'mcp_providers.py'),
               ('hub_store.py', 'hub_store.py'),
               ('tool_cli.py', 'tool_cli.py'),
               ('ms_copilot.py', 'ms_copilot.py'),
+              ('task_board.py', 'task_board.py'),
+              ('agent_studio.py', 'agent_studio.py'),
+              ('agent_runner.py', 'agent_runner.py'),
+              ('agent_faces.py', 'agent_faces.py'),
+              ('agent_studio.html', 'agent_studio.html'),
+              ('../FamilyGen/studio/vendor/three.min.js', 'three.min.js'),
               ('../Intelligence/toolhub/recipes.py', 'toolhub_recipes.py'))
 SOURCE_FILE = 'bridge_source.txt'
 

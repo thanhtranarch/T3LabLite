@@ -3,8 +3,8 @@
         xmlns:sys="clr-namespace:System;assembly=mscorlib"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
         Title="Agent Cursors"
-        Width="560" Height="536"
-        MinWidth="560" MinHeight="536"
+        Width="560" Height="456"
+        MinWidth="560" MinHeight="420"
         WindowStartupLocation="CenterScreen"
         WindowStyle="None"
         AllowsTransparency="True"
@@ -2370,7 +2370,7 @@
 
             <!-- ══════════════════ ROW 0: TITLE BAR ══════════════════ -->
             <!-- BatchOut's title bar (ExportManager.xaml), letter for letter but for its two texts
-                 (owner, 2026-11-19); dev/test_agent_cursors.py compares the two. -->
+                 (owner, 2026-11-19); lite_guard/test_agent_cursors.py compares the two. -->
             <Border Grid.Row="0" Style="{StaticResource T3.TitleBar}">
                 <Grid>
                     <Grid.ColumnDefinitions>
@@ -2408,13 +2408,13 @@
 
             <!-- ══════════════════ ROW 1: SETTINGS CARDS ══════════════════ -->
             <!-- Same pattern as BatchOut's Format page (ExportManager.xaml): a label and a hint,
-                 then cards with a sunken header (checkbox + what it is) over a two-column body. -->
+                 then a card with a sunken header (checkbox + what it is). -->
             <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                           Background="{StaticResource T3.Glass.Panel}">
                 <StackPanel Margin="16">
 
                     <TextBlock Text="SHOW WHAT THE AI AGENTS DO" Style="{StaticResource T3.Label}"/>
-                    <TextBlock Style="{StaticResource T3.Caption}" Text="A bar lists each step an AI app takes in Revit through MCP. Tick what else it may do." Foreground="{StaticResource T3.TextSecondary}"
+                    <TextBlock Style="{StaticResource T3.Caption}" Text="See each step an AI app takes in Revit through MCP." Foreground="{StaticResource T3.TextSecondary}"
                                TextWrapping="Wrap" Margin="0,4,0,8"/>
 
                     <!-- ═══ Options ═══ -->
@@ -2431,7 +2431,7 @@
                                     </Grid.ColumnDefinitions>
                                     <CheckBox x:Name="chk_enabled" Grid.Column="0" Style="{StaticResource T3.CheckBox}"
                                               Content="Agent Cursors" IsChecked="True"
-                                              Click="enabled_clicked"
+                                              Click="option_clicked"
                                               ToolTip="Untick to turn the cursors and the bar off"/>
                                     <TextBlock Style="{StaticResource T3.Caption}" Grid.Column="1" Text="The bar, and a cursor for each AI app" Foreground="{StaticResource T3.TextSecondary}"
                                                VerticalAlignment="Center" Margin="12,0,0,0"/>
@@ -2442,125 +2442,38 @@
                                     BorderBrush="{StaticResource T3.Border}" BorderThickness="0,1,0,0"
                                     Padding="16" CornerRadius="0,0,4,4">
                                 <StackPanel>
-                                    <!-- Groups and names are the bar's own (agent_cursors.OPTION_GROUPS /
-                                         OPTION_LABELS; owner, 2026-11-19): what a switch is called on the
-                                         bar is what its checkbox is called here. Tooltip = what it does. -->
+                                    <!-- Names and tooltips are the bar's own (agent_cursors.OPTION_LABELS;
+                                         owner, 2026-11-19). What has no box here is always on. -->
+                                    <CheckBox x:Name="opt_model" Style="{StaticResource T3.CheckBox}"
+                                              Content="On model" Margin="0,4" Click="option_clicked"
+                                              ToolTip="Draw the cursors and element boxes on the views, and follow the agent: open its views, zoom to and select its targets. Off: nothing on the model"/>
+                                    <TextBlock Style="{StaticResource T3.Caption}" Foreground="{StaticResource T3.TextSecondary}"
+                                               Text="Draw on the views and follow the agent's work. Off: nothing on the model."
+                                               TextWrapping="Wrap" Margin="24,0,0,16"/>
 
-                                    <!-- Show: T3LabLite only, the switch for everything that draws on the
-                                         views. Shown from Python when OPTIONS has 'model'. -->
-                                    <StackPanel x:Name="row_model" Margin="0,0,0,16" Visibility="Collapsed">
-                                        <TextBlock Style="{StaticResource T3.BodyStrong}" Text="Show"
-                                                   Foreground="{StaticResource T3.Ink}" Margin="0,0,0,8"/>
-                                        <CheckBox x:Name="opt_model" Style="{StaticResource T3.CheckBox}"
-                                                  Content="On model" Click="model_clicked"/>
-                                        <TextBlock Style="{StaticResource T3.Caption}" Text="Draw the cursor, element boxes and effects on the views and let the options below act. Off: the bar only, nothing on the model" Foreground="{StaticResource T3.TextSecondary}"
-                                                   TextWrapping="Wrap" Margin="24,4,0,0"/>
-                                    </StackPanel>
-
+                                    <TextBlock Style="{StaticResource T3.BodyStrong}" Text="Bar"
+                                               Foreground="{StaticResource T3.Ink}" Margin="0,0,0,8"/>
+                                    <CheckBox x:Name="opt_bar" Style="{StaticResource T3.CheckBox}"
+                                              Content="Show bar" Margin="0,4" Click="option_clicked"
+                                              ToolTip="List each step on a bar at the bottom of the view. Off: the bar shows only while a question waits for your Allow or Deny; turn it on again in T3Lab ribbon &gt; Settings &gt; Agent Cursors"/>
+                                    <CheckBox x:Name="opt_keep" Style="{StaticResource T3.CheckBox}"
+                                              Content="Keep bar" Margin="24,4,0,4" Click="option_clicked"
+                                              ToolTip="Keep the bar (folded) on screen between calls instead of fading out (the x on the bar turns Agent Cursors off)"/>
                                     <Grid>
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="32"/> <!-- Spacer -->
-                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
                                         </Grid.ColumnDefinitions>
-
-                                        <!-- Left Column: View, Selection (the bar's order, read down each column) -->
-                                        <StackPanel Grid.Column="0">
-                                            <TextBlock Style="{StaticResource T3.BodyStrong}" Text="View"
-                                                       Foreground="{StaticResource T3.Ink}" Margin="0,0,0,8"/>
-                                            <CheckBox x:Name="opt_follow" Style="{StaticResource T3.CheckBox}"
-                                                      Content="Follow" Margin="0,4"
-                                                      ToolTip="Open and switch to the views the agent works in"/>
-                                            <CheckBox x:Name="opt_zoom" Style="{StaticResource T3.CheckBox}"
-                                                      Content="Zoom" Margin="0,4"
-                                                      ToolTip="Zoom the view to targets that are off screen"/>
-                                            <CheckBox x:Name="opt_tile" Style="{StaticResource T3.CheckBox}"
-                                                      Content="Tile" Margin="0,4,0,16"
-                                                      ToolTip="Tile the open views when the agent opens another one"/>
-
-                                            <TextBlock Style="{StaticResource T3.BodyStrong}" Text="Selection"
-                                                       Foreground="{StaticResource T3.Ink}" Margin="0,0,0,8"/>
-                                            <CheckBox x:Name="opt_select" Style="{StaticResource T3.CheckBox}"
-                                                      Content="Select" Margin="0,4"
-                                                      ToolTip="Select the agent's targets (replaces your selection)"/>
-                                        </StackPanel>
-
-                                        <!-- Vertical Separator -->
-                                        <Border Grid.Column="1" Width="1" Background="{StaticResource T3.Border}"
-                                                HorizontalAlignment="Center"/>
-
-                                        <!-- Right Column: Effects, Bar -->
-                                        <StackPanel Grid.Column="2">
-                                            <TextBlock Style="{StaticResource T3.BodyStrong}" Text="Effects"
-                                                       Foreground="{StaticResource T3.Ink}" Margin="0,0,0,8"/>
-                                            <CheckBox x:Name="opt_glow" Style="{StaticResource T3.CheckBox}"
-                                                      Content="Glow" Margin="0,4"
-                                                      ToolTip="Experimental: outline touched elements inside the Revit view (DirectContext3D). Turn off if Revit misbehaves."/>
-                                            <CheckBox x:Name="opt_trail" Style="{StaticResource T3.CheckBox}"
-                                                      Content="Trail" Margin="0,4"
-                                                      ToolTip="Draw the path the cursor takes to its next target, and join the elements a call created"/>
-                                            <CheckBox x:Name="opt_ripple" Style="{StaticResource T3.CheckBox}"
-                                                      Content="Ripple" Margin="0,4"
-                                                      ToolTip="A ring where the cursor lands on a target, and the click of the pointer"/>
-                                            <CheckBox x:Name="opt_labels" Style="{StaticResource T3.CheckBox}"
-                                                      Content="Labels" Margin="0,4"
-                                                      ToolTip="Name each target (category and size), say what a call created and show the values it changed"/>
-                                            <CheckBox x:Name="opt_crew" Style="{StaticResource T3.CheckBox}"
-                                                      Content="Crew" Margin="0,4,0,16"
-                                                      ToolTip="A call that works on several categories sends one helper cursor per category, named after the work (&quot;Claude &#183; doors&quot;), not a person"/>
-
-                                            <TextBlock Style="{StaticResource T3.BodyStrong}" Text="Bar"
-                                                       Foreground="{StaticResource T3.Ink}" Margin="0,0,0,8"/>
-                                            <CheckBox x:Name="opt_keep" Style="{StaticResource T3.CheckBox}"
-                                                      Content="Keep bar" Margin="0,4"
-                                                      ToolTip="Keep the bar (folded) on screen between calls instead of fading out (the x on the bar turns Agent Cursors off)"/>
-                                        </StackPanel>
+                                        <CheckBox x:Name="opt_studio" Style="{StaticResource T3.CheckBox}"
+                                                  Content="Agent Studio" Margin="24,4,0,4" Click="option_clicked"
+                                                  ToolTip="A button on the bar that opens Agent Studio in your browser: the agents at work, their tasks and their colours"/>
+                                        <Button x:Name="btn_studio" Grid.Column="1" Content="Open Agent Studio"
+                                                Style="{StaticResource T3.Button.Link}" Click="open_studio_clicked"
+                                                ToolTip="Open it in your browser now: agents, tasks and agent colours"/>
                                     </Grid>
+                                    <TextBlock x:Name="studio_status" Style="{StaticResource T3.Caption}" Foreground="{StaticResource T3.TextSecondary}"
+                                               TextWrapping="Wrap" Margin="24,0,0,0"/>
                                 </StackPanel>
-                            </Border>
-                        </StackPanel>
-                    </Border>
-
-                    <!-- ═══ Benefits and drawbacks (folded; click the header) ═══ -->
-                    <Border Style="{StaticResource T3.Card}">
-                        <StackPanel>
-                            <Border x:Name="details_header" Background="{StaticResource T3.SurfaceSunken}"
-                                    CornerRadius="4" Cursor="Hand" MouseLeftButtonUp="details_header_clicked"
-                                    ToolTip="Show or hide what Agent Cursors gives and what it costs">
-                                <Grid Margin="16,8">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Style="{StaticResource T3.BodyStrong}" Grid.Column="0" Text="Benefits and drawbacks" Foreground="{StaticResource T3.Ink}"
-                                               VerticalAlignment="Center"/>
-                                    <TextBlock Style="{StaticResource T3.Caption}" Grid.Column="1" Text="What you get and what it costs" Foreground="{StaticResource T3.TextSecondary}"
-                                               VerticalAlignment="Center" Margin="12,0,0,0"/>
-                                    <Path Data="{StaticResource T3.Glyph.chevron-down}" Style="{StaticResource T3.Glyph}" x:Name="details_arrow" Grid.Column="2" Fill="{StaticResource T3.Ink}" VerticalAlignment="Center"/>
-                                </Grid>
-                            </Border>
-                            <Border x:Name="details_body" Background="{StaticResource T3.Surface}"
-                                    BorderBrush="{StaticResource T3.Border}" BorderThickness="0,1,0,0"
-                                    Padding="16" CornerRadius="0,0,4,4" Visibility="Collapsed">
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="32"/> <!-- Spacer -->
-                                        <ColumnDefinition Width="*"/>
-                                    </Grid.ColumnDefinitions>
-                                    <!-- Both columns are filled from Python (agent_cursors.PROS / CONS) -->
-                                    <StackPanel x:Name="pnl_benefits" Grid.Column="0">
-                                        <TextBlock Style="{StaticResource T3.BodyStrong}" Text="Benefits"
-                                                   Foreground="{StaticResource T3.Ink}" Margin="0,0,0,8"/>
-                                    </StackPanel>
-                                    <Border Grid.Column="1" Width="1" Background="{StaticResource T3.Border}"
-                                            HorizontalAlignment="Center"/>
-                                    <StackPanel x:Name="pnl_drawbacks" Grid.Column="2">
-                                        <TextBlock Style="{StaticResource T3.BodyStrong}" Text="Drawbacks"
-                                                   Foreground="{StaticResource T3.Ink}" Margin="0,0,0,8"/>
-                                    </StackPanel>
-                                </Grid>
                             </Border>
                         </StackPanel>
                     </Border>

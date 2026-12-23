@@ -89,6 +89,9 @@ class WatcherOptIn(unittest.TestCase):
         self.w.start()
         self.assertIsNone(self._wait(fw.RESULT_TXT, 1.5),
                           'a task.py written before start() ran')
+        with open(fw.TASK_PY_FILE, 'w') as f:
+            f.write('result = "newer"\n')
+        self.assertEqual(self._wait(fw.RESULT_TXT), 'newer')
 
     def test_no_direct_run_inside_revit(self):
         # HAS_REVIT_UI without an ExternalEvent = the watcher's own thread.
@@ -119,6 +122,92 @@ class WatcherOptIn(unittest.TestCase):
         with open(fw.TASK_PY_FILE, 'wb') as f:
             f.write(b'result = "T\xd0"\n')
         self.assertIn('UTF-8', self._wait(fw.RESULT_TXT) or '')
+
+
+class PlainTaskIsReadWhole(unittest.TestCase):
+    """task.py is read only once its writer is done (2026-12-23: a poll between
+    truncate and write ran empty code). Polls by hand, so no timing."""
+
+    def setUp(self):
+        os.makedirs(fw.T3LAB_DATA_DIR, exist_ok=True)
+        for p in (fw.TASK_FILE, fw.RESULT_FILE, fw.TASK_PY_FILE, fw.RESULT_TXT):
+            if os.path.exists(p):
+                os.remove(p)
+        self.w = fw.TaskFileWatcher()
+        self.ran = []
+        self.w._dispatch = lambda task: self.ran.append(task['code'])
+
+    def _poll(self, times=1):
+        for _ in range(times):
+            self.w._check_plain_task()
+
+    @staticmethod
+    def _write(code, mtime=None):
+        with open(fw.TASK_PY_FILE, 'w') as f:
+            f.write(code)
+        if mtime is not None:
+            os.utime(fw.TASK_PY_FILE, (mtime, mtime))
+
+    def test_truncate_then_write(self):
+        with open(fw.TASK_PY_FILE, 'w') as f:      # truncated, nothing written
+            self._poll(3)
+            self.assertEqual(self.ran, [], 'an empty task.py ran')
+            f.write('result = 1\n')
+            f.flush()
+            self._poll()
+            f.write('result = 2\n')
+            f.flush()
+            self._poll()
+            self.assertEqual(self.ran, [], 'half a task.py ran')
+        self._poll(4)
+        self.assertEqual(self.ran, ['result = 1\nresult = 2\n'])
+
+    def test_write_finished_within_one_mtime_tick(self):
+        """Truncate and write can share one mtime: the size tells them apart."""
+        self._write('', mtime=1000)
+        self._poll(2)
+        self._write('result = 1\n', mtime=1000)
+        self._poll(3)
+        self.assertEqual(self.ran, ['result = 1\n'])
+
+    def test_write_during_the_read(self):
+        self._write('result = "old"\n')
+        real = fw._read_text
+
+        def racing_read(path):
+            fw._read_text = real
+            text = real(path)
+            self._write('result = "newer"\n')
+            return text
+        fw._read_text = racing_read
+        try:
+            self._poll(4)
+        finally:
+            fw._read_text = real
+        self.assertEqual(self.ran, ['result = "newer"\n'])
+
+    def test_file_locked_by_its_writer_is_tried_again(self):
+        self._write('result = 1\n')
+        real = fw._read_text
+
+        def locked(path):
+            raise IOError('sharing violation')
+        fw._read_text = locked
+        try:
+            self._poll(3)
+        finally:
+            fw._read_text = real
+        self._poll(2)
+        self.assertEqual(self.ran, ['result = 1\n'])
+
+    def test_each_rewrite_runs_once(self):
+        self._write('result = 1\n', mtime=1000)
+        self._poll(4)
+        self._write('result = 2\n', mtime=1001)    # same size, new mtime
+        self._poll(4)
+        self._write('result = 2\n', mtime=1002)    # same code written again
+        self._poll(4)
+        self.assertEqual(self.ran, ['result = 1\n', 'result = 2\n', 'result = 2\n'])
 
 
 class CPythonInRevit(unittest.TestCase):

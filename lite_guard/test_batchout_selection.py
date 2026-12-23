@@ -1,7 +1,6 @@
 """BatchOut selection: the tally describes the entire batch, including filtered
 rows, the row checkboxes show that selection, the Views-mode type filter is
 built from the loaded views, and a PDF24 row ends in a queue state.
-Ported from t3lab_dev lite_guard/test_batchout_selection.py.
 
 Run:  python3 lite_guard/test_batchout_selection.py      Exit 0 = all pass.
 """

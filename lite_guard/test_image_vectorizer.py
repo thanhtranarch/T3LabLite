@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """Image to Drafting: tracing in pure Python (GUI/ImageVectorizer.py) and the
-potrace SVG -> Revit mapping. Run: python lite_guard/test_image_vectorizer.py
+potrace SVG -> Revit mapping. Run: python3 lite_guard/test_image_vectorizer.py
 """
 import ast
 import io

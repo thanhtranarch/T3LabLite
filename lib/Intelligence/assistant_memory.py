@@ -467,8 +467,7 @@ def clear_facts(project_id=None, everything=False):
 
 # ─── Prompt / report rendering ────────────────────────────────────────────────
 
-# How the model keeps memory current (the remember_fact tool). Shared with
-# Intelligence/memory_hub.py, whose index block ends with it too.
+# How the model keeps memory current (the remember_fact tool).
 TOOL_HINT = (
     u'When the user states a NEW durable preference or convention '
     u'("from now on...", "remember...", "our standard is..."), call '

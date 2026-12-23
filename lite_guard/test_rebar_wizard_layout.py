@@ -4,7 +4,7 @@ Tests for the pure layout math of Snippets/_rebar_wizard.py (Rebar Wizard,
 spec dev/plan/rebar-tekla-implementation-spec.md section 5.6 / 6).
 
 The module is exec'd from the shipped source with Autodesk / System / clr /
-pyrevit stubbed out (loader copied from dev/test_group_manager.py), so what
+pyrevit stubbed out (loader copied from lite_guard/test_group_manager.py), so what
 runs here is exactly what runs in Revit - minus the Revit-touching half.
 Run: python lite_guard/test_rebar_wizard_layout.py
 """

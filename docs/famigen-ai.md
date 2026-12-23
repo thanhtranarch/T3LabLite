@@ -42,7 +42,7 @@ right category template.
 
 ## Schema v2 (backward compatible with v1)
 
-Contract source: `T3Lab.extension/lib/Intelligence/family_schema.py`
+Contract source: `lib/Intelligence/family_schema.py`
 (`build_system_prompt`, `validate_family_schema`, `schema_contract`,
 `EXAMPLE_SCHEMA`). v1 files (no materials, numeric length parameters) stay valid.
 
@@ -96,7 +96,7 @@ millimeters and radians.
 
 ## What the builder creates
 
-`T3Lab.extension/lib/FamilyGen/builder.py` (Revit API, no WPF), shared by the dialog
+`lib/FamilyGen/builder.py` (Revit API, no WPF), shared by the dialog
 and the MCP server — one Transaction per family, rolled back on error:
 
 * **Template**: the category's `.rft` from Revit's family template folders. A
@@ -139,14 +139,14 @@ call times out after 120 s) until that window is closed.
 ## Development checks
 
 ```bash
-python3 lite_guard/test_famigen_claude.py   # Claude session, types (Lite)
-python3 lite_guard/test_famigen_studio.py   # Studio protocol, page, MCP link (Lite)
-python3 dev/test_family_schema.py        # contract v1 + v2
-python3 dev/test_famigen_ai_workflow.py  # dialog callbacks: AI, create, proposal
-python3 dev/test_famigen_preview.py      # tessellation + proposal store
-python3 dev/test_famigen_builder.py      # builder orchestration with stub Revit API
-python3 dev/test_famigen_mcp.py          # MCP registry/threading drift locks
-python3 dev/test_tool_registry.py
+python3 lite_guard/test_famigen_claude.py   # Claude session, types
+python3 lite_guard/test_famigen_studio.py   # Studio protocol, page, MCP link
+python3 lite_guard/test_family_schema.py        # contract v1 + v2
+python3 lite_guard/test_famigen_ai_workflow.py  # dialog callbacks: AI, create, proposal
+python3 lite_guard/test_famigen_preview.py      # tessellation + proposal store
+python3 lite_guard/test_famigen_builder.py      # builder orchestration with stub Revit API
+python3 lite_guard/test_famigen_mcp.py          # MCP registry/threading drift locks
+python3 lite_guard/test_tool_registry.py
 ```
 
 Still needs Revit: geometry creation per form, material colours in Shaded view,

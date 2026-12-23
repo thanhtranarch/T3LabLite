@@ -275,6 +275,10 @@ class ColumnFilterController(object):
         style = self._res("T3.Panel")
         if style is not None:
             panel.Style = style
+        for prop, key in (('Background', 'T3.Surface'), ('BorderBrush', 'T3.Border')):
+            brush = self._res(key)          # T3.Panel is glass: a popup must stay opaque
+            if brush is not None:
+                setattr(panel, prop, brush)
         panel.Width = POPUP_WIDTH
 
         root = StackPanel()

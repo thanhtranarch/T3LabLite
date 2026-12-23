@@ -1,13 +1,18 @@
 # T3Lab Assistant — giao diện hoà làm 1 với Revit
 
 > Cập nhật 2026-08-03. File liên quan:
-> `T3Lab.extension/lib/GUI/RevitTheme.py` ·
-> `T3Lab.extension/lib/GUI/Tools/T3LabAssistant.xaml` ·
-> `T3Lab.extension/lib/GUI/AssistantPaneControl.py` ·
-> `T3Lab.extension/T3Lab Docs.tab/Support.panel/T3LabAssistant.pushbutton/script.py`
+> `lib/GUI/RevitTheme.py` ·
+> `lib/GUI/Tools/T3LabAssistant.xaml` ·
+> `lib/GUI/AssistantPaneControl.py` ·
+> `T3Lab Docs.tab/Support.panel/T3LabAssistant.pushbutton/script.py`
 
 Mục tiêu: Assistant không còn là một cửa sổ lạ dán đè lên Revit, mà đọc như
 **một panel của chính Revit**.
+
+> **Cập nhật 2026-12-18 (chủ repo):** bảng màu §1 dưới đây là lịch sử. Hai palette của
+> `RevitTheme.py` giờ là T3 Design System v2 light / night (`_use_host = False`); Revit vẫn
+> quyết định light hay dark, và Assistant vẫn là dock pane. Icon là glyph T3 Space Solid
+> (`GUI/t3_code_ui`), font Inter.
 
 ## 1. Bảng màu lấy thẳng từ Revit (2026-08-03)
 
@@ -89,7 +94,7 @@ hay dùng: `_bind_fg` / `_bind_bg` / `_bind_border` / `_bind_stroke`.
 Không phân giải được `DependencyProperty` thì nó **rơi về đúng phép gán cũ**,
 nên trường hợp xấu nhất bằng đúng hành vi trước đây.
 
-> Đừng gán `X.Foreground = _tb('Token')` nữa — `dev/test_assistant_ui.py` sẽ
+> Đừng gán `X.Foreground = _tb('Token')` nữa — `lite_guard/test_assistant_ui.py` sẽ
 > báo đỏ. Dùng `_bind_fg(X, 'Token')`.
 
 ## 3. Dockable pane: đúng chỗ, đúng viền
@@ -209,7 +214,7 @@ sớm và popup sẽ kẹt ở bề rộng hẹp nhất từng gặp.
 
 ## 8. Test
 
-`dev/test_assistant_ui.py` giữ **các nguyên tắc mà cái lock sinh ra để bảo vệ**,
+`lite_guard/test_assistant_ui.py` giữ **các nguyên tắc mà cái lock sinh ra để bảo vệ**,
 không phải thiết kế thị giác: màu đi qua token, hai palette khớp nhau, scrollbar
 đủ hai hướng, khối auto-synced còn nguyên, không style chết, không hex lạc.
 

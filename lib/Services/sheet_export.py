@@ -7,7 +7,7 @@ Assistant (CPython 3); BatchOut itself imports apply_revit_display_fidelity
 from here. Reuses BatchOut's Services: batchout_profiles (settings),
 batchout_refs (DWG image references), batchout_report (report file).
 Native-crash markers and safe mode stay in the BatchOut window.
-Doc: docs/ai-tools.md. Test: lite_guard/test_sheet_export.py.
+Doc: docs/sheet-export.md. Test: lite_guard/test_sheet_export.py.
 """
 from __future__ import unicode_literals
 

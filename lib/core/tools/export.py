@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """Export tools as specs: export_sheets (BatchOut PDF / DWG / DXF / DGN, Services/sheet_export).
-Doc: docs/ai-tools.md. Test: lite_guard/test_sheet_export.py."""
+Doc: docs/sheet-export.md. Test: lite_guard/test_sheet_export.py."""
 from __future__ import unicode_literals
 
 from core.tool_specs import ToolSpec

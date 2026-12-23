@@ -1,6 +1,6 @@
 """FamilyGen.builder orchestration with stub Revit modules (no Revit needed).
 
-Run:  python lite_guard/test_famigen_builder.py
+Run:  python3 lite_guard/test_famigen_builder.py
 
 Geometry creation itself (NewExtrusion, NewBlend, ...) is Revit's and still
 needs a Revit check. What is covered here is everything around it: validation

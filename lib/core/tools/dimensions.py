@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """Annotation tools as specs: auto_dimension (Auto Dimension window, headless;
-Snippets/_auto_dimension). Doc: docs/agents/tool-specs.md.
+Snippets/_auto_dimension). Doc: docs/tool-specs.md.
 Test: lite_guard/test_tools_create_domain.py."""
 from __future__ import unicode_literals
 

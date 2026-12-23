@@ -3,7 +3,7 @@
 
 Every case samples the true tiling and asks the grids for ink there (nothing
 missing), then samples the grids' dashes and asks the tiling (nothing extra).
-Run: python lite_guard/test_make_pattern.py
+Run: python3 lite_guard/test_make_pattern.py
 """
 import math
 import os

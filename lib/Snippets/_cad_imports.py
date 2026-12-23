@@ -2,8 +2,8 @@
 """CAD imports and CAD links (ImportInstance): list, delete, owner view.
 
 Shared by the ManaDWG window (GUI/ManaDWGDialog.py) and the `cad_imports` tool
-(core/tools/links.py), so no UI here. Tests: dev/test_dwg_delete.py,
-dev/test_dwg_view_navigation.py, lite_guard/test_tools_data_domain.py.
+(core/tools/links.py), so no UI here. Tests: lite_guard/test_dwg_delete.py,
+lite_guard/test_dwg_view_navigation.py, lite_guard/test_tools_data_domain.py.
 """
 
 import logging
@@ -104,7 +104,7 @@ def _delete_cad_instance(document, instance):
 
     Document.Delete(ElementId) refuses a pinned element with "ElementId cannot be deleted"
     while CanDeleteElement says True (Revit 2026.5, 2026-11-02). Revit pins Origin-to-Origin
-    imports itself. Test: dev/test_dwg_delete.py.
+    imports itself. Test: lite_guard/test_dwg_delete.py.
     """
     sub = SubTransaction(document)
     sub.Start()

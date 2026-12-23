@@ -19,6 +19,10 @@ Releasing a new version:
 
 ## [Unreleased]
 
+### Fixed
+- **Column filter popups** in tables have a solid background, so the list is easy to read over the table.
+- **Fami Transfer** tooltip says that you can tick more than one target project.
+
 ## [2.16.0] - 2026-12-23
 
 ### Added

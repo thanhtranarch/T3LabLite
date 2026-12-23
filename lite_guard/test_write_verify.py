@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """core/write_verify.py + T3LabAIServer._verify_write: the read-back after a write.
 
-Run:  python dev/test_write_verify.py      (no Revit: the model is a fake)
+Run:  python lite_guard/test_write_verify.py      (no Revit: the model is a fake)
 """
 
 import ast

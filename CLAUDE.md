@@ -79,6 +79,7 @@ python lite_guard/test_open_timing.py
 python lite_guard/test_lite_user.py
 python lite_guard/test_pyrevit_revit_thread.py
 python lite_guard/test_shared_engine.py
+python lite_guard/test_sync_from_dev.py
 python lite_guard/test_pyrevit_patch_versions.py
 python lite_guard/test_data_hub.py
 python lite_guard/test_bridge_deploy.py
@@ -163,6 +164,8 @@ python dev/test_icons_t3gon.py
 ```
 
 ## Core Architecture & Rules
+
+**Shared files come from t3lab_dev.** A file listed under `shared` in `lite_guard/dev_sync.json` is edited in dev, then brought here with `python lite_guard/sync_from_dev.py <dev> --apply`; `guard.py` fails on an edit made here. Lite's own copies are under `own`, each with its reason (`lite_guard/README.md`, "One source").
 
 1. **UI standard — one source, no exceptions:**
    - `pyRevit UI Design System/T3LAB_UI_STANDARD.md` + `pyRevit UI Design System/T3Lab.Styles.xaml`.

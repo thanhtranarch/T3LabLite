@@ -10,7 +10,7 @@ Covers:
     flow of the controller (run against fake WPF objects);
   * ManaStyles.xaml + ManaStylesDialog.py wiring for the three grids.
 
-Run: python lite_guard/test_style_naming.py
+Run: python3 lite_guard/test_style_naming.py
 """
 import ast
 import sys

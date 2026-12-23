@@ -54,12 +54,9 @@ _MAX_DISPATCHER_LOGS = 20
 _NEXT_STEP = ("Try again. If it happens again, save your work, restart Revit "
               "(not pyRevit > Reload) and send the log file below to T3Lab.")
 
-# Both mean the same thing: pyrevit.revit failed to load earlier in this very
-# click, and the tool then imported it again (lib/_cpython_bootstrap.py has the
-# full account, verified in the pyRevit 6.5.5 source). The first, real error is
-# the one that matters, so it is added to the details when the bootstrap has it.
-# Until 2.6.2 this text blamed pyRevit > Reload and told people to restart
-# Revit; neither was the cause and a restart never cured it.
+# One failure: pyrevit.revit failed to load earlier in this click and the tool
+# imported it again (docs/pyrevit-revit-import.md). Not a reload; a Revit
+# restart does not cure it. The first error is the one that says why.
 _FAILED_IMPORT_MARKERS = ("Duplicate type name within an assembly",
                           "cannot import name 'revit' from 'pyrevit'")
 _FAILED_IMPORT_STEP = ("A pyRevit module failed to load earlier in this click, so "
@@ -76,12 +73,8 @@ def next_step(details):
 
 
 def first_failure(details):
-    """The error behind a failed-import report, or '' when there is none.
-
-    load_pyrevit_revit() imports pyrevit.revit once, at the start of the tool,
-    and keeps the traceback when that fails. Without it the dialog and the log
-    would only ever show the follow-up error, which says nothing about why.
-    """
+    """The traceback _cpython_bootstrap.load_pyrevit_revit() kept, for a
+    failed-import report; '' otherwise."""
     text = u'{}'.format(details or '')
     if not any(marker in text for marker in _FAILED_IMPORT_MARKERS):
         return u''

@@ -1,49 +1,27 @@
 # -*- coding: utf-8 -*-
-"""
-_drawing_clone.py
-=================
-Clone Drawing V2 (Tekla: clone drawing): copy the finished drawing of one
-assembly (cast unit) - its assembly views, sheet, free annotations - to similar
-assemblies, and re-create tags, dimensions and spot elevations on the matched
-target elements. Design: dev/plan/clone-drawing-v2-design.md (this module
-follows it; where they differ the design wins).
+"""Clone Drawing V2 (Tekla "clone drawing"): copy one assembly's finished drawing
+(assembly views, sheet, free annotations) to similar assemblies and re-create tags,
+dimensions and spot elevations on matched target elements.
+Design: dev/plan/clone-drawing-v2-design.md (where they differ the design wins).
 
-Layers, each one Transaction per target inside ONE TransactionGroup (one undo
-step for the click):
+One Transaction per layer per target, all inside ONE TransactionGroup (one undo):
+* T0 "Replace annotations on <mark>" - only with the confirmed
+  ``existing = replace_annotations`` policy; deletes annotations of the target's
+  assembly views, never a view, sheet, viewport or model element.
+* T1 "Clone views to <mark>" - AssemblyViewUtils.Create... per source view, manual
+  sections/callouts, the sheet with viewports and parameters.
+* T2 "Copy annotations to <mark>" - view-owned annotations copied view to view,
+  graphic overrides re-applied.
+* T3 "Re-create references on <mark>" - tags on matched elements, dimensions between
+  matched host faces, spot elevations; everything else UNMATCHED with a reason.
 
-* T0  "Replace annotations on <mark>"  - only with the explicit, confirmed
-                                          ``existing = replace_annotations``
-                                          policy: deletes annotation elements of
-                                          the target's assembly views, never a
-                                          view, sheet, viewport or model element.
-* T1  "Clone views to <mark>"          - AssemblyViewUtils.Create... per source
-                                          view (template / scale / crop / title),
-                                          manual sections and callouts, the sheet
-                                          with viewports and sheet parameters.
-* T2  "Copy annotations to <mark>"     - view-owned text, symbols, detail lines,
-                                          regions, detail items, imports, images,
-                                          revision clouds copied view to view;
-                                          graphic overrides re-applied.
-* T3  "Re-create references on <mark>" - IndependentTags on matched elements
-                                          (plus "create for unmatched" marks),
-                                          dimensions between matched host faces,
-                                          spot elevations on matched faces. Every
-                                          thing else is UNMATCHED with a reason.
+PURE PYTHON half (settings, classification, similarity, planning, face matching,
+dedupe keys, report text) has no module-level Revit import: tested by
+``lite_guard/test_rebar_fingerprint.py`` and ``lite_guard/test_clone_drawing_v2.py``. REVIT half
+imports ``Autodesk.Revit.DB`` inside each function.
 
-Two halves, kept apart on purpose:
-
-* PURE PYTHON  - settings + presets, view classification, mark substitution,
-  similarity, planning per existing-drawing policy, face matching, dedupe keys,
-  report text. No Revit import at module level: ``dev/test_rebar_fingerprint.py``
-  and ``lite_guard/test_clone_drawing_v2.py`` exercise the shipped source.
-* REVIT        - readers and the four layers. ``Autodesk.Revit.DB`` is imported
-  inside each function.
-
-Everything marked [NV] is unverified until the spike (design doc section 9)
-has run; each such call degrades to a ``failed`` / ``skipped`` / unmatched row
-with the Revit message - nothing is dropped silently.
-
-Part of T3Lab Extension.
+[NV] = unverified until the spike (design doc section 9); each such call degrades to
+a ``failed`` / ``skipped`` / unmatched row with the Revit message, never silently.
 """
 
 __author__ = "Tran Tien Thanh"
@@ -88,19 +66,17 @@ from Snippets._rebar import local_center, match_by_fingerprint
 # 'delta' = what is missing to land at the same local spot, 'identity' = nothing. [NV]
 T2_TRANSFORM_MODE = "delta"
 
-# [NV] G1: instances of ONE assembly type share their views (one instance owns
-# them, AssemblyViewUtils.AcquireAssemblyViews moves ownership between siblings
-# of the same type - rvtdocs 2025). "skip" = a target of the source's own type
-# is reported with SAME_TYPE_REASON; "clone" = treated like any other target.
+# [NV] G1: instances of one assembly type share their views (AcquireAssemblyViews
+# moves ownership between them). "skip" = report same-type targets with
+# SAME_TYPE_REASON; "clone" = treat like any other target.
 SAME_TYPE_POLICY = "skip"
 SAME_TYPE_REASON = (u"same type as the source - Revit shares one set of views "
                     u"between instances of one assembly type; nothing to clone")
 # Tekla K4: cloned drawings need the same main part type (naming category here).
 CATEGORY_REASON = u"different naming category (Tekla: main part type) - %s, not %s"
 
-# [NV] G14: Revit's View.ViewDirection points TOWARDS the viewer; the
-# classification tables below are written with the LOOKING direction, which
-# is its negative. Flip this if G14 shows the opposite.
+# [NV] G14: View.ViewDirection points TOWARDS the viewer; the tables below use
+# the LOOKING direction (its negative).
 VIEW_DIRECTION_TOWARDS_VIEWER = True
 
 VIEW_KINDS = ("3d", "section", "elevation", "manual_section", "manual_callout",
@@ -154,9 +130,8 @@ EXISTING_NEW = "new_set"
 EXISTING_REPLACE = "replace_annotations"
 EXISTING_CHOICES = (EXISTING_SKIP, EXISTING_ADD, EXISTING_NEW, EXISTING_REPLACE)
 
-# (field, label, choices, default, hint) - one row per Tekla object type; the
-# order is the order of the Clone settings page. Rows with ONE choice are
-# shown disabled with the hint as the reason (Tekla has them, Revit cannot).
+# (field, label, choices, default, hint), in Clone settings page order. A row
+# with ONE choice shows disabled, the hint as the reason (Tekla has it, Revit not).
 SETTINGS_ROWS = (
     ("views", u"Views and sheet", (CLONE, SKIP), CLONE,
      u"Assembly views (3D, elevations, sections, schedules) and the sheet with its viewports"),
@@ -218,8 +193,7 @@ T2_ROW_CATEGORIES = (
     ("revisions", ("OST_RevisionClouds",)),
 )
 T2_ALL_CATEGORY_NAMES = tuple(name for _, names in T2_ROW_CATEGORIES for name in names)
-# View-owned elements that belong to the view machinery, not to the drawing:
-# never copied, never deleted, never reported.
+# View machinery, not drawing: never copied, deleted or reported.
 T2_IGNORED_CATEGORY_NAMES = ("OST_Viewers", "OST_CropBoundary", "OST_SectionBox",
                              "OST_ReferenceViewer", "OST_TitleBlocks", "OST_Viewports",
                              "OST_ScheduleGraphics", "OST_SketchLines", "OST_Elev",
@@ -237,7 +211,7 @@ SHEET_IDENTITY_PARAMS = ("SHEET_NUMBER", "SHEET_NAME", "SHEET_CURRENT_REVISION",
                          "SHEET_CURRENT_REVISION_ISSUED_TO")
 STAMP_TEXT = u"T3Lab cloned from %s on %s"
 
-# Unmatched reasons (T3). Shown verbatim in the log.
+# Unmatched reasons, shown verbatim in the log.
 R_LINKED = u"tag on a linked element is not supported"
 R_MULTI_REF = u"tag on several elements is not supported"
 R_REBAR_POSITION = u"rebar set position tag is not supported (tags one bar of a set)"
@@ -293,15 +267,12 @@ class ViewportSpec(_Bag):
 
 
 class ViewSpec(_Bag):
-    """Everything T1 needs to re-create one assembly view (or the sheet).
+    """What T1 needs to re-create one assembly view (or the sheet).
 
-    ``kind`` in VIEW_KINDS; ``orientation`` an AssemblyDetailViewOrientation
-    name for sections / elevations; ``crop_local`` the crop box in the SOURCE
-    assembly's local frame: (origin, basis_x, basis_y, basis_z, min, max), all
-    (x, y, z) feet. Manual views carry ``parent_view_id`` (callouts) and
-    ``view_family_type_id``. ``clone_dims`` is the per-view dimension method
-    (Tekla K8). ``skip_reason`` set = this view cannot be cloned (it is
-    reported, never silently dropped).
+    ``orientation``: AssemblyDetailViewOrientation name (sections/elevations).
+    ``crop_local``: crop box in the SOURCE assembly's local frame, (origin, bx, by,
+    bz, min, max) in feet. ``clone_dims``: per-view dimension method (Tekla K8).
+    ``skip_reason`` set = cannot be cloned (reported, never dropped).
     """
     _FIELDS = (("kind", u""), ("orientation", None), ("template_id", -1),
                ("scale", 0), ("detail_level", u""), ("display_style", u""),
@@ -434,7 +405,7 @@ def save_presets(path, presets, last):
 
 
 def preset_path():
-    """Per-user preset file under %APPDATA%\\T3LabAI (core.paths), never in the extension."""
+    """Per-user preset file under %APPDATA%\\T3LabAI (core.paths)."""
     try:
         from core.paths import user_data_path
         return user_data_path(PRESET_FILE_NAME)
@@ -448,7 +419,7 @@ class Tally(object):
     def __init__(self):
         self.tags_ok = 0
         self.tags_unmatched = 0
-        self.tags_created = 0          # "create for unmatched" marks
+        self.tags_created = 0          # "create for unmatched"
         self.dims_ok = 0
         self.dims_unmatched = 0
         self.spots_ok = 0
@@ -557,21 +528,12 @@ def _axis_lookup(direction, table):
 def classify_view(view_type, view_dir_local, cut_plane_local, has_crop):
     """AssemblyDetailViewOrientation name of a section / elevation, or None.
 
-    ``view_type``       ViewType name ('Section', 'Elevation', 'Detail', ...).
-    ``view_dir_local``  the LOOKING direction in the source assembly's local
-                        frame (the negative of View.ViewDirection - see
-                        VIEW_DIRECTION_TOWARDS_VIEWER).
-    ``cut_plane_local`` where the cut plane sits along that direction, scaled
-                        to the assembly's half-extent: 0 = through the centre,
-                        -1 = on the bounding-box face on the viewer's side.
-                        None = unknown, then ``view_type`` decides.
-    ``has_crop``        kept for the spike calibration log.
-
-    Through the centre: (0,0,-1) HorizontalDetail, (0,+1,0) DetailSectionA,
-    (-1,0,0) DetailSectionB. On the near face: ElevationTop / Bottom / Front /
-    Back / Left / Right by the axis the view looks along. Anything oblique, on
-    the far face, or not a section / elevation is None - the view is then a
-    MANUAL view (re-created as a section box / callout) or reported. [NV] G14.
+    ``view_dir_local``: LOOKING direction in the source assembly's local frame
+    (see VIEW_DIRECTION_TOWARDS_VIEWER). ``cut_plane_local``: cut plane position
+    scaled to the half-extent, 0 = centre, -1 = near bbox face; None = unknown,
+    ``view_type`` decides. ``has_crop``: kept for the spike calibration log.
+    Centre cut -> SECTION_TABLE, near face -> ELEVATION_TABLE. Oblique, far face or
+    not a section/elevation -> None: a MANUAL view or reported. [NV] G14.
     """
     _ = has_crop
     kind = (u"%s" % (view_type or u"")).split(".")[-1]
@@ -609,9 +571,8 @@ def _swap_mark(text, mark, new):
 def substitute_mark(text, src_mark, dst_mark, fallback_suffix=True):
     """'C-01 Elevation Front' -> 'C-02 Elevation Front'.
 
-    Every occurrence of the source mark is replaced. When the text does not
-    contain it, ' (<dst_mark>)' is appended (``fallback_suffix``) so two
-    assemblies never end up with the same view name.
+    Without the source mark, ' (<dst_mark>)' is appended (``fallback_suffix``)
+    so two assemblies never share a view name.
     """
     text = text or u""
     dst = dst_mark or u"copy"
@@ -673,11 +634,9 @@ def _fmt_box(box):
 def similarity(src, dst, tol_pct=5.0):
     """(score 0..100, [reasons]) of how much `dst` looks like `src`.
 
-    ``src`` / ``dst``: dict(category, bbox_mm=(dx, dy, dz) in the assembly's
-    local frame, rebar_count, member_count). 100 = same category, every box
-    side within ``tol_pct`` %, same rebar count. Different category -40, box
-    out of tolerance -30, different rebar count -20. ``member_count`` is not
-    scored (it moves with the rebar count).
+    ``src`` / ``dst``: dict(category, bbox_mm=(dx, dy, dz) in the local frame,
+    rebar_count, member_count); PENALTY_* per mismatch, box sides within
+    ``tol_pct`` %. ``member_count`` is not scored (moves with the rebar count).
     """
     score = 100
     reasons = []
@@ -699,11 +658,8 @@ def similarity(src, dst, tol_pct=5.0):
 
 
 def view_key(spec, src_mark=u"", dst_mark=u""):
-    """What makes two assembly views 'the same view' for add-missing-only.
-
-    Manual views pair by name with the marks swapped so 'C-01 Detail 1' on
-    the source pairs with 'C-02 Detail 1' on the target.
-    """
+    """Key of 'the same view' for add-missing; manual views pair by name with
+    the mark swapped out ('C-01 Detail 1' pairs with 'C-02 Detail 1')."""
     if spec.kind == "sheet":
         return ("sheet",)
     if spec.kind == "single_schedule":
@@ -721,11 +677,8 @@ def view_key(spec, src_mark=u"", dst_mark=u""):
 
 
 def pair_existing(src_specs, dst_specs, src_mark=u"", dst_mark=u""):
-    """{src_view_id: dst_view_id} for source views the target already has.
-
-    Same key (view_key) pairs in order; two source sections of one orientation
-    pair with two target ones, a third stays unpaired.
-    """
+    """{src_view_id: dst_view_id} for source views the target already has;
+    equal view_key pairs in order, surplus stays unpaired."""
     pool = {}
     for spec in dst_specs or ():
         if spec.skip_reason and spec.kind not in MANUAL_KINDS:
@@ -742,10 +695,9 @@ def pair_existing(src_specs, dst_specs, src_mark=u"", dst_mark=u""):
 class TargetPlan(object):
     """What T1 does for one target under one existing-drawing policy.
 
-    ``to_create``   [ViewSpec] created on the target;
-    ``paired``      {src_view_id: existing dst_view_id} that receive annotations;
-    ``skipped``     [(ViewSpec, reason)] per view (reported, never dropped);
-    ``skip_reason`` set = the whole target is skipped (reported once).
+    ``paired``: {src_view_id: existing dst_view_id} that receive annotations;
+    ``skipped``: [(ViewSpec, reason)], reported; ``skip_reason`` set = whole
+    target skipped.
     """
 
     def __init__(self):
@@ -758,13 +710,9 @@ class TargetPlan(object):
 def plan_for_target(src_specs, dst_specs, settings, src_mark=u"", dst_mark=u""):
     """TargetPlan for one target (design section 5).
 
-    * source views that cannot be cloned keep their own ``skip_reason``;
-    * ``manual_views = skip`` turns manual views into skipped rows;
-    * target without views: everything is created;
-    * EXISTING_SKIP with views on the target: the target is skipped ('has drawing');
-    * EXISTING_ADD / EXISTING_REPLACE: paired views are reused, the rest created;
-    * EXISTING_NEW: everything is created next to the existing views.
-    With ``views = skip`` nothing is created; annotations go to paired views.
+    EXISTING_SKIP + target has views: target skipped. ADD / REPLACE: paired views
+    reused, rest created. NEW: all created alongside. ``views = skip``: nothing
+    created, annotations go to paired views.
     """
     plan = TargetPlan()
     has_drawing = bool(dst_specs)
@@ -855,10 +803,9 @@ def kind_label(spec):
 def match_face(src_face, dst_faces, tol_mm=FACE_TOL_MM, allow_mirror=True):
     """(index into dst_faces or None, reason) for one source face.
 
-    A face is ``(normal_local (x, y, z) unit, distance_mm)`` where distance is
-    the signed distance of the face plane from the element's centre along the
-    normal. Exact orientation first; then, when ``allow_mirror``, the x / y
-    mirrored normal (a mirrored assembly). Two candidates = ambiguous.
+    Face = ``(unit normal_local, distance_mm)``, distance = signed offset of the
+    plane from the element centre along the normal. Exact normal first, then
+    (``allow_mirror``) x / y mirrored. Two candidates = ambiguous.
     """
     normal, distance = src_face
     flips = [(1, 1, 1)]
@@ -900,7 +847,7 @@ def near_key(category, type_id, local_mm, tol_mm=DEFAULT_TOL_MM):
 
 
 def mean_offset(offsets):
-    """Mean of (x, y, z) tuples, or None when empty - tag head offsets per category."""
+    """Mean of (x, y, z) tuples (tag head offsets), or None when empty."""
     offsets = [o for o in offsets or () if o is not None]
     if not offsets:
         return None
@@ -1181,8 +1128,8 @@ def _location_point(element):
 def assembly_profile(doc, assembly):
     """dict(category, bbox_mm, rebar_count, member_count) for ``similarity``.
 
-    The box is measured on the non-rebar members in the assembly's own frame,
-    so two identical columns rotated differently in plan still compare equal.
+    Box of the non-rebar members in the assembly's own frame, so identical
+    columns rotated in plan compare equal.
     """
     members = _member_elements(doc, assembly)
     hosts = [m for m in members if not _is_rebar_like(m)]
@@ -1353,7 +1300,7 @@ def _view_spec(doc, view, assembly, inverse, src_mark=u""):
 
 
 def _sheet_params(sheet):
-    """[(name, value)] of user-modifiable text parameters (Tekla UDAs); identity excluded."""
+    """[(name, value)] of user-modifiable text params (Tekla UDAs), minus identity."""
     out = []
     try:
         from Autodesk.Revit.DB import StorageType
@@ -1443,12 +1390,9 @@ def _sheet_spec(doc, sheet):
 
 
 def read_source(doc, assembly, views_index=None):
-    """[ViewSpec] of every view and sheet owned by `assembly`.
-
-    ``views_index`` is ``_assembly.collect_assembly_views(doc)`` when the
-    caller already has it (one model scan per window). A view that cannot be
-    cloned is returned with ``skip_reason`` so it is reported, not dropped.
-    """
+    """[ViewSpec] of every view and sheet owned by `assembly`; unclonable ones
+    carry ``skip_reason``. ``views_index``: a cached
+    ``_assembly.collect_assembly_views(doc)`` (one model scan per window)."""
     if views_index is None:
         views_index = collect_assembly_views(doc)
     view_ids, sheet_ids = views_index.get(eid_value(assembly.Id), ([], []))
@@ -1486,10 +1430,10 @@ _ASSEMBLY_FILTER = None
 
 from Snippets._compat import clr_namespace   # per-load .NET type name (CLAUDE.md rule 5)
 def assembly_selection_filter():
-    """ISelectionFilter that accepts AssemblyInstances only (Pick in model, D8).
+    """ISelectionFilter for AssemblyInstances only (Pick in model, D8).
 
-    Static namespace is safe here: lib/ modules import once per engine session
-    and the class is built lazily, so tests never touch .NET (S15).
+    Static namespace is safe in lib/ (imported once per engine, S15); built
+    lazily so tests never touch .NET.
     """
     global _ASSEMBLY_FILTER
     if _ASSEMBLY_FILTER is None:
@@ -1632,10 +1576,7 @@ def _mra_parts(elements):
 
 
 def delete_annotations(doc, dst_asm, plan_ids):
-    """T0 - Transaction "Replace annotations on <mark>": deletes `plan_ids`.
-
-    ``plan_ids`` is ``replaceable_ids(...)``. Returns (deleted_count, [notes]).
-    """
+    """T0: deletes ``replaceable_ids(...)``; returns (deleted_count, [notes])."""
     from Autodesk.Revit.DB import ElementId, Transaction
     mark = _assembly_mark(dst_asm) or u"assembly"
     notes = []
@@ -1686,11 +1627,8 @@ def _crop_box_in(spec, dst_transform):
 
 
 def _apply_view_props(view, spec, dst_transform, notes, copy_crop=True):
-    """Scale, detail level, display style, crop and title of `spec` onto `view`.
-
-    A property the view template controls refuses the write; that is kept as
-    the template wants it and noted, not treated as a failure.
-    """
+    """Scale, detail level, display style and crop of `spec` onto `view`. A write
+    the view template refuses is noted, not a failure."""
     from Autodesk.Revit.DB import DisplayStyle, ViewDetailLevel
     templated = eid_value(getattr(view, "ViewTemplateId", None)) > 0
     refused = []
@@ -1785,11 +1723,8 @@ def _copy_3d_direction(doc, view, spec, src_transform, dst_transform, notes):
 
 
 def _create_manual_view(doc, dst_asm, spec, view_map, src_transform, dst_transform, notes):
-    """Manual section (box) or callout (of a cloned parent). [NV] G17.
-
-    The crop box of the source view, expressed in the source frame, is moved
-    into the target frame; a callout needs its parent view already cloned.
-    """
+    """Manual section (box) or callout from the source crop moved into the target
+    frame; a callout needs its parent already cloned. [NV] G17."""
     from Autodesk.Revit.DB import ElementId, ViewSection
     if spec.crop_local is None:
         raise ValueError(u"no crop box to re-create the view from")
@@ -1931,14 +1866,9 @@ def _taken_names(doc):
 
 def create_views(doc, dst_asm, specs, progress=None, src_mark=u"", settings=None,
                  view_map=None, taken=None, src_asm=None):
-    """T1 - Transaction "Clone views to <mark>": one SubTransaction per spec.
-
-    Views first, then manual views, then schedules, then the sheet (its
-    viewports need the new views; ``view_map`` may already hold target views
-    paired with source views). Template, scale, detail level, display style,
-    crop (per the crop setting) and title are copied where the template
-    allows; names follow the view pattern with the source mark swapped for the
-    target's. Returns ``({src_view_id: new_view_id}, [Result], new_sheet_id_or_-1)``.
+    """T1: one SubTransaction per spec, in creation_order (the sheet last: its
+    viewports need the new views). ``view_map`` may already hold paired target
+    views. Returns ``({src_view_id: new_view_id}, [Result], new_sheet_id_or_-1)``.
     """
     from Autodesk.Revit.DB import SubTransaction, Transaction
     settings = settings or CloneSettings()
@@ -2015,7 +1945,7 @@ def create_views(doc, dst_asm, specs, progress=None, src_mark=u"", settings=None
                         view_map[spec.src_view_id] = new_id
                         results.append(Result(name, STATUS_OK, 1, u"; ".join(notes)))
                     except ValueError as exc:
-                        # a planning gap (parent not cloned, no crop box): reported, not a failure
+                        # planning gap (no parent / crop box): skipped, not failed
                         _rollback(st)
                         results.append(Result(label, STATUS_SKIPPED, 0, short_error(exc)))
                     except Exception as exc:
@@ -2034,11 +1964,8 @@ def create_views(doc, dst_asm, specs, progress=None, src_mark=u"", settings=None
 # ── T2 · FREE ANNOTATIONS [REVIT] ────────────────────────────────────────────
 
 def annotation_split(doc, src_view, settings=None):
-    """(ids to copy, [(id, reason)] not copied) of the view-owned elements.
-
-    Tags, dimensions and spot dimensions are T3's job and are left out of
-    both lists; rows switched off in the settings are listed with the reason.
-    """
+    """(ids to copy, [(id, reason)] not copied) of the view-owned elements;
+    tags / dimensions / MRAs are T3's and left out of both."""
     from Autodesk.Revit.DB import Dimension, IndependentTag
     settings = settings or CloneSettings()
     on_names, off_names = t2_categories(settings)
@@ -2134,13 +2061,10 @@ def _copy_overrides(src_view, dst_view, src_ids, new_ids, notes):
 
 def copy_annotations(doc, src_view, dst_view, transform, settings=None, progress=None,
                      src_inverse=None, dst_inverse=None, dedupe=False):
-    """T2 for one view: a SubTransaction around ElementTransformUtils.CopyElements.
-
-    Run inside the caller's Transaction "Copy annotations to <mark>". A view
-    whose copy Revit refuses is rolled back alone and every element of it is
-    reported. With ``dedupe`` (add missing / re-clone) elements that already
-    sit on the target are skipped as 'exists'. Returns
-    ``(copied_count, Result, [(src_id, reason)], exists_count)``.
+    """T2 for one view: a SubTransaction around ElementTransformUtils.CopyElements
+    inside the caller's Transaction. A refused copy rolls back this view alone,
+    every element reported. ``dedupe``: skip elements already on the target.
+    Returns ``(copied_count, Result, [(src_id, reason)], exists_count)``.
     """
     from Autodesk.Revit.DB import (CopyPasteOptions, ElementId, ElementTransformUtils,
                                    SubTransaction)
@@ -2272,12 +2196,9 @@ def _member_items(doc, assembly):
 
 
 class MemberMatch(object):
-    """Outcome of member pairing between two assemblies.
-
-    ``pairs`` {src_id: dst_id}; ``reasons`` {src_id: reason} for unmatched or
-    ambiguous source members; ``extra`` [dst_id] target members without a
-    source counterpart (Tekla: "parts that cannot be mapped" - they get a
-    created mark with ``tags = clone_create`` and are listed in the report).
+    """Member pairing: ``pairs`` {src_id: dst_id}; ``reasons`` {src_id: reason}
+    for unmatched / ambiguous; ``extra`` [dst_id] with no source counterpart
+    (Tekla "parts that cannot be mapped"; get a mark with ``tags = clone_create``).
     """
 
     def __init__(self):
@@ -2287,12 +2208,9 @@ class MemberMatch(object):
 
 
 def match_members(doc, src_asm, dst_asm, tol_mm=DEFAULT_TOL_MM, allow_mirror=True):
-    """MemberMatch between the members of two assemblies.
-
-    Uses ``_rebar.match_by_fingerprint`` on (kind, shape, type, quantity) +
-    the centre in each assembly's local frame. The assemblies themselves pair
-    too, so a tag on the assembly instance is re-created on the target.
-    """
+    """MemberMatch via ``_rebar.match_by_fingerprint`` (kind, shape, type,
+    quantity + local centre). The assemblies pair too, so a tag on the instance
+    is re-created."""
     dst_mark = _assembly_mark(dst_asm) or u"the target"
     src_items = _member_items(doc, src_asm)
     dst_items = _member_items(doc, dst_asm)
@@ -2426,7 +2344,7 @@ def _visible_ids(doc, view):
 
 
 def _recreate_tag(doc, tag, dst_view, dst_id, transform):
-    """[NV] G19: IndependentTag.Create with Reference(element) for every whole-element tag."""
+    """[NV] G19: IndependentTag.Create with Reference(element) (whole-element tags)."""
     from Autodesk.Revit.DB import IndependentTag, Reference
     dst_el = doc.GetElement(make_eid(dst_id))
     head = transform.OfPoint(tag.TagHeadPosition)
@@ -2470,10 +2388,10 @@ def _create_tag(doc, type_id, dst_view, dst_el, head, has_leader, orientation):
 
 
 def _planar_faces(element):
-    """[(reference, normal XYZ model, origin XYZ model)] of an element's planar faces.
+    """[(reference, normal, origin)] (model) of an element's planar faces.
 
-    Family geometry is read from the symbol (its references are the ones a
-    dimension accepts) and moved by the instance transform. [NV] G3.
+    Family geometry comes from the symbol (only its references are accepted by
+    dimensions), moved by the instance transform. [NV] G3.
     """
     from Autodesk.Revit.DB import GeometryInstance, Options, PlanarFace, Solid, Transform
     options = Options()
@@ -2663,11 +2581,8 @@ def _recreate_spot(doc, spot, dst_view, reference, transform):
 
 
 def _tag_profile(doc, tags, pairs, src_inverse):
-    """{category int: (type id, has_leader, orientation, mean head offset local)}.
-
-    Learned from the source tags that tag whole members, used by
-    'create for unmatched' to mark extra target members like the source did.
-    """
+    """{category int: (type id, has_leader, orientation, mean local head offset)}
+    learned from source whole-member tags, for 'create for unmatched'."""
     buckets = {}
     for tag in tags:
         references = _tagged_references(tag)
@@ -2703,19 +2618,15 @@ def _tag_profile(doc, tags, pairs, src_inverse):
 
 def recreate_references(doc, src_view, dst_view, match, src_asm, dst_asm, settings=None,
                         progress=None, clone_dims=True):
-    """T3 for one view pair. Run inside the caller's Transaction.
+    """T3 for one view pair, inside the caller's Transaction; one SubTransaction
+    per element.
 
-    Tags: each IndependentTag on ONE whole element that has a match is
-    re-created on the matched element (type, leader, orientation, head moved
-    by ``transform_between``); with ``tags = clone_create`` every extra target
-    member of a category the source tagged gets a new tag of the same type.
-    Dimensions: each linear dimension whose every reference is a FACE of a
-    matched host is re-created between the faces matched by (local normal,
-    distance from centre) within 5 mm. Spot elevations on matched faces are
-    re-created. Multi-rebar annotations, dimensions to rebar, rebar set
-    position tags and anything unmatched are listed in ``Tally.unmatched``
-    with the reason. Already-existing tags / dimensions are 'exists'. Every
-    element gets its own SubTransaction.
+    Tags on ONE matched whole element are re-created (head moved by
+    ``transform_between``); ``clone_create`` also tags extra target members of
+    categories the source tagged. Linear dimensions whose every reference is a
+    matched host FACE (match_face) and spot elevations on matched faces are
+    re-created. MRAs, rebar dimensions, rebar set tags and anything unmatched go
+    to ``Tally.unmatched`` with the reason; duplicates count as 'exists'.
     """
     from Autodesk.Revit.DB import Dimension, IndependentTag, SpotDimension, SubTransaction
     settings = settings or CloneSettings()
@@ -2979,7 +2890,7 @@ def clone_to_target(doc, src_asm, dst_asm, src_specs, settings, views_index, tak
                 label, u"sheet" if spec.kind == "sheet" else u"view",
                 spec.name or spec.sheet_number, reason))
 
-    # T0 - replace annotations (explicit, confirmed policy only)
+    # T0 - replace annotations (confirmed policy only)
     dedupe = settings.existing in (EXISTING_ADD, EXISTING_REPLACE) or not settings.wants("views")
     if settings.existing == EXISTING_REPLACE and dst_specs:
         plan_ids = replace_ids if replace_ids is not None else replaceable_ids(
@@ -3172,14 +3083,11 @@ def outcome_summary(outcome):
 
 
 def run_clone(doc, src_id, target_ids, settings, progress=None, replace_plan=None):
-    """Clone the drawing of assembly `src_id` to every id of `target_ids`.
-
-    ONE TransactionGroup "T3Lab: Clone drawing" (Ctrl+Z undoes the click),
-    up to four Transactions per target. ``progress(index, total, label)``
-    returning False stops; the remaining targets are ``skipped: stopped``.
-    ``replace_plan`` = {target_id: replaceable_ids(...)} counted by the dialog
-    for the confirmation. Raises only when the group itself fails (it is then
-    rolled back). Returns [TargetOutcome] in target order.
+    """Clone assembly `src_id`'s drawing to `target_ids` in ONE TransactionGroup
+    (one Ctrl+Z). ``progress`` returning False skips the rest as stopped.
+    ``replace_plan``: {target_id: replaceable_ids(...)} the dialog counted for
+    the confirmation. Raises only if the group fails (rolled back).
+    Returns [TargetOutcome] in target order.
     """
     from Autodesk.Revit.DB import TransactionGroup
     src_asm = doc.GetElement(make_eid(src_id))

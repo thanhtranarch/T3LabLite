@@ -19,7 +19,7 @@ import types
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-LIB = os.path.join(ROOT, 'T3Lab.extension', 'lib')
+LIB = os.path.join(ROOT, 'lib')
 if not os.path.isdir(LIB):
     LIB = os.path.join(ROOT, 'lib')          # T3LabLite ships lib/ at the root
 DIALOG = os.path.join(LIB, 'GUI', 'BatchOutDialog.py')

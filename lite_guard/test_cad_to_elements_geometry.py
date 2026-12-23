@@ -13,7 +13,7 @@ import sys
 import unittest
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, os.path.join(REPO, "lib"))           # T3LabLite ships lib/ at the root
+sys.path.insert(0, os.path.join(REPO, "lib"))
 
 from Snippets import _cad_geometry as g  # noqa: E402
 from Snippets import _units as U  # noqa: E402

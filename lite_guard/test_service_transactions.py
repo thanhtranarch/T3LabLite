@@ -1,6 +1,6 @@
 """Regression tests for service transaction results, using a simulated Revit API.
 
-Run: python lite_guard/test_service_transactions.py
+Run: python3 lite_guard/test_service_transactions.py
 These tests execute shipped functions/classes without importing Revit or WPF.
 They verify control flow and reporting, not actual Revit failure processing.
 """

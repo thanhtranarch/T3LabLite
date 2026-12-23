@@ -3,7 +3,7 @@
 
 tick() is called about once a second from the BatchOut window's timer (or from an
 MCP poll) and never calls the Revit API of the user's session. CPython 3 and
-IronPython 2.7. Test: lite_guard/test_batchout_supervisor.py.
+IronPython 2.7. Design §5.5. Test: lite_guard/test_batchout_supervisor.py.
 """
 from __future__ import unicode_literals
 

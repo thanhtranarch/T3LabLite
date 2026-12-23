@@ -67,9 +67,9 @@ check('no approvals in Lite', not hasattr(A, 'list_pending_approvals')
 
 print('server hook')
 src = read('lib', 'core', 'server.py')
-check('server.py has _doc_turbo', re.search(r'^def _doc_turbo\(uiapp, agent\)', src, re.M))
+check('server.py has _doc_turbo', re.search(r'^def _doc_turbo\(uiapp, agent, expected=None\)', src, re.M))
 check('external calls run under turbo.guard',
-      'if task.agent and _doc_turbo(app, task.agent):' in src
+      'if task.agent and _doc_turbo(app, task.agent, task.expect_document):' in src
       and 'with _turbo.guard(app) as session:' in src)
 
 

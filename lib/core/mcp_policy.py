@@ -187,7 +187,9 @@ SERVER_INSTRUCTIONS = (
     'new lasting convention the user states with t3lab_memory_save.\n'
     '7. FamiGen: a request that mentions FamiGen is in FamiGen Studio in Revit, '
     'not in past chats. Call famigen_wait_for_message, do what the messages ask '
-    'on the family it returns, then call it again until the user says stop.')
+    'on the family it returns, then call it again until the user says stop.\n'
+    '8. Several models open: pass revit_document="<title>" on every call, so a '
+    'call reaches that model or is refused, never another one.')
 
 
 def negotiate_protocol(requested):

@@ -674,13 +674,13 @@ def test_agent_stamp():
     src = open(os.path.join(LIB, 'core', 'server.py'), encoding='utf-8').read()
     check('server reads t3lab/agent', "meta.get('t3lab/agent')" in src)
     check('external call passes agent to the task',
-          'confirm=confirm, agent=agent)' in src
-          and '_ToolTask(tool_name, arguments, confirm=confirm, agent=agent)' in src)
+          'confirm=confirm, agent=agent,\n                                            expect_document=' in src
+          and '_ToolTask(tool_name, arguments, confirm=confirm, agent=agent,\n' in src)
     bsrc = open(os.path.join(LIB, 'core', 'bridge.py'), encoding='utf-8').read()
     check('bridge stamps every tools/call once, before its own handlers',
           'request = _stamp_agent(request, current)' in bsrc
           and bsrc.index('request = _stamp_agent(request, current)')
-          < bsrc.index("if name == 'list_open_documents':"))
+          < bsrc.index("if name == 'list_open_documents' and not pinned:"))
     check('bridge probes are plumbing: no cursor, no offer',
           AC._internal(type('T', (), {'agent': AC.BRIDGE_AGENT, 'tool_name': 'list_open_documents'})())
           and not AC._internal(type('T', (), {'agent': 'codex', 'tool_name': 'list_open_documents'})())

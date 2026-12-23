@@ -57,7 +57,7 @@ empty catalog costs no tokens); callable either way, e.g.
 
 `capabilities`, `jobs`, `approvals` / `approve` / `reject`, `token`, `serve-http`, `turbo`,
 `copilot`, tiers / profiles, `t3lab_call` and the `core` / `full` toolsets: Lite's bridge has none
-of them. The SKILL.md text in `tool_cli.py` names some (tier, `t3lab_result`, `--revit_document`);
+of them. The SKILL.md text in `tool_cli.py` names some (tier, `t3lab_result`);
 the bridge swaps those lines (`SKILL_LITE`) instead of editing the shared file.
 
 ## Tests

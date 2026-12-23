@@ -324,9 +324,9 @@ path = os.path.join(skills, 't3lab-cli', 'SKILL.md')
 check('skill --install writes SKILL.md', rc == 0 and os.path.isfile(path), out)
 body = io.open(path, encoding='utf-8').read() if os.path.isfile(path) else ''
 check('skill has AgentSkills frontmatter', body.startswith('---\nname: t3lab-cli\n'))
-for word in ('tier', 't3lab_result', 'capabilities', 'revit_document'):
+for word in ('tier', 't3lab_result', 'capabilities'):
     check('skill names no dev-only feature: ' + word, word not in body)
-check('skill points at switch_active_document', 'switch_active_document' in body)
+check('skill teaches the model pin', '--revit_document=' in body)
 rc, printed = _proc('skill')
 check('skill prints the same text', rc == 0 and printed.rstrip('\n') == body.rstrip('\n'))
 

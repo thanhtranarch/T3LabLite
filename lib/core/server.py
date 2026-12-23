@@ -13,6 +13,7 @@ __author__  = "Tran Tien Thanh"
 __title__   = "MCP Server"
 
 import os
+import re
 import sys
 import threading
 import time
@@ -175,12 +176,43 @@ def _stored_data_file(doc_path, doc_title, fname):
                           fname, legacy=[_legacy_stored_data_file(doc_path, fname)])
 
 
-def _doc_turbo(uiapp, agent):
-    """True when the owner turned turbo on for the active document and this
-    agent (turbo_docs.json, core/turbo.py). Revit's main thread only."""
+def _doc_match_tier(title, path, query):
+    """How well `query` names a document: 0 exact title, 1 exact path,
+    2 file name (with/without extension), 3 title substring, None no match.
+
+    switch_active_document's precedence; bridge._match_tier mirrors it."""
+    q = (query or u'').strip().lower()
+    if not q:
+        return None
+    title_l = (title or u'').lower()
+    if path == '(unsaved)':
+        path = u''
+    if title_l == q:
+        return 0
+    if path:
+        try:
+            if os.path.normcase(os.path.normpath(path)) == \
+                    os.path.normcase(os.path.normpath(query.strip())):
+                return 1
+        except Exception:
+            pass
+        base = os.path.basename(path).lower()
+        if base and (base == q or os.path.splitext(base)[0] == q):
+            return 2
+    if q in title_l:
+        return 3
+    return None
+
+
+def _doc_turbo(uiapp, agent, expected=None):
+    """True when the owner turned turbo on for the call's document (the pinned
+    one when `expected` names exactly one, else the active one) and this agent
+    (turbo_docs.json, core/turbo.py). Revit's main thread only."""
     try:
         from core import turbo as _turbo
-        return _turbo.doc_enabled(uiapp.ActiveUIDocument.Document.Title, agent)
+        doc = uiapp.ActiveUIDocument.Document
+        target = T3LabAIServer._pinned_target(doc, expected) if expected else None
+        return _turbo.doc_enabled((target or doc).Title, agent)
     except Exception:
         return False
 
@@ -194,9 +226,11 @@ class _ToolTask(object):
     fallback grace period expires.
     """
 
-    def __init__(self, tool_name, arguments, confirm=None, agent=None):
+    def __init__(self, tool_name, arguments, confirm=None, agent=None,
+                 expect_document=None):
         self.tool_name = tool_name
         self.arguments = arguments
+        self.expect_document = expect_document      # the call's revit_document pin
         # AI app of an external call (bridge `t3lab/agent` = its MCP
         # clientInfo name); None = the in-app Assistant. For agent cursors.
         self.agent = agent
@@ -297,6 +331,12 @@ def _ask_user_to_confirm(task):
     return None
 
 
+def _confirm_for_model(confirm, title):
+    """The question of a pinned call, naming the model it will change."""
+    main, content, expanded = confirm
+    return main, u'Model: {}\n\n{}'.format(title, content), expanded
+
+
 def _ask_on_bar(handler, app, task):
     """Put the consent question on the Agent Cursors bar instead of the modal
     dialog (UI thread). The task leaves the queue; Allow re-queues it with
@@ -395,7 +435,18 @@ try:
                 # `from core import agent_cursors` anywhere in this method
                 # makes the name local and these calls raise
                 # UnboundLocalError.)
+                background = False
                 try:
+                    # Pinned call: refused before anyone is asked, and the
+                    # question names the model it will change.
+                    refusal, pinned, background = self.server._pin_state(app, task)
+                    if refusal is not None:
+                        task.result = refusal
+                        task.exception = None
+                        task.done.set()
+                        continue
+                    if pinned and getattr(task, 'confirm', None) and not task.answered:
+                        task.confirm = _confirm_for_model(task.confirm, pinned)
                     if task.agent and not task.answered:
                         try:
                             agent_cursors.offer(app, task.agent)   # once per session, cursors off
@@ -435,20 +486,23 @@ try:
                 if is_write:
                     self.server._write_in_progress = True
                 # Boxes a delete / move is about to change (agent cursors).
+                # Not for a background model: it reads the active one's elements.
                 try:
-                    agent_cursors.before(app, task)
+                    if not background:
+                        agent_cursors.before(app, task)
                 except Exception:
                     pass
                 started = time.time()
                 studio_log.begin(app)
                 try:
-                    if task.agent and _doc_turbo(app, task.agent):
+                    if task.agent and _doc_turbo(app, task.agent, task.expect_document):
                         # Owner turned turbo on for this document (MCP Control >
                         # Agents): warnings dismissed, errors rolled back, dialogs answered.
                         from core import turbo as _turbo
                         with _turbo.guard(app) as session:
                             task.result = self.server._execute_tool_in_context(
-                                task.tool_name, task.arguments, uiapp=app)
+                                task.tool_name, task.arguments, uiapp=app,
+                                expect_document=task.expect_document)
                         if isinstance(task.result, dict):
                             task.result['turbo'] = session.report()
                             if session.errors:
@@ -460,11 +514,13 @@ try:
                         from core import revit_failures
                         with revit_failures.guard(app) as session:
                             task.result = self.server._execute_tool_in_context(
-                                task.tool_name, task.arguments, uiapp=app)
+                                task.tool_name, task.arguments, uiapp=app,
+                                expect_document=task.expect_document)
                         revit_failures.annotate(task.result, session)
                     else:
                         task.result = self.server._execute_tool_in_context(
-                            task.tool_name, task.arguments, uiapp=app)
+                            task.tool_name, task.arguments, uiapp=app,
+                            expect_document=task.expect_document)
                     # Read the model back (core/write_verify). getattr: a server
                     # object from before a reload has no read-back.
                     verify = getattr(self.server, '_verify_write', None) if is_write else None
@@ -620,6 +676,10 @@ class MCPRequestHandler(BaseHTTPRequestHandler):
                              'port': self.server.server_port,
                              'engine': ENGINE_LABEL,
                              'tools': len(getattr(owner, '_tools', None) or {}),
+                             # tools/call honours a revit_document pin; the
+                             # _BACKGROUND_DOC_TOOLS also run on a pinned model
+                             # that is open but not active.
+                             'features': ['expect_document', 'background_document'],
                              'queue': _CONDUCTOR.summary()})
 
         elif path == '/':
@@ -3128,7 +3188,8 @@ class T3LabAIServer(object):
     # switching is done through real window activation (switch_active_document,
     # open_document), never through hidden redirection: the old "pin" layer
     # that could silently retarget tools away from the visible document was
-    # removed on user request.
+    # removed on user request. A revit_document pin is explicit, per call, and
+    # refuses rather than redirects (_pinned_document_error).
 
     def get_open_documents(self):
         """List non-linked documents open in this Revit instance.
@@ -3267,6 +3328,105 @@ class T3LabAIServer(object):
         except Exception as e:
             return None, None, {'error': 'No active document: {}'.format(e)}
 
+    # params._meta key bridge.py uses to pass a chat's revit_document pin.
+    _EXPECT_META_KEY = 't3lab/expect_document'
+
+    @staticmethod
+    def _pinned_target(doc, expected):
+        """The one open document `expected` names best, else None."""
+        try:
+            ranked = [(t, d) for d in doc.Application.Documents if not d.IsLinked
+                      for t in [_doc_match_tier(d.Title, d.PathName, expected)]
+                      if t is not None]
+        except Exception:
+            return None
+        if not ranked:
+            return None
+        best = min(t for t, _ in ranked)
+        hits = [d for t, d in ranked if t == best]
+        return hits[0] if len(hits) == 1 else None
+
+    def _pinned_document_error(self, doc, expected):
+        """None when `doc` is the chat's revit_document pin; else an error
+        dict saying nothing ran.
+
+        _doc_match_tier precedence; tied best matches are refused. Same
+        payload as bridge._mismatch (its check for older servers)."""
+        try:
+            open_docs = [d for d in doc.Application.Documents if not d.IsLinked]
+        except Exception:
+            open_docs = [doc] if doc is not None else []
+        active = doc.Title if doc is not None else None
+        titles = [d.Title for d in open_docs]
+        ranked = []
+        for d in open_docs:
+            tier = _doc_match_tier(d.Title, d.PathName, expected)
+            if tier is not None:
+                ranked.append((tier, d))
+        result = {'document_mismatch': True, 'expected_document': expected,
+                  'instance_port': self._port, 'active_document': active,
+                  'open_documents': titles, 'nothing_ran': True}
+        if not ranked:
+            result['reason'] = 'not_open'
+            result['error'] = (u'Pinned document "{}" is not open in the Revit window '
+                               u'on port {} — nothing was run.').format(expected, self._port)
+            result['hint'] = (u'Call list_revit_instances to see which window holds it; '
+                              u'it may have been closed. Do not retry without the pin.')
+            return result
+        best = min(t for t, _ in ranked)
+        hits = [d for t, d in ranked if t == best]
+        if len(hits) > 1:
+            result['reason'] = 'ambiguous'
+            result['candidates'] = [d.Title for d in hits]
+            result['error'] = (u'Pinned document "{}" matches several documents in the '
+                               u'Revit window on port {} — nothing was run.'
+                               ).format(expected, self._port)
+            result['hint'] = u'Pin the exact title or the full .rvt path.'
+            return result
+        target = hits[0]
+        if doc is not None and target.Title == doc.Title and \
+                (target.PathName or u'') == (doc.PathName or u''):
+            return None
+        result['reason'] = 'not_active'
+        result['error'] = (u'"{}" is open in the Revit window on port {} but is not its '
+                           u'active document (active: "{}") — nothing was run.'
+                           ).format(expected, self._port, active)
+        result['hint'] = (u'Another chat or the user switched documents in that window. '
+                          u'If nobody else is working in "{}", call switch_active_document '
+                          u'with path_or_title and revit_document both set to "{}", then '
+                          u'retry. Do not retry without the pin.').format(active, expected)
+        return result
+
+    def _background_target_for(self, doc, expected, tool_name, mismatch):
+        """The pinned open, inactive document this tool may run on, else None."""
+        if mismatch.get('reason') != 'not_active' or not (
+                tool_name in self._BACKGROUND_DOC_TOOLS
+                or tool_name in self._BACKGROUND_CODE_TOOLS):
+            return None
+        return self._pinned_target(doc, expected)
+
+    def _pin_state(self, app, task):
+        """(refusal, title, background) of a call's revit_document pin, before
+        consent and the cursors; (None, None, False) without one. Main thread;
+        _execute_tool_in_context checks again right before the tool."""
+        expected = task.expect_document
+        if not expected or task.tool_name in self._DOCLESS_TOOLS:
+            return None, None, False
+        try:
+            doc = app.ActiveUIDocument.Document
+        except Exception:
+            doc = None
+        if doc is None:
+            return None, None, False        # the dispatcher finds or reports it
+        mismatch = self._pinned_document_error(doc, expected)
+        if mismatch is None:
+            return None, doc.Title, False
+        target = self._background_target_for(doc, expected, task.tool_name, mismatch)
+        if target is not None:
+            return None, target.Title, True
+        mismatch['tool'] = task.tool_name
+        return mismatch, None, False
+
     def _handle_initialize(self, params):
         """Handle MCP initialize request"""
         return mcp_policy.initialize_result(
@@ -3369,6 +3529,9 @@ class T3LabAIServer(object):
         # No name on the call: "AI app" on the cursors, never a guessed app
         # (2026-11-17: this default showed Antigravity as Claude).
         agent = (meta.get('t3lab/agent') if isinstance(meta, dict) else None) or 'mcp-client'
+        # The call's revit_document pin, checked on the main thread.
+        expect_document = (meta.get(self._EXPECT_META_KEY)
+                           if isinstance(meta, dict) else None) or None
 
         # A tool the machine's toolset hides is refused before anything else,
         # the teaching tools below included (MCP Control > Security).
@@ -3427,7 +3590,8 @@ class T3LabAIServer(object):
                           'tool': tool_name}
             else:
                 result = self._execute_tool(tool_name, arguments,
-                                            confirm=confirm, agent=agent)
+                                            confirm=confirm, agent=agent,
+                                            expect_document=expect_document)
             self._teach_record_step(tool_name, arguments, result)
             _record_mcp_telemetry(tool_name, arguments, result, t_start)
             return self._tool_call_result(result)
@@ -3916,6 +4080,47 @@ class T3LabAIServer(object):
         'famigen_patch_family', 'famigen_list_templates', 'famigen_wait_for_message',
     ])
 
+    # Need only `doc` (no uidoc, active view, selection or UI), so a pinned
+    # call runs on an open, inactive document without switching to it.
+    # lite_guard/test_mcp_background_doc.py proves each branch by AST; add a tool
+    # only after that test passes for it.
+    # send_code runs on an inactive pinned document only when the code names
+    # nothing from _UI_CODE_RX (checked before exec): user code is not
+    # provable by AST like the branches above.
+    _BACKGROUND_CODE_TOOLS = frozenset(['send_code_to_revit'])
+    _UI_CODE_RX = re.compile(
+        r'\b(__revit__|HOST_APP|uidoc|uiapp|ActiveUIDocument|ActiveView|'
+        r'ActiveGraphicalView|Selection|PostCommand|ShowElements|RefreshActiveView)\b'
+        r'|\brevit\.(doc|uidoc|active_view|get_selection|get_selection_category_set)\b'
+        r'|\bimport\s+pyrevit\b|\bfrom\s+pyrevit\b')
+
+    @classmethod
+    def _ui_code_refs(cls, code):
+        """Names in `code` (comments stripped) that reach the active doc / UI."""
+        text = re.sub(r'#[^\n]*', '', code or '')
+        return sorted(set(m.group(0) for m in cls._UI_CODE_RX.finditer(text)))
+
+    _BACKGROUND_DOC_TOOLS = frozenset([
+        # read
+        'revit_get_project_info', 'revit_list_views', 'revit_list_sheets',
+        'revit_get_element_info', 'get_parameter', 'get_elements_by_level',
+        'get_available_family_types', 'get_material_quantities', 'ai_element_filter',
+        'analyze_model_statistics', 'get_all_parameters', 'get_element_bounding_box',
+        'get_model_warnings', 'get_model_health', 'list_worksets', 'list_levels',
+        'get_schedule_data', 'export_room_data', 'audit_model', 'hub_publish',
+        # write
+        'create_level', 'place_wall', 'create_point_based_element',
+        'create_line_based_element', 'create_surface_based_element', 'create_grid',
+        'create_room', 'create_structural_framing_system', 'delete_element',
+        'manage_revision', 'manage_sheet', 'manage_links', 'set_parameter',
+        'bulk_set_parameter', 'rename_element', 'move_elements', 'copy_elements',
+        'rotate_element', 'create_sheet', 'add_view_to_sheet', 'set_element_workset',
+        'load_family', 'export_sheets_pdf', 'split_curve', 'split_element',
+        'join_geometry', 'create_schedule', 'duplicate_view', 'apply_view_template',
+        'place_views_on_sheets', 'export_dwg', 'create_project_parameter',
+        'purge_unused', 'create_workset',
+    ]) | tool_specs.names(background_doc=True)
+
     def _show_elements_smart(self, uidoc, doc, ids):
         """Navigate to `ids` without Revit's "No good view could be found."
 
@@ -4240,10 +4445,13 @@ class T3LabAIServer(object):
         """The document the write ran on: the pinned background one, else the active."""
         try:
             if result.get('background_document'):
-                for d in app.Application.Documents:
-                    if d.Title == result.get('document'):
-                        return d
-                return None
+                target, self._background_target = getattr(self, '_background_target', None), None
+                if target is not None:
+                    return target
+                # Titles are not unique (links, two copies open): never a link.
+                same = [d for d in app.Application.Documents
+                        if not d.IsLinked and d.Title == result.get('document')]
+                return same[0] if len(same) == 1 else None
             uidoc = app.ActiveUIDocument
             return uidoc.Document if uidoc is not None else None
         except Exception:
@@ -4460,11 +4668,13 @@ class T3LabAIServer(object):
         except Exception as e:
             return {'error': str(e), 'tool': 'famigen_wait_for_message'}
 
-    def _execute_tool(self, tool_name, arguments, confirm=None, agent=None):
+    def _execute_tool(self, tool_name, arguments, confirm=None, agent=None,
+                      expect_document=None):
         """Execute a Revit tool in a thread-safe manner using External Events.
 
         `confirm` (external MCP calls only, see _external_policy_check) makes
         the UI thread ask the user in a Revit dialog before the tool runs.
+        `expect_document`: the call's revit_document pin.
         """
         rejected = self._reject_unknown_arguments(tool_name, arguments)
         if rejected is not None:
@@ -4494,7 +4704,8 @@ class T3LabAIServer(object):
                               'Revit ExternalEvent is not ready.'.format(tool_name)),
                     'tool': tool_name}
         if self._external_event:
-            task = _ToolTask(tool_name, arguments, confirm=confirm, agent=agent)
+            task = _ToolTask(tool_name, arguments, confirm=confirm, agent=agent,
+                             expect_document=expect_document)
             self._event_handler.tasks.put(task)
             self._external_event.Raise()
 
@@ -4520,7 +4731,7 @@ class T3LabAIServer(object):
                     # Revit process.
                     try:
                         return self._execute_tool_in_context(
-                            tool_name, arguments)
+                            tool_name, arguments, expect_document=expect_document)
                     except Exception as e:
                         return {'error': str(e), 'tool': tool_name}
                 finished = task.done.wait(120)
@@ -4567,7 +4778,8 @@ class T3LabAIServer(object):
             # for the guard as the fallback above: an escaping .NET exception
             # on a worker thread kills the process, not just the call.
             try:
-                return self._execute_tool_in_context(tool_name, arguments)
+                return self._execute_tool_in_context(tool_name, arguments,
+                                                     expect_document=expect_document)
             except Exception as e:
                 return {'error': str(e), 'tool': tool_name}
 
@@ -5485,7 +5697,8 @@ class T3LabAIServer(object):
         except Exception as e:
             return False, str(e)
 
-    def _execute_tool_in_context(self, tool_name, arguments, uiapp=None):
+    def _execute_tool_in_context(self, tool_name, arguments, uiapp=None,
+                                 expect_document=None, _target=None):
         """Execute a Revit tool directly (must be inside Revit context thread).
 
         Target document resolution: 1) the active view's document
@@ -5496,14 +5709,18 @@ class T3LabAIServer(object):
         single open document when unambiguous (_recover_active_document),
         4) an actionable error listing open documents — never a guess. Use
         switch_active_document / open_document to change the target.
+
+        expect_document (the call's revit_document pin) never changes that
+        target: another document active = refused, except _BACKGROUND_DOC_TOOLS,
+        which run on the pinned document without activating it.
+        _target: (doc, uidoc) already resolved.
         """
         try:
             from Autodesk.Revit.DB import (FilteredElementCollector, ViewSheet,
                                            BuiltInCategory, Level, ElementId,
                                            Transaction, ElementLevelFilter)
             from pyrevit import revit
-            doc = revit.doc
-            uidoc = revit.uidoc
+            doc, uidoc = _target if _target else (revit.doc, revit.uidoc)
             if doc is None and tool_name not in self._DOCLESS_TOOLS:
                 _ui = uiapp or getattr(self, '_cached_uiapp', None)
                 if _ui is not None:
@@ -5521,6 +5738,27 @@ class T3LabAIServer(object):
                     return no_doc_err
         except ImportError:
             return {'error': 'Revit API not available', 'tool': tool_name}
+
+        # ── Pinned document (bridge revit_document) ──────────────────────────
+        # Another chat or the user may switch the active document between the
+        # bridge routing a call and its turn here: checked at the last moment
+        # before the tool touches `doc`.
+        if expect_document and tool_name not in self._DOCLESS_TOOLS:
+            mismatch = self._pinned_document_error(doc, expect_document)
+            if mismatch is not None:
+                target = self._background_target_for(doc, expect_document,
+                                                     tool_name, mismatch)
+                if target is None:
+                    mismatch['tool'] = tool_name
+                    return mismatch
+                result = self._execute_tool_in_context(tool_name, arguments, uiapp,
+                                                       _target=(target, None))
+                if isinstance(result, dict):
+                    result.setdefault('document', target.Title)
+                    result['background_document'] = True
+                if tool_name in self._WRITE_TOOLS:
+                    self._background_target = target    # read-back (_verify_doc)
+                return result
 
         # ── Saved-set handles ("@name") ──────────────────────────────────────
         # Expanded once, here, for EVERY tool rather than in each id-consuming
@@ -9016,6 +9254,15 @@ class T3LabAIServer(object):
             code = arguments.get('code', '')
             if not code:
                 return {'error': 'No code provided'}
+            if _target is not None and _target[1] is None:          # background doc
+                ui_refs = self._ui_code_refs(code)
+                if ui_refs:
+                    return {'error': (u'This code uses {} — that reads the ACTIVE document '
+                                      u'or the UI, not the pinned one. Nothing ran.'
+                                      ).format(', '.join(ui_refs)),
+                            'error_code': 'needs_active_document', 'nothing_ran': True,
+                            'hint': (u'Use only `doc` (the pinned document; uidoc is None '
+                                     u'here), or call switch_active_document first.')}
             # Execute directly in this ExternalEvent context (we are already on
             # the Revit main thread here). Also write result to result.json so
             # file-based clients can read it.

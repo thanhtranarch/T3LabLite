@@ -19,6 +19,13 @@ Releasing a new version:
 
 ## [Unreleased]
 
+### Added
+- **Work on several open models at once.** An AI app can name the model on each call (`revit_document`). The call reaches that model or is refused, so a change no longer lands in another file when you or a second chat switches tabs. About 50 tools also run on a model that is open but not in front, and models in separate Revit windows run at the same time.
+- **The question before a delete names the model** when the AI app picked one.
+
+### Fixed
+- **Data hub:** publishing with `revit_document` used the active model instead of the one named.
+
 ## [2.14.0] - 2026-12-23
 
 ### Added

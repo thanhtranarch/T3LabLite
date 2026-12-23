@@ -19,6 +19,8 @@ Releasing a new version:
 
 ## [Unreleased]
 
+## [2.15.0] - 2026-12-23
+
 ### Added
 - **View Template Transfer** (Views & Sheets): copy view templates from an open project or a Revit link into one or more open projects; each project is one undo step. AI apps can do it too (`transfer_view_templates`).
 - **AI apps can fix text notes:** find and replace text in the view, the picked notes or the whole model, and see each note before and after (`edit_text_notes`).

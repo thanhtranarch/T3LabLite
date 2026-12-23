@@ -861,7 +861,8 @@ SESSION_META = 't3lab/session'      # 'cli' | 'stdio': core/agent_faces.via_of
 #   3. the app that launched us     the nearest ancestor process (HOST_APPS)
 #   4. any other clientInfo name    shown as it is
 # Nothing at all: no stamp, and Revit shows "AI app".
-KNOWN_CLIENTS = ('claude-ai', 'claude-code', 'codex-mcp-client', 'cursor-vscode')
+KNOWN_CLIENTS = ('claude-ai', 'claude-code', 'codex-mcp-client', 'cursor-vscode',
+                 't3lab-harness')
 # (text in an ancestor's executable path, agent id): first match wins.
 HOST_APPS = (('antigravity', 'antigravity'), ('cursor', 'cursor'), ('codex', 'codex'),
              ('chatgpt', 'codex'), ('claude-code', 'claude-code'), ('claude', 'claude-desktop'))

@@ -364,6 +364,31 @@ class AutoConnectTests(ClaudeDesktopTests):
     def servers(self, path):
         return json.loads(_read(path).decode('utf-8')).get('mcpServers', {})
 
+    def test_harness_gets_the_bridge_once(self):
+        local, bridge = os.path.join(self.dir, 'Local'), os.path.join(paths.settings_dir(), 'bridge.py')
+        before = os.environ.get('LOCALAPPDATA')
+        os.environ['LOCALAPPDATA'] = local
+        try:
+            self.assertFalse(M.MCPService.harness_waits())               # not installed
+            M.MCPService.auto_connect_clients()
+            self.assertFalse(os.path.exists(bridge))
+            os.makedirs(os.path.join(local, 'T3Lab', 'Harness'))
+            paths.set_setting('auto_connect_clients', False)
+            M.MCPService.auto_connect_clients()
+            self.assertFalse(os.path.exists(bridge))
+            paths.set_setting('auto_connect_clients', True)
+            M._find_python_executable = lambda: 'python'                 # none on this PC
+            self.assertTrue(M.MCPService.auto_connect_clients()[0]['need_python'])
+            M._find_python_executable = lambda: self.py
+            self.assertEqual(M.MCPService.auto_connect_clients(), [])
+            self.assertTrue(os.path.isfile(bridge))
+            self.assertFalse(M.MCPService.harness_waits())               # nothing left to do
+        finally:
+            if before is None:
+                os.environ.pop('LOCALAPPDATA', None)
+            else:
+                os.environ['LOCALAPPDATA'] = before
+
     def test_installed_app_is_connected_once(self):
         _write(self.classic(), b'{"mcpServers": {"other": {"command": "x"}}}')
         done = M.MCPService.auto_connect_clients()

@@ -66,14 +66,15 @@ def command(agent, exe, folder, bridge, tier):
             json.dump({'mcpServers': {SERVER: {
                 'type': 'stdio', 'command': sys.executable,
                 'args': ['-E', bridge, '--agent=claude-code', '--toolset=full'],
-                'env': {'T3LAB_TIER': tier}}}}, f)
+                'env': {'T3LAB_TIER': tier, 'T3LAB_STUDIO_RUN': '1'}}}}, f)
         return [exe, '-p', '--strict-mcp-config', '--mcp-config', config, '--tools', '',
                 '--allowedTools', 'mcp__' + SERVER, '--permission-mode', 'dontAsk',
                 '--no-session-persistence', '--output-format', 'text']
     server = 'mcp_servers.{}.'.format(SERVER)       # the entry MCP Control > Connect wrote
     return [exe, 'exec', '--skip-git-repo-check', '--ephemeral', '--sandbox', 'read-only',
             '--color', 'never', '-c', server + 'default_tools_approval_mode=approve',
-            '-c', server + 'env.T3LAB_TIER=' + tier, '-']
+            '-c', server + 'env.T3LAB_TIER=' + tier,
+            '-c', server + 'env.T3LAB_STUDIO_RUN="1"', '-']
 
 
 class Runner(object):

@@ -1102,6 +1102,25 @@ def _write_toml_config(path, python, bridge, port, name=MCP_SERVER_NAME, agent=N
     _write_text(path, _toml_upsert(text, _codex_block(python, bridge, port, name, agent), name))
 
 
+def _remove_json_entry(path, name=MCP_SERVER_NAME):
+    import json as _json
+    config = _read_json_config(path)
+    del config['mcpServers'][name]
+    _backup_once(path)
+    _write_text(path, _json.dumps(config, indent=2, ensure_ascii=False))
+
+
+def _remove_toml_entry(path, name=MCP_SERVER_NAME):
+    text = _read_toml_text(path)
+    if _toml_other_form(text, name):
+        raise ValueError('{} is written as a key under [mcp_servers]; remove it by hand'.format(name))
+    out, _inside = _toml_split(text, name)
+    while out and not out[-1].strip():
+        out.pop()
+    _backup_once(path)
+    _write_text(path, '\n'.join(out) + ('\n' if out else ''))
+
+
 # ── Entry health: will the AI app really start what Connect wrote? ───────────
 # "Connected" used to mean only "the key is in the file" (2026-12-03: green on a
 # PC without Python, the AI app never reached Revit). Test: lite_guard/test_mcp_config_safety.py.
@@ -1204,6 +1223,12 @@ def _entry_problem(path, fmt, name):
     if not problem and bridge and not os.path.isfile(bridge):
         problem = 'bridge not found at {} — click Connect again'.format(bridge)
     return problem
+
+
+def _has_entry(path, fmt, name=MCP_SERVER_NAME):
+    if fmt == 'toml' and _toml_other_form(_read_toml_text(path), name):
+        return True
+    return _entry_target(path, fmt, name) is not None
 
 
 def _read_back_ok(path, fmt, name):
@@ -2015,6 +2040,118 @@ class MCPService(object):
         except Exception as ex:
             return False, str(ex)
 
+    # ── CLI (core/tool_cli.py CLI_APPS, docs/cli.md) ────────────────────
+
+    CLI_MCP_KEY = {'codex': 'chatgpt', 'antigravity': 'antigravity', 'copilot': 'copilot'}
+
+    @staticmethod
+    def _claude_code_has_mcp():
+        """~/.claude.json holds our user-wide entry. Read only: Claude Code rewrites that
+        file while it runs."""
+        try:
+            return _json_is_configured(os.path.join(_home(), '.claude.json'))
+        except Exception:
+            return False
+
+    @staticmethod
+    def cli_apps(last=None):
+        """[tool_cli.app_status() + 'mcp' (the app also loads our MCP server) + 'last'].
+        `last`: {agent id: ('CLI' | 'MCP', epoch)}, see MCPControlDialog.last_connections."""
+        from core import tool_cli
+        out = []
+        for app in tool_cli.CLI_APPS:
+            key = app[0]
+            row = tool_cli.app_status(key)
+            client = MCPService.CLI_MCP_KEY.get(key)
+            row['mcp'] = (bool(MCPService.client_status(client).get('configured')) if client
+                          else MCPService._claude_code_has_mcp())
+            row['last'] = (last or {}).get(app[2] or key)
+            out.append(row)
+        return out
+
+    _CLI_OFF_KEY = 'connection_mode_mcp_off'     # clients the CLI mode disconnected
+
+    @staticmethod
+    def connection_mode():
+        from core import tool_cli
+        return tool_cli.connection_mode(_get_paths_module().load_settings())
+
+    @staticmethod
+    def set_connection_mode(mode, port=None):
+        """Apply 'hybrid' | 'cli' | 'mcp' (core/tool_cli.py MODES) to the apps with a shell
+        found on this PC: (names done, ['<app>: <reason>'] failed). Chat apps keep MCP in
+        every mode; leaving 'cli' puts back the MCP entries it took out."""
+        from core import tool_cli
+        if mode not in tool_cli.MODES:
+            raise ValueError('Unknown mode: {}'.format(mode))
+        paths = _get_paths_module()
+        off = [k for k in (paths.load_settings().get(MCPService._CLI_OFF_KEY) or [])
+               if k in MCPService.CLI_MCP_KEY.values()]
+        done, failed = [], []
+        for app in tool_cli.CLI_APPS:
+            key, label = app[0], app[1]
+            status = tool_cli.app_status(key)
+            client = MCPService.CLI_MCP_KEY.get(key)
+            if not (status['found'] or status['installed'] or client in off):
+                continue
+            ok, msg = (MCPService.remove_cli(key) if mode == 'mcp'
+                       else MCPService.setup_cli(key))
+            if ok and client and mode == 'cli':         # never both off: the skill is in place
+                had = MCPService.client_status(client).get('configured')
+                ok, msg = MCPService.disconnect_client(client)
+                if ok and had and client not in off:
+                    off.append(client)
+            elif client in off and mode != 'cli':
+                back, why = MCPService.configure_client(client, port=port)
+                if back:
+                    off.remove(client)
+                ok, msg = ok and back, msg if not ok else why
+            if ok:
+                done.append(label)
+            else:
+                failed.append('{}: {}'.format(label, msg))
+        paths.set_settings({tool_cli.MODE_KEY: mode, MCPService._CLI_OFF_KEY: off})
+        return done, failed
+
+    @staticmethod
+    def setup_cli(key):
+        """Deploy the bridge and write the CLI skill for one app: (ok, path or error)."""
+        from core import tool_cli
+        try:
+            python = _find_python_executable()
+            problem = _python_problem(python)
+            if problem:
+                return False, problem
+            return True, tool_cli.install_app(key, python, _get_bridge_path())
+        except Exception as ex:
+            return False, str(ex)
+
+    @staticmethod
+    def remove_cli(key):
+        from core import tool_cli
+        try:
+            tool_cli.remove_app(key)
+            return True, ''
+        except Exception as ex:
+            return False, str(ex)
+
+    @staticmethod
+    def disconnect_client(key):
+        """Take only the t3lab-revit entry out of one app's MCP config: (ok, path or error).
+        Connect puts it back."""
+        try:
+            spec = _client_spec(key)
+            path = _resolve_client_path(spec)
+            # _read_back_ok is False for our entries from before --agent: look for any.
+            if not os.path.isfile(path) or not _has_entry(path, spec['fmt']):
+                return True, path
+            (_remove_toml_entry if spec['fmt'] == 'toml' else _remove_json_entry)(path)
+            if _has_entry(path, spec['fmt']):
+                return False, '{} still holds the entry'.format(path)
+            return True, path
+        except Exception as ex:
+            return False, str(ex)
+
     @staticmethod
     def connect_result(key, ok, message, server='revit'):
         """
@@ -2127,8 +2264,13 @@ class MCPService(object):
                 names.add(app[2])
                 servers.append(app[0])
         pending = []
+        # CLI mode took these apps' Revit entry out on purpose.
+        cli_only = (set(MCPService.CLI_MCP_KEY.values())
+                    if MCPService.connection_mode() == 'cli' else set())
         for spec in AI_CLIENTS:
             for server in servers:
+                if server == 'revit' and spec['key'] in cli_only:
+                    continue
                 try:
                     status = MCPService.client_status(spec['key'], server=server)
                     if status.get('configured') or status.get('error'):

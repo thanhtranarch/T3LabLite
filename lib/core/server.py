@@ -26,6 +26,7 @@ from core import mcp_policy
 from core import mcp_prompts
 from core import mcp_wiki
 from core import agent_cursors
+from core import agent_faces
 from core import conductor as _conductor
 from core import studio_log
 from core import tool_specs
@@ -3564,6 +3565,8 @@ class T3LabAIServer(object):
         # No name on the call: "AI app" on the cursors, never a guessed app
         # (2026-11-17: this default showed Antigravity as Claude).
         agent = (meta.get('t3lab/agent') if isinstance(meta, dict) else None) or 'mcp-client'
+        if isinstance(meta, dict):
+            agent_faces.note_via(agent, meta.get('t3lab/session'))
         # The call's revit_document pin, checked on the main thread.
         expect_document = (meta.get(self._EXPECT_META_KEY)
                            if isinstance(meta, dict) else None) or None

@@ -93,6 +93,7 @@ def end(app, task, started):
         _write({'event': 'call', 'ts': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
                 'source': 'external' if task.agent else 'assistant',
                 'agent': agent_faces.agent_key(task.agent) or None,
+                'session': {'CLI': 'cli', 'MCP': 'stdio'}.get(agent_faces.agent_via(task.agent)),
                 'tool': task.tool_name, 'status': 'error' if failed else 'ok',
                 'error': '{}'.format(error)[:200], 'doc_title': '{}'.format(document or ''),
                 'changes': counts, 'exec_ms': int((time.time() - started) * 1000)})

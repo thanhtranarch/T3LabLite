@@ -37,6 +37,7 @@ COMPANIONS = (('skills_registry.json', 'skills.json'),
               ('agent_studio.py', 'agent_studio.py'),
               ('agent_runner.py', 'agent_runner.py'),
               ('agent_faces.py', 'agent_faces.py'),
+              ('token_log.py', 'token_log.py'),
               ('agent_studio.html', 'agent_studio.html'),
               ('../FamilyGen/studio/vendor/three.min.js', 'three.min.js'),
               ('../Intelligence/toolhub/recipes.py', 'toolhub_recipes.py'))

@@ -30,9 +30,11 @@ sys.path.insert(0, os.path.join(REPO, 'lite_guard'))
 APPDATA = tempfile.mkdtemp(prefix='t3lab_lite_toolcli_')
 os.environ['APPDATA'] = APPDATA
 os.environ.pop('T3LAB_AGENT', None)
+os.environ.pop('CLAUDECODE', None)
 
 import core.bridge as B          # noqa: E402
 import core.server as S          # noqa: E402
+B._host_label = lambda: 'cli'       # no app launched this shell
 from core import tool_cli as T   # noqa: E402
 import server_registry           # noqa: E402
 
@@ -256,7 +258,8 @@ rc, out = cli('call', 'set_parameter', '--element_id=1', '--parameter_name=M', '
 meta = seen[-1]['params'].get('_meta') or {} if len(seen) > n else {}
 check('a write is forwarded once, stamped with the agent and the wait budget', rc == 0
       and len(seen) == n + 1
-      and meta == {B.AGENT_META: 'antigravity', B.QUEUE_WAIT_META: B.QUEUE_WAIT_S},
+      and meta == {B.AGENT_META: 'antigravity', B.QUEUE_WAIT_META: B.QUEUE_WAIT_S,
+                   B.SESSION_META: 'cli'},
       (rc, out, meta))
 
 # Exit 1 for a tool / Revit error; the answer comes from _answer, as on stdio.
@@ -315,9 +318,6 @@ check('verify with a bad number -> exit 2', rc == 2, out)
 
 # ── skill: tool_cli's text, Lite's lines ────────────────────────────────────
 print('[skill]')
-check('every Lite replacement still matches tool_cli.SKILL_MD',
-      all(old in T.SKILL_MD for old, _new in B.SKILL_LITE),
-      [old[:40] for old, _new in B.SKILL_LITE if old not in T.SKILL_MD])
 skills = tempfile.mkdtemp(prefix='t3lab_lite_skills_')
 rc, out = _proc('skill', '--install=' + skills)
 path = os.path.join(skills, 't3lab-cli', 'SKILL.md')

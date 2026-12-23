@@ -42,8 +42,8 @@ import time
 from core import agent_cursors_camera
 # Name and colour of an agent, shared with Agent Studio.
 from core.agent_faces import (      # noqa: F401
-    AGENTS, NAME_MAX, _SPARE, agent_key, agent_style, custom_colors, pickable, pretty_agent,
-    set_colors)
+    AGENTS, NAME_MAX, _SPARE, agent_key, agent_style, agent_title, custom_colors, note_via,
+    pickable, pretty_agent, set_colors)
 
 SETTING_KEY = 'agent_cursors_enabled'
 MAX_TARGETS = 12            # bounding boxes per call: keeps a bulk edit cheap
@@ -1992,6 +1992,7 @@ def _agent_of(task):
     # A stamped member (one chat of a client) gets a cursor of its own.
     agent = getattr(audit, 'member', None) or agent or getattr(audit, 'agent', None)
     if agent:
+        note_via(agent, getattr(audit, 'session', None))
         return agent
     source = getattr(task, 'source', None) or getattr(audit, 'source', '')
     # No name at all: "AI app", never a guess (2026-11-17: Antigravity was

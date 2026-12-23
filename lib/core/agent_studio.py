@@ -33,6 +33,7 @@ SCAN_S = 6                      # all ports: a refused connect takes ~2 s on Win
 SLEEP_AFTER_S = 15              # no page asked: stop probing Revit
 TAIL_BYTES = 1024 * 1024
 LOG_KEPT, LOG_SENT = 2000, 60
+TOKENS_S = 10
 SEEN_S = 8 * 3600               # an agent stays in the garden this long after a call
 ID_RE = re.compile(r'^[\w.@/-]{1,60}$')
 SHAPES, LIGHTS = ('Robot', 'Drone', 'Gardener'), ('Day', 'Sunset', 'Night')
@@ -41,21 +42,22 @@ SHOWS = ('names', 'steps', 'paths', 'handoff', 'places', 'follow')
 ASSIGNABLE = ('claude-desktop', 'codex', 'antigravity', 'claude-code')
 
 
-def _load_faces():
-    """core.agent_faces, or its copy next to the deployed bridge."""
+def _load(name):
+    """core.<name>, or its copy next to the deployed bridge."""
+    import importlib
     try:
-        from core import agent_faces
-        return agent_faces
+        return importlib.import_module('core.' + name)
     except ImportError:
         import importlib.util
-        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'agent_faces.py')
-        spec = importlib.util.spec_from_file_location('agent_faces', path)
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), name + '.py')
+        spec = importlib.util.spec_from_file_location(name, path)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         return module
 
 
-faces = _load_faces()
+faces = _load('agent_faces')
+token_log = _load('token_log')
 
 
 def studio_dir():               # = core/task_board.studio_dir
@@ -153,6 +155,7 @@ class AuditTail(object):
             'n': self._n, 'at': _epoch(rec.get('ts')),
             'agent': rec.get('agent') or ('t3lab-assistant' if rec.get('source') == 'assistant'
                                           else 'mcp-client'),
+            'via': faces.via_of(rec.get('session')),
             'tool': rec.get('tool') or '', 'status': rec.get('status') or '',
             'task': rec.get('task'), 'document': rec.get('doc_title') or '',
             'added': numbers[0], 'modified': numbers[1], 'deleted': numbers[2],
@@ -186,6 +189,17 @@ class Studio(object):
         self._revit = None              # None until the first scan
         self._scanned = 0.0
         self.last_request = clock()
+        self._tokens = (0.0, {})
+
+    def tokens(self):
+        """Today's token_log.summary, read again every TOKENS_S."""
+        now = self._clock()
+        if now - self._tokens[0] >= TOKENS_S:
+            data = token_log.summary(1, now)
+            for row in data['rows']:
+                row['name'] = faces.agent_style(row['agent'])[0]
+            self._tokens = (now, data)
+        return self._tokens[1]
 
     # ── Revit, off the request thread ───────────────────────────────────
     def probe(self):
@@ -244,6 +258,7 @@ class Studio(object):
             return agents.get(agent)
         for call in recent:
             add(call['agent'])['last'] = {k: call[k] for k in ('n', 'at', 'tool', 'status')}
+            agents[call['agent']]['via'] = call['via']
         for agent, at in reads.items():
             if isinstance(at, (int, float)) and now - at < SEEN_S:
                 add(agent)
@@ -274,7 +289,7 @@ class Studio(object):
             entry['name'], entry['color'] = faces.agent_style(agent)
         return {'now': now, 'agents': sorted(agents.values(), key=lambda a: a['id']),
                 'revit': revit, 'tasks': tasks, 'approvals': approvals, 'look': self.look(),
-                'log': calls[-LOG_SENT:][::-1],
+                'log': calls[-LOG_SENT:][::-1], 'tokens': self.tokens(),
                 'changes': sum(c['added'] + c['modified'] + c['deleted'] for c in writes),
                 'writes': len(writes),
                 'runs': self.runner.views() if self.runner else [],

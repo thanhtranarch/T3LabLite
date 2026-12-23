@@ -97,14 +97,15 @@ class RunnerTests(unittest.TestCase):
         self.assertIn('--strict-mcp-config', argv)
         with open(argv[argv.index('--mcp-config') + 1]) as f:
             server = json.load(f)['mcpServers'][R.SERVER]
-        self.assertEqual(server['env'], {'T3LAB_TIER': 'trusted'})
+        self.assertEqual(server['env'], {'T3LAB_TIER': 'trusted', 'T3LAB_STUDIO_RUN': '1'})
         self.assertIn('--agent=claude-code', server['args'])
 
     def test_the_owners_lower_tier_stays(self):
         self.tier = 'read'
         self.run_to_end('good')
         with open(os.path.join(self.dir, 'runs', 'claude_mcp.json')) as f:
-            self.assertEqual(json.load(f)['mcpServers'][R.SERVER]['env'], {'T3LAB_TIER': 'read'})
+            self.assertEqual(json.load(f)['mcpServers'][R.SERVER]['env'],
+                             {'T3LAB_TIER': 'read', 'T3LAB_STUDIO_RUN': '1'})
 
     def test_crash_and_leaving_the_task_open(self):
         view = self.run_to_end('crash')

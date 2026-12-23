@@ -10,10 +10,12 @@ Layout — tabs, ordered by who needs them:
                 Services/mcp_service.py AUTODESK_APPS) with its server / add-in
                 and active model; the AI apps found on this PC
                 (MCPService.scan_clients — the rest are named in one line);
+                CLI or MCP: the CLI skill per app and the connection mode;
                 Windows Copilot (`bridge.py copilot windows`); manual config
                 for any other app.
   Settings      what AI apps may do (read-only, confirmations, code execution,
                 toolset), auto-start, port, file task watcher, teaching capture.
+  Tokens        per app, CLI and MCP apart (core/token_log.py).
   Agents        turbo per document (Services/mcp_agent_settings.py).
 Every status refreshes on a timer while the window is open (LIVE_MS), so the
 window shows what is on disk and on the port now. Footer: Connect all
@@ -76,6 +78,11 @@ except Exception:
                ('chatgpt', 'ChatGPT (Codex)'),
                ('antigravity', 'Antigravity'), ('copilot', 'GitHub Copilot')]
 CLIENT_KEYS = [key for key, _label in CLIENTS]
+try:
+    from core.tool_cli import CLI_APPS
+    CLI_KEYS = [app[0] for app in CLI_APPS]
+except Exception:
+    CLI_KEYS = []
 
 DEFAULT_PORT = 48884
 # `bridge.py copilot windows` runs as a child process polled on the UI thread.
@@ -99,6 +106,50 @@ def _get_logger():
 logger = _get_logger()
 
 
+MODE_HINTS = {
+    'hybrid': 'T3Lab detects the app: one that can run commands uses the CLI, a chat app uses MCP.',
+    'cli': 'Apps that can run commands use the CLI only. Chat apps such as Claude Desktop keep MCP.',
+    'mcp': 'Every app uses MCP.',
+}
+
+
+def last_connections():
+    """{agent id: ('CLI' | 'MCP', epoch)} of each app's newest call this week, from the
+    token log: the audit file of Lite is only written while Agent Studio is open."""
+    from core import token_log
+    return token_log.last_calls(7)
+
+
+def cli_row_view(row, mode, now):
+    """(status text, setup button caption or '', tooltip) of one app from
+    MCPService.cli_apps() in a connection mode. Test: lite_guard/test_cli_setup.py."""
+    caption = tip = ''
+    if mode == 'mcp':
+        text = 'Uses MCP.' if row['mcp'] else 'MCP is not connected yet.'
+    elif not row['installed']:
+        text = 'Uses MCP.' if row['mcp'] else 'Not set up.'
+        caption, tip = 'Set up CLI', 'Teach this app the T3Lab commands (one skill file)'
+    elif not row['current']:
+        text = 'The CLI setup is out of date.'
+        caption, tip = 'Update', 'Write the skill again: T3Lab was updated, or Python moved'
+    elif row['mcp']:
+        text = 'Uses the CLI. MCP stays as a short fallback list.'
+        if mode == 'cli' and row['key'] == 'claude_code':
+            # Claude Code rewrites its config while it runs: only the user removes it there.
+            text = ('Uses the CLI. To take MCP out too, run: '
+                    'claude mcp remove t3lab-revit -s user')
+    else:
+        text = 'Uses the CLI.'
+    if row['last']:
+        via, at = row['last']
+        minutes = max(0, int((now - at) // 60))
+        ago = ('just now' if minutes < 1 else '{} min ago'.format(minutes) if minutes < 60
+               else '{} h ago'.format(minutes // 60) if minutes < 1440
+               else '{} d ago'.format(minutes // 1440))
+        text += ' Last call: {}, {}.'.format(via, ago)
+    return text, caption, tip
+
+
 class TurboRow(object):
     """One turbo_docs.json entry; plain str attributes for DataGrid text columns."""
 
@@ -107,6 +158,36 @@ class TurboRow(object):
         agents = entry.get('agents') or ['*']
         self.agents = 'All agents' if '*' in agents else ', '.join(agents)
         self.expires = agent_settings.expires_text(entry.get('expires_at'))
+
+
+class TokenRow(object):
+    """One token_log.summary row; plain str attributes for DataGrid text columns."""
+
+    def __init__(self, row):
+        from core import agent_faces, token_log
+        name, via = agent_faces.agent_style(row['agent'])[0], row['via']
+        mark = '' if row['exact'] else '~'
+        self.app = '{} \u00b7 {}'.format(name, via) if via and via != name else name
+        self.calls = '{}'.format(row['calls'])
+        self.tool_list = mark + token_log.short(row['list']) if row['list'] else '-'
+        self.sent, self.got, self.total = (mark + token_log.short(row[k])
+                                           for k in ('sent', 'got', 'total'))
+
+
+def tokens_line(data):
+    """Status line under the token table."""
+    from core import token_log
+    parts = []
+    if data['tools']:
+        top = data['tools'][0]
+        parts.append('Largest: {}, ~{} in {} calls.'.format(
+            top['tool'], token_log.short(top['tokens']), top['calls']))
+    billed = [r for r in data['rows'] if r['exact']]
+    if billed:
+        parts.append('T3Lab Assistant shows billed tokens{}.'.format(
+            ', about ${:.2f}'.format(billed[0]['usd']) if billed[0]['usd'] else ''))
+    parts.append("The other apps' own prompts and answers are not included.")
+    return ' '.join(parts)
 
 
 def _brush(key, target=None, resources=None):
@@ -299,6 +380,29 @@ class MCPControlWindow(T3WPFWindow):
         if self._configure_all_btn:
             self._configure_all_btn.Click += self._on_configure_all
 
+        # Command line (Revit only) — the CLI skill of each app that can run commands
+        self._cli_panel  = self.FindName('cli_panel')
+        self._cli_status = self.FindName('cli_status_label')
+        self._cli_widgets = {}
+        for key in CLI_KEYS:
+            row = dict((part, self.FindName('cli_{}_{}'.format(key, part)))
+                       for part in ('row', 'label', 'btn', 'remove_btn'))
+            self._cli_widgets[key] = row
+            for part, remove in (('btn', False), ('remove_btn', True)):
+                if row[part] is not None:
+                    handler = self._make_cli_handler(key, remove)
+                    self._client_handlers.append(handler)
+                    row[part].Click += handler
+
+        self._mode_hint = self.FindName('mode_hint')
+        self._mode_loading = False
+        self._mode_buttons = {}
+        for mode in MODE_HINTS:
+            rb = self.FindName('mode_{}'.format(mode))
+            if rb is not None:
+                self._mode_buttons[mode] = rb
+                rb.Checked += self._on_mode_checked
+
         # Step 3 · active model (read-only status)
         self._doc_indicator = self.FindName('active_doc_indicator')
         self._doc_label     = self.FindName('active_doc_label')
@@ -422,6 +526,15 @@ class MCPControlWindow(T3WPFWindow):
         self._turbo_empty      = self.FindName('turbo_empty')
         self._turbo_on_btn     = self.FindName('turbo_on_btn')
         self._turbo_remove_btn = self.FindName('turbo_remove_btn')
+        self.tokens_grid          = self.FindName('tokens_grid')
+        self._tokens_empty        = self.FindName('tokens_empty')
+        self._tokens_status       = self.FindName('tokens_status')
+        self._tokens_days = {}
+        for days in (1, 7, 30):
+            rb = self.FindName('tokens_{}'.format(days))
+            if rb is not None:
+                self._tokens_days[days] = rb
+                rb.Checked += self._on_tokens_days
         self._agents_dot       = self.FindName('agents_status_dot')
         self._agents_status    = self.FindName('agents_status_label')
         if self._turbo_on_btn:
@@ -469,6 +582,8 @@ class MCPControlWindow(T3WPFWindow):
                 Visibility.Visible if self._tab_control.SelectedIndex == 0 else Visibility.Collapsed)
         if self._tab_control.SelectedIndex == 2:
             self._refresh_agents()
+        elif self._tab_control.SelectedIndex == 3:
+            self._refresh_tokens()
 
     # ── Small helpers ──────────────────────────────────────────────────────────
 
@@ -511,6 +626,7 @@ class MCPControlWindow(T3WPFWindow):
                               ('documents',   self._refresh_documents),
                               ('add-in',      self._refresh_addin),
                               ('AI clients',  self._refresh_clients),
+                              ('CLI',         self._refresh_cli),
                               ('security',    self._refresh_security),
                               ('watcher',     self._refresh_watcher),
                               ('teaching',    self._refresh_teaching)):
@@ -784,9 +900,12 @@ class MCPControlWindow(T3WPFWindow):
         if not HAS_SERVICE:
             return
         app_label, server_name = self._app_spec()
+        mode = MCPService.connection_mode() if self._app == 'revit' else 'mcp'
+        # CLI mode: an app that can run commands gets no MCP entry back.
+        shell_apps = set(MCPService.CLI_MCP_KEY.values()) if mode == 'cli' else set()
         results = MCPService.configure_all_clients(port=self._current_port(),
                                                    server=self._app,
-                                                   keys=sorted(self._installed))
+                                                   keys=sorted(self._installed - shell_apps))
         self._refresh_addin()
         for r in results:
             if not r['ready']:
@@ -794,7 +913,10 @@ class MCPControlWindow(T3WPFWindow):
                     r['label'], r['message'] if not r['ok'] else r['problem']))
         if self._configure_all_label:
             self._configure_all_label.Text = (
-                MCPService.connect_message(results, app_label, server_name) + self._addin_note())
+                MCPService.connect_message(results, app_label, server_name) + self._addin_note()
+                if results else 'These apps use the CLI: see CLI or MCP below.')
+        if mode != 'mcp':
+            self._apply_mode(mode)
         self._refresh_clients()
 
     def _addin_note(self):
@@ -803,6 +925,85 @@ class MCPControlWindow(T3WPFWindow):
             return ''
         note = getattr(MCPService, 'last_addin_note', '') or ''
         return ' ' + note if note else ''
+
+    # ── Command line (CLI) ─────────────────────────────────────────────────────
+
+    def _refresh_cli(self):
+        if not HAS_SERVICE or not self._cli_widgets:
+            return
+        mode = MCPService.connection_mode()
+        self._mode_loading = True
+        try:
+            if mode in self._mode_buttons:
+                self._mode_buttons[mode].IsChecked = True
+        finally:
+            self._mode_loading = False
+        if self._mode_hint is not None:
+            self._mode_hint.Text = MODE_HINTS[mode]
+        try:
+            last = last_connections()
+        except Exception as ex:
+            logger.debug('Last connections: {}'.format(ex))
+            last = {}
+        for row in MCPService.cli_apps(last):
+            widgets = self._cli_widgets.get(row['key'])
+            if widgets is None:
+                continue
+            self._show(widgets['row'], row['found'] or row['installed'])
+            text, caption, tip = cli_row_view(row, mode, time.time())
+            if widgets['label'] is not None:
+                widgets['label'].Text = text
+                widgets['label'].ToolTip = row['path']
+            if widgets['btn'] is not None:
+                self._show(widgets['btn'], bool(caption))
+                widgets['btn'].Content = caption
+                widgets['btn'].ToolTip = tip
+            self._show(widgets['remove_btn'], row['installed'] and mode == 'hybrid')
+
+    def _cli_say(self, text):
+        if self._cli_status is not None:
+            self._cli_status.Text = text
+
+    def _on_mode_checked(self, sender, e):
+        if not HAS_SERVICE or self._mode_loading:
+            return
+        mode = next((m for m, rb in self._mode_buttons.items() if rb.IsChecked), None)
+        if mode is None or mode == MCPService.connection_mode():
+            return
+        self._apply_mode(mode)
+
+    def _apply_mode(self, mode):
+        try:
+            done, failed = MCPService.set_connection_mode(mode, port=self._current_port())
+        except Exception as ex:
+            done, failed = [], [str(ex)]
+        for line in failed:
+            logger.error('Connection mode {}: {}'.format(mode, line))
+        text = ('Set for {}. Restart these apps.'.format(', '.join(done)) if done
+                else 'No app that can run commands is set.')
+        if failed:
+            text += ' Not done: {}.'.format('; '.join(f.rstrip('.') for f in failed))
+        self._cli_say(text)
+        self._refresh_clients()
+        self._refresh_cli()
+
+    def _make_cli_handler(self, key, remove):
+        def _handler(sender, e):
+            self._run_cli(key, remove)
+        return _handler
+
+    def _run_cli(self, key, remove):
+        if not HAS_SERVICE:
+            return
+        ok, msg = MCPService.remove_cli(key) if remove else MCPService.setup_cli(key)
+        if not ok:
+            logger.error('CLI {}: {}'.format(key, msg))
+            self._cli_say('Nothing changed: {}.'.format(msg.rstrip('.')))
+        elif remove:
+            self._cli_say('The CLI skill was removed. This app uses MCP when it is connected.')
+        else:
+            self._cli_say('CLI is ready ({}). Start a new chat in the app.'.format(msg))
+        self._refresh_cli()
 
     # ── Manual config snippet ──────────────────────────────────────────────────
 
@@ -866,6 +1067,7 @@ class MCPControlWindow(T3WPFWindow):
             revit = self._app == 'revit'
             for panel, show in ((self._revit_server_panel, revit),
                                 (self._ask_panel, revit),
+                                (self._cli_panel, revit),
                                 (self._ms_panel, revit),
                                 (self._addin_panel, not revit)):
                 if panel is not None:
@@ -1108,6 +1310,9 @@ class MCPControlWindow(T3WPFWindow):
                 self._refresh_documents()
                 self._refresh_watcher()
                 self._refresh_teaching()
+                self._refresh_cli()
+                if self._tab_control is not None and self._tab_control.SelectedIndex == 3:
+                    self._refresh_tokens()
             if self._app != 'revit':
                 self._refresh_addin()
             self._refresh_clients()
@@ -1141,6 +1346,28 @@ class MCPControlWindow(T3WPFWindow):
             return [item for item in grid.SelectedItems] if grid is not None else []
         except Exception:
             return []
+
+    def _on_tokens_days(self, sender, e):
+        self._refresh_tokens()
+
+    def _refresh_tokens(self):
+        if self.tokens_grid is None:
+            return
+        days = next((d for d, rb in self._tokens_days.items() if rb.IsChecked), 1)
+        try:
+            from core import token_log
+            data = token_log.summary(days)
+        except Exception as ex:
+            logger.error('Token log: {}'.format(ex))
+            if self._tokens_status is not None:
+                self._tokens_status.Text = 'Cannot read the token log: {}.'.format(ex)
+            return
+        set_items_source(self.tokens_grid, [TokenRow(r) for r in data['rows']])
+        if self._tokens_empty is not None and Visibility is not None:
+            self._tokens_empty.Visibility = (Visibility.Collapsed if data['rows']
+                                             else Visibility.Visible)
+        if self._tokens_status is not None:
+            self._tokens_status.Text = tokens_line(data)
 
     def _refresh_agents(self):
         if agent_settings is None:

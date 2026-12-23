@@ -19,6 +19,11 @@ Releasing a new version:
 
 ## [Unreleased]
 
+### Added
+- **See how many tokens T3Lab uses.** MCP Control > Tokens shows each AI app for today, 7 days or 30 days, with CLI and MCP apart. Agent Studio shows today. Numbers with `~` are estimates; the app's own prompts and answers are not included. Only sizes are kept, on your PC.
+- **CLI or MCP** (MCP Control > Connect): set up Claude Code, Codex, Antigravity and GitHub Copilot to use T3Lab commands in place of the long tool list, which saves many tokens in every chat. Hybrid finds the right way for each app; CLI and MCP fix it.
+- **See which way an app came in:** Agent Cursors, Agent Studio and MCP Control say CLI or MCP.
+
 ## [2.15.1] - 2026-12-23
 
 ### Fixed

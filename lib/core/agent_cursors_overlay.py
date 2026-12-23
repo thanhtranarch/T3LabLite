@@ -15,7 +15,7 @@ from core.agent_cursors import (
     ACTIONS, BAND_STRIPE, BAR_W, BEND, BOX_HOLD_S, COUNT_BAR_W, DWELL_MS, FEED_SHOWN, FEED_SIZE,
     FILES_SHOWN,
     FRESH_HOLD_S, IDLE_HIDE_S, MAX_STOPS, MOVE_MS, NEEDS, OPTIONS, OPTION_LABELS, REPLAY_SIZE,
-    STATES, SUMMARY_S, SWEEP_W, TAG_MAX, action_style, agent_style, ago_text,
+    STATES, SUMMARY_S, SWEEP_W, TAG_MAX, action_style, agent_style, agent_title, ago_text,
     band_motion, band_rows, band_style, band_wash, bar_tone, classify_action,
     cluster_stops, compact_line, count_bar, count_items, describe_call, fill_width,
     footer_text, front_hides, glide_path, hop_ms, hud_offset, hud_palette, hud_place, hud_state,
@@ -947,8 +947,9 @@ class _Overlay(object):
         for agent in agents[:4]:
             mark = self._mark(agent_style(agent)[1], 16)
             mark.Margin = Thickness(0, 0, 4, 0)
+            mark.ToolTip = agent_title(agent)
             left.append(mark)
-        title = (agent_style(agents[0])[0] if len(agents) == 1 else
+        title = (agent_title(agents[0]) if len(agents) == 1 else
                  '{} agents'.format(len(agents)) if agents else 'Agent Cursors')
         name = self._text(title, 13, color=self._c('text'))
         name.Margin = Thickness(4, 0, 0, 0)

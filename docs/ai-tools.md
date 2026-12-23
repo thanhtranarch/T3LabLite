@@ -39,7 +39,7 @@ this computer; a call with a missing required argument, or a name one typo away 
 refused before it reaches Revit (`bad_arguments`, "did you mean"). `core/tool_cli.py` deploys next to
 the bridge. Agents with a shell (Claude Code, Codex) list, read the help of, call and check these
 tools from the command line, and Tool Hub recipes run over MCP (`t3lab_recipe`): `docs/cli.md`.
-`t3lab_tasks` is the task board of Agent Studio: `docs/agent-studio.md`.
+`t3lab_tasks` is the task board of Agent Studio and `t3lab_garden` its objects: `docs/agent-studio.md`.
 
 `set_parameter`, `bulk_set_parameter`, `rename_element` and `edit_text_notes` (written in
 `server.py`) take `dry_run`: the edit runs in a TransactionGroup that is rolled back, and the result

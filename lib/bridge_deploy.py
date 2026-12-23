@@ -26,8 +26,8 @@ BRIDGE = 'bridge.py'
 # mcp_providers.py -> external providers; hub_store.py -> t3lab_hub; tool_cli.py ->
 # the argument check, t3lab_verify and the CLI (docs/cli.md); toolhub_recipes.py ->
 # t3lab_recipe; ms_copilot.py -> `bridge.py copilot windows`.
-# task_board.py -> t3lab_tasks; agent_studio.* + agent_runner.py + agent_faces.py +
-# three.min.js -> `bridge.py studio`. A missing source is skipped: feature off.
+# task_board.py -> t3lab_tasks; garden.py -> t3lab_garden + the Studio;
+# agent_studio.* + agent_runner.py + agent_faces.py + three.min.js -> `bridge.py studio`. A missing source is skipped: feature off.
 COMPANIONS = (('skills_registry.json', 'skills.json'),
               ('mcp_providers.py', 'mcp_providers.py'),
               ('hub_store.py', 'hub_store.py'),
@@ -37,6 +37,7 @@ COMPANIONS = (('skills_registry.json', 'skills.json'),
               ('agent_studio.py', 'agent_studio.py'),
               ('agent_runner.py', 'agent_runner.py'),
               ('agent_faces.py', 'agent_faces.py'),
+              ('garden.py', 'garden.py'),
               ('token_log.py', 'token_log.py'),
               ('agent_studio.html', 'agent_studio.html'),
               ('../FamilyGen/studio/vendor/three.min.js', 'three.min.js'),

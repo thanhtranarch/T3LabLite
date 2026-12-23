@@ -127,6 +127,29 @@ class RunnerTests(unittest.TestCase):
         with self.assertRaises(R.RunError):
             self.runner.stop('claude-code')
 
+    def test_design_asks_once_and_gives_no_tool(self):
+        """Agent Studio > Objects > Ask AI (core/garden.py)."""
+        said = []
+        self.mode('good')
+        self.runner.design('claude-code', 'make a $(calc) swing', lambda *a: said.append(a))
+        self.wait(lambda: said)
+        self.assertEqual((said[0][0].strip(), said[0][1]), ('All done', ''))
+        seen = self.seen()
+        self.assertEqual(seen['said'], 'make a $(calc) swing')
+        argv = seen['argv']
+        self.assertEqual(argv[argv.index('--tools') + 1], '')
+        with open(argv[argv.index('--mcp-config') + 1]) as f:
+            self.assertEqual(json.load(f), {'mcpServers': {}})
+        self.assertNotIn('$(calc)', ' '.join(argv))
+        self.mode('crash')
+        self.runner.design('codex', 'x', lambda *a: said.append(a))
+        self.wait(lambda: len(said) > 1)
+        self.assertEqual(said[1][1], 'stopped')
+        self.assertIn('Not logged in', said[1][0])
+        self.assertEqual(self.seen()['argv'][:1] + self.seen()['argv'][-1:], ['exec', '-'])
+        with self.assertRaises(R.RunError):
+            self.runner.design('rm', 'x', None)
+
     def test_what_cannot_start(self):
         self.assertIn('Connect Codex', self.runner.available()['codex'])
         for agent, task in (('codex', 1), ('claude-code', 2), ('rm', 1)):

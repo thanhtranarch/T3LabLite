@@ -72,6 +72,8 @@ python lite_guard/test_agent_studio.py
 python lite_guard/test_agent_runner.py
 python lite_guard/test_task_board.py
 python lite_guard/test_studio_log.py
+python lite_guard/test_garden.py
+python lite_guard/test_snow.py
 python lite_guard/test_cursor_consent.py
 python lite_guard/test_open_timing.py
 python lite_guard/test_lite_user.py

@@ -216,9 +216,10 @@ HUB_TOOL, HUB_PUBLISH_TOOL = 't3lab_hub', 'hub_publish'     # docs/data-hub.md
 VERIFY_TOOL = 't3lab_verify'      # exported files on this computer (core/tool_cli.py)
 VERIFY_MAX_FILES = 2000
 TASKS_TOOL = 't3lab_tasks'         # shared task board (core/task_board.py)
+GARDEN_TOOL = 't3lab_garden'       # objects of Agent Studio (core/garden.py)
 
 # Bridge tools: a pin on them is their own argument (t3lab_hub) or meaningless.
-PINLESS_TOOLS = frozenset([HUB_TOOL, TASKS_TOOL, VERIFY_TOOL, 't3lab_recipe'])
+PINLESS_TOOLS = frozenset([HUB_TOOL, TASKS_TOOL, GARDEN_TOOL, VERIFY_TOOL, 't3lab_recipe'])
 
 BRIDGE_TOOLS = [
     {
@@ -288,6 +289,18 @@ BRIDGE_TOOLS = [
          'result': {'type': 'string'},
          'failed': {'type': 'boolean'},
          'tasks': {'type': 'array', 'items': {'type': 'object'}}},
+         'required': ['action']}},
+    {'name': GARDEN_TOOL,
+     'description': ('Objects in the 3D garden of Agent Studio, not the Revit model. list '
+                     'first: it gives the object format. make: object = {name, parts}. add: '
+                     'kind. move, remove: item.'),
+     'inputSchema': {'type': 'object', 'properties': {
+         'action': {'type': 'string', 'enum': ['list', 'make', 'add', 'move', 'remove']},
+         'object': {'type': 'object'},
+         'kind': {'type': 'string'},
+         'item': {'type': 'integer'},
+         'x': {'type': 'number'}, 'z': {'type': 'number'},
+         'turn': {'type': 'number'}, 'size': {'type': 'number'}},
          'required': ['action']}},
     {'name': VERIFY_TOOL,
      'description': ('Before saying an export is done: check the files on this computer exist, '
@@ -1649,6 +1662,7 @@ def _load_companion(name):
 # Agent Studio (docs/agent-studio.md)
 _tb = _load_companion('task_board')
 _ar = _load_companion('agent_runner')
+_gd = _load_companion('garden')
 _as = _load_companion('agent_studio')
 _tl = _load_companion('token_log')           # tokens per app (docs/tokens.md)
 
@@ -2460,6 +2474,10 @@ def _dispatch(request, current, token):
             args = (request.get('params') or {}).get('arguments') or {}
             if name == TASKS_TOOL:
                 return _tool_response(request.get('id'), _handle_tasks(args, current))
+            if name == GARDEN_TOOL:
+                return _tool_response(request.get('id'), _gd.tool(args) if _gd else _hub_error(
+                    'garden.py is not next to the bridge.', 'garden_unavailable',
+                    hint='Restart Revit: it refreshes the bridge files.'))
             if name == VERIFY_TOOL:
                 return _tool_response(request.get('id'), _verify_files(args))
             if name == RECIPE_TOOL:

@@ -33,6 +33,7 @@ except Exception:
 from pyrevit import forms
 from GUI.WPF_Base import T3WPFWindow
 from GUI.T3Dialog import confirm
+from GUI import Snow
 
 try:
     from System import TimeSpan
@@ -239,6 +240,9 @@ class BackgroundThemeWindow(T3WPFWindow):
         self.TabModel.Checked += self._on_tab_model
         self.Tab3D.Checked += self._on_tab_3d
         self.TabTheme.Checked += self._on_tab_theme
+        self.TabSnow.Checked += self._on_tab_snow
+        self.SnowOn.Click += self._on_snow
+        self.BtnPlaySnow.Click += self._on_play_snow
 
         self.SliderR.ValueChanged += self._on_slider
         self.SliderG.ValueChanged += self._on_slider
@@ -283,6 +287,7 @@ class BackgroundThemeWindow(T3WPFWindow):
         # ------- initial state
         self.LiveApply.IsChecked = bool(cfg.get("live_apply", False))
         self.AllViews3D.IsChecked = bool((grad or {}).get("all_views", False))
+        self.SnowOn.IsChecked = Snow.is_on()
 
         self._build_presets()
         self._rebuild_custom_presets()
@@ -355,6 +360,31 @@ class BackgroundThemeWindow(T3WPFWindow):
     def _on_tab_theme(self, sender, args):
         self.MainTabs.SelectedIndex = 2
         self._rebuild_theme_buttons()
+
+    # ------------------------------------------------------------ snow
+
+    def _on_tab_snow(self, sender, args):
+        self.MainTabs.SelectedIndex = 3
+        self.SnowOn.IsChecked = Snow.is_on()    # Agent Studio may have changed it
+
+    def _on_snow(self, sender, args):
+        on = bool(self.SnowOn.IsChecked)
+        if not Snow.set_on(on):
+            self.SnowOn.IsChecked = Snow.is_on()
+            self._status("The snow setting could not be saved")
+            return
+        Snow.attach(self, on)
+        self._status("Snow is on" if on else "Snow is off")
+
+    def _on_play_snow(self, sender, args):
+        try:
+            from Services.mcp_agent_settings import open_studio
+            Snow.show_garden()
+            open_studio()
+            self._status("The garden opens in your browser")
+        except Exception as ex:
+            self._status("The garden did not open: {}. Try MCP Control > Agents > "
+                         "Open Agent Studio".format(ex))
 
     # ------------------------------------------------------------ colour core
 

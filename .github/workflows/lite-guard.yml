@@ -108,6 +108,9 @@ jobs:
           python3 lite_guard/test_agent_studio.py
           python3 lite_guard/test_agent_runner.py
           python3 lite_guard/test_studio_log.py
+          python3 lite_guard/test_garden.py
+      - name: Test the snow theme
+        run: python3 lite_guard/test_snow.py
       - name: Test consent on the Agent Cursors bar (Allow / Deny, offer)
         run: python3 lite_guard/test_cursor_consent.py
       - name: Test the opt-in tool open timing log

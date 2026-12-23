@@ -90,3 +90,36 @@ kiểm `Host` và `Origin`, CSP chặn mọi nguồn ngoài. Trang chỉ gọi �
 
 Test: `lite_guard/test_task_board.py`, `test_agent_studio.py`, `test_agent_runner.py`, `test_agent_faces.py`,
 `test_studio_log.py`.
+
+## Giao diện và 3D (2026-12-23)
+
+- Trang theo T3Lab Design System v2: biến màu ở đầu `agent_studio.html` = token `T3.*` (sáng) và
+  `RevitTheme._DARK` (tối). Màu agent là **mảng nền** của thẻ, không bao giờ là thanh màu ở mép;
+  chữ tự chọn đen hoặc trắng theo độ tương phản. Test: `LookTests` trong `lite_guard/test_agent_studio.py`.
+- 3D: vật liệu PBR (three.js r158 có sẵn), hoa văn gỗ / đá / ngói / lá vẽ ngay trong trang, không tải
+  ảnh ngoài. Bầu trời vẽ theo Day / Sunset / Night và dùng luôn làm ánh sáng phản chiếu.
+- Khung cửa sổ: thanh tiêu đề, rail icon (Agents · Tasks · Objects · Activity · Look), sân 3D, panel
+  phải. Icon lấy từ T3 Space Solid của stylesheet (có test so từng path).
+- Hai cảnh (Look > Scene), mỗi cảnh có đồ vật riêng:
+  - **Studio** (mặc định, theo ảnh mẫu của chủ extension 2026-12-23): phòng trắng nhìn từ trên. Agent đang
+    dùng Revit ngồi vào bàn; có task thì đứng ở bảng trắng; đọc data hub thì ở két; chờ đồng ý thì ở cổng.
+    Bảng Tasks và tường Model vẽ theo task và số lần sửa thật. Nhãn chỉ ghi điều biết chắc.
+  - **Garden**: khu vườn tròn, chơi tuyết ở đây.
+- Kiểu agent mặc định là **Buddy**: dáng tròn mềm, cả thân một màu của agent; tai / búi / đầu cao để
+  phân biệt. Không dùng nhân vật có bản quyền.
+- Look > Trees > **Clear**: tán cây trong suốt, không có lá rời, cho máy yếu.
+- Nhường GPU cho Revit: tối đa ~30 khung hình / giây; máy chậm thì `budget()` tự giảm độ phân giải
+  và số lần vẽ bóng.
+- Tuyết: `docs/snow-theme.md`.
+
+## Đồ vật và nhờ AI làm thêm (`lib/core/garden.py`)
+
+- Trang Objects: bấm một món rồi bấm lên sàn để đặt; kéo để dời; chọn món để xoay (Q / E), phóng to,
+  thu nhỏ, nhân đôi, xoá (Delete). Không phần nào của món đồ ra khỏi phòng hay đảo (`fit`).
+- **Ask AI**: gõ mô tả, Studio chạy `claude -p` hoặc `codex exec` một lần, không có tool nào
+  (`agent_runner.design_command`), bằng gói của chính người dùng, tối đa 5 phút. Đang chọn một món thì AI
+  sửa món đó. Câu trả lời chỉ là **dữ liệu** (khối hộp, cầu, trụ... với giới hạn trong `clean_kind`),
+  không bao giờ được chạy như code.
+- Tool MCP `t3lab_garden` (list / make / add / move / remove) làm việc trên cảnh đang mở, cho AI app không
+  có dòng lệnh.
+- Lưu ở `garden.db` cạnh `look.json`. Test: `python lite_guard/test_garden.py`.

@@ -2233,6 +2233,16 @@ class MCPService(object):
             return True
 
     @staticmethod
+    def harness_waits():
+        """T3Lab Harness is on this PC and the bridge it starts is not deployed yet.
+        The Harness keeps its own server list, so it has no config file to write:
+        the bridge in %APPDATA%/T3LabAI is all it looks for."""
+        local = os.environ.get('LOCALAPPDATA')
+        if not local or not os.path.isdir(os.path.join(local, 'T3Lab', 'Harness')):
+            return False
+        return not os.path.isfile(os.path.join(_get_paths_module().settings_dir(), 'bridge.py'))
+
+    @staticmethod
     def auto_connect_clients(port=None):
         """
         Revit startup: write the T3Lab entry into every AI app installed on
@@ -2242,7 +2252,8 @@ class MCPService(object):
         an entry that is already there (a second Revit on another port leaves
         the first one's entry), never downloads an add-in. The entry of another
         T3Lab MCP (AUTODESK_APPS) is written too when its bridge is already
-        installed. Everything
+        installed. For T3Lab Harness only the bridge is put in place
+        (harness_waits); the person presses Connect there. Everything
         configure_client refuses (Claude Desktop running, a file that does not
         parse) is skipped and tried again at the next start.
 
@@ -2284,7 +2295,8 @@ class MCPService(object):
                         pending.append((spec, server))
                 except Exception:
                     continue
-        if not pending:
+        harness = MCPService.harness_waits()
+        if not pending and not harness:
             return out
         try:
             has_python = os.path.isfile(_find_python_executable())
@@ -2294,6 +2306,11 @@ class MCPService(object):
             return [{'label': 'AI apps', 'server': MCP_SERVER_NAME, 'ok': False,
                      'need_python': True,
                      'message': 'no Python 3 found for the MCP bridge'}]
+        if harness:
+            _path, error = MCPService.deploy_bridge()
+            if error:
+                out.append({'label': 'T3Lab Harness', 'server': MCP_SERVER_NAME,
+                            'ok': False, 'message': error})
         note = MCPService.last_addin_note
         for spec, server in pending:
             try:

@@ -19,6 +19,9 @@ Releasing a new version:
 
 ## [Unreleased]
 
+### Added
+- **T3Lab Harness connects with one press.** When T3Lab Harness is on this PC, T3Lab Lite puts its bridge in place at the next Revit start; then press **Connect** in the Harness.
+
 ### Fixed
 - **Column filter popups** in tables have a solid background, so the list is easy to read over the table.
 - **Fami Transfer** tooltip says that you can tick more than one target project.

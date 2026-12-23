@@ -713,6 +713,7 @@ def test_agent_stamp():
           named('claude-ai', client='antigravity', agent_explicit=True) == 'antigravity'
           and named('claude-code', host='antigravity', client='antigravity') == 'claude-code'
           and named('local-agent-mode-x', host='antigravity', client='antigravity') == 'antigravity'
+          and named('t3lab-harness', host='claude-desktop', client='claude-desktop') == 't3lab-harness'
           and named('some-app') == 'some-app' and named('') is None)
     check('bridge: ancestors off Windows are simply unknown',
           os.name == 'nt' or BR._ancestor_images() == [])

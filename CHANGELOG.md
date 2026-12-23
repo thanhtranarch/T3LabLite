@@ -19,6 +19,8 @@ Releasing a new version:
 
 ## [Unreleased]
 
+## [2.16.0] - 2026-12-23
+
 ### Added
 - **New Agent Studio.** A bright studio room where your AI apps are plush toys with the logo of the app: they sit at the Revit desk, plan at the whiteboard and wave at the gate when they wait for your OK. One button goes to the garden. The light follows the clock of your PC. The side panel stays closed until you open tasks, objects or activity; click an agent to change its colour.
 - **Furnish the studio:** place plants, sofas, lamps, trees or a house, or describe an object and let Claude Code or Codex design it with your own plan.

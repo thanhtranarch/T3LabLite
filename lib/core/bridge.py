@@ -85,7 +85,7 @@ from concurrent.futures import ThreadPoolExecutor
 # and Revit would look "not reachable". Never use a proxy for it.
 _LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
-BRIDGE_VERSION = '2.15.1'
+BRIDGE_VERSION = '2.16.0'
 
 PORT_MIN, PORT_MAX = 48884, 48894
 PROBE_TIMEOUT = 1.0    # /health probe per port (run in parallel)

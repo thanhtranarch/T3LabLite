@@ -200,19 +200,13 @@ visual của một cửa sổ nên **bắt buộc có QA trong Revit** trước 
 - Đổi hoặc xoá `x:Name` mà script.py đang dùng.
 - Đổi tên event handler.
 - Xoá một control chỉ vì Design System không có chỗ cho nó → `NEEDS REVIEW`.
-- Migrate file UI-locked (§7).
 - Migrate quá 2 file trong một cycle.
 
-## 7 · File UI-locked — bỏ qua hoàn toàn
+## 7 · File UI-locked — không còn (2026-12-18)
 
-Ba file dưới đây có thiết kế đã chốt riêng và **không thuộc phạm vi routine**:
-
-- `T3Lab.extension/lib/GUI/Tools/DWGManagement.xaml`
-- `T3Lab.extension/lib/GUI/Tools/ExportManager.xaml`
-- `T3Lab.extension/lib/GUI/Tools/T3LabAssistant.xaml`
-
-Liệt kê trong BASELINE với trạng thái `LOCKED`, điểm `—`, không tính vào Overall Score.
-Việc gỡ khoá là quyết định của user, không phải của routine.
+Chủ repo gỡ khoá cả ba file từng bị khoá (`DWGManagement.xaml`, `ExportManager.xaml`,
+`T3LabAssistant.xaml`); chúng thuộc phạm vi routine như mọi tool. Riêng Assistant
+phải luôn là dock pane của Revit và giữ màu qua `RevitTheme.py` (light/dark).
 
 ## 8 · Regression gate
 
@@ -246,4 +240,4 @@ python3 dev/audit_t3.py --file <path>   # soi một file, luôn soi đầy đủ
 ```
 
 Luật script kiểm tra tự động: xem `.claude/rules/new-tool-standard.md` §2.
-File UI-locked (§7) được bỏ qua hoàn toàn.
+Không còn file UI-locked (§7).

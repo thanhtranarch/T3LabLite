@@ -2,7 +2,7 @@
 """PDF Import: the PAGE column always shows the page that will be imported.
 
 The dialog needs WPF, so its two classes are lifted from the source and run on
-fakes. Run: python lite_guard/test_pdf_import.py
+fakes. Run: python3 lite_guard/test_pdf_import.py
 """
 import ast
 import io

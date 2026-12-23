@@ -4,7 +4,7 @@
 startup.py calls install() when Revit was started with T3LAB_BATCHOUT_JOB: on the
 first Idling it opens a detached COPY of the model, exports every sheet still to do,
 writes one event per step, and ends its own process. A crash here loses this process,
-not the user's session. Test: lite_guard/test_batchout_worker.py.
+not the user's session. Design §5. Test: lite_guard/test_batchout_worker.py.
 """
 from __future__ import unicode_literals
 

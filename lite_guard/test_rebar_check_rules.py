@@ -14,7 +14,7 @@ LIB_DIR = os.path.join(REPO, 'lib')
 if LIB_DIR not in sys.path:
     sys.path.insert(0, LIB_DIR)
 
-# Same coverage as dev/test_group_manager.py: the Vietnamese letters that carry a
+# Same coverage as lite_guard/test_group_manager.py: the Vietnamese letters that carry a
 # diacritic. UI text is English (rule 12), so none may reach a user-facing string.
 VN_CHARS = ("àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữự"
             "ỳýỷỹỵđ")
@@ -24,7 +24,7 @@ def _load_module(name):
     """Exec Snippets/<name>.py with the Revit and .NET imports stubbed out.
 
     Tests the shipped source rather than a copy; same technique as
-    dev/test_group_manager.py and dev/test_assembly_rules.py.
+    lite_guard/test_group_manager.py and lite_guard/test_assembly_rules.py.
     """
     class _AnyMeta(type):
         def __getattr__(cls, item):

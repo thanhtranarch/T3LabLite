@@ -3,7 +3,7 @@
 
 Only reads the open document and copies its file on disk: never saves, never syncs.
 So unsaved changes are not in the copy, and the window asks about them first.
-Test: lite_guard/test_batchout_snapshot.py.
+Design §5.2. Test: lite_guard/test_batchout_snapshot.py.
 """
 from __future__ import unicode_literals
 

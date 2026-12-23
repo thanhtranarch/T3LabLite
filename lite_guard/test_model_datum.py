@@ -3,7 +3,7 @@
 datum_sync.py), Text to Element matching, Property Line placement, Tile Layout holes.
 The shipped code runs on fake Revit geometry.
 
-Run: python lite_guard/test_model_datum.py
+Run: python3 lite_guard/test_model_datum.py
 """
 import ast
 import os
@@ -14,7 +14,7 @@ from types import SimpleNamespace as NS
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LIB = os.path.join(REPO, 'lib')
-sys.path[:0] = [LIB, os.path.join(REPO, 'dev')]
+sys.path[:0] = [LIB, os.path.join(REPO, 'lite_guard')]
 
 
 class XYZ(object):

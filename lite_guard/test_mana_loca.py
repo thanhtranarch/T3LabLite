@@ -3,7 +3,7 @@
 where the element is now, a rollback is not a success, Clear keeps the user's
 overrides. The classes are lifted out of the shipped source and run on fakes.
 
-Run: python lite_guard/test_mana_loca.py
+Run: python3 lite_guard/test_mana_loca.py
 """
 import ast
 import io

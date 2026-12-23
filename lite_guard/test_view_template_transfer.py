@@ -316,8 +316,8 @@ class XamlContractTests(unittest.TestCase):
 
     def test_ribbon_button_is_in_its_panel_layout(self):
         # Found by folder name, never by tab / panel path (test_extension_paths).
-        from core import extension_paths
-        button = extension_paths.find_bundle('ViewTemplateTransfer.pushbutton', REPO)
+        import tabdir
+        button = tabdir.find_bundle('ViewTemplateTransfer.pushbutton')
         self.assertTrue(button)
         panel = os.path.dirname(button)
         self.assertIn('- ViewTemplateTransfer', self._read(os.path.join(panel, 'bundle.yaml')))

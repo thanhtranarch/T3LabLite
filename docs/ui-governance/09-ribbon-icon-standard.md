@@ -1,6 +1,6 @@
 # 09 · Ribbon Icon Standard — T3 Gọn
 
-> Phạm vi: **toàn bộ icon trên ribbon — mọi `*.tab`** (một tab `T3Lab_Dev.tab`; 55 bundle + 4 bị khoá).
+> Phạm vi: **toàn bộ icon trên ribbon — mọi `*.tab`** (một tab `T3Lab.tab`; 55 bundle + 4 bị khoá).
 > **Khoá** đúng 4 bundle — 3 icon cloud link (logo hãng khác) + mascot T3LabAssistant: không ai được đụng vào (xem §7).
 > Ngày: 2026-12-21. Thay chuẩn "T3 Clay" (2026-12-18 → 2026-12-21) — lịch sử ở §9.
 > Chủ extension chọn qua nhiều vòng demo (duotone slate + coral → phối lại → mix cũ / mới →
@@ -22,7 +22,7 @@ Lệnh hằng ngày:
 python3 dev/build_icons.py           # sinh dark + render PNG + dải DPI
 python3 dev/build_icons.py --check   # không ghi gì, báo file nào lệch
 python3 dev/audit_icons.py --quiet   # gate (gồm cả khoá 4 icon)
-python3 dev/test_icons_t3gon.py      # test từng luật của gate
+python3 lite_guard/test_icons_t3gon.py      # test từng luật của gate
 ```
 
 Tài liệu này nói về **icon trên ribbon** (`icon.svg` / `icon.png` trong mỗi bundle).
@@ -108,8 +108,8 @@ giải mã PNG ở `icon_size * 2` rồi WPF thu ½: tier A 64 → 64 → 32 px,
 - Render bằng resvg (`dev/icons/render.js`) — deterministic. Nền trong suốt RGBA, ≤ 96 px.
 - `icon.svg` là nguồn **duy nhất**; `icon.dark.svg`, `icon.png`, `icon.dark.png` sinh bằng
   `python3 dev/build_icons.py`. Sửa tay sẽ bị build sau ghi đè, gate báo P0.
-- Máy Linux: `node_modules` trong repo chỉ có binding Windows của resvg; cài
-  `@resvg/resvg-js` ở thư mục khác rồi chạy build với `NODE_PATH=<thư mục>/node_modules`.
+- resvg không nằm trong git (từ 2026-12-23): chạy `npm install` một lần ở gốc repo trước khi build icon
+  (Windows và Linux như nhau; chỉ gate thì không cần).
 
 ### 3.1 · Nét ở mọi display scaling (2026-12-18)
 
@@ -127,7 +127,7 @@ thu ½. `.svg` bị bỏ qua (pyRevit 7.1, "Skipping SVG icon").
   gán lại.
 - 4 icon bị khoá (§7) không có trong dải — giữ ảnh của pyRevit.
 - Tắt trên một máy: env `T3LAB_NO_CRISP_ICONS=1` hoặc file `%APPDATA%\T3LabAI\ribbon_icons.disabled`;
-  lỗi ghi `%APPDATA%\T3LabAI\ribbon_icons.log`. Test: `python3 dev/test_ribbon_icons.py`.
+  lỗi ghi `%APPDATA%\T3LabAI\ribbon_icons.log`. Test: `python3 lite_guard/test_ribbon_icons.py`.
 
 ---
 
@@ -139,9 +139,9 @@ thu ½. `.svg` bị bỏ qua (pyRevit 7.1, "Skipping SVG icon").
 | `dev/icons/iconlib.py` | quét bundle, `style_of`, `strip_masks`, `to_dark`, `png_rgba` |
 | `dev/icons/render.js` | resvg → PNG |
 | `dev/build_icons.py` | sinh dark + PNG + dải DPI (§3.1) |
-| `T3Lab.extension/lib/ribbon_icons.py` | gán ô dải đúng DPI lên ribbon lúc chạy (§3.1) |
+| `lib/ribbon_icons.py` | gán ô dải đúng DPI lên ribbon lúc chạy (§3.1) |
 | `dev/audit_icons.py` | gate: `check_gon` (§2.1–2.2) · `check_outputs` · `check_coverage` · `check_frozen` (§7) |
-| `dev/test_icons_t3gon.py` | mỗi luật một test |
+| `lite_guard/test_icons_t3gon.py` | mỗi luật một test |
 | `dev/icons/frozen_icons.json` | sha256 của 4 icon bị khoá |
 
 Ảnh toàn bộ (light / dark, 64 · 32 · 24 · 16 px):

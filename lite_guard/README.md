@@ -11,7 +11,7 @@ rows for a whole release.
 
 | Step | Tool | What it does |
 |---|---|---|
-| Copy | `sync_from_dev.py` | Copies from t3lab_dev with a dry run first. Never deletes. Skips `lite_only` paths. Blocks a file that would drop a tracking hook or a ribbon layout entry. |
+| Copy | `sync_from_dev.py` | Brings dev changes over, dry run first: copies shared files, merges into files Lite changed. Never deletes. Blocks a file that would drop a tracking hook or a ribbon layout entry. |
 | Commit | `githooks/pre-commit` | Runs `guard.py --staged` and stops the commit on an error. |
 | Push / PR | `.github/workflows/lite-guard.yml` | Runs `guard.py` on GitHub, in case the hook is not installed. |
 
@@ -66,18 +66,49 @@ python lite_guard/guard.py --install-hook
 This sets `core.hooksPath` to `lite_guard/githooks` for this clone only.
 GitHub Desktop and VS Code both run the hook.
 
-## Bringing code over from t3lab_dev
+## One source: t3lab_dev
+
+A file that exists in both repositories is edited **in dev only** and comes
+here through `sync_from_dev.py`. `dev_sync.json` holds the state:
+
+| Key | Meaning |
+|---|---|
+| `commit` | the dev commit Lite is up to date with |
+| `shared` | files equal to dev's (after the path rewrites below), with a hash. `guard.py` fails when one is edited or deleted here |
+| `own` | files Lite changes on purpose, each with the reason. Dev changes are merged into them |
+| `raw` | shared files whose text still has dev paths (copied before the rewrites existed) |
+| `ahead` | files already handled past `commit`, while others still wait |
+
+Files under `lite_only` in `manifest.json` are Lite's: a dev change to one is
+only shown (`PORT`).
 
 ```
-python lite_guard/sync_from_dev.py D:/t3lab_dev lib/GUI "T3Lab.tab/Model & Datum.panel"
-python lite_guard/sync_from_dev.py D:/t3lab_dev lib/GUI "T3Lab.tab/Model & Datum.panel" --apply
+python lite_guard/sync_from_dev.py D:/t3lab_dev                      # what changed in dev
+python lite_guard/sync_from_dev.py D:/t3lab_dev --apply              # bring it over
+python lite_guard/sync_from_dev.py D:/t3lab_dev --apply lib/new.py   # a NEW or PORT file: name it
+python lite_guard/sync_from_dev.py D:/t3lab_dev --skip lib/new.py    # seen, not for Lite
+python lite_guard/sync_from_dev.py --own lib/x.py "why it differs"   # Lite's copy goes its own way
 ```
 
-- `NEW` / `CHANGED`: copied with `--apply`.
-- `BLOCKED`: not copied. Merge it by hand with the `git diff --no-index`
-  command it prints, then run `guard.py`. `--force` copies it anyway.
-- `KEEP`: only Lite has it. Left as is.
-- `SKIP`: listed under `lite_only` in `manifest.json`.
+It reads the committed `HEAD` of the dev checkout (`--ref` for another
+commit), never its unsaved edits.
+
+| Row | With `--apply` |
+|---|---|
+| `UPDATE` | shared file, copied |
+| `MERGE` | `own` file: 3-way merge, Lite's lines stay. A conflict leaves `<<<<<<<` marks; `guard.py` fails until they are settled |
+| `NEW` / `PORT` | only when named |
+| `BLOCKED` | would drop a tracking hook or a ribbon layout entry: merge by hand, then `--skip` it |
+| `GONE` | deleted in dev. Never deleted here: remove it by hand or `--skip` it |
+
+A row that is left comes back in the next run. Paths are rewritten on the way:
+`T3Lab.extension/` and `T3Lab_Dev.tab` -> Lite's layout, `dev/test_*` ->
+`lite_guard/test_*`, `docs/agents/` -> `docs/` (`REWRITES` in the script).
+Ribbon icon strips are generated from each repository's icons, so they do not
+sync. `--adopt` compares every file again, for example after an `own` file
+became equal to dev's.
+
+Tests: `python lite_guard/test_sync_from_dev.py`.
 
 **MCP Control is maintained in Lite only** (owner's decision, 2026-10-24):
 `sync_from_dev.py` never copies the MCP stack, so t3lab_dev cannot overwrite
@@ -98,12 +129,8 @@ Every other tool still comes from dev as before. The Lite-only MCP paths:
 a new tool added in dev must be ported into the Lite `server.py` by hand.
 `lib/core/jsonsafe.py` is shared by many tools and still syncs.
 
-If you copy in Explorer: replace only the sub-folders of `lib/` you are
-updating (delete `lib/GUI`, paste the dev `lib/GUI`), never `lib/` as a whole
-and never `lib/tracking/`. Replacing a whole tool folder
-(`T3Lab.tab/.../X.pushbutton`) is fine as long as the dev `script.py` still
-calls `_cpython_bootstrap.init_cpython_paths()`. Lite-only files inside a replaced sub-folder are
-lost too, so run `python lite_guard/guard.py` before you commit.
+Do not copy folders in Explorer: it brings dev paths and drops Lite's own
+lines. `guard.py` catches most of it, the sync script avoids it.
 
 ## Checks
 
@@ -122,6 +149,8 @@ python lite_guard/guard.py --staged   # what the next commit records
 - `imports`: ribbon scripts and `lib/` modules only import `lib/` modules
   that exist.
 - `xaml`: every `.xaml` file named in Python code exists.
+- `dev`: no shared file was edited or deleted here, no conflict marks are left
+  (see "One source").
 
 Errors stop the commit. Warnings (for example a layout entry with no folder)
 do not.
@@ -130,6 +159,7 @@ do not.
 
 - Added or removed a tool on purpose: `python lite_guard/guard.py --update`,
   then commit `manifest.json` with the change.
-- New Lite-only code in a file shared with dev: add a `markers` entry.
+- New Lite-only code in a file shared with dev: `sync_from_dev.py --own`, and a
+  `markers` entry when losing it would break Lite.
 - New Lite-only file or folder: add it to `lite_only`.
 - Skip the hook once: `git commit --no-verify`.

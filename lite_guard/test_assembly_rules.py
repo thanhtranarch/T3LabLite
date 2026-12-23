@@ -19,7 +19,7 @@ def _load_module(name):
     """Exec Snippets/<name>.py with the Revit and .NET imports stubbed out.
 
     Tests the shipped source rather than a copy; same technique as
-    dev/test_group_manager.py.
+    lite_guard/test_group_manager.py.
     """
     class _AnyMeta(type):
         def __getattr__(cls, item):

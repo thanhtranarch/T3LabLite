@@ -9,6 +9,7 @@ from __future__ import unicode_literals
 
 import json
 
+from core import jsonsafe            # ASCII JSON that IronPython can build too
 from Intelligence.toolhub import auth, config
 
 
@@ -47,7 +48,7 @@ class ToolHubClient(object):
                    'Content-Type': 'application/json', 'Accept': 'application/json'}
         try:
             status, text = self._http('POST', '{}/rest/v1/rpc/{}'.format(url, name),
-                                      json.dumps(params or {}), headers, config.HTTP_TIMEOUT)
+                                      jsonsafe.dumps(params or {}), headers, config.HTTP_TIMEOUT)
         except Exception as ex:
             raise ToolHubError('The Tool Hub is not reachable ({}). Working offline.'.format(ex))
         try:

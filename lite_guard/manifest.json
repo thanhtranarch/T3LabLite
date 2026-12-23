@@ -275,7 +275,8 @@
     "lib/FamilyGen/builder_report.py",
     "docs/famigen-studio-spec.md",
     "lib/FamilyGen/form_frames.py",
-    "lib/FamilyGen/spatial_check.py"
+    "lib/FamilyGen/spatial_check.py",
+    "lib/GUI/Resources/ribbon_icons"
   ],
   "ignore_imports": [
     {

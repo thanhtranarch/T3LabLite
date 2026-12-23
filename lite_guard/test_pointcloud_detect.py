@@ -13,7 +13,7 @@ The plan notes for this tool record synthetic runs ("test 11 case pass") that
 were never committed, so every tuning pass since has been unguarded — this file
 makes those cases permanent.
 
-Run:  python lite_guard/test_pointcloud_detect.py
+Run:  python3 lite_guard/test_pointcloud_detect.py
 
 Author: Tran Tien Thanh
 """
@@ -29,7 +29,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MODULE = os.path.join(REPO, 'lib', 'Services',
                       'point_cloud_analysis.py')
 
-sys.path.insert(0, os.path.join(REPO, '', "lib"))   # Snippets._compat
+sys.path.insert(0, os.path.join(REPO, "lib"))   # Snippets._compat
 
 MM_PER_FOOT = 304.8
 M = 1000.0 / MM_PER_FOOT   # one metre in Revit internal feet

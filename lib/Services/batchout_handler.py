@@ -3,24 +3,18 @@
 BatchOut External Event Handler
 ===============================
 Provides an IExternalEventHandler implementation for BatchOut (ExportManagerWindow).
-Satisfies IExternalEventHandler on both CPython 3 and IronPython 2.
-
-The .NET type name gets a per-load suffix (clr_namespace, rule S15). A fixed name only
-works while this module stays in sys.modules; once it is imported a second
-time in the same Revit session, the .NET type from the first import still
-exists and pythonnet raises "Duplicate type name within an assembly". That
-happens when a run drops the module, the engine restarts, or the
-BatchOutDialog fallback defines the handler again. BatchOut then failed on
-every click until Revit was restarted.
+Defined in lib/Services to ensure the CLR type is registered only once in PythonNet,
+preventing 'Duplicate type name within an assembly' while fully satisfying
+IExternalEventHandler on both CPython 3 and IronPython 2.
 """
 
 import sys
 import clr
 clr.AddReference('RevitAPIUI')
 from Autodesk.Revit.UI import IExternalEventHandler
+
+
 from Snippets._compat import clr_namespace   # per-load .NET type name (CLAUDE.md rule 5)
-
-
 class BatchOutEventHandler(IExternalEventHandler):
     __namespace__ = clr_namespace('BatchOut')
     """Runs queued window actions inside a valid Revit API context.

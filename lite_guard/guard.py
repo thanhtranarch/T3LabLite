@@ -31,6 +31,7 @@ from __future__ import print_function
 
 import argparse
 import ast
+import hashlib
 import io
 import json
 import os
@@ -40,6 +41,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MANIFEST = os.path.join(ROOT, 'lite_guard', 'manifest.json')
+DEV_STATE = os.path.join(ROOT, 'lite_guard', 'dev_sync.json')
 HOOKS_PATH = 'lite_guard/githooks'
 
 TAB_DIR = 'T3Lab.tab'
@@ -399,6 +401,35 @@ def check_xaml(tree, report):
                         path, lineno, name))
 
 
+# ── check: files shared with t3lab_dev ───────────────────────────────────────
+
+def dev_hash(raw):
+    """Short hash of a shared file, CRLF/LF alike."""
+    if b'\0' not in raw[:8192]:
+        raw = raw.replace(b'\r\n', b'\n')
+    return hashlib.sha256(raw).hexdigest()[:12]
+
+
+def check_dev(tree, state, manifest, report):
+    """A shared file is edited in dev and comes over with sync_from_dev.py."""
+    only = tuple(p.rstrip('/') for p in manifest.get('lite_only', []))
+    merged = sorted(set(state['own']) | set(
+        p for p in tree.files() if any(p == o or p.startswith(o + '/') for o in only)))
+    if hasattr(tree, 'prefetch'):
+        tree.prefetch(list(state['shared']) + merged)
+    for path, want in sorted(state['shared'].items()):
+        raw = tree.read(path)
+        if raw is None:
+            report.error('dev', '{} is gone; it comes from t3lab_dev. On purpose: take it out of '
+                                'lite_guard/dev_sync.json'.format(path))
+        elif dev_hash(raw) != want:
+            report.error('dev', '{} was edited here, but it comes from t3lab_dev. Make the change in dev '
+                                'and sync, or: python lite_guard/sync_from_dev.py --own "{}" "why"'.format(path, path))
+    for path in merged:
+        if re.search(r'^<{7} |^>{7} ', _text(tree.read(path)) or '', re.M):
+            report.error('dev', '{} still has <<<<<<< conflict marks'.format(path))
+
+
 # ── staged deletions (information only) ─────────────────────────────────────
 
 def staged_deletions():
@@ -414,6 +445,9 @@ def run_checks(tree, manifest):
     check_tools(tree, manifest, report)
     check_imports(tree, manifest, report)
     check_xaml(tree, report)
+    if os.path.exists(DEV_STATE):
+        with io.open(DEV_STATE, encoding='utf-8') as fh:
+            check_dev(tree, json.load(fh), manifest, report)
     return report
 
 

@@ -1,6 +1,6 @@
 """Auto Join keeps an element that lies inside another one visible.
 
-Run: python lite_guard/test_auto_join_embedded.py
+Run: python3 lite_guard/test_auto_join_embedded.py
 Executes the shipped join_service functions against a simulated join API: the
 fake tracks which element cuts which, and an element that is cut by the element
 it sits inside reports no volume left — the "element disappeared" symptom.

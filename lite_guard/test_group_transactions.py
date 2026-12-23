@@ -1,6 +1,6 @@
 """Exercise shipped Group Manager operations with transaction/model doubles.
 
-Run: python lite_guard/test_group_transactions.py
+Run: python3 lite_guard/test_group_transactions.py
 This does not simulate Revit failure finalizers or PythonNet.
 """
 import os
@@ -81,7 +81,7 @@ class GroupTransactionTests(unittest.TestCase):
 
     @staticmethod
     def set_workset(_doc, element, _workset_id):
-        """Stands in for Snippets._workset.set_element_workset (dev/test_workset_ops.py)."""
+        """Stands in for Snippets._workset.set_element_workset (lite_guard/test_workset_ops.py)."""
         if element.get_Parameter(1).Set(2):
             return True, 'Moved'
         return False, 'Workset parameter rejected the value'

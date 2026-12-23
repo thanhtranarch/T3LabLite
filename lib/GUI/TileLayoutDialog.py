@@ -1595,7 +1595,7 @@ class TileLayoutWindow(T3WPFWindow):
         win.MinHeight = 620
         win.UseLayoutRounding = True
         win.SnapsToDevicePixels = True
-        win.Background = self.FindResource("T3.Surface")
+        win.Background = self.FindResource("T3.Glass.Window")
         win.FontFamily = self.FindResource("T3.Font")
         try:
             win.Owner = self

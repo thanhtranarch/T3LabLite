@@ -16,7 +16,7 @@ import sys
 import tempfile
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-LIB = os.path.join(REPO, 'T3Lab.extension', 'lib')
+LIB = os.path.join(REPO, 'lib')
 if not os.path.isdir(LIB):
     LIB = os.path.join(REPO, 'lib')         # T3LabLite layout
 sys.path.insert(0, LIB)

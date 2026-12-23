@@ -10,7 +10,7 @@ this runs on any CPython 3 without .NET. Checks:
   * without a protector, keys stay plaintext (dev boxes, other tests)
   * a blob another account wrote (unprotect fails) reads as None, not garbage
 
-Run:  python lite_guard/test_settings_secrets.py
+Run:  python3 lite_guard/test_settings_secrets.py
 Exit code 0 = all pass.
 """
 from __future__ import unicode_literals

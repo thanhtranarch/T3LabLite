@@ -2,7 +2,7 @@
 """CPython 3 test for Services/bg_theme_service.py: a refused background, a
 rolled-back 3D background and an unsaved theme are reported, not swallowed.
 
-Run:  python lite_guard/test_bg_theme.py
+Run:  python3 lite_guard/test_bg_theme.py
 Exit 0 = all pass. Fakes only, no Revit.
 """
 import builtins

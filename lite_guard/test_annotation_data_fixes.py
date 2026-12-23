@@ -3,7 +3,7 @@
 ManaContains, ManaPara, Dim Text): functions are cut out of the source and run
 on fakes, no Revit.
 
-Run: python lite_guard/test_annotation_data_fixes.py
+Run: python3 lite_guard/test_annotation_data_fixes.py
 """
 import ast
 import io

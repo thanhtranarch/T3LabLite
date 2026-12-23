@@ -11,16 +11,16 @@ Order: lowest class first; a waiting call moves up one class every AGING_S so
 nobody starves; within a class the agent served longest ago goes first (round
 robin), then arrival order. Classes come from the bridge's `t3lab/lane` stamp.
 
-Pure Python for IronPython 2.7 / 3.4 and CPython. Docs: docs/agents/conductor.md.
-Test: dev/test_conductor.py.
+Pure Python for IronPython 2.7 / 3.4 and CPython. Docs: docs/conductor.md.
+Test: lite_guard/test_conductor.py.
 """
 import contextlib
 import threading
 import time
 
 CLASS_CONTROL, CLASS_LEAD, CLASS_TASK, CLASS_AUTO = 0, 1, 2, 3
-# Lanes as t3lab_dev's bridge stamps them (Lite's stamps none: every call
-# queues in the task class): lead / person, task, auto.
+# person = a client with a person watching, auto = autonomous: the two lanes
+# dev's bridge stamps. T3Lab Lite's stamps none, so its calls queue as task.
 LANE_CLASS = {'lead': CLASS_LEAD, 'person': CLASS_LEAD,
               'task': CLASS_TASK, 'auto': CLASS_AUTO}
 CONTROL_METHODS = ('initialize', 'tools/list')

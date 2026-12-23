@@ -2,7 +2,7 @@
 """Model elements from a source as specs: build_from_point_cloud (Point Cloud to
 Model, Services/point_cloud_build) and cad_to_elements (CAD to Elements,
 Snippets/_cad_plan + _cad_revit).
-Doc: docs/agents/tool-specs.md. Test: lite_guard/test_tools_create_domain.py."""
+Doc: docs/tool-specs.md. Test: lite_guard/test_tools_create_domain.py."""
 from __future__ import unicode_literals
 
 from core.tool_specs import ToolSpec

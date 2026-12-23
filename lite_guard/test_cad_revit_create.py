@@ -2,7 +2,7 @@
 """CAD / point cloud to Revit elements with a fake Revit API: level heights,
 wall types for a detected thickness, elbow search, openings and their wall,
 and FamiGen's CAD blocks (which are the same, where each copy goes).
-Run: python lite_guard/test_cad_revit_create.py
+Run: python3 lite_guard/test_cad_revit_create.py
 """
 import ast
 import io

@@ -17,7 +17,7 @@ stop_server() would no-op while the orphan keeps the port.
 import os
 import sys
 
-_HOOKS_DIR = os.path.dirname(__file__)      # T3Lab.extension/hooks
+_HOOKS_DIR = os.path.dirname(__file__)      # hooks
 _EXT_DIR   = os.path.dirname(_HOOKS_DIR)    # T3Lab.extension
 _LIB_DIR   = os.path.join(_EXT_DIR, 'lib')
 for _p in (_EXT_DIR, _LIB_DIR):

@@ -17,6 +17,8 @@ import unittest
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LIB = os.path.join(REPO, 'lib')
 sys.path.insert(0, LIB)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import tabdir                                         # noqa: E402  (bundles by folder name)
 os.environ['APPDATA'] = tempfile.mkdtemp(prefix='famigen_studio_')
 
 from FamilyGen import guidance                        # noqa: E402
@@ -350,7 +352,7 @@ class SchemaExtrasTests(unittest.TestCase):
         self.assertEqual({c for c, _ in fs.CATEGORY_GUIDE}, set(fs.SUPPORTED_CATEGORIES))
 
     def test_every_category_has_a_spec_and_template_rows_are_valid(self):
-        folder = os.path.join(REPO, 'T3Lab.tab', 'Standards & Families.panel', 'FamiGen.pushbutton', 'prompts')
+        folder = tabdir.bundle_path('FamiGen.pushbutton', 'prompts')
         for category in fs.SUPPORTED_CATEGORIES:
             path = os.path.join(folder, guidance.category_slug(category) + '.md')
             self.assertTrue(os.path.isfile(path), category)
@@ -852,7 +854,7 @@ class MeaningTests(unittest.TestCase):
             self.assertIn(block, prompt)
         rules = fs.schema_contract()['meaning_rules']
         self.assertEqual(rules['roles']['values'], list(fs.ROLES))
-        folder = os.path.join(REPO, 'T3Lab.tab', 'Standards & Families.panel', 'FamiGen.pushbutton', 'prompts')
+        folder = tabdir.bundle_path('FamiGen.pushbutton', 'prompts')
         for name in os.listdir(folder):
             with open(os.path.join(folder, name), encoding='utf-8') as handle:
                 self.assertIn('## MEANING, SOLID / HOLLOW, JOINTS', handle.read(), name)
@@ -1035,16 +1037,10 @@ class RibbonButtonTests(unittest.TestCase):
 
     def test_the_button_is_known_by_its_own_names_only(self):
         # Services/tool_discovery turns every `from GUI.<X>Dialog import` in a
-        # script into keywords for that button. FamiGen borrowed a helper from
-        # GUI.ManaSelectDialog and "Mana Select" then matched two tools, so the
-        # Assistant opened neither.
+        # script into keywords for that button; FamiGen borrowed a helper from
+        # GUI.ManaSelectDialog and "Mana Select" then matched two tools.
         from Services import tool_discovery as discovery
-        script = os.path.join(os.path.dirname(LIB), 'T3Lab.tab',
-                              'Standards & Families.panel', 'FamiGen.pushbutton', 'script.py')
-        if not os.path.isfile(script):          # t3lab_dev: one T3Lab_Dev.tab
-            sys.path.insert(0, os.path.join(REPO, 'dev'))
-            import tabdir
-            script = tabdir.bundle_path('FamiGen.pushbutton', 'script.py')
+        script = tabdir.bundle_path('FamiGen.pushbutton', 'script.py')
         title, _doc, xamls = discovery._read_meta(script)
         self.assertEqual(title, 'FamiGen')
         self.assertEqual(xamls, ['FamiGen'])

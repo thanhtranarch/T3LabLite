@@ -2,7 +2,7 @@
 """
 CPython 3 tests for "Opus teaches Qwen via MCP" (Part E).
 
-Run:  python lite_guard/test_mcp_teacher.py
+Run:  python3 lite_guard/test_mcp_teacher.py
 Exit 0 = all pass. Plain asserts, no Revit/WPF needed.
 
 Covers the pure/testable seams of the teaching-capture pipeline:

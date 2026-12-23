@@ -19,7 +19,8 @@ for _p in (_EXT_DIR, _LIB_DIR):
 try:
     from core import paths as _mcp_paths
     _auto = _mcp_paths.load_settings().get('auto_start_mcp')
-    if _auto is None or _auto:
+    # Never in BatchOut's export process: an AI app must not reach the model copy.
+    if (_auto is None or _auto) and not os.environ.get('T3LAB_BATCHOUT_JOB'):
         from Services.mcp_service import MCPService
         # DocumentCreated runs on Revit's UI thread — a valid API context —
         # so the ExternalEvent for model-editing tools can be (re)created.

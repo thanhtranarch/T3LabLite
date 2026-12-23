@@ -65,6 +65,22 @@ jobs:
         run: python3 lite_guard/test_batchout_sheet_sets.py
       - name: Test BatchOut selection (tally, row checkboxes, view type filter, PDF24 row state)
         run: python3 lite_guard/test_batchout_selection.py
+      - name: Test the BatchOut PDF step and the protected export (second Revit, no Revit needed)
+        run: |
+          python3 lite_guard/test_batchout_delivery.py
+          python3 lite_guard/test_batchout_job.py
+          python3 lite_guard/test_batchout_worker.py
+          python3 lite_guard/test_batchout_supervisor.py
+          python3 lite_guard/test_batchout_snapshot.py
+          python3 lite_guard/test_batchout_isolated.py
+          python3 lite_guard/test_batchout_remote.py
+          python3 lite_guard/test_batchout_native_exports.py
+          python3 lite_guard/test_batchout_live_progress.py
+          python3 lite_guard/test_batchout_summary.py
+          python3 lite_guard/test_startup_worker_mode.py
+          python3 lite_guard/test_pdf_post.py
+          python3 lite_guard/test_pdf_rewrite.py
+          python3 lite_guard/test_pdf_post_cli.py
       - name: Test Clone Drawing (imports, XAML names, Pick in model keeps the window modal)
         run: python3 lite_guard/test_clone_drawing_import.py
       - name: Test MCP Control's AutoCAD tab (t3lab-autocad client configs)

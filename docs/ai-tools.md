@@ -25,7 +25,7 @@ the read-only list, the Assistant subsets and prompt (`lib/Intelligence/`), the 
 
 | Tool | From | Notes |
 |---|---|---|
-| `export_sheets` | BatchOut | PDF / DWG / DXF / DGN by Revit sheet set, numbers, prefix; BatchOut profiles and naming; every file checked |
+| `export_sheets` | BatchOut | PDF / DWG / DXF / DGN by Revit sheet set, numbers, prefix; BatchOut profiles and naming; every file checked; `isolated: true` exports in a second Revit and returns a `job_id` to poll ([batchout-pdf.md](batchout-pdf.md)) |
 | `rebar_wizard`, `inspect_rebar`, `rebar_tools`, `export_bvbs` | Rebar Wizard, Rebar Check, Cast Unit, Clone Drawing, BVBS Export | |
 | `sync_views`, `generate_room_views` | View Sync, SheetGen | |
 | `auto_join`, `room_to_floor`, `rehost_to_level`, `cut_wall_openings`, `create_door_thresholds` | Auto Join, Finish Floors, Wall Adjust Base, Wall Cut Profile | `room_to_floor` was hand-written in `server.py`; it is a spec now (same argument names, plus offset / structural / boundary) |

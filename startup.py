@@ -11,6 +11,9 @@ trong pythonnet trước khi chạy tới dòng code T3Lab nào, và Revit chỉ
 "The type initializer for 'Delegates' threw an exception". IronPython không
 cần DLL đó, nên ở đây vẫn kiểm được, tìm ra lý do thật và nói bằng lời.
 
+Started by BatchOut as its export process (T3LAB_BATCHOUT_JOB): only the export
+runs, none of the steps below (lib/Services/batchout_worker.py).
+
 Responsibilities:
   0. Fix pyRevit's PYREVIT_CPYVERSION ("3.12.3" -> "3123") so '#! python3'
      tools can start at all (startup_fix_cpyversion.py).
@@ -489,6 +492,21 @@ def _install_python_then_connect(service):
         _log("MCP bridge: Python was not installed: %s" % exc)
 
 
+def run_batchout_worker():
+    """True when this Revit was started by BatchOut to export a copy of a model
+    (lib/Services/batchout_worker.py): then nothing else of T3Lab runs here."""
+    folder = os.environ.get("T3LAB_BATCHOUT_JOB")
+    if not folder:
+        return False
+    try:
+        memory = _load_lib_module("ribbon_memory")     # also puts lib on sys.path
+        from Services import batchout_worker
+        batchout_worker.install(memory._uiapp(_revit_handle()), folder)
+    except Exception as exc:
+        _log("BatchOut export process not started: %s" % exc)
+    return True
+
+
 def main():
     # ─── 0. FIX: "The input string '3.12.3' was not in a correct format" ───────
     try:
@@ -672,4 +690,8 @@ def main():
         pass
 
 
+# No dialog, patch or server in a Revit nobody sits at.
+if run_batchout_worker():
+    def main():
+        pass
 main()

@@ -2826,18 +2826,29 @@
                                             <CheckBox x:Name="pdf_hide_unreferenced_tags" Content="Hide unreferenced view tags" Margin="0,4,0,16"/>
 
                                             <TextBlock Style="{StaticResource T3.BodyStrong}" Text="Output Settings" Foreground="{StaticResource T3.Ink}" Margin="0,0,0,12"/>
-                                            <TextBlock Style="{StaticResource T3.Caption}" Text="PDF Engine" Foreground="{StaticResource T3.TextSecondary}" Margin="0,0,0,4"/>
-                                            <ComboBox x:Name="pdf_engine" SelectedIndex="0"
-                                                      Style="{StaticResource T3.ComboBox}" Margin="0,0,0,4" HorizontalAlignment="Stretch"
-                                                      SelectionChanged="pdf_engine_changed"
-                                                      ToolTip="Revit (built-in) uses Revit's PDF export. PDF24 printer prints each sheet to the PDF24 Creator printer and saves it in the output folder.">
-                                                <ComboBoxItem Content="Revit (built-in)"/>
-                                                <ComboBoxItem Content="PDF24 printer"/>
-                                            </ComboBox>
-                                            <TextBlock Style="{StaticResource T3.Caption}" x:Name="pdf24_status" Foreground="{StaticResource T3.TextSecondary}"
-                                                       TextWrapping="Wrap" Margin="0,0,0,8" Visibility="Collapsed"/>
                                             <CheckBox x:Name="pdf_view_links_blue" Content="View links in blue" Margin="0,4"/>
                                             <CheckBox x:Name="combine_pdf" Content="Combine all sheets into single PDF" Margin="0,4"/>
+                                            <Expander x:Name="pdf_advanced" Header="Advanced" IsExpanded="False"
+                                                      Style="{StaticResource T3.Expander}" Margin="0,8,0,0">
+                                                <StackPanel Margin="0,8,0,0">
+                                                    <CheckBox x:Name="pdf_isolated" Margin="0,4"
+                                                              Content="Protect this Revit session (export in a second Revit)"
+                                                              ToolTip="Revit keeps working if a sheet crashes the PDF export. Uses the last saved version of the model and needs memory for a second Revit. PDF only."/>
+                                                    <CheckBox x:Name="pdf_optimise" Margin="0,4,0,8" IsChecked="True"
+                                                              Content="Make PDF files smaller (no loss of quality)"
+                                                              ToolTip="Removes repeated data from the PDF. Lines, text, images and layers stay as Revit wrote them; if a check fails, Revit's own file is kept."/>
+                                                    <TextBlock Style="{StaticResource T3.Caption}" Text="PDF Engine" Foreground="{StaticResource T3.TextSecondary}" Margin="0,0,0,4"/>
+                                                    <ComboBox x:Name="pdf_engine" SelectedIndex="0"
+                                                              Style="{StaticResource T3.ComboBox}" Margin="0,0,0,4" HorizontalAlignment="Stretch"
+                                                              SelectionChanged="pdf_engine_changed"
+                                                              ToolTip="Revit (built-in) uses Revit's PDF export. PDF24 printer prints each sheet to the PDF24 Creator printer and saves it in the output folder.">
+                                                        <ComboBoxItem Content="Revit (built-in)"/>
+                                                        <ComboBoxItem Content="PDF24 printer"/>
+                                                    </ComboBox>
+                                                    <TextBlock Style="{StaticResource T3.Caption}" x:Name="pdf24_status" Foreground="{StaticResource T3.TextSecondary}"
+                                                               TextWrapping="Wrap" Margin="0,0,0,8" Visibility="Collapsed"/>
+                                                </StackPanel>
+                                            </Expander>
                                         </StackPanel>
                                     </Grid>
                                 </Border>
@@ -3331,6 +3342,9 @@
                                                                         <Trigger Property="Text" Value="Not exported">
                                                                             <Setter Property="Foreground" Value="{StaticResource T3.Danger.Text}"/>
                                                                         </Trigger>
+                                                                        <Trigger Property="Text" Value="Exported - check">
+                                                                            <Setter Property="Foreground" Value="{StaticResource T3.Warning.Text}"/>
+                                                                        </Trigger>
                                                                         <Trigger Property="Text" Value="Skipped">
                                                                             <Setter Property="Foreground" Value="{StaticResource T3.Warning.Text}"/>
                                                                         </Trigger>
@@ -3416,6 +3430,14 @@
 
                 <!-- Right: Action buttons -->
                 <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <Button x:Name="stop_button"
+                            Content="Stop"
+                            Style="{StaticResource T3.Button.Secondary}"
+                            Click="stop_export_clicked"
+                            ToolTip="Stop after the current sheet. Files already exported are kept."
+                            Margin="0,0,8,0"
+                            Visibility="Collapsed"/>
+
                     <Button x:Name="back_button"
                             Content="Back"
                             Style="{StaticResource T3.Button.Secondary}"

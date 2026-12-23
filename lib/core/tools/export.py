@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """Export tools as specs: export_sheets (BatchOut PDF / DWG / DXF / DGN, Services/sheet_export).
-Doc: docs/agents/sheet-export.md. Test: dev/test_sheet_export.py."""
+Doc: docs/ai-tools.md. Test: lite_guard/test_sheet_export.py."""
 from __future__ import unicode_literals
 
 from core.tool_specs import ToolSpec
@@ -10,6 +10,9 @@ from core.tools._common import MAX_ROWS
 def export_sheets(doc, args):
     from Services import sheet_export as se
 
+    if args.get('job_id'):
+        from Services import batchout_remote
+        return batchout_remote.poll(args['job_id'])
     fmt = '{}'.format(args.get('format') or '').strip().lower()
     if fmt not in se.FORMATS:
         return {'error': 'format must be one of: {}.'.format(', '.join(se.FORMATS))}
@@ -69,6 +72,12 @@ def export_sheets(doc, args):
             out['export_setup'] = s['export_setup'] or None
         return out
 
+    if args.get('isolated'):
+        from Services import batchout_remote
+        out.pop('expected')
+        out.update(batchout_remote.start(doc, fmt, picked, folder, s))
+        return out
+
     res = se.export(doc, fmt, picked, folder, s)
     failed = [{'sheet': r['number'], 'reason': r['reason']} for r in res['rows']
               if r['status'] != 'Exported']
@@ -110,6 +119,9 @@ SPECS = [
             'export_setup': {'type': 'string', 'description': 'DWG/DXF/DGN setup in the model.'},
             'report': {'type': 'boolean', 'description': 'Write the BatchOut report file.'},
             'dry_run': {'type': 'boolean', 'description': 'List what would be exported.'},
+            'isolated': {'type': 'boolean', 'description': (
+                'Second Revit on a copy of the last saved model; returns job_id.')},
+            'job_id': {'type': 'string', 'description': 'Poll an isolated export.'},
         },
         required=['format'], effect='file', placement=('export', 'essential'),
         verify=('files',),

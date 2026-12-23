@@ -74,6 +74,7 @@ if lib_dir not in sys.path:
 from Snippets._compat import disposing, eid_value, make_eid
 from core.paths import user_data_path
 from Services import batchout_report, batchout_profiles, batchout_refs, batchout_pdf24
+from Services import batchout_delivery, batchout_job, batchout_safe
 from Services.SheetManager.viewsheet_sets_service import ViewSheetSetsService
 from Services.batchout_report import DEFAULT_COLUMNS as REPORT_DEFAULT_COLUMNS
 
@@ -119,7 +120,7 @@ except Exception:
 # Crash breadcrumbs are per-machine state under %APPDATA%\T3LabAI\batchout: the
 # marker is fsync'd around EVERY native export call = one OneDrive upload per
 # sheet in Documents. Bad Geometry findings (checks/badgeometry_check.py) live in
-# %APPDATA%\T3LabAI\diagnostics for the same reason; dev/test_user_data_moves.py
+# %APPDATA%\T3LabAI\diagnostics for the same reason; lite_guard/test_user_data_moves.py
 # keeps both sides on the same path.
 CRASH_MARKER_NAME = '_export_crash_marker.json'
 CRASH_HISTORY_NAME = '_export_crash_history.json'
@@ -428,10 +429,11 @@ class ViewItem(_Reactive):
 
 
 # Queue row states: ExportManager.xaml colours the PROGRESS cell by this exact
-# text (dev/test_batchout_live_progress.py).
+# text (lite_guard/test_batchout_live_progress.py).
 QUEUE_QUEUED = "Queued"
 QUEUE_EXPORTING = "Exporting..."
 QUEUE_EXPORTED = "Exported"
+QUEUE_CHECK = "Exported - check"
 QUEUE_FAILED = "Failed"
 QUEUE_SKIPPED = "Skipped"
 QUEUE_NOT_EXPORTED = "Not exported"
@@ -487,6 +489,8 @@ class ExportPreviewItem(object):
         self.OutputFile = ''  # set on a confirmed export; read by the report
         self.Source = item    # rows are matched by item: two views may share a name
         self.Reason = ''
+        # Report columns, PDF only (batchout_report.build_rows)
+        self.ModelSource = self.Engine = self.SafeMode = self.PdfSize = self.PdfNote = ''
         self.Format = format_name
         self.Size = size
         self.Orientation = orientation
@@ -565,6 +569,8 @@ class ExportProfile(object):
         self.ImageSettings = None
         # "Revit" (doc.Export) or "PDF24" (PDF24 Creator printer, Services/batchout_pdf24.py)
         self.PDFEngine = "Revit"
+        self.Isolated = None        # export in a second Revit (GUI/BatchOutIsolated.py)
+        self.OptimisePDF = None
 
         self.DWGVersion = "AutoCAD 2013"
         self.CADExportSetup = "Use setup from file"
@@ -610,6 +616,8 @@ class ExportProfile(object):
             'PDFViewLinksBlue': self.PDFViewLinksBlue,
             'CombinePDF': self.CombinePDF,
             'PDFEngine': self.PDFEngine,
+            'Isolated': self.Isolated,
+            'OptimisePDF': self.OptimisePDF,
             'PDFAutoDetectSize': self.PDFAutoDetectSize,
             'IFCVersionIndex': self.IFCVersionIndex,
             'ImageSettings': self.ImageSettings,
@@ -728,6 +736,8 @@ class ExportManagerWindow(T3WPFWindow):
             self.export_items = []
             self._sheet_set_ids = None      # element ids of the ticked sheet sets, None = no filter
             self._export_running = False
+            self._isolated = None           # running protected export
+            self.pdf_isolated.IsChecked = batchout_job.ISOLATED_DEFAULT
             self.selection_mode = "sheets"  # "sheets" or "views"
             self.profiles = []  # List of ExportProfile objects
             self._filling_profiles = False
@@ -956,6 +966,8 @@ class ExportManagerWindow(T3WPFWindow):
 
     def _window_closing_save_setup(self, sender, e):
         """Closing hook — persist settings so the next session starts where the user left off."""
+        if getattr(self, '_isolated', None) is not None:
+            self._isolated.detach()     # the second Revit goes on; offered again next time
         self.save_latest_setup()
 
     def _window_closed_dispose(self, sender, e):
@@ -1046,6 +1058,8 @@ class ExportManagerWindow(T3WPFWindow):
         profile.PDFViewLinksBlue = self.pdf_view_links_blue.IsChecked if self.pdf_view_links_blue.IsChecked is not None else False
         profile.CombinePDF = self.combine_pdf.IsChecked if self.combine_pdf.IsChecked is not None else False
         profile.PDFEngine = self._pdf_engine()
+        profile.Isolated = bool(self.pdf_isolated.IsChecked)
+        profile.OptimisePDF = bool(self.pdf_optimise.IsChecked)
         profile.PDFAutoDetectSize = bool(self.pdf_auto_detect_size.IsChecked)
         profile.IFCVersionIndex = int(self.ifc_version.SelectedIndex)
         profile.ImageSettings = dict(
@@ -1117,6 +1131,10 @@ class ExportManagerWindow(T3WPFWindow):
             self.pdf_view_links_blue.IsChecked = profile.PDFViewLinksBlue
             self.combine_pdf.IsChecked = profile.CombinePDF
             self.pdf_engine.SelectedIndex = 1 if profile.PDFEngine == "PDF24" else 0
+            if profile.Isolated is not None:
+                self.pdf_isolated.IsChecked = bool(profile.Isolated)
+            if profile.OptimisePDF is not None:
+                self.pdf_optimise.IsChecked = bool(profile.OptimisePDF)
             if profile.PDFAutoDetectSize is not None:
                 self.pdf_auto_detect_size.IsChecked = bool(profile.PDFAutoDetectSize)
             if profile.IFCVersionIndex is not None:
@@ -1554,28 +1572,8 @@ class ExportManagerWindow(T3WPFWindow):
             logger.debug("Could not read bad-geometry list: {}".format(ex))
             return []
 
-    # Categories carrying the spline solids behind "SilSolver::eval ... Hermite
-    # surface" crashes (SPH bath sheets). Fallback for the 'categories' rung
-    # when the Bad Geometry check named nothing.
-    SUSPECT_CATEGORIES = (
-        DB.BuiltInCategory.OST_PlumbingFixtures,
-        DB.BuiltInCategory.OST_SpecialityEquipment,
-        DB.BuiltInCategory.OST_GenericModel,
-        DB.BuiltInCategory.OST_Casework,
-        DB.BuiltInCategory.OST_Furniture,
-    )
-
-    # Cumulative mitigations, ordered by how much of the drawing they destroy —
-    # least first. We climb only past a rung PROVEN to crash (each failure costs
-    # a Revit session + cloud reopen), so few attempts matter.
-    # 'wireframe' is second: it hides NOTHING and skips hidden-line removal /
-    # face tessellation, where every fatal journal signature comes from
-    # (facetFaceWithSpecifiedAlgorithm, silhouette edges, SilSolver::eval).
-    # Hides first would have emptied interior elevations (30-Jul crash, SPH
-    # ELEVATIONS 3, 4).
-    # NOTE: history stores an INDEX (`safe_level`) — reordering invalidates old
-    # levels; markers also record the NAME (`safe_rung`).
-    SAFE_LADDER = ('elements', 'wireframe', 'coarse', 'categories', 'links')
+    # Rungs and what they do: Services/batchout_safe.py. History stores the INDEX.
+    SAFE_LADDER = batchout_job.SAFE_LADDER
 
     def _next_safe_level(self, sheet_number, fmt):
         """Rung to start on: one above the highest rung that already crashed (0 if none)."""
@@ -1598,168 +1596,19 @@ class ExportManagerWindow(T3WPFWindow):
         return self._next_safe_level(sheet_number, fmt) >= len(self.SAFE_LADDER)
 
     def _begin_safe_mode(self, sheet, level, fmt=None):
-        """Open a TransactionGroup, apply every SAFE_LADDER rung up to `level`,
-        return (group, level_used) for the caller to roll back; (None, level)
-        if nothing changed. (24-Jul journal.1084: Coarse alone still crashed
-        sheet 1402.)"""
-        views = []
-        try:
-            for vid in sheet.GetAllPlacedViews():
-                view = self.doc.GetElement(vid)
-                if view is not None and not view.IsTemplate:
-                    views.append(view)
-        except Exception as ex:
-            logger.error("Could not read placed views: {}".format(ex))
-        if not views:
-            return None, level
-
-        group = trans = None
-        try:
-            group = DB.TransactionGroup(self.doc, "BatchOut safe-mode export")
-            group.Start()
-            trans = Transaction(self.doc, "Simplify views for safe export")
-            trans.Start()
-
-            applied = []
-            # A rung that changes nothing (e.g. 'elements' with no report) must
-            # not waste a session: keep climbing until something applies.
-            top = min(level, len(self.SAFE_LADDER) - 1)
-            rung = 0
-            while rung <= top or not applied:
-                if rung >= len(self.SAFE_LADDER):
-                    break
-                changed = self._apply_safe_rung(self.SAFE_LADDER[rung], views)
-                if changed:
-                    applied.append("{}={}".format(self.SAFE_LADDER[rung], changed))
-                rung += 1
-
-            trans.Commit()
-            level_used = max(0, rung - 1)
-
-            if not applied:
-                group.RollBack()
-                logger.warning("Safe mode on '{}': nothing could be changed.".format(
-                    sheet.SheetNumber))
-                return None, level_used
-
-            logger.warning("Safe mode L{} on '{}': {} (rolled back after export).".format(
-                level_used, sheet.SheetNumber, ", ".join(applied)))
-            # Also in the completion dialog: the file may miss content or
-            # hidden-line cleanup.
-            self._note_safe_mode(sheet.SheetNumber, fmt,
-                                 self.SAFE_LADDER[level_used], applied)
-            return group, level_used
-        except Exception as ex:
-            logger.error("Could not enter safe mode: {}".format(ex))
-            # A group cannot roll back around a transaction that is still open.
-            if trans is not None and trans.HasStarted() and not trans.HasEnded():
-                trans.RollBack()
-            if group is not None:
-                try:
-                    group.RollBack()
-                except Exception:
-                    pass
-            return None, level
-
-    def _apply_safe_rung(self, rung, views):
-        """Apply one rung across `views`; returns the change count. Needs an open Transaction."""
-        changed = 0
-
-        if rung == 'elements':
-            # Surgical: only what the Bad Geometry check named.
-            bad_ids = self._bad_geometry_ids()
-            if not bad_ids:
-                return 0
-            for view in views:
-                hideable = List[DB.ElementId]()
-                for eid in bad_ids:
-                    try:
-                        element = self.doc.GetElement(eid)
-                        if element is None or element.IsHidden(view):
-                            continue
-                        if not element.CanBeHidden(view):
-                            continue
-                        hideable.Add(eid)
-                    except Exception:
-                        continue
-                if hideable.Count:
-                    try:
-                        view.HideElements(hideable)
-                        changed += hideable.Count
-                    except Exception as ex:
-                        logger.debug("HideElements failed on {}: {}".format(view.Id, ex))
-
-        elif rung == 'categories':
-            # Reaches geometry inside a RevitLink (linked ids can't go to
-            # HideElements; category visibility propagates) and works without a
-            # Bad Geometry run. Check's categories first, else SUSPECT_CATEGORIES.
-            cat_ids = self._bad_geometry_category_ids()
-            if not cat_ids:
-                cat_ids = []
-                for bic in self.SUSPECT_CATEGORIES:
-                    try:
-                        category = DB.Category.GetCategory(self.doc, bic)
-                        if category is not None:
-                            cat_ids.append(category.Id)
-                    except Exception:
-                        continue
-            for view in views:
-                for cat_id in cat_ids:
-                    try:
-                        if not view.CanCategoryBeHidden(cat_id):
-                            continue
-                        if view.GetCategoryHidden(cat_id):
-                            continue
-                        view.SetCategoryHidden(cat_id, True)
-                        changed += 1
-                    except Exception as ex:
-                        logger.debug("SetCategoryHidden failed on {}: {}".format(
-                            view.Id, ex))
-
-        elif rung == 'links':
-            # Every crash journal shows RVT-link graphics regenerating right before death
-            for view in views:
-                hideable = List[DB.ElementId]()
-                try:
-                    links = FilteredElementCollector(self.doc, view.Id) \
-                        .OfClass(DB.RevitLinkInstance) \
-                        .ToElements()
-                except Exception:
-                    continue
-                for link in links:
-                    try:
-                        if not link.IsHidden(view) and link.CanBeHidden(view):
-                            hideable.Add(link.Id)
-                    except Exception:
-                        continue
-                if hideable.Count:
-                    try:
-                        view.HideElements(hideable)
-                        changed += hideable.Count
-                    except Exception as ex:
-                        logger.debug("Hiding links failed on {}: {}".format(view.Id, ex))
-
-        elif rung == 'coarse':
-            # Blunt: simpler family solids (alone insufficient for sheet 1402)
-            for view in views:
-                try:
-                    if view.DetailLevel != DB.ViewDetailLevel.Coarse:
-                        view.DetailLevel = DB.ViewDetailLevel.Coarse
-                        changed += 1
-                except Exception as ex:
-                    logger.debug("DetailLevel not settable on {}: {}".format(view.Id, ex))
-
-        elif rung == 'wireframe':
-            # Most direct: skips hidden-line removal; hides nothing (see SAFE_LADDER)
-            for view in views:
-                try:
-                    if view.DisplayStyle != DB.DisplayStyle.Wireframe:
-                        view.DisplayStyle = DB.DisplayStyle.Wireframe
-                        changed += 1
-                except Exception as ex:
-                    logger.debug("DisplayStyle not settable on {}: {}".format(view.Id, ex))
-
-        return changed
+        """(group, level_used) for the caller to roll back; group None when nothing changed."""
+        group, used, applied = batchout_safe.begin(
+            self.doc, sheet, level, self._bad_geometry_ids(), self._bad_geometry_category_ids())
+        if group is None:
+            logger.warning("Safe mode on '{}': nothing could be changed.".format(
+                sheet.SheetNumber))
+            return None, used
+        logger.warning("Safe mode L{} on '{}': {} (rolled back after export).".format(
+            used, sheet.SheetNumber, ", ".join(applied)))
+        # Also in the completion dialog: the file may miss content or
+        # hidden-line cleanup.
+        self._note_safe_mode(sheet.SheetNumber, fmt, self.SAFE_LADDER[used], applied)
+        return group, used
 
     def _bad_geometry_category_ids(self):
         """Category ids of the elements the Bad Geometry check flagged for THIS model."""
@@ -1793,13 +1642,7 @@ class ExportManagerWindow(T3WPFWindow):
         return ids
 
     def _end_safe_mode(self, group):
-        """Always roll back — safe mode must never leave the model modified."""
-        if group is None:
-            return
-        try:
-            group.RollBack()
-        except Exception as ex:
-            logger.error("Safe-mode rollback FAILED: {} — undo manually".format(ex))
+        batchout_safe.end(group)
 
     def _begin_hide_images(self, element, group):
         """Hide the Raster Images category on `element` (sheet or view) and its
@@ -1911,6 +1754,8 @@ class ExportManagerWindow(T3WPFWindow):
             if not number:
                 continue
             for fmt, box in self._format_checkboxes():
+                if fmt == "PDF" and getattr(self, '_isolated', None) is not None:
+                    continue        # a crash in the second Revit costs nothing here
                 try:
                     if not box.IsChecked or not self._is_known_fatal(number, fmt):
                         continue
@@ -1942,14 +1787,6 @@ class ExportManagerWindow(T3WPFWindow):
                         "rolls it back so your model is left untouched. Each rung "
                         "is tried once; if it still crashes the next run "
                         "escalates automatically.")
-        try:
-            if self.export_pdf.IsChecked and self.combine_pdf.IsChecked:
-                message += ("\n\nNote: Combine PDF puts every sheet in ONE native "
-                            "call, so a crash there loses the whole combined file. "
-                            "Uncheck Combine to export these individually.")
-        except Exception:
-            pass
-
         SAFE_OPT, FULL_OPT, SKIP_OPT = "Use Safe Mode", "Full Fidelity", "Skip Them"
         message += "\n\nSkip Them leaves those files out of this export."
         choice = choose(message, ([SAFE_OPT] if recoverable else []) + [FULL_OPT, SKIP_OPT],
@@ -1962,8 +1799,7 @@ class ExportManagerWindow(T3WPFWindow):
             # SAFE_OPT or closed: safest choice that still exports everything
             self._safe_mode = bool(recoverable)
 
-    # Rungs that REMOVE content ('wireframe'/'coarse' only change how it is drawn)
-    LOSSY_RUNGS = ('categories', 'links')
+    LOSSY_RUNGS = batchout_job.LOSSY_RUNGS
 
     def _note_safe_mode(self, sheet_number, fmt, rung, applied):
         """Record a safe-mode export for the completion dialog."""
@@ -3206,6 +3042,8 @@ class ExportManagerWindow(T3WPFWindow):
 
     def update_export_preview_if_needed(self):
         """Refresh the Queue preview list when on tab 2."""
+        if self._export_running:
+            return                      # the queue shows the run
         try:
             if self.main_tabs.SelectedIndex == 2:
                 if self.selection_mode == "sheets":
@@ -3573,8 +3411,11 @@ class ExportManagerWindow(T3WPFWindow):
         ShowDialog disabled Revit's windows, so only painting gets through.
         Modeless: inside ExternalEvent.Execute, with input live, re-entrancy is
         the fatal 0xc0000005 class, so pump only while _begin_live_progress
-        holds the input lock.
+        holds the input lock. T3LAB_BATCHOUT_NO_PUMP=1 turns it off, to rule it
+        out on a machine that still crashes.
         """
+        if os.environ.get('T3LAB_BATCHOUT_NO_PUMP') == '1':
+            return
         if self.modeless:
             lock = getattr(self, '_input_lock', None)
             if lock is None or not lock.active:
@@ -3664,6 +3505,15 @@ class ExportManagerWindow(T3WPFWindow):
             self._safe_applied = []
             self._reset_run_state()
 
+            self._isolated = None
+            if self.export_pdf.IsChecked and self._pdf_engine() == "Revit":
+                folder = os.path.join(output_folder, "PDF") if split_by_format else output_folder
+                plan = self._plan_protected_export(selected_items, folder)
+                if plan == 'cancel':
+                    self.status_text.Text = "Export cancelled"
+                    return
+                self._isolated = plan if plan != 'session' else None
+
             # Known-fatal sheets: offer safe mode once, before anything runs.
             self._ask_safe_mode(selected_items)
 
@@ -3693,12 +3543,11 @@ class ExportManagerWindow(T3WPFWindow):
                 GC.Collect()
                 GC.WaitForPendingFinalizers()
 
-            if self.export_pdf.IsChecked:
+            if self.export_pdf.IsChecked and self._isolated is None:
                 folder = os.path.join(output_folder, "PDF") if split_by_format else output_folder
                 if not os.path.exists(folder):
                     os.makedirs(folder)
-                count = self.export_to_pdf(
-                    page_order if self.combine_pdf.IsChecked else selected_items, folder)
+                count = self.export_to_pdf(selected_items, folder, page_order)
                 total_exported += confirmed_count(
                     "PDF", count, 1 if self.combine_pdf.IsChecked else len(selected_items))
 
@@ -3737,64 +3586,11 @@ class ExportManagerWindow(T3WPFWindow):
                 count = self.export_to_images(selected_items, folder)
                 total_exported += confirmed_count("Images", count, len(selected_items))
 
-            # Revit gets its input back before the summary dialog asks anything.
-            self._end_live_progress()
-            report_note = self._write_export_report(output_folder)
-
-            if not total_exported:
-                outcome = "No exports confirmed"
-            elif self._failed_items or self._skipped_fatal:
-                outcome = "Export finished with issues"
-            else:
-                outcome = "Export complete"
-            summary = "{}: {} output(s) confirmed".format(outcome, total_exported)
-            if self._failed_items:
-                summary += " ({} issue report(s))".format(len(self._failed_items))
-            if self._skipped_fatal:
-                summary += " ({} skipped)".format(len(self._skipped_fatal))
-            self.status_text.Text = summary
-            self._update_progress(100, summary)
-            self.next_button.IsEnabled = True
-            self.back_button.IsEnabled = True
-
-            # Name every skipped/safe-mode/unconfirmed item: a quietly missing or
-            # simplified file is the failure the user cannot see.
-            skip_note = ""
-            if self._skipped_fatal:
-                skip_note = (
-                    "\n\nSKIPPED — these crashed Revit on an earlier run:\n  {}\n\n"
-                    "The crash is inside Revit's own renderer (faceting of the "
-                    "views on these sheets), not BatchOut. Fix the offending "
-                    "geometry, export them from Revit 2026, or delete\n{}\nto "
-                    "let BatchOut try them again.".format(
-                        "\n  ".join(self._skipped_fatal), self._crash_history_file))
-
-            safe_note = ""
-            if self._safe_applied:
-                safe_note = (
-                    "\n\nSAFE MODE was used for:\n  {}\n\nThe model itself was "
-                    "left untouched (rolled back). Review these files before "
-                    "issuing them.".format("\n  ".join(self._safe_applied)))
-
-            run_notes = getattr(self, '_run_notes', None)
-            if run_notes:
-                safe_note += "\n\nCHECK THESE FILES:\n  {}".format("\n  ".join(run_notes))
-
-            fail_note = ""
-            if self._failed_items:
-                shown = self._failed_items[:20]
-                fail_note = "\n\nEXPORT NOT CONFIRMED for:\n  {}".format("\n  ".join(shown))
-                if len(self._failed_items) > len(shown):
-                    fail_note += "\n  ...and {} more".format(
-                        len(self._failed_items) - len(shown))
-                fail_note += ("\n\nFull errors are in the pyRevit output log. Some "
-                              "view/format pairs simply cannot be exported by Revit "
-                              "(e.g. a schedule to DWG) and will always fail here.")
-
-            if confirm("{}{}{}{}{}\n\nDo you want to open the output folder?".format(
-                              summary, fail_note, safe_note, skip_note, report_note),
-                       title=outcome, ok_text="Open Folder", cancel_text="Not Now", owner=self):
-                os.startfile(output_folder)
+            if self._isolated is not None:
+                # Runs on a timer from here; _finish_export comes when it is done.
+                self._start_protected_export(output_folder, total_exported)
+                return
+            self._finish_export(output_folder, total_exported)
 
         except Exception as ex:
             logger.error("Export failed: {}".format(ex))
@@ -3811,11 +3607,115 @@ class ExportManagerWindow(T3WPFWindow):
             self.back_button.IsEnabled = True
         finally:
             # Unfreeze (frozen in go_next) on every exit path, early returns too
+            running = getattr(self, '_isolated', None)
+            if running is not None and not running.started:
+                running.discard()           # stopped before the second Revit was needed
+                running = self._isolated = None
             try:
-                self._end_live_progress()
+                if running is None:
+                    self._end_live_progress()
             finally:
-                self._export_running = False
+                self._export_running = running is not None
+                self.next_button.IsEnabled = self.back_button.IsEnabled = running is None
                 self.IsEnabled = True
+
+    def _finish_export(self, output_folder, total_exported):
+        """Report, summary and "open folder" at the end of a run."""
+        # Revit gets its input back before the summary dialog asks anything.
+        self._end_live_progress()
+        report_note = self._write_export_report(output_folder)
+
+        if not total_exported:
+            outcome = "No exports confirmed"
+        elif self._failed_items or self._skipped_fatal:
+            outcome = "Export finished with issues"
+        else:
+            outcome = "Export complete"
+        summary = "{}: {} output(s) confirmed".format(outcome, total_exported)
+        if self._failed_items:
+            summary += " ({} issue report(s))".format(len(self._failed_items))
+        if self._skipped_fatal:
+            summary += " ({} skipped)".format(len(self._skipped_fatal))
+        self.status_text.Text = summary
+        self._update_progress(100, summary)
+        self.next_button.IsEnabled = True
+        self.back_button.IsEnabled = True
+
+        # Name every skipped/safe-mode/unconfirmed item: a quietly missing or
+        # simplified file is the failure the user cannot see.
+        skip_note = ""
+        if self._skipped_fatal:
+            skip_note = (
+                "\n\nSKIPPED — these crashed Revit on an earlier run:\n  {}\n\n"
+                "The crash is inside Revit's own renderer (faceting of the "
+                "views on these sheets), not BatchOut. Fix the offending "
+                "geometry, export them from Revit 2026, or delete\n{}\nto "
+                "let BatchOut try them again.".format(
+                    "\n  ".join(self._skipped_fatal), self._crash_history_file))
+
+        safe_note = ""
+        if self._safe_applied:
+            safe_note = (
+                "\n\nSAFE MODE was used for:\n  {}\n\nThe model itself was "
+                "left untouched (rolled back). Review these files before "
+                "issuing them.".format("\n  ".join(self._safe_applied)))
+
+        run_notes = getattr(self, '_run_notes', None)
+        if run_notes:
+            safe_note += "\n\nCHECK THESE FILES:\n  {}".format("\n  ".join(run_notes))
+
+        fail_note = ""
+        if self._failed_items:
+            shown = self._failed_items[:20]
+            fail_note = "\n\nEXPORT NOT CONFIRMED for:\n  {}".format("\n  ".join(shown))
+            if len(self._failed_items) > len(shown):
+                fail_note += "\n  ...and {} more".format(
+                    len(self._failed_items) - len(shown))
+            fail_note += ("\n\nFull errors are in the pyRevit output log. Some "
+                          "view/format pairs simply cannot be exported by Revit "
+                          "(e.g. a schedule to DWG) and will always fail here.")
+
+        if confirm("{}{}{}{}{}\n\nDo you want to open the output folder?".format(
+                          summary, fail_note, safe_note, skip_note, report_note),
+                   title=outcome, ok_text="Open Folder", cancel_text="Not Now", owner=self):
+            os.startfile(output_folder)
+
+    # ── Protected export (second Revit): GUI/BatchOutIsolated.py ──
+
+    def _plan_protected_export(self, items, output_folder):
+        """'session', 'cancel', or a prepared IsolatedExport. Runs before the queue moves."""
+        from GUI import BatchOutIsolated
+        wanted = bool(self.pdf_isolated.IsChecked)
+        if not wanted:
+            fatal = [str(i.SheetNumber) for i in items if self._is_known_fatal(i.SheetNumber, "PDF")]
+            wanted = bool(fatal) and BatchOutIsolated.ask_for_fatal(self, fatal)
+        if not wanted:
+            return 'session'
+        return BatchOutIsolated.prepare(self, items, output_folder)
+
+    def _start_protected_export(self, output_folder, total_exported):
+        def done(count):
+            self._isolated = None
+            self._export_running = False
+            self.next_button.IsEnabled = self.back_button.IsEnabled = True
+            self._finish_export(output_folder, total_exported + count)
+        lock = getattr(self, '_input_lock', None)
+        if lock is not None and lock.active:
+            lock.release()                  # Revit is free while the second one works
+        self._isolated.start(done)
+
+    def stop_export_clicked(self, sender, e):
+        if self._isolated is not None:
+            self._isolated.stop()
+
+    def _offer_resume(self, sender, e):
+        """First time the window is shown: a protected export that was cut off."""
+        try:
+            self.ContentRendered -= self._offer_resume
+            from GUI import BatchOutIsolated
+            BatchOutIsolated.offer_resume(self)
+        except Exception as ex:
+            logger.warning("Unfinished exports could not be checked: {}".format(ex))
 
     def _write_export_report(self, output_folder):
         """Write this run's report into the output folder; returns a line for the summary.
@@ -4109,308 +4009,419 @@ class ExportManagerWindow(T3WPFWindow):
             except Exception as ex:
                 logger.debug("{} not supported in Revit {}: {}".format(prop, REVIT_VERSION, ex))
 
-    def export_to_pdf(self, items, output_folder):
-        """Export items (sheets or views) to PDF (combined or one file per item)."""
+    def export_to_pdf(self, items, output_folder, page_order=None):
+        """Export items (sheets or views) to PDF. `page_order`: the user's order, which a
+        combined PDF keeps while `items` puts the sheets that crashed before last.
+
+        Returns the number of files that reached the output folder. Combine exports
+        one sheet per native call and joins the files afterwards: a sheet that fails
+        costs its page, not the file, and the crash marker names it."""
+        import shutil
+        import tempfile
+        work = None
         try:
-            import time
-            import glob
-
+            order = list(page_order or items)
             self._sync_item_labels(items, "PDF")
-
             if self._pdf_engine() == "PDF24":
-                return self._export_pdf_with_pdf24(items, output_folder)
+                return self._export_pdf_with_pdf24(
+                    order if self.combine_pdf.IsChecked else items, output_folder)
+            combine = bool(self.combine_pdf.IsChecked)
+            if combine and os.environ.get('T3LAB_BATCHOUT_NATIVE_COMBINE') == '1':
+                return self._export_pdf_native_combined(order, output_folder)
 
-            combine_pdf = self.combine_pdf.IsChecked
-
-            exported_count = 0
-
-            if combine_pdf:
-                included_items = []
-                try:
-                    # ONE native call: a fatal sheet kills the whole job, but pages
-                    # are only dropped if the user chose to skip known-fatal ones.
-                    element_ids = List[DB.ElementId]()
-                    for item in items:
-                        number = getattr(item, 'SheetNumber', None)
-                        if number and self._skip_fatal and self._is_known_fatal(number, "PDF"):
-                            self._note_skipped_fatal(item, "PDF")
-                            continue
-                        element, label = self._element_of(item)
-                        if element is None:
-                            self._note_failure(item, "PDF",
-                                               "row is neither a sheet nor a view")
-                            continue
-                        element_ids.Add(element.Id)
-                        included_items.append(item)
-
-                    if element_ids.Count == 0:
-                        logger.warning("Combined PDF skipped: nothing left to export.")
-                        return 0
-
-                    # Only rows included in the native call can become successful.
-                    for item in included_items:
-                        self.update_export_item_progress(item, "PDF", 50, "Exporting...")
-                    self._update_progress(
-                        int(self._overall_counter * 100.0 / max(1, self._overall_total)),
-                        "Exporting combined PDF with {} items...".format(len(included_items)))
-                    first_element, first_name = self._element_of(included_items[0])
-                    last_element, last_name = self._element_of(included_items[-1])
-                    if not hasattr(included_items[0], 'Sheet'):
-                        first_name = first_name[:20]
-                    if not hasattr(included_items[-1], 'Sheet'):
-                        last_name = last_name[:20]
-                    filename = self._safe_name("{}-{}_Combined".format(first_name, last_name))
-                    filename = self._reserve_filename(output_folder, filename, ".pdf")
-                    expected_file = os.path.join(output_folder, filename + ".pdf")
-                    before_output = self._native_output_stamp(expected_file)
-
-                    pdf_options = PDFExportOptions()
-                    pdf_options.Combine = True
-                    pdf_options.FileName = filename
-
-                    # Keep linework under transparent filled regions from dropping
-                    self._apply_pdf_quality(pdf_options)
-
-                    if self.api_adapter:
-                        pdf_options = self.api_adapter.configure_pdf_options(
-                            pdf_options,
-                            hide_ref_planes=self.pdf_hide_ref_planes.IsChecked,
-                            hide_scope_boxes=self.pdf_hide_scope_boxes.IsChecked,
-                            hide_crop_boundaries=self.pdf_hide_crop_boundaries.IsChecked,
-                            hide_unreferenced_tags=self.pdf_hide_unreferenced_tags.IsChecked
-                        )
-                    self._apply_pdf_view_options(pdf_options)
-
-                    is_auto = self.pdf_auto_detect_size.IsChecked
-                    manual_size = self.pdf_paper_size.SelectedItem.Content if self.pdf_paper_size.SelectedItem else "Use Sheet Size"
-                    
-                    if not is_auto and manual_size != "Use Sheet Size":
-                        try:
-                            pdf_options.PaperFormat = self.get_paper_format_enum(manual_size)
-                        except Exception as ex:
-                            logger.debug("Failed to set combined PDF paper format: {}".format(ex))
-                            
-                        try:
-                            pdf_options.PaperOrientation = DB.PageOrientationType.Landscape if self.pdf_landscape.IsChecked else DB.PageOrientationType.Portrait
-                        except Exception as ex:
-                            logger.debug("Failed to set combined PDF orientation: {}".format(ex))
-                            
-                        # Zoom only when PaperFormat is not Default
-                        try:
-                            if self.pdf_fit_to_page.IsChecked:
-                                pdf_options.ZoomType = DB.ZoomType.FitToPage
-                            else:
-                                pdf_options.ZoomType = DB.ZoomType.Zoom
-                                pdf_options.ZoomPercentage = 100
-                        except Exception as ex:
-                            logger.debug("Failed to set combined PDF zoom: {}".format(ex))
-                    else:
-                        # Default format: Revit uses the sheet size
-                        try:
-                            pdf_options.PaperFormat = DB.ExportPaperFormat.Default
-                        except Exception as ex:
-                            logger.debug("Failed to set combined PDF paper format to Default: {}".format(ex))
-
-                    # Breadcrumb names the job, not the sheet (uncheck Combine to pinpoint).
-                    self._write_crash_marker(filename, "PDF-combined",
-                                             self._raster_level_for(None) or "Presentation")
-
-                    try:
-                        if self.api_adapter:
-                            export_result = self.api_adapter.export_pdf(output_folder, filename, element_ids, pdf_options)
-                        else:
-                            # Export(folder, IList<ElementId>, options): no name argument,
-                            # the filename comes from PDFExportOptions.FileName
-                            export_result = self.doc.Export(output_folder, element_ids, pdf_options)
-                    finally:   # also when Revit refused: it did not crash
-                        self._clear_crash_marker()
-                    if not export_result:
-                        raise RuntimeError(
-                            "Revit reported an incomplete combined PDF export. Any output file was kept.")
-
-                    if self._confirm_native_output(expected_file, before_output):
-                        exported_count = 1
-                        self._overall_counter += len(included_items)
-                        self._update_progress(
-                            int(self._overall_counter * 100.0 / max(1, self._overall_total)),
-                            "PDF combined: {} sheets exported".format(len(included_items))
-                        )
-                        for item in included_items:
-                            self.update_export_item_progress(item, "PDF", 100)
-                    else:
-                        # One call for every page: no file means none exported
-                        for item in included_items:
-                            self._note_failure(item,
-                                               "PDF", "combined PDF produced no new or updated nonempty output")
-
-                except Exception as ex:
-                    logger.error("Error exporting combined PDF: {}".format(ex))
-                    for item in included_items:
-                        self._note_failure(item,
-                                           "PDF", "combined PDF failed: {}".format(ex))
-
-            else:
-                sheets_since_gc = 0
+            work = tempfile.mkdtemp(prefix="t3lab_pdf_")
+            stem = self._combined_stem(order) if combine else None
+            if combine and stem is None:
                 for item in items:
-                    safe_group = None
-                    element_name = str(getattr(item, 'SheetNumber', 'Unknown'))
-                    try:
-                        element, element_name = self._element_of(item)
-                        if element is None:
-                            self._note_failure(item, "PDF",
-                                               "row is neither a sheet nor a view")
-                            continue
-
-                        # Known fatal: safe mode while a rung is left, else still
-                        # exported (queued last) rather than silently dropped.
-                        safe_level = None
-                        if self._is_known_fatal(item.SheetNumber, "PDF"):
-                            if self._skip_fatal:
-                                self._note_skipped_fatal(item, "PDF")
-                                continue
-                            if self._safe_mode and not self._safe_ladder_exhausted(
-                                    item.SheetNumber, "PDF"):
-                                safe_group, safe_level = self._begin_safe_mode(
-                                    element, self._next_safe_level(item.SheetNumber, "PDF"),
-                                    fmt="PDF")
-                            if safe_group is None:
-                                logger.warning(
-                                    "'{}' crashed Revit's PDF exporter before and "
-                                    "is being exported without mitigation.".format(
-                                        item.SheetNumber))
-
-                        self.update_export_item_progress(item, "PDF", 50, "Exporting...")
-                        self._update_progress(
-                            int(self._overall_counter * 100.0 / max(1, self._overall_total)),
-                            "Exporting {} to PDF...".format(element_name)
-                        )
-
-                        filename = self._export_name(item)
-
-                        if filename.lower().endswith('.pdf'):
-                            filename = filename[:-4]
-
-                        # Unique per run: plans may share a name and overwrite each other
-                        filename = self._reserve_filename(output_folder, filename, ".pdf")
-
-                        # mtime now (one stat, no folder glob) to detect a fresh write
-                        expected_file = os.path.join(output_folder, filename + ".pdf")
-                        prev_mtime = os.path.getmtime(expected_file) if os.path.exists(expected_file) else None
-                        started_at = time.time()
-
-                        pdf_options = PDFExportOptions()
-                        # Combine=True even for one sheet: with False Revit ignores FileName
-                        pdf_options.Combine = True
-                        pdf_options.FileName = filename
-
-                        # Full quality (keeps linework under transparent filled regions);
-                        # only a sheet that crashed the rasteriser starts one rung lower.
-                        raster_level = self._raster_level_for(item.SheetNumber)
-                        self._apply_pdf_quality(pdf_options, raster_level)
-
-                        if self.api_adapter:
-                            pdf_options = self.api_adapter.configure_pdf_options(
-                                pdf_options,
-                                hide_ref_planes=self.pdf_hide_ref_planes.IsChecked,
-                                hide_scope_boxes=self.pdf_hide_scope_boxes.IsChecked,
-                                hide_crop_boundaries=self.pdf_hide_crop_boundaries.IsChecked,
-                                hide_unreferenced_tags=self.pdf_hide_unreferenced_tags.IsChecked
-                            )
-                        self._apply_pdf_view_options(pdf_options)
-
-                        is_auto = self.pdf_auto_detect_size.IsChecked
-                        manual_size = self.pdf_paper_size.SelectedItem.Content if self.pdf_paper_size.SelectedItem else "Use Sheet Size"
-                        
-                        sheet_size = None
-                        sheet_orientation = None
-                        
-                        if (is_auto or manual_size == "Use Sheet Size") and hasattr(item, 'Sheet'):
-                            detected_size, detected_orientation = self.get_sheet_paper_size_and_orientation(item.Sheet)
-                            sheet_size = detected_size
-                            sheet_orientation = detected_orientation
-                        else:
-                            sheet_size = manual_size
-                            sheet_orientation = "Landscape" if self.pdf_landscape.IsChecked else "Portrait"
-                            
-                        if sheet_size and sheet_size != "Use Sheet Size":
-                            try:
-                                pdf_options.PaperFormat = self.get_paper_format_enum(sheet_size)
-                            except Exception as ex:
-                                logger.debug("Failed to set individual PDF paper format: {}".format(ex))
-                                
-                            try:
-                                pdf_options.PaperOrientation = DB.PageOrientationType.Landscape if sheet_orientation == "Landscape" else DB.PageOrientationType.Portrait
-                            except Exception as ex:
-                                logger.debug("Failed to set individual PDF orientation: {}".format(ex))
-                                
-                            try:
-                                if self.pdf_fit_to_page.IsChecked:
-                                    pdf_options.ZoomType = DB.ZoomType.FitToPage
-                                else:
-                                    pdf_options.ZoomType = DB.ZoomType.Zoom
-                                    pdf_options.ZoomPercentage = 100
-                            except Exception as ex:
-                                logger.debug("Failed to set individual PDF zoom: {}".format(ex))
-                        else:
-                            try:
-                                pdf_options.PaperFormat = DB.ExportPaperFormat.Default
-                            except Exception as ex:
-                                logger.debug("Failed to set individual PDF paper format to Default: {}".format(ex))
-
-                        element_ids = List[DB.ElementId]()
-                        element_ids.Add(element.Id)
-
-                        # Breadcrumb: names the sheet if the native call hard-crashes Revit
-                        self._write_crash_marker(item.SheetNumber, "PDF",
-                                                 raster_level or "Presentation",
-                                                 safe_level=safe_level)
-
-                        try:
-                            if self.api_adapter:
-                                export_result = self.api_adapter.export_pdf(output_folder, filename, element_ids, pdf_options)
-                            else:
-                                # no name argument: see the combined branch
-                                export_result = self.doc.Export(output_folder, element_ids, pdf_options)
-                        finally:   # also when Revit refused: it did not crash
-                            self._clear_crash_marker()
-
-                        if not export_result:
-                            raise RuntimeError("Revit reported PDF export failure; any output file was kept for review")
-
-                        # Polls for the file (no fixed sleep or glob: fast on OneDrive)
-                        if self._verify_export(expected_file, prev_mtime, started_at, ".pdf"):
-                            exported_count += 1
-                            self._overall_counter += 1
-                            self._update_progress(
-                                int(self._overall_counter * 100.0 / max(1, self._overall_total)),
-                                "Exported {} to PDF".format(element_name)
-                            )
-                            self.update_export_item_progress(item, "PDF", 100)
-                        else:
-                            self._note_failure(item, "PDF",
-                                               "Revit wrote no PDF file")
-
-                        # Reclaim raster buffers every 10 sheets: a full GC on Revit's
-                        # heap is not free, but memory growth must be capped.
-                        sheets_since_gc += 1
-                        if sheets_since_gc >= 10:
-                            sheets_since_gc = 0
-                            GC.Collect()
-                            GC.WaitForPendingFinalizers()
-
-                    except Exception as ex:
-                        logger.error("Error exporting {} to PDF: {}".format(element_name, ex))
-                        self._note_failure(item,
-                                           "PDF", ex)
-                    finally:
-                        # Safe mode must NEVER leave the model modified.
-                        self._end_safe_mode(safe_group)
-
-            return exported_count
-
+                    self._note_failure(item, "PDF", "row is neither a sheet nor a view")
+                return 0
+            delivery = self._pdf_delivery(output_folder, work, stem)
+            keys = dict((id(item), key) for key, item in enumerate(order))
+            pairs = [(keys[id(item)], item) for item in items]
+            by_key = dict(enumerate(order))
+            exported = self._export_pdf_sheets(pairs, delivery, work if combine else output_folder)
+            delivery.close(range(len(order)))
+            if delivery.pending:
+                self._update_progress(
+                    int(self._overall_counter * 100.0 / max(1, self._overall_total)),
+                    "Combining {} sheets...".format(len(exported)) if combine
+                    else "Checking and optimising PDF files...")
+            delivery.drain(lambda ev: self._pdf_delivered(ev, by_key[ev['key']], exported),
+                           self._flush_ui)
+            return self._pdf_result(delivery, exported)
         except Exception as ex:
             logger.error("PDF export failed: {}".format(ex))
             return 0
+        finally:
+            if work is not None:
+                shutil.rmtree(work, ignore_errors=True)
+
+    def _combined_stem(self, items):
+        """'<first>-<last>_Combined', None when no row can be exported."""
+        names = []
+        for item in items:
+            element, name = self._element_of(item)
+            if element is not None:
+                names.append(name if hasattr(item, 'Sheet') else name[:20])
+        return self._safe_name("{}-{}_Combined".format(names[0], names[-1])) if names else None
+
+    def _pdf_delivery(self, output_folder, work_dir, combined_stem):
+        return batchout_delivery.Delivery(
+            output_folder, work_dir,
+            reserve=lambda stem: self._reserve_filename(output_folder, stem, ".pdf"),
+            optimise=bool(self.pdf_optimise.IsChecked), combined=combined_stem)
+
+    def _pdf_delivered(self, event, item, exported):
+        """One sheet is checked and in place (or lost): queue row, report, notes."""
+        key, row = event['key'], self._queue_row(item, "PDF")
+        if row is not None:
+            row.PdfSize, row.PdfNote = batchout_report.pdf_result(event)
+        if event['status'] == 'failed':
+            exported.discard(key)
+            self._note_failure(item, "PDF", "; ".join(event['problems']) or "no usable PDF")
+            return
+        exported.add(key)
+        self._last_output_file = event['path']
+        check = event['status'] == 'check'
+        if check:
+            self._run_notes.append("{}: {}".format(self._label_of(item), "; ".join(event['problems'])))
+        self.update_export_item_progress(item, "PDF", 100)
+        if check:
+            self.update_export_item_progress(item, "PDF", 100, QUEUE_CHECK)
+
+    def _pdf_result(self, delivery, exported):
+        """Files delivered, with a note for a combined PDF that is not whole."""
+        if not delivery.combined:
+            return len(exported)
+        if delivery.combined_path:
+            if delivery.missing:
+                self._run_notes.append("{}: {} sheet(s) are missing from the combined PDF".format(
+                    os.path.basename(delivery.combined_path), len(delivery.missing)))
+            return 1
+        if exported:
+            self._run_notes.append("The sheets could not be combined ({}); one PDF per sheet "
+                                   "was kept instead".format(delivery.combine_problem))
+        return len(exported)
+
+    def _pdf_has_content(self, item):
+        """True when the sheet holds views, so an empty page means a failed export."""
+        try:
+            return item.Sheet.GetAllViewports().Count > 0
+        except Exception:
+            return None
+
+    def _export_pdf_sheets(self, pairs, delivery, part_folder):
+        """One native call per (key, item); hands each file to `delivery`, which works
+        on it while Revit does the next one. Returns the keys that have a file."""
+        by_key = dict(pairs)
+        import time
+        exported = set()
+        sheets_since_gc = 0
+        for key, item in pairs:
+            safe_group = safe_level = None
+            fresh = False
+            element_name = str(getattr(item, 'SheetNumber', 'Unknown'))
+            try:
+                element, element_name = self._element_of(item)
+                if element is None:
+                    self._note_failure(item, "PDF",
+                                       "row is neither a sheet nor a view")
+                    continue
+
+                # Known fatal: safe mode while a rung is left, else still
+                # exported (queued last) rather than silently dropped.
+                if self._is_known_fatal(item.SheetNumber, "PDF"):
+                    if self._skip_fatal:
+                        self._note_skipped_fatal(item, "PDF")
+                        continue
+                    if self._safe_mode and not self._safe_ladder_exhausted(
+                            item.SheetNumber, "PDF"):
+                        safe_group, safe_level = self._begin_safe_mode(
+                            element, self._next_safe_level(item.SheetNumber, "PDF"),
+                            fmt="PDF")
+                    if safe_group is None:
+                        logger.warning(
+                            "'{}' crashed Revit's PDF exporter before and "
+                            "is being exported without mitigation.".format(
+                                item.SheetNumber))
+
+                self.update_export_item_progress(item, "PDF", 50, "Exporting...")
+                self._update_progress(
+                    int(self._overall_counter * 100.0 / max(1, self._overall_total)),
+                    "Exporting {} to PDF...".format(element_name)
+                )
+
+                filename = self._export_name(item)
+
+                if filename.lower().endswith('.pdf'):
+                    filename = filename[:-4]
+
+                # Unique per run: plans may share a name and overwrite each other
+                filename = self._reserve_filename(delivery.folder, filename, ".pdf")
+                stem = filename
+                if part_folder != delivery.folder:
+                    filename = '{:04d}'.format(key)      # a part of the combined PDF
+
+                # mtime now (one stat, no folder glob) to detect a fresh write
+                expected_file = os.path.join(part_folder, filename + ".pdf")
+                prev_mtime = os.path.getmtime(expected_file) if os.path.exists(expected_file) else None
+                started_at = time.time()
+
+                pdf_options = PDFExportOptions()
+                # Combine=True even for one sheet: with False Revit ignores FileName
+                pdf_options.Combine = True
+                pdf_options.FileName = filename
+
+                # Full quality (keeps linework under transparent filled regions);
+                # only a sheet that crashed the rasteriser starts one rung lower.
+                raster_level = self._raster_level_for(item.SheetNumber)
+                self._apply_pdf_quality(pdf_options, raster_level)
+
+                if self.api_adapter:
+                    pdf_options = self.api_adapter.configure_pdf_options(
+                        pdf_options,
+                        hide_ref_planes=self.pdf_hide_ref_planes.IsChecked,
+                        hide_scope_boxes=self.pdf_hide_scope_boxes.IsChecked,
+                        hide_crop_boundaries=self.pdf_hide_crop_boundaries.IsChecked,
+                        hide_unreferenced_tags=self.pdf_hide_unreferenced_tags.IsChecked
+                    )
+                self._apply_pdf_view_options(pdf_options)
+
+                is_auto = self.pdf_auto_detect_size.IsChecked
+                manual_size = self.pdf_paper_size.SelectedItem.Content if self.pdf_paper_size.SelectedItem else "Use Sheet Size"
+                
+                sheet_size = None
+                sheet_orientation = None
+                
+                if (is_auto or manual_size == "Use Sheet Size") and hasattr(item, 'Sheet'):
+                    detected_size, detected_orientation = self.get_sheet_paper_size_and_orientation(item.Sheet)
+                    sheet_size = detected_size
+                    sheet_orientation = detected_orientation
+                else:
+                    sheet_size = manual_size
+                    sheet_orientation = "Landscape" if self.pdf_landscape.IsChecked else "Portrait"
+                    
+                if sheet_size and sheet_size != "Use Sheet Size":
+                    try:
+                        pdf_options.PaperFormat = self.get_paper_format_enum(sheet_size)
+                    except Exception as ex:
+                        logger.debug("Failed to set individual PDF paper format: {}".format(ex))
+                        
+                    try:
+                        pdf_options.PaperOrientation = DB.PageOrientationType.Landscape if sheet_orientation == "Landscape" else DB.PageOrientationType.Portrait
+                    except Exception as ex:
+                        logger.debug("Failed to set individual PDF orientation: {}".format(ex))
+                        
+                    try:
+                        if self.pdf_fit_to_page.IsChecked:
+                            pdf_options.ZoomType = DB.ZoomType.FitToPage
+                        else:
+                            pdf_options.ZoomType = DB.ZoomType.Zoom
+                            pdf_options.ZoomPercentage = 100
+                    except Exception as ex:
+                        logger.debug("Failed to set individual PDF zoom: {}".format(ex))
+                else:
+                    try:
+                        pdf_options.PaperFormat = DB.ExportPaperFormat.Default
+                    except Exception as ex:
+                        logger.debug("Failed to set individual PDF paper format to Default: {}".format(ex))
+
+                element_ids = List[DB.ElementId]()
+                element_ids.Add(element.Id)
+
+                # Breadcrumb: names the sheet if the native call hard-crashes Revit
+                self._write_crash_marker(item.SheetNumber, "PDF",
+                                         raster_level or "Presentation",
+                                         safe_level=safe_level)
+
+                try:
+                    if self.api_adapter:
+                        export_result = self.api_adapter.export_pdf(part_folder, filename, element_ids, pdf_options)
+                    else:
+                        # Export(folder, ids, options): the name is options.FileName
+                        export_result = self.doc.Export(part_folder, element_ids, pdf_options)
+                finally:   # also when Revit refused: it did not crash
+                    self._clear_crash_marker()
+
+                if not export_result:
+                    raise RuntimeError("Revit reported PDF export failure; any output file was kept for review")
+
+                # Polls for the file (no fixed sleep or glob: fast on OneDrive)
+                if self._verify_export(expected_file, prev_mtime, started_at, ".pdf"):
+                    fresh = True
+                    exported.add(key)
+                    self._overall_counter += 1
+                    self._update_progress(
+                        int(self._overall_counter * 100.0 / max(1, self._overall_total)),
+                        "Exported {} to PDF".format(element_name)
+                    )
+                    row = self._queue_row(item, "PDF")
+                    if row is not None:
+                        row.Engine, row.ModelSource = "This session", "Open model"
+                        if safe_group is not None:
+                            row.SafeMode = self.SAFE_LADDER[safe_level]
+                    title = "{} - {}".format(element_name, getattr(item, 'SheetName', '')) \
+                        if hasattr(item, 'Sheet') else element_name
+                    path = self._last_output_file      # Revit may have renamed it
+                    if not delivery.combined:
+                        stem = os.path.splitext(os.path.basename(path))[0]
+                    delivery.add(key, path, stem,
+                                 title + (" [SAFE MODE]" if safe_group is not None else ""),
+                                 self._pdf_has_content(item))
+                    if not delivery.combined:
+                        self.update_export_item_progress(item, "PDF", 100)
+                else:
+                    self._note_failure(item, "PDF",
+                                       "Revit wrote no PDF file")
+
+                # Reclaim raster buffers every 10 sheets: a full GC on Revit's
+                # heap is not free, but memory growth must be capped.
+                sheets_since_gc += 1
+                if sheets_since_gc >= 10:
+                    sheets_since_gc = 0
+                    GC.Collect()
+                    GC.WaitForPendingFinalizers()
+
+            except Exception as ex:
+                logger.error("Error exporting {} to PDF: {}".format(element_name, ex))
+                self._note_failure(item,
+                                   "PDF", ex)
+            finally:
+                # Safe mode must NEVER leave the model modified.
+                self._end_safe_mode(safe_group)
+                if not fresh:
+                    delivery.fail(key)
+            for event in delivery.pump():
+                self._pdf_delivered(event, by_key[event['key']], exported)
+        return exported
+
+    def _export_pdf_native_combined(self, items, output_folder):
+        """Revit's own Combine, kept behind T3LAB_BATCHOUT_NATIVE_COMBINE=1."""
+        exported_count = 0
+        included_items = []
+        try:
+            # ONE native call: a fatal sheet kills the whole job, but pages
+            # are only dropped if the user chose to skip known-fatal ones.
+            element_ids = List[DB.ElementId]()
+            for item in items:
+                number = getattr(item, 'SheetNumber', None)
+                if number and self._skip_fatal and self._is_known_fatal(number, "PDF"):
+                    self._note_skipped_fatal(item, "PDF")
+                    continue
+                element, label = self._element_of(item)
+                if element is None:
+                    self._note_failure(item, "PDF",
+                                       "row is neither a sheet nor a view")
+                    continue
+                element_ids.Add(element.Id)
+                included_items.append(item)
+
+            if element_ids.Count == 0:
+                logger.warning("Combined PDF skipped: nothing left to export.")
+                return 0
+
+            # Only rows included in the native call can become successful.
+            for item in included_items:
+                self.update_export_item_progress(item, "PDF", 50, "Exporting...")
+            self._update_progress(
+                int(self._overall_counter * 100.0 / max(1, self._overall_total)),
+                "Exporting combined PDF with {} items...".format(len(included_items)))
+            first_element, first_name = self._element_of(included_items[0])
+            last_element, last_name = self._element_of(included_items[-1])
+            if not hasattr(included_items[0], 'Sheet'):
+                first_name = first_name[:20]
+            if not hasattr(included_items[-1], 'Sheet'):
+                last_name = last_name[:20]
+            filename = self._safe_name("{}-{}_Combined".format(first_name, last_name))
+            filename = self._reserve_filename(output_folder, filename, ".pdf")
+            expected_file = os.path.join(output_folder, filename + ".pdf")
+            before_output = self._native_output_stamp(expected_file)
+
+            pdf_options = PDFExportOptions()
+            pdf_options.Combine = True
+            pdf_options.FileName = filename
+
+            # Keep linework under transparent filled regions from dropping
+            self._apply_pdf_quality(pdf_options)
+
+            if self.api_adapter:
+                pdf_options = self.api_adapter.configure_pdf_options(
+                    pdf_options,
+                    hide_ref_planes=self.pdf_hide_ref_planes.IsChecked,
+                    hide_scope_boxes=self.pdf_hide_scope_boxes.IsChecked,
+                    hide_crop_boundaries=self.pdf_hide_crop_boundaries.IsChecked,
+                    hide_unreferenced_tags=self.pdf_hide_unreferenced_tags.IsChecked
+                )
+            self._apply_pdf_view_options(pdf_options)
+
+            is_auto = self.pdf_auto_detect_size.IsChecked
+            manual_size = self.pdf_paper_size.SelectedItem.Content if self.pdf_paper_size.SelectedItem else "Use Sheet Size"
+            
+            if not is_auto and manual_size != "Use Sheet Size":
+                try:
+                    pdf_options.PaperFormat = self.get_paper_format_enum(manual_size)
+                except Exception as ex:
+                    logger.debug("Failed to set combined PDF paper format: {}".format(ex))
+                    
+                try:
+                    pdf_options.PaperOrientation = DB.PageOrientationType.Landscape if self.pdf_landscape.IsChecked else DB.PageOrientationType.Portrait
+                except Exception as ex:
+                    logger.debug("Failed to set combined PDF orientation: {}".format(ex))
+                    
+                # Zoom only when PaperFormat is not Default
+                try:
+                    if self.pdf_fit_to_page.IsChecked:
+                        pdf_options.ZoomType = DB.ZoomType.FitToPage
+                    else:
+                        pdf_options.ZoomType = DB.ZoomType.Zoom
+                        pdf_options.ZoomPercentage = 100
+                except Exception as ex:
+                    logger.debug("Failed to set combined PDF zoom: {}".format(ex))
+            else:
+                # Default format: Revit uses the sheet size
+                try:
+                    pdf_options.PaperFormat = DB.ExportPaperFormat.Default
+                except Exception as ex:
+                    logger.debug("Failed to set combined PDF paper format to Default: {}".format(ex))
+
+            # Breadcrumb names the job, not the sheet (uncheck Combine to pinpoint).
+            self._write_crash_marker(filename, "PDF-combined",
+                                     self._raster_level_for(None) or "Presentation")
+
+            try:
+                if self.api_adapter:
+                    export_result = self.api_adapter.export_pdf(output_folder, filename, element_ids, pdf_options)
+                else:
+                    # Export(folder, IList<ElementId>, options): no name argument,
+                    # the filename comes from PDFExportOptions.FileName
+                    export_result = self.doc.Export(output_folder, element_ids, pdf_options)
+            finally:   # also when Revit refused: it did not crash
+                self._clear_crash_marker()
+            if not export_result:
+                raise RuntimeError(
+                    "Revit reported an incomplete combined PDF export. Any output file was kept.")
+
+            if self._confirm_native_output(expected_file, before_output):
+                exported_count = 1
+                self._overall_counter += len(included_items)
+                self._update_progress(
+                    int(self._overall_counter * 100.0 / max(1, self._overall_total)),
+                    "PDF combined: {} sheets exported".format(len(included_items))
+                )
+                for item in included_items:
+                    self.update_export_item_progress(item, "PDF", 100)
+            else:
+                # One call for every page: no file means none exported
+                for item in included_items:
+                    self._note_failure(item,
+                                       "PDF", "combined PDF produced no new or updated nonempty output")
+
+        except Exception as ex:
+            logger.error("Error exporting combined PDF: {}".format(ex))
+            for item in included_items:
+                self._note_failure(item,
+                                   "PDF", "combined PDF failed: {}".format(ex))
+        return exported_count
 
     PDF24_PAGE_TIMEOUT = 120.0      # s per sheet; PDF24 may start its tray app on the first
     PDF24_MAX_MISSES = 2            # sheets in a row with no file -> stop, PDF24 is not saving
@@ -5158,6 +5169,7 @@ def show_batchout_dialog():
         return None
 
     window = ExportManagerWindow()
+    window.ContentRendered += window._offer_resume
     if window.modeless:
         window.show(modal=False)
     else:

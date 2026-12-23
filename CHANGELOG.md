@@ -20,6 +20,10 @@ Releasing a new version:
 ## [Unreleased]
 
 ### Added
+- **View Template Transfer** (Views & Sheets): copy view templates from an open project or a Revit link into one or more open projects; each project is one undo step. AI apps can do it too (`transfer_view_templates`).
+- **AI apps can fix text notes:** find and replace text in the view, the picked notes or the whole model, and see each note before and after (`edit_text_notes`).
+- **Preview before an AI edit:** parameter changes, renames and text note edits take `dry_run`: T3Lab shows the before and after values and changes nothing.
+- **Batches and team recipes can name their model:** a batch runs on an open model without switching to it when none of its steps needs the view; a recipe passes the model to every step.
 - **Work on several open models at once.** An AI app can name the model on each call (`revit_document`). The call reaches that model or is refused, so a change no longer lands in another file when you or a second chat switches tabs. About 50 tools also run on a model that is open but not in front, and models in separate Revit windows run at the same time.
 - **The question before a delete names the model** when the AI app picked one.
 

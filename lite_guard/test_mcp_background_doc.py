@@ -202,6 +202,38 @@ def test_pin_state_before_consent():
     check('closed model: refused', state('delete_element', 'XYZ')[0]['reason'] == 'not_open')
     check('switch_active_document is never refused',
           state('switch_active_document', 'PRJ-A') == (None, None, False))
+    def batch(*names):
+        return srv._pin_state(uiapp, S._ToolTask(
+            'run_batch', {'steps': [{'name': n} for n in names]}, expect_document='PRJ-A'))
+
+    check('run_batch: every step doc-only -> background model',
+          batch('create_level', 'set_parameter') == (None, 'PRJ-A', True))
+    refusal, _title, _background = batch('create_level', 'create_view')
+    check('run_batch: a step that needs the view refuses all, by name',
+          refusal['nothing_ran'] and refusal['steps_needing_active_document'] == ['create_view'],
+          refusal)
+    ran = []
+    srv._batch_problem = lambda a: None
+    srv._execute_tool_in_context = lambda name, a, uiapp=None, _target=None: \
+        ran.append((name, _target)) or {'success': True}
+    saved = dict((n, sys.modules.get(n)) for n in ('Autodesk', 'Autodesk.Revit', 'Autodesk.Revit.DB'))
+    for n in saved:
+        sys.modules[n] = types.ModuleType(n)
+    group = types.SimpleNamespace(Start=lambda: None, Assimilate=lambda: None)
+    opened = []
+    sys.modules['Autodesk.Revit.DB'].TransactionGroup = lambda d, n: opened.append(d) or group
+    try:
+        srv._run_batch(other, {'steps': [{'name': 'create_level'}]}, uiapp, None)
+    finally:
+        for n, mod in saved.items():
+            if mod is None:
+                sys.modules.pop(n, None)
+            else:
+                sys.modules[n] = mod
+    check('run_batch: undo group and steps on the pinned model, not the active one',
+          opened == [other] and ran == [('create_level', (other, None))], (opened, ran))
+    del srv._batch_problem, srv._execute_tool_in_context
+
     main, content, expanded = S._confirm_for_model(('Delete 3?', 'An AI app ...', 'x'), 'PRJ-A')
     check('the question names the model', main == 'Delete 3?' and expanded == 'x'
           and content.startswith('Model: PRJ-A\n'), content)

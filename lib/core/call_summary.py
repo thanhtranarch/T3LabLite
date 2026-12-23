@@ -453,6 +453,24 @@ def _run_batch(a):
             lines)
 
 
+def _dry(describe):
+    """Say first that a dry_run call changes nothing."""
+    def described(a):
+        headline, details = describe(a)
+        return (u'Preview only, nothing is changed: ' + headline
+                if a.get('dry_run') else headline), details
+    return described
+
+
+def _edit_text_notes(a):
+    ids = _as_list(a.get('element_ids'))
+    where = (_plural(len(ids), u'text note') if a.get('element_ids') is not None else
+             u'text notes in the active view' if a.get('view_only') else
+             u'every text note in the model')
+    return u'Replace "{}" with "{}" in {}'.format(
+        _str_arg(a, 'find'), _str_arg(a, 'replace'), where), []
+
+
 def _set_parameter(a):
     return (u'Set {} = "{}" on element {}'.format(
         _str_arg(a, 'parameter_name'), _str_arg(a, 'value'),
@@ -510,9 +528,10 @@ _DESCRIBERS = {
     'close_document': _close_document,
     'check_bad_geometry': _check_bad_geometry,
     'run_batch': _run_batch,
-    'set_parameter': _set_parameter,
-    'bulk_set_parameter': _bulk_set_parameter,
-    'rename_element': _rename_element,
+    'set_parameter': _dry(_set_parameter),
+    'bulk_set_parameter': _dry(_bulk_set_parameter),
+    'rename_element': _dry(_rename_element),
+    'edit_text_notes': _dry(_edit_text_notes),
     'move_elements': _move_elements,
     'copy_elements': _copy_elements,
     'rotate_element': _rotate_element,

@@ -142,6 +142,23 @@ r = call(person, {'action': 'run', 'slug': 'loop'})
 check('a step cannot call t3lab_recipe', 'cannot call t3lab_recipe' in json.dumps(r)
       and not seen, r)
 
+real_pinned, pinned = B._handle_pinned, []
+
+
+def _capture_pinned(request, document, port, current, token, **k):
+    pinned.append((request['params']['name'], document, port))
+    return _capture(request, current, token)
+
+
+B._handle_pinned = _capture_pinned
+r = call(person, {'action': 'run', 'slug': 'mark', 'inputs': {'level': 'L1'}, 'confirm': True,
+                  'revit_document': 'Tower'})
+check('revit_document pins every step, and never reaches Revit as an argument', r.get('success')
+      and pinned == [('list_levels', 'Tower', None), ('set_parameter', 'Tower', None)]
+      and not any('revit_document' in (s[1] or {}) for s in seen), (r, pinned, seen))
+B._handle_pinned = real_pinned
+del seen[:]
+
 # Another app runs the same recipe: every step carries its name.
 other = {'port': 1, 'client': 'antigravity', 'agent_explicit': True}
 r = call(other, {'action': 'run', 'slug': 'mark', 'inputs': {'level': 'L1'}, 'confirm': True})

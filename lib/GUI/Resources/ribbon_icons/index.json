@@ -51,6 +51,7 @@
   "Text to Element": "38bb15c2aa853f81",
   "Tile Layout": "c29527dd5c9d2968",
   "ViewSync": "2071cf867458dbaf",
+  "ViewTemplateTransfer": "1d5a830750e952a5",
   "Wall Cut Profile": "ca5650cc3be63c0d",
   "Wall_Adjust Base": "7eb15dbd9fea0a24"
  },
@@ -109,6 +110,7 @@
   "Text to Element",
   "Tile Layout",
   "ViewSync",
+  "ViewTemplateTransfer",
   "Wall Cut Profile",
   "Wall_Adjust Base"
  ],

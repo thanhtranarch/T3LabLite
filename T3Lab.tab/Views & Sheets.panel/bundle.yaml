@@ -4,5 +4,6 @@ background:
 layout:
   - ViewTools
   - ManaViews
+  - ViewTemplateTransfer
   - ManaSheets
   - BatchOut

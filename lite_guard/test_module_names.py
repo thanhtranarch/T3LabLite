@@ -15,8 +15,7 @@ EXT = REPO
 LIB = os.path.join(EXT, 'lib')
 
 
-# core/tools/views.py: its transfer_view_templates is only registered with this module.
-NOT_IN_LITE = {('Snippets', 'view_template_transfer')}
+NOT_IN_LITE = set()
 
 
 def python_files(root):

@@ -123,7 +123,7 @@ DOCUMENTATION_TOOLS = frozenset([
     'add_view_to_sheet', 'apply_view_template', 'bulk_set_parameter',
     'color_elements', 'create_detail_annotation', 'create_dimension',
     'create_schedule', 'create_sheet', 'create_text_note', 'create_view',
-    'create_view_filter', 'duplicate_view', 'export_dwg', 'export_image',
+    'create_view_filter', 'duplicate_view', 'edit_text_notes', 'export_dwg', 'export_image',
     'export_sheets_pdf', 'manage_revision', 'manage_sheet', 'manage_view',
     'manage_view_template', 'place_views_on_sheets', 'rename_element',
     'revit_override_color', 'run_batch', 'set_parameter', 'tag_all_rooms',

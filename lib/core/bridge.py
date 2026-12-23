@@ -1717,7 +1717,9 @@ RECIPE_TOOL_DEF = {
         'action': {'type': 'string', 'enum': ['list', 'show', 'run']},
         'slug': {'type': 'string'},
         'inputs': {'type': 'object'},
-        'confirm': {'type': 'boolean'}},
+        'confirm': {'type': 'boolean'},
+        PIN_DOCUMENT: {'type': 'string',
+                       'description': 'Model every step runs on (default: the active one).'}},
         'required': ['action']}}
 
 
@@ -1792,9 +1794,17 @@ def _run_recipe_tool(args, current, token):
                               len(steps), ', '.join(s.get('tool') or '?' for s in steps)),
                           'confirmation_required', nothing_ran=True)
 
+    # The pin goes to each Revit step; a step that names its own model keeps it.
+    pins = dict((k, args[k]) for k in (PIN_DOCUMENT, PIN_PORT)
+                if args.get(k) not in (None, ''))
+    bridge_tools = set(t['name'] for t in BRIDGE_TOOLS)
+
     def execute(tool, arguments):
         if tool == RECIPE_TOOL:
             return {'error': 'A recipe step cannot call {}.'.format(tool)}
+        if pins and tool not in bridge_tools and not (
+                PIN_DOCUMENT in (arguments or {}) or PIN_PORT in (arguments or {})):
+            arguments = dict(arguments or {}, **pins)
         resp = _answer(_call_request(1, tool, arguments), current, token)
         result = _tool_payload(resp)
         if isinstance(result, dict):

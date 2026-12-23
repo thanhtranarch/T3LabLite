@@ -123,7 +123,7 @@ class SnowTests(unittest.TestCase):
                 self.assertEqual(json.load(f), dict(before or {}, scene='Garden'))
 
     def test_overlay_markup(self):
-        for layer in Snow.LAYERS:
+        for layer in Snow.LAYERS + tuple(Snow.scatter(l) for l in Snow.LAYERS * 20):
             size, _seconds, opacity, flakes = layer
             node = ET.fromstring(Snow.fall_xaml('#FF000000', layer))
             self.assertEqual(node.get('IsHitTestVisible'), 'False')
@@ -135,6 +135,18 @@ class SnowTests(unittest.TestCase):
             self.assertEqual(node.get('IsHitTestVisible'), 'False')
             self.assertLessEqual(height, 9)             # free space round a footer button
 
+    def test_snow_comes_and_goes_by_chance(self):
+        dry = 0
+        for _ in range(50):
+            points = Snow.weather()
+            self.assertEqual(points[0][1], points[-1][1])       # repeats without a jump
+            self.assertTrue(all(a[0] < b[0] for a, b in zip(points, points[1:])))
+            self.assertTrue(all(0 <= s <= 1 for _at, s in points))
+            dry += any(s == 0 for _at, s in points)
+        self.assertGreater(dry, 25)
+        self.assertNotEqual(Snow.weather(), Snow.weather())
+        self.assertNotEqual(Snow.scatter(Snow.LAYERS[0]), Snow.scatter(Snow.LAYERS[0]))
+
     def test_no_wpf_never_stops_a_window(self):
         self.assertFalse(Snow.attach(Window()))
         self.assertFalse(Snow.attach(None))
@@ -143,7 +155,7 @@ class SnowTests(unittest.TestCase):
         studio = agent_studio.Studio(None, None, [], None, None, folder=self.dir)
         self.assertIs(studio.act('look', {'snow': False})['snow'], False)
         self.assertFalse(Snow.is_on())
-        self.assertIs(studio.act('look', {'shape': 'Drone'})['snow'], False)    # left as it is
+        self.assertIs(studio.act('look', {'scene': 'Garden'})['snow'], False)    # left as it is
         with open(Snow.snow_file()) as f:
             self.assertTrue(json.load(f)['asked'])
         with open(os.path.join(LIB, 'core', 'agent_studio.html'), encoding='utf-8') as f:

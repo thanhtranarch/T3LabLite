@@ -119,12 +119,12 @@ class StateTests(Case):
                          ('free', self.now))
 
     def test_look_keeps_only_known_values(self):
-        look = self.studio.act('look', {'scene': 'Garden', 'shape': 'Tank', 'light': 'Night',
-                                        'show': {'names': False, 'zz': 1}, 'evil': 1})
-        self.assertEqual((look['shape'], look['light'], look['show']['names']),
-                         ('Buddy', 'Night', False))
+        look = self.studio.act('look', {'scene': 'Garden', 'follow': 1, 'shape': 'Tank', 'evil': 1})
+        self.assertEqual((look['scene'], look['follow']), ('Garden', True))
+        self.assertEqual(self.studio.act('look', {'scene': 'Moon'})['scene'], 'Studio')
+        look = self.studio.act('look', look)
         self.assertEqual(self.studio.state()['look'], look)
-        self.assertEqual(set(look), {'scene', 'shape', 'trees', 'light', 'show', 'snow'})
+        self.assertEqual(set(look), {'scene', 'follow', 'snow'})
 
     def test_colours_are_the_ones_of_agent_cursors(self):
         from core import agent_cursors
@@ -242,6 +242,13 @@ class LookTests(unittest.TestCase):
             cls.html = f.read()
         cls.css = cls.html.split('<style>')[1].split('</style>')[0]
 
+    def test_every_known_app_has_its_logo(self):
+        from core import agent_faces as F
+        alias = dict(re.findall(r"'?([\w-]+)'?:'([\w-]+)'",
+                                self.html.split('const APP={')[1].split('}')[0]))
+        for agent in F._PICKABLE:
+            self.assertTrue('id="g-app-{}"'.format(alias.get(agent, agent)) in self.html, agent)
+
     def test_no_colour_stripe_on_a_card(self):
         self.assertNotRegex(self.css, r'border-(left|right|top|inline)')
         self.assertIn('background:var(--c);color:var(--on)', self.css)
@@ -268,7 +275,7 @@ class LookTests(unittest.TestCase):
             glyphs = dict(re.findall(r'x:Key="T3\.Glyph\.([\w-]+)">F[01] ([^<]+)<', f.read()))
         icons = dict(re.findall(r'<symbol id="g-([\w-]+)"[^>]*><path[^>]* d="([^"]+)"/></symbol>',
                                 self.html))
-        for name in ('agent', 'list', 'runs', 'palette', 'close', 'add', 'delete', 'undo'):
+        for name in ('agent', 'list', 'runs', 'close', 'add', 'delete', 'undo'):
             self.assertEqual(icons[name], glyphs[name].strip(), name)
         used = set(re.findall(r"\bic\('([\w-]+)'", self.html))
         self.assertTrue(used <= set(re.findall(r'<symbol id="g-([\w-]+)"', self.html)), used)

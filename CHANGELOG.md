@@ -20,9 +20,9 @@ Releasing a new version:
 ## [Unreleased]
 
 ### Added
-- **New Agent Studio.** A bright studio room with a new look: your AI apps sit at the Revit desk, plan at the whiteboard or wait at the gate for your OK. The garden is still there (Look > Scene), and Look > Trees > Clear is lighter for a slow graphics card.
+- **New Agent Studio.** A bright studio room where your AI apps are plush toys with the logo of the app: they sit at the Revit desk, plan at the whiteboard and wave at the gate when they wait for your OK. One button goes to the garden. The light follows the clock of your PC. The side panel stays closed until you open tasks, objects or activity; click an agent to change its colour.
 - **Furnish the studio:** place plants, sofas, lamps, trees or a house, or describe an object and let Claude Code or Codex design it with your own plan.
-- **Snow theme:** snow falls in T3Lab windows and slowly piles up. It is on at first and asks once if you want to keep it; change it in BG Theme > Snow. In the garden you can draw, roll snowballs and build snowmen.
+- **Snow theme:** snow falls in T3Lab windows now and then, light or heavy, and slowly piles up. It is on at first and asks once if you want to keep it; change it in BG Theme > Snow. In the garden you can draw, roll snowballs and build snowmen.
 - **See how many tokens T3Lab uses.** MCP Control > Tokens shows each AI app for today, 7 days or 30 days, with CLI and MCP apart. Agent Studio shows today. Numbers with `~` are estimates; the app's own prompts and answers are not included. Only sizes are kept, on your PC.
 - **CLI or MCP** (MCP Control > Connect): set up Claude Code, Codex, Antigravity and GitHub Copilot to use T3Lab commands in place of the long tool list, which saves many tokens in every chat. Hybrid finds the right way for each app; CLI and MCP fix it.
 - **See which way an app came in:** Agent Cursors, Agent Studio and MCP Control say CLI or MCP.

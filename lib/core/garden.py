@@ -66,7 +66,7 @@ def _tree(leaf):
 def _pine(lights=False):
     out = [_p('trunk', (0, .8, 0), (1.1, 1.6, 1.1), '#6f4b2e', 'wood')]
     for i in range(4):
-        out.append(_p('cone', (0, .95 + i * .52, 0), (1.7 - i * .36, .95, 1.7 - i * .36),
+        out.append(_p('leaves', (0, .95 + i * .52, 0), (1.7 - i * .36, .95, 1.7 - i * .36),
                       '#2f6b46'))
     if lights:
         colors = ('#ffd36b', '#ff5a4f', '#6fc3ff')

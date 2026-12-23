@@ -108,6 +108,9 @@ jobs:
           python3 lite_guard/test_agent_studio.py
           python3 lite_guard/test_agent_runner.py
           python3 lite_guard/test_studio_log.py
+          python3 lite_guard/test_garden.py
+      - name: Test the snow theme
+        run: python3 lite_guard/test_snow.py
       - name: Test consent on the Agent Cursors bar (Allow / Deny, offer)
         run: python3 lite_guard/test_cursor_consent.py
       - name: Test the opt-in tool open timing log
@@ -146,6 +149,10 @@ jobs:
         run: python3 lite_guard/test_bridge_contract.py
       - name: Test the bridge CLI (tools, help, typed flags, verify, skill; same gate as MCP)
         run: python3 lite_guard/test_tool_cli.py
+      - name: CLI setup, connection mode and token log
+        run: |
+          python3 lite_guard/test_cli_setup.py
+          python3 lite_guard/test_token_log.py
       - name: Test Tool Hub recipes over MCP and the CLI (t3lab_recipe)
         run: python3 lite_guard/test_bridge_recipes.py
       - name: Test the read-back after a model write

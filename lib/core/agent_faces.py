@@ -119,6 +119,33 @@ def agent_style(agent):
     return (tag, custom_colors().get(color_key(agent), color))
 
 
+# ─── CLI or MCP ───────────────────────────────────────────────────────────────
+
+_via = {}           # agent -> 'CLI' | 'MCP', its last call
+
+
+def via_of(session):
+    """'CLI' / 'MCP' from the bridge's session id (cli-…, stdio-…, http-…), else ''."""
+    head = '{}'.format(session or '').split('-', 1)[0]
+    return {'cli': 'CLI', 'stdio': 'MCP', 'http': 'MCP'}.get(head, '')
+
+
+def note_via(agent, session):
+    via = via_of(session)
+    if via:
+        _via[agent] = via
+
+
+def agent_via(agent):
+    return _via.get(agent, '')
+
+
+def agent_title(agent):
+    """'Claude Code · CLI': the tag plus how its last call came in, when known."""
+    tag, via = agent_style(agent)[0], agent_via(agent)
+    return u'{} \u00b7 {}'.format(tag, via) if via and tag != via else tag
+
+
 # ─── Colours the user picked ─────────────────────────────────────────────────
 
 _cache = {'stamp': None, 'data': {}}

@@ -600,6 +600,12 @@ class T3WPFWindow(Window):
         self._install_rounded_window_clip()
         self._install_rounded_panel_clips()
         self._t3_step('clips')
+        try:
+            from GUI import Snow
+            Snow.attach(self)
+        except Exception:
+            pass
+        self._t3_step('snow')
 
         if set_owner:
             self.setup_owner()

@@ -62,12 +62,13 @@ on top of the in-Revit server's manifest):
                              so the target window is activated too).
   - t3lab_recipe          -> Tool Hub team recipes; every step is one tools/call.
 
-CLI for agents with a shell (docs/cli.md): `bridge.py tools | help | call |
-instances | verify | skill`. A CLI call takes the same path as an MCP
+CLI for agents with a shell (docs/cli.md): `bridge.py status | tools | help | call |
+instances | verify | skill | setup | tokens`. A CLI call takes the same path as an MCP
 tools/call (_answer).
 """
 
 import copy
+import functools
 import sys
 import os
 import json
@@ -215,9 +216,10 @@ HUB_TOOL, HUB_PUBLISH_TOOL = 't3lab_hub', 'hub_publish'     # docs/data-hub.md
 VERIFY_TOOL = 't3lab_verify'      # exported files on this computer (core/tool_cli.py)
 VERIFY_MAX_FILES = 2000
 TASKS_TOOL = 't3lab_tasks'         # shared task board (core/task_board.py)
+GARDEN_TOOL = 't3lab_garden'       # objects of Agent Studio (core/garden.py)
 
 # Bridge tools: a pin on them is their own argument (t3lab_hub) or meaningless.
-PINLESS_TOOLS = frozenset([HUB_TOOL, TASKS_TOOL, VERIFY_TOOL, 't3lab_recipe'])
+PINLESS_TOOLS = frozenset([HUB_TOOL, TASKS_TOOL, GARDEN_TOOL, VERIFY_TOOL, 't3lab_recipe'])
 
 BRIDGE_TOOLS = [
     {
@@ -287,6 +289,18 @@ BRIDGE_TOOLS = [
          'result': {'type': 'string'},
          'failed': {'type': 'boolean'},
          'tasks': {'type': 'array', 'items': {'type': 'object'}}},
+         'required': ['action']}},
+    {'name': GARDEN_TOOL,
+     'description': ('Objects in the 3D garden of Agent Studio, not the Revit model. list '
+                     'first: it gives the object format. make: object = {name, parts}. add: '
+                     'kind. move, remove: item.'),
+     'inputSchema': {'type': 'object', 'properties': {
+         'action': {'type': 'string', 'enum': ['list', 'make', 'add', 'move', 'remove']},
+         'object': {'type': 'object'},
+         'kind': {'type': 'string'},
+         'item': {'type': 'integer'},
+         'x': {'type': 'number'}, 'z': {'type': 'number'},
+         'turn': {'type': 'number'}, 'size': {'type': 'number'}},
          'required': ['action']}},
     {'name': VERIFY_TOOL,
      'description': ('Before saying an export is done: check the files on this computer exist, '
@@ -837,6 +851,7 @@ def _capabilities():
 # Name of the AI app (its initialize clientInfo), stamped on every forwarded
 # tools/call so the Revit side can tell agents apart (core/agent_cursors.py).
 AGENT_META = 't3lab/agent'
+SESSION_META = 't3lab/session'      # 'cli' | 'stdio': core/agent_faces.via_of
 
 
 # Who is calling, most to least reliable (owner, 2026-11-17: Antigravity was
@@ -990,18 +1005,75 @@ def _stamp_agent(request, current):
     params = dict(request.get('params') or {})
     meta = dict(params['_meta']) if isinstance(params.get('_meta'), dict) else {}
     meta.setdefault(AGENT_META, client)
+    meta[SESSION_META] = current.get('transport', 'stdio')
     params['_meta'] = meta
     return dict(request, params=params)
 
 
-def _handle_initialize_local(request):
+# An app that has the CLI skill (docs/cli.md): its MCP list is this one tool, which
+# reaches all others, in place of the full list (~28k tokens, 2026-12-23).
+CALL_TOOL = 't3lab_call'
+CLI_FIRST_NOTE = (
+    'This app has the T3Lab CLI: for Revit work use the t3lab-cli skill from the shell. '
+    'Only when no shell is available here, use t3lab_call, which reaches every tool. ')
+CALL_TOOL_DEF = {
+    'name': CALL_TOOL,
+    'description': ('Reach every T3Lab Revit tool when the t3lab-cli skill cannot be used. '
+                    'find="words" lists tools with one line each; tool="<name>" with help=true '
+                    'shows its parameters; tool + arguments runs it.'),
+    'inputSchema': {'type': 'object', 'properties': {
+        'find': {'type': 'string'}, 'tool': {'type': 'string'},
+        'help': {'type': 'boolean'}, 'arguments': {'type': 'object'}}}}
+
+
+def _agent_id(current):
+    client = current.get('client') or ''
+    return _as.faces.agent_key(client) if _as is not None else client
+
+
+def _cli_first(current):
+    """Hybrid / CLI mode and this stdio client has the CLI skill. Agent Studio's runs
+    have no shell and keep the full list."""
+    if (_tc is None or current.get('transport', 'stdio') != 'stdio' or current.get('static')
+            or os.environ.get('T3LAB_STUDIO_RUN')):
+        return False
+    try:
+        with open(os.path.join(_data_dir(), 'mcp_paths.json'), encoding='utf-8-sig') as f:
+            settings = json.load(f)
+    except (OSError, ValueError):
+        settings = {}
+    return _tc.prefers_cli(_agent_id(current), settings if isinstance(settings, dict) else {})
+
+
+def _call_tool(args, current, token):
+    """t3lab_call -> (tool, arguments, None) to run, or (None, None, answer)."""
+    if _tc is None:
+        return None, None, _hub_error('tool_cli.py is not next to the bridge.', 'cli_unavailable')
+    name, inner = args.get('tool'), args.get('arguments')
+    if not name:
+        return None, None, _tc.search(_cli_manifest(current, token),
+                                      '{}'.format(args.get('find') or ''), 15)
+    tool = next((t for t in _cli_manifest(current, token) if t.get('name') == name), None)
+    if tool is None or name == CALL_TOOL:
+        near = _tc.search(_cli_manifest(current, token), '{}'.format(name).replace('_', ' '), 5)
+        return None, None, _hub_error('No tool "{}".'.format(name), 'unknown_tool',
+                                      nothing_ran=True, candidates=near.get('tools'))
+    if args.get('help'):
+        return None, None, {'help': _tc.help_text(tool)}
+    if inner is not None and not isinstance(inner, dict):
+        return None, None, _hub_error('arguments must be an object.', 'bad_arguments',
+                                      nothing_ran=True)
+    return name, inner or {}, None
+
+
+def _handle_initialize_local(request, cli_first=False):
     """Answer initialize without touching Revit — attach always succeeds.
     Legacy handshake: never answers with a modern version."""
     params = request.get('params') or {}
     protocol = params.get('protocolVersion')
     if protocol not in LEGACY_PROTOCOLS:
         protocol = DEFAULT_PROTOCOL
-    return {
+    out = {
         'jsonrpc': '2.0',
         'id': request.get('id'),
         'result': {
@@ -1011,9 +1083,12 @@ def _handle_initialize_local(request):
             'instructions': SERVER_INSTRUCTIONS,
         },
     }
+    if cli_first:
+        out['result']['instructions'] = CLI_FIRST_NOTE + SERVER_INSTRUCTIONS
+    return out
 
 
-def _handle_discover_local(request):
+def _handle_discover_local(request, cli_first=False):
     """server/discover (MCP 2026-07-28) without touching Revit, so a modern
     client attaches with Revit closed exactly like a legacy one."""
     return {
@@ -1022,7 +1097,7 @@ def _handle_discover_local(request):
         'result': {
             'supportedVersions': list(SUPPORTED_PROTOCOLS),
             'capabilities': _capabilities(),
-            'instructions': SERVER_INSTRUCTIONS,
+            'instructions': (CLI_FIRST_NOTE if cli_first else '') + SERVER_INSTRUCTIONS,
         },
     }
 
@@ -1079,6 +1154,9 @@ def _handle_tools_list(request, current, token):
             tools = _load_cached_tools()
     except Exception:
         tools = _load_cached_tools()
+    if _cli_first(current):
+        return {'jsonrpc': '2.0', 'id': request.get('id'),
+                'result': {'tools': [copy.deepcopy(CALL_TOOL_DEF)]}}
     return {'jsonrpc': '2.0', 'id': request.get('id'),
             'result': {'tools': _annotate_large_results(_with_bridge_tools(tools))}}
 
@@ -1584,7 +1662,9 @@ def _load_companion(name):
 # Agent Studio (docs/agent-studio.md)
 _tb = _load_companion('task_board')
 _ar = _load_companion('agent_runner')
+_gd = _load_companion('garden')
 _as = _load_companion('agent_studio')
+_tl = _load_companion('token_log')           # tokens per app (docs/tokens.md)
 
 
 def _started_by_studio():
@@ -1918,7 +1998,7 @@ def _hub_cli(argv):
         else:
             request = {'id': 1, 'params': {'arguments': dict(args, action=action)}}
             out = _tool_payload(_handle_hub(request, {'port': PORT_MIN}, _read_token()))
-    sys.stdout.write(json.dumps(out, ensure_ascii=False, indent=2) + '\n')
+    _say(json.dumps(out, ensure_ascii=False, indent=2))
     return 1 if isinstance(out, dict) and out.get('error') else 0
 
 
@@ -1927,7 +2007,11 @@ def _call_request(rid, name, arguments):
             'params': {'name': name, 'arguments': arguments}}
 
 
+_SAID = []              # sizes of this CLI command's output, for the token log
+
+
 def _say(text):
+    _SAID.append(len('{}'.format(text)) + 1)
     sys.stdout.write('{}\n'.format(text))
     sys.stdout.flush()
 
@@ -1956,18 +2040,15 @@ def _cli_json(rest):
     return '{}'
 
 
-CLI_AGENT = 'cli'       # the person at this terminal
-
-
 def _cli_current(rest):
     """`current` of a CLI run: --agent= / T3LAB_AGENT names the caller, else
-    'cli'; transport cli."""
+    the app whose shell this is (_cli_agent); transport cli."""
     try:
         port = int(_cli_value(rest, 'port') or PORT_MIN)
     except ValueError:
         port = PORT_MIN
     agent = (_cli_value(rest, 'agent') or os.environ.get('T3LAB_AGENT', '')).strip()
-    return {'port': port, 'client': (agent or CLI_AGENT)[:40], 'agent_explicit': True,
+    return {'port': port, 'client': (agent or _cli_agent())[:40], 'agent_explicit': True,
             'transport': 'cli'}
 
 
@@ -1975,17 +2056,7 @@ def _cli_current(rest):
 # ideas only): discover with tools / help, call with typed flags, lean output,
 # verify exported files. A call is one tools/call through _answer, as from an AI app.
 CLI_COMMANDS = ('call', 'instances', 'tools', 'help', 'verify', 'skill', 'copilot',
-                'studio')
-# Lines of tool_cli.SKILL_MD (shared with t3lab_dev, unchanged) about dev-only
-# features -> Lite's text. lite_guard/test_tool_cli.py fails when one stops matching.
-SKILL_LITE = (
-    ('- `B capabilities` - your tier, skills, the open documents.\n',
-     '- `B call list_open_documents` - the models open in this Revit window.\n'),
-    ('- Cut results carry `result_id`: `B call t3lab_result --result_id=<id> --key=<list> '
-     '--offset=<n>`,\n  or `--action=export --format=csv` to write the whole list to a file '
-     'instead of reading it.\n',
-     '- Very long lists are shortened to fit: filter the query instead of paging.\n'),
-)
+                'studio', 'status', 'setup', 'tokens', 'hub')
 
 
 def _cli_positional(rest):
@@ -2001,14 +2072,89 @@ def _cli_positional(rest):
     return out
 
 
+def _tokens_cmd(rest):
+    """tokens [--days=1]: what T3Lab added to each app's chats (docs/tokens.md)."""
+    if _tl is None:
+        _say(json.dumps(_hub_error('token_log.py is not next to the bridge.', 'unavailable')))
+        return 1
+    days = _cli_value(rest, 'days', '1')
+    out = _tl.summary(int(days) if days.isdigit() else 1)
+    out['note'] = ('Estimate, 4 characters = 1 token: only what T3Lab sent and got. '
+                   'Rows with exact=true are billed tokens and not in total.')
+    _say(_cli_render(out, rest))
+    return 0
+
+
+@functools.lru_cache(maxsize=None)
+def _host_label():
+    return host_agent(_ancestor_images(), os.path.expanduser('~')) or 'cli'
+
+
+def _cli_agent():
+    """Who runs this command when no --agent names it: Claude Code marks its shell,
+    the others are found by the app that launched us; a person's terminal is 'cli'."""
+    if os.environ.get('CLAUDECODE') == '1':
+        return 'claude-code'
+    return _host_label()
+
+
+def _status_cmd(rest, current, token):
+    """status: the connection, who calls and the open models, in a few lines."""
+    inst = _tool_payload(_handle_instances(_call_request(1, 'list_revit_instances', {}),
+                                           current, token)) or {}
+    out = {'connection': 'CLI', 'agent': _agent_id(current),
+           'revit': [dict((k, i.get(k)) for k in ('port', 'revit', 'active_document')
+                          if i.get(k) is not None)
+                     for i in inst.get('instances') or []]}
+    if not out['revit']:
+        out['hint'] = 'Open Revit with T3Lab; its MCP server must be running.'
+    _say(_cli_render(out, rest))
+    return 0 if out['revit'] else 1
+
+
+def _setup_cmd(rest):
+    """setup [claude_code codex antigravity copilot] [--remove]: the CLI skill in each
+    app's own skills folder. No name = the apps found on this PC."""
+    if _tc is None:
+        _say(json.dumps(_hub_error('tool_cli.py is not next to the bridge.', 'cli_unavailable')))
+        return 1
+    me = (sys.executable or '', os.path.abspath(__file__))
+    known = [a[0] for a in _tc.CLI_APPS]
+    keys = [a.replace('-', '_') for a in rest if not a.startswith('--')]
+    wrong = [k for k in keys if k not in known]
+    if wrong:
+        _say(json.dumps(_hub_error('Unknown app: {}.'.format(', '.join(wrong)),
+                                   'bad_arguments', apps=known)))
+        return 2
+    keys = keys or [k for k in known if _tc.app_status(k)['found']]
+    done, failed = {}, {}
+    for key in keys:
+        try:
+            if '--remove' in rest:
+                done[key] = 'removed' if _tc.remove_app(key) else 'was not set up'
+            else:
+                done[key] = _tc.install_app(key, *me)
+        except OSError as ex:
+            failed[key] = '{}'.format(ex)
+    out = {'apps': done}
+    if failed:
+        out['error'] = failed
+    if not keys:
+        out['hint'] = 'No app found on this PC. Name one: ' + ' '.join(known)
+    _say(_cli_render(out, rest))
+    return 1 if failed or not keys else 0
+
+
 def _cli_render(out, rest):
-    """--out=pretty (default) | compact | tsv, --pick=a,b on lists of rows."""
+    """--out=pretty | compact | tsv, --pick=a,b on lists of rows. Without --out a
+    terminal gets pretty and a program (an AI app) compact: no indent to pay for."""
     if _tc is None:
         return json.dumps(out, ensure_ascii=False, indent=2)
     fields = _cli_value(rest, 'pick')
     if fields:
         out = _tc.pick(out, fields.split(','))
-    return _tc.render(out, _cli_value(rest, 'out', 'pretty').lower())
+    default = 'pretty' if sys.stdout.isatty() else 'compact'
+    return _tc.render(out, _cli_value(rest, 'out', default).lower())
 
 
 def _cli_manifest(current, token, refresh=False):
@@ -2099,29 +2245,17 @@ def _verify_cmd(rest):
     return 0 if report['ok'] else 1
 
 
-def _skill_md():
-    """tool_cli.SKILL_MD with its dev-only lines replaced (SKILL_LITE)."""
-    text = _tc.SKILL_MD
-    for old, new in SKILL_LITE:
-        text = text.replace(old, new)
-    return text
-
-
 def _skill_cmd(rest):
     """skill: print the t3lab-cli SKILL.md; --install=<skills dir> writes
-    <dir>/t3lab-cli/SKILL.md (tool_cli.write_skill's layout, Lite's text)."""
+    <dir>/t3lab-cli/SKILL.md. `setup` does it for the apps it knows."""
     if _tc is None:
         return _cli_unavailable()
     folder = _cli_value(rest, 'install')
     if not folder:
-        _say(_skill_md())
+        _say(_tc.skill_text())
         return 0
     try:
-        target = os.path.join(folder, _tc.SKILL_NAME)
-        os.makedirs(target, exist_ok=True)
-        path = os.path.join(target, 'SKILL.md')
-        with open(path, 'w', encoding='utf-8', newline='\n') as f:
-            f.write(_skill_md())
+        path = _tc.write_skill(folder)
     except OSError as ex:
         _say(json.dumps(_hub_error('Cannot write the skill: {}'.format(ex), 'io_error')))
         return 1
@@ -2129,7 +2263,26 @@ def _skill_cmd(rest):
     return 0
 
 
+# Commands whose output an AI app reads; the others are for the person or keep running.
+CLI_COUNTED = ('call', 'instances', 'hub', 'tools', 'help', 'verify', 'skill', 'status',
+               'tokens')
+
+
 def _cli(argv):
+    """One CLI command, its size noted when a program (an AI app) reads the output."""
+    del _SAID[:]
+    code = _cli_run(argv)
+    if _tl is not None and argv[0] in CLI_COUNTED and not sys.stdout.isatty():
+        agent = _agent_id(_cli_current(argv[1:]))
+        names = [a for a in argv[1:] if not a.startswith('--')]
+        tool = names[0] if argv[0] == 'call' and names else argv[0]
+        line = ' '.join([sys.executable or '', '-I', os.path.abspath(__file__)] + argv)
+        _tl.note(agent, 'CLI', 'call', tool, sent=_tl.tokens(len(line)),
+                 got=_tl.tokens(sum(_SAID)))
+    return code
+
+
+def _cli_run(argv):
     """bridge.py <command> ...: one tools/call through _answer, output on stdout.
     Exit 0 ok, 1 tool / Revit error, 2 bad syntax or arguments (nothing ran)."""
     try:
@@ -2145,11 +2298,19 @@ def _cli(argv):
         return _copilot_cmd(rest)
     if cmd == 'studio':
         return _studio_cmd(rest)
+    if cmd == 'setup':
+        return _setup_cmd(rest)
+    if cmd == 'tokens':
+        return _tokens_cmd(rest)
+    if cmd == 'hub':
+        return _hub_cli(rest)
     positional = _cli_positional(rest)
     current = _cli_current(rest)
     token = _read_token()
     if cmd in ('tools', 'help'):
         return _discover_cmd(cmd, positional, rest, current, token)
+    if cmd == 'status':
+        return _status_cmd(rest, current, token)
     if cmd == 'instances':
         name, args = 'list_revit_instances', {}
     else:                                           # call
@@ -2264,9 +2425,9 @@ def _dispatch(request, current, token):
         if current.get('static'):
             return {'jsonrpc': '2.0', 'id': request.get('id'),
                     'result': current['static']['initialize']}
-        return _handle_initialize_local(request)
+        return _handle_initialize_local(request, _cli_first(current))
     if method == 'server/discover':
-        return _handle_discover_local(request)
+        return _handle_discover_local(request, _cli_first(current))
     if method == 'ping':
         return {'jsonrpc': '2.0', 'id': request.get('id'), 'result': {}}
     if method in LIST_METHODS:
@@ -2281,6 +2442,12 @@ def _dispatch(request, current, token):
         return _handle_tools_list(request, current, token)
     if method == 'tools/call':
         name = (request.get('params') or {}).get('name')
+        if name == CALL_TOOL:
+            name, args, answer = _call_tool(
+                (request.get('params') or {}).get('arguments') or {}, current, token)
+            if answer is not None:
+                return _tool_response(request.get('id'), answer)
+            request = dict(request, params=dict(request['params'], name=name, arguments=args))
         # Stamped once here: the list / switch handlers forward it too, and an
         # unnamed call drew a second cursor for the same AI app.
         request = _stamp_agent(request, current)
@@ -2307,6 +2474,10 @@ def _dispatch(request, current, token):
             args = (request.get('params') or {}).get('arguments') or {}
             if name == TASKS_TOOL:
                 return _tool_response(request.get('id'), _handle_tasks(args, current))
+            if name == GARDEN_TOOL:
+                return _tool_response(request.get('id'), _gd.tool(args) if _gd else _hub_error(
+                    'garden.py is not next to the bridge.', 'garden_unavailable',
+                    hint='Restart Revit: it refreshes the bridge files.'))
             if name == VERIFY_TOOL:
                 return _tool_response(request.get('id'), _verify_files(args))
             if name == RECIPE_TOOL:
@@ -2339,11 +2510,40 @@ def _dispatch(request, current, token):
 _OUT_LOCK = threading.Lock()
 
 
+def _count_tokens(request, response, current):
+    """Sizes of one answered MCP request, at the edge: calls a recipe or the CLI makes
+    inside never reach the model."""
+    if _tl is None:
+        return
+    method = request.get('method')
+    if method not in ('initialize', 'server/discover', 'tools/list', 'tools/call'):
+        return
+    try:
+        agent = _agent_id(current)
+        result = response.get('result') or response.get('error') or {}
+        params = request.get('params') or {}
+        via = 'MCP'
+        if method in ('initialize', 'server/discover'):
+            _tl.note(agent, via, 'list', got=_tl.size(result.get('instructions')))
+        elif method == 'tools/list':
+            _tl.note(agent, via, 'list', got=_tl.size(result.get('tools') or []))
+        else:
+            tool, args = params.get('name'), params.get('arguments') or {}
+            if tool == CALL_TOOL and isinstance(args, dict):
+                tool = args.get('tool') or tool
+            _tl.note(agent, via, 'call', '{}'.format(tool or ''),
+                     sent=_tl.size(args), got=_tl.size(result))
+    except Exception:
+        pass          # counting must never cost an answer
+
+
 def _respond(request, current, token):
-    line = json.dumps(_answer(request, current, token)) + '\n'
+    response = _answer(request, current, token)
+    line = json.dumps(response) + '\n'
     with _OUT_LOCK:
         sys.stdout.write(line)
         sys.stdout.flush()
+    _count_tokens(request, response, current)
 
 
 class _PinnedLanes(object):
@@ -2393,8 +2593,6 @@ class _PinnedLanes(object):
 
 
 def main():
-    if sys.argv[1:2] == ['hub']:
-        sys.exit(_hub_cli(sys.argv[2:]))
     if len(sys.argv) > 1 and sys.argv[1] in CLI_COMMANDS:
         sys.exit(_cli(sys.argv[1:]))
     port = PORT_MIN

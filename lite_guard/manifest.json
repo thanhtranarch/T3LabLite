@@ -257,6 +257,7 @@
     "lib/core/ribbon_retire.py",
     "lib/core/server.py",
     "lib/core/teaching.py",
+    "lib/core/tool_cli.py",
     "lib/core/update_schedule.py",
     "lib/core/updater.py",
     "lib/core/whats_new.py",

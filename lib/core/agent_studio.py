@@ -33,34 +33,49 @@ SCAN_S = 6                      # all ports: a refused connect takes ~2 s on Win
 SLEEP_AFTER_S = 15              # no page asked: stop probing Revit
 TAIL_BYTES = 1024 * 1024
 LOG_KEPT, LOG_SENT = 2000, 60
+TOKENS_S = 10
+WISH_CHARS = 600
 SEEN_S = 8 * 3600               # an agent stays in the garden this long after a call
 ID_RE = re.compile(r'^[\w.@/-]{1,60}$')
-SHAPES, LIGHTS = ('Robot', 'Drone', 'Gardener'), ('Day', 'Sunset', 'Night')
+TREES = ('Detailed', 'Clear')      # Clear: see-through crowns, less work for the graphics card
+SCENES = ('Studio', 'Garden')
+SHAPES, LIGHTS = ('Buddy', 'Robot', 'Drone', 'Gardener'), ('Day', 'Sunset', 'Night')
 SHOWS = ('names', 'steps', 'paths', 'handoff', 'places', 'follow')
 
 ASSIGNABLE = ('claude-desktop', 'codex', 'antigravity', 'claude-code')
 
 
-def _load_faces():
-    """core.agent_faces, or its copy next to the deployed bridge."""
+def _load(name):
+    """core.<name>, or its copy next to the deployed bridge."""
+    import importlib
     try:
-        from core import agent_faces
-        return agent_faces
+        return importlib.import_module('core.' + name)
     except ImportError:
         import importlib.util
-        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'agent_faces.py')
-        spec = importlib.util.spec_from_file_location('agent_faces', path)
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), name + '.py')
+        spec = importlib.util.spec_from_file_location(name, path)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         return module
 
 
-faces = _load_faces()
+faces = _load('agent_faces')
+token_log = _load('token_log')
+garden = _load('garden')
 
 
 def studio_dir():               # = core/task_board.studio_dir
     base = os.environ.get('APPDATA') or os.path.expanduser('~')
     return os.environ.get('T3LAB_STUDIO_DIR') or os.path.join(base, 'T3LabAI', 'studio')
+
+
+def snow_file():                # = GUI/Snow.snow_file: one switch for the whole of T3Lab
+    base = os.environ.get('APPDATA') or os.path.expanduser('~')
+    return os.path.join(base, 'T3LabAI', 'snow.json')
+
+
+def snow_on():
+    return _read_json(snow_file()).get('on') is not False
 
 
 def audit_dir():                # = core/t3lab_audit.audit_dir, never created here
@@ -153,6 +168,7 @@ class AuditTail(object):
             'n': self._n, 'at': _epoch(rec.get('ts')),
             'agent': rec.get('agent') or ('t3lab-assistant' if rec.get('source') == 'assistant'
                                           else 'mcp-client'),
+            'via': faces.via_of(rec.get('session')),
             'tool': rec.get('tool') or '', 'status': rec.get('status') or '',
             'task': rec.get('task'), 'document': rec.get('doc_title') or '',
             'added': numbers[0], 'modified': numbers[1], 'deleted': numbers[2],
@@ -186,6 +202,19 @@ class Studio(object):
         self._revit = None              # None until the first scan
         self._scanned = 0.0
         self.last_request = clock()
+        self._tokens = (0.0, {})
+        self.garden = garden.Garden(self.folder)
+        self.chat = []                  # objects asked from an AI, newest last
+
+    def tokens(self):
+        """Today's token_log.summary, read again every TOKENS_S."""
+        now = self._clock()
+        if now - self._tokens[0] >= TOKENS_S:
+            data = token_log.summary(1, now)
+            for row in data['rows']:
+                row['name'] = faces.agent_style(row['agent'])[0]
+            self._tokens = (now, data)
+        return self._tokens[1]
 
     # ── Revit, off the request thread ───────────────────────────────────
     def probe(self):
@@ -220,7 +249,8 @@ class Studio(object):
 
     # ── state ───────────────────────────────────────────────────────────
     def look(self):
-        return clean_look(_read_json(os.path.join(self.folder, LOOK_FILE)))
+        return dict(clean_look(_read_json(os.path.join(self.folder, LOOK_FILE))),
+                    snow=snow_on())
 
     def state(self):
         now = self._clock()
@@ -244,6 +274,7 @@ class Studio(object):
             return agents.get(agent)
         for call in recent:
             add(call['agent'])['last'] = {k: call[k] for k in ('n', 'at', 'tool', 'status')}
+            agents[call['agent']]['via'] = call['via']
         for agent, at in reads.items():
             if isinstance(at, (int, float)) and now - at < SEEN_S:
                 add(agent)
@@ -274,10 +305,13 @@ class Studio(object):
             entry['name'], entry['color'] = faces.agent_style(agent)
         return {'now': now, 'agents': sorted(agents.values(), key=lambda a: a['id']),
                 'revit': revit, 'tasks': tasks, 'approvals': approvals, 'look': self.look(),
-                'log': calls[-LOG_SENT:][::-1],
+                'log': calls[-LOG_SENT:][::-1], 'tokens': self.tokens(),
                 'changes': sum(c['added'] + c['modified'] + c['deleted'] for c in writes),
                 'writes': len(writes),
                 'runs': self.runner.views() if self.runner else [],
+                'garden': {'rev': self.garden.read()['rev'], 'place': self.garden.place(),
+                           'chat': self.chat[-8:],
+                           'designers': self.runner.designers() if self.runner else []},
                 'can_start': self.runner.available() if self.runner else {},
                 'document': next((c['document'] for c in reversed(recent) if c['document']), '')}
 
@@ -301,6 +335,8 @@ class Studio(object):
             who = '{}'.format(args.get('who') or '')
             return self.runner.start(who, args.get('task')) if action == 'start' \
                 else self.runner.stop(who)
+        if action == 'garden':
+            return self._garden('{}'.format(args.get('do') or ''), args)
         if action == 'colors':          # shared with Agent Cursors; None = its default
             colors = args.get('colors') if isinstance(args.get('colors'), dict) else {}
             if args.get('reset'):
@@ -310,14 +346,68 @@ class Studio(object):
         if action == 'look':
             look = clean_look(args)
             _write_json(os.path.join(self.folder, LOOK_FILE), look)
-            return look
+            if isinstance(args.get('snow'), bool) and args['snow'] != snow_on():
+                _write_json(snow_file(), {'on': args['snow'], 'asked': True})
+            return dict(look, snow=snow_on())
         return {'error': 'Unknown action.', 'error_code': 'bad_arguments'}
+
+    def _garden(self, do, args):
+        """Furnish the garden (core/garden.py). `ask` has an AI design one object."""
+        g, item = self.garden, args.get('item')
+        put = dict((k, args.get(k)) for k in ('x', 'z', 'turn', 'size'))
+        if do == 'add':
+            return g.add(args.get('kind'), **put)
+        if do == 'move':
+            return g.move(item, **put)
+        if do == 'remove':
+            return g.remove(item)
+        if do == 'forget':
+            return g.forget(args.get('kind'))
+        if do == 'clear':
+            return g.clear(bool(args.get('start')))
+        if do == 'ask' and self.runner:
+            wish = _wish(args.get('text'))
+            if not wish:
+                return {'error': 'Say what to make.', 'error_code': 'bad_arguments'}
+            base = None
+            if item is not None:
+                base = g.kind(g._find(g.read(), item)['kind'])
+            who = '{}'.format(args.get('who') or '')
+            entry = {'id': uuid.uuid4().hex[:8], 'who': who, 'text': wish, 'state': 'working',
+                     'at': self._clock()}
+            self.runner.design(who, garden.design_prompt(wish, base),
+                               lambda text, error: self._made(entry, item, text, error))
+            self.chat.append(entry)
+            return dict(entry)
+        return {'error': 'Unknown action.', 'error_code': 'bad_arguments'}
+
+    def _made(self, entry, item, text, error):
+        """What the AI answered: data that clean_kind checks, never run."""
+        try:
+            made = self.garden.make(garden.find_json(text), replace=item)
+            entry.update(state='done', made=made['title'], item=made['id'])
+        except Exception as ex:
+            said = ' '.join(text.split())[-200:]
+            entry.update(state='failed', error=(
+                'It took longer than 5 minutes.' if error == 'timeout' else
+                'The program said: ' + said if error and said else
+                'It gave no object that can be drawn. Try other words.'
+                if isinstance(ex, garden.GardenError) and ex.payload['error_code'] ==
+                'bad_arguments' else '{}'.format(ex)))
+
+
+def _wish(text):
+    return re.sub(r'\s+', ' ', '{}'.format(text or '')).strip()[:WISH_CHARS]
 
 
 def clean_look(data):
     """Only known keys and values reach the file and the page."""
     show = data.get('show') if isinstance(data.get('show'), dict) else {}
-    return {'shape': data.get('shape') if data.get('shape') in SHAPES else SHAPES[0],
+    scene = data.get('scene')
+    # a look saved before there were scenes starts with the new figures too
+    return {'scene': scene if scene in SCENES else SCENES[0],
+            'shape': data.get('shape') if scene and data.get('shape') in SHAPES else SHAPES[0],
+            'trees': data.get('trees') if data.get('trees') in TREES else TREES[0],
             'light': data.get('light') if data.get('light') in LIGHTS else LIGHTS[0],
             'show': dict((k, bool(show.get(k, k != 'follow'))) for k in SHOWS)}
 
@@ -388,13 +478,14 @@ def make_handler(studio):
                     return self._send(500, {'error': 'A Studio file is missing. Open MCP '
                                                      'Control in Revit once.'})
                 return self._send(200, body, 'text/html' if path == '/' else 'text/javascript')
-            if path != '/api/state':
+            if path not in ('/api/state', '/api/garden'):
                 return self._send(404, {'error': 'Not found'})
             if not self._authorized():
                 return self._send(401, {'error': 'Open Agent Studio from MCP Control again.'})
             studio.last_request = studio._clock()
             try:
-                self._send(200, studio.state())
+                self._send(200, studio.state() if path == '/api/state'
+                           else studio.garden.view())
             except Exception as ex:
                 self._send(200, {'error': '{}: {}'.format(type(ex).__name__, ex)})
 

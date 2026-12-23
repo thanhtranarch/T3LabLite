@@ -2419,6 +2419,9 @@
                     <RadioButton x:Name="TabTheme" Content="Revit UI Theme"
                                  GroupName="BGThemeTabs"
                                  Style="{StaticResource T3.Chip}"/>
+                    <RadioButton x:Name="TabSnow" Content="Snow"
+                                 GroupName="BGThemeTabs"
+                                 Style="{StaticResource T3.Chip}"/>
                 </StackPanel>
             </Border>
 
@@ -2747,6 +2750,34 @@
 
                             <TextBlock x:Name="ThemeNote" Style="{StaticResource T3.Caption}" TextWrapping="Wrap"
                                        Text="UI theme switching uses the UIThemeManager API (Revit 2024+). Changes affect the whole Revit application immediately and are remembered by Revit itself."/>
+                        </StackPanel>
+                    </ScrollViewer>
+                </TabItem>
+
+                <!-- ── TAB 3: SNOW (GUI/Snow.py) ── -->
+                <TabItem>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                  Padding="16,16,12,16">
+                        <StackPanel Margin="0">
+                            <TextBlock Text="T3LAB WINDOWS" Style="{StaticResource T3.Label}" Margin="0,0,0,8"/>
+                            <Border Style="{StaticResource T3.Card}" Padding="12" Margin="0,0,0,16">
+                                <StackPanel>
+                                    <CheckBox x:Name="SnowOn" Style="{StaticResource T3.CheckBox}"
+                                              Content="Snow in T3Lab windows and Agent Studio"/>
+                                    <TextBlock Style="{StaticResource T3.Caption}" TextWrapping="Wrap" Margin="0,8,0,0"
+                                               Text="Snow falls and piles up over about 20 minutes. It never blocks a click. Other open windows change when you open them again."/>
+                                </StackPanel>
+                            </Border>
+
+                            <TextBlock Text="PLAY IN THE SNOW" Style="{StaticResource T3.Label}" Margin="0,0,0,8"/>
+                            <Border Style="{StaticResource T3.Card}" Padding="12">
+                                <StackPanel>
+                                    <TextBlock Style="{StaticResource T3.Body.Secondary}" TextWrapping="Wrap"
+                                               Text="Draw in the snow, roll snowballs and build snowmen in the Agent Studio garden. It opens in your browser."/>
+                                    <Button x:Name="BtnPlaySnow" Content="Open the Garden" HorizontalAlignment="Left"
+                                            Style="{StaticResource T3.Button.Secondary}" Margin="0,12,0,0"/>
+                                </StackPanel>
+                            </Border>
                         </StackPanel>
                     </ScrollViewer>
                 </TabItem>

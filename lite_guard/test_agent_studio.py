@@ -119,12 +119,12 @@ class StateTests(Case):
                          ('free', self.now))
 
     def test_look_keeps_only_known_values(self):
-        look = self.studio.act('look', {'shape': 'Tank', 'light': 'Night',
+        look = self.studio.act('look', {'scene': 'Garden', 'shape': 'Tank', 'light': 'Night',
                                         'show': {'names': False, 'zz': 1}, 'evil': 1})
         self.assertEqual((look['shape'], look['light'], look['show']['names']),
-                         ('Robot', 'Night', False))
+                         ('Buddy', 'Night', False))
         self.assertEqual(self.studio.state()['look'], look)
-        self.assertEqual(set(look), {'shape', 'light', 'show'})
+        self.assertEqual(set(look), {'scene', 'shape', 'trees', 'light', 'show', 'snow'})
 
     def test_colours_are_the_ones_of_agent_cursors(self):
         from core import agent_cursors
@@ -231,6 +231,50 @@ class ServeTests(Case):
         self.assertEqual(got, [['py', 'bridge.py', 'studio', '--idle-exit=10']])
         with open(os.path.join(LIB, 'GUI', 'MCPControlDialog.py'), encoding='utf-8') as f:
             self.assertIn('agent_settings.open_studio()', f.read())
+
+
+class LookTests(unittest.TestCase):
+    """The page follows T3Lab Design System v2 (owner, 2026-12-23)."""
+
+    @classmethod
+    def setUpClass(cls):
+        with open(os.path.join(LIB, 'core', 'agent_studio.html'), encoding='utf-8') as f:
+            cls.html = f.read()
+        cls.css = cls.html.split('<style>')[1].split('</style>')[0]
+
+    def test_no_colour_stripe_on_a_card(self):
+        self.assertNotRegex(self.css, r'border-(left|right|top|inline)')
+        self.assertIn('background:var(--c);color:var(--on)', self.css)
+
+    def test_colours_come_from_the_stylesheet(self):
+        with open(os.path.join(LIB, 'GUI', 'Tools', 'BGTheme.xaml'), encoding='utf-8') as f:
+            tokens = dict(re.findall(r'x:Key="T3\.([\w.]+)"\s+Color="(#\w+)"', f.read()))
+
+        def argb(css):
+            h = css.lower().lstrip('#')
+            h = ''.join(c * 2 for c in h) if len(h) == 3 else h
+            return '#' + h[6:] + h[:6]
+
+        for var, key in (('ink', 'Ink'), ('text2', 'TextSecondary'), ('mute', 'TextMuted'),
+                         ('canvas', 'Canvas'), ('surface', 'Surface'), ('sunken', 'SurfaceSunken'),
+                         ('hover', 'Hover'), ('pressed', 'Pressed'), ('line', 'Border'),
+                         ('line2', 'BorderStrong'), ('focus', 'Focus'), ('ok', 'Success.Text'),
+                         ('bad', 'Danger.Text'), ('bad-fill', 'Danger.Fill')):
+            light = re.search(r'--%s:light-dark\((#\w+)' % var, self.css).group(1)
+            self.assertEqual(argb(light), tokens[key].lower(), var)
+
+    def test_icons_are_the_glyphs_of_the_stylesheet(self):
+        with open(os.path.join(LIB, 'GUI', 'Tools', 'BGTheme.xaml'), encoding='utf-8') as f:
+            glyphs = dict(re.findall(r'x:Key="T3\.Glyph\.([\w-]+)">F[01] ([^<]+)<', f.read()))
+        icons = dict(re.findall(r'<symbol id="g-([\w-]+)"[^>]*><path[^>]* d="([^"]+)"/></symbol>',
+                                self.html))
+        for name in ('agent', 'list', 'runs', 'palette', 'close', 'add', 'delete', 'undo'):
+            self.assertEqual(icons[name], glyphs[name].strip(), name)
+        used = set(re.findall(r"\bic\('([\w-]+)'", self.html))
+        self.assertTrue(used <= set(re.findall(r'<symbol id="g-([\w-]+)"', self.html)), used)
+
+    def test_nothing_is_loaded_from_outside(self):
+        self.assertNotRegex(self.html, r'(src|href)="https?:|url\(')
 
 
 if __name__ == '__main__':

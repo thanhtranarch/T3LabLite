@@ -97,14 +97,15 @@ class RunnerTests(unittest.TestCase):
         self.assertIn('--strict-mcp-config', argv)
         with open(argv[argv.index('--mcp-config') + 1]) as f:
             server = json.load(f)['mcpServers'][R.SERVER]
-        self.assertEqual(server['env'], {'T3LAB_TIER': 'trusted'})
+        self.assertEqual(server['env'], {'T3LAB_TIER': 'trusted', 'T3LAB_STUDIO_RUN': '1'})
         self.assertIn('--agent=claude-code', server['args'])
 
     def test_the_owners_lower_tier_stays(self):
         self.tier = 'read'
         self.run_to_end('good')
         with open(os.path.join(self.dir, 'runs', 'claude_mcp.json')) as f:
-            self.assertEqual(json.load(f)['mcpServers'][R.SERVER]['env'], {'T3LAB_TIER': 'read'})
+            self.assertEqual(json.load(f)['mcpServers'][R.SERVER]['env'],
+                             {'T3LAB_TIER': 'read', 'T3LAB_STUDIO_RUN': '1'})
 
     def test_crash_and_leaving_the_task_open(self):
         view = self.run_to_end('crash')
@@ -125,6 +126,29 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(self.board.read()['tasks'][0]['status'], 'todo')
         with self.assertRaises(R.RunError):
             self.runner.stop('claude-code')
+
+    def test_design_asks_once_and_gives_no_tool(self):
+        """Agent Studio > Objects > Ask AI (core/garden.py)."""
+        said = []
+        self.mode('good')
+        self.runner.design('claude-code', 'make a $(calc) swing', lambda *a: said.append(a))
+        self.wait(lambda: said)
+        self.assertEqual((said[0][0].strip(), said[0][1]), ('All done', ''))
+        seen = self.seen()
+        self.assertEqual(seen['said'], 'make a $(calc) swing')
+        argv = seen['argv']
+        self.assertEqual(argv[argv.index('--tools') + 1], '')
+        with open(argv[argv.index('--mcp-config') + 1]) as f:
+            self.assertEqual(json.load(f), {'mcpServers': {}})
+        self.assertNotIn('$(calc)', ' '.join(argv))
+        self.mode('crash')
+        self.runner.design('codex', 'x', lambda *a: said.append(a))
+        self.wait(lambda: len(said) > 1)
+        self.assertEqual(said[1][1], 'stopped')
+        self.assertIn('Not logged in', said[1][0])
+        self.assertEqual(self.seen()['argv'][:1] + self.seen()['argv'][-1:], ['exec', '-'])
+        with self.assertRaises(R.RunError):
+            self.runner.design('rm', 'x', None)
 
     def test_what_cannot_start(self):
         self.assertIn('Connect Codex', self.runner.available()['codex'])

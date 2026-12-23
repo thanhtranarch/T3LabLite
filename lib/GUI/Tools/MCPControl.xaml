@@ -2410,6 +2410,10 @@
                                  Style="{StaticResource T3.Tab}"
                                  Checked="tab_chip_checked" Tag="2"
                                  ToolTip="Turbo per document"/>
+                    <RadioButton x:Name="chip_tab_tokens" Content="Tokens" GroupName="mcp_tabs"
+                                 Style="{StaticResource T3.Tab}"
+                                 Checked="tab_chip_checked" Tag="3"
+                                 ToolTip="How many tokens T3Lab adds to each AI app's chats"/>
                 </StackPanel>
             </Border>
 
@@ -2693,6 +2697,148 @@
                                             <TextBlock x:Name="not_found_label" Style="{StaticResource T3.Caption}"
                                                        TextWrapping="Wrap" Visibility="Collapsed"/>
                                         </StackPanel>
+                                    </Border>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Command line (Revit only): docs/cli.md -->
+                            <Border x:Name="cli_panel" Style="{StaticResource T3.Group}">
+                                <StackPanel>
+                                    <Border Style="{StaticResource T3.Group.Header}">
+                                        <StackPanel>
+                                            <TextBlock Text="CLI or MCP" Style="{StaticResource T3.BodyStrong}"/>
+                                            <TextBlock Text="With the CLI the Revit tool list stays out of the chat, so a chat uses fewer tokens."
+                                                       Style="{StaticResource T3.Caption}" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Style="{StaticResource T3.Group.Row}">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock x:Name="mode_hint" Grid.Column="0" Margin="0,0,12,0"
+                                                       Text="T3Lab detects the app: one that can run commands uses the CLI, a chat app uses MCP."
+                                                       Style="{StaticResource T3.Caption}" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                                            <Border Grid.Column="1" Style="{StaticResource T3.Segmented}">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <RadioButton x:Name="mode_hybrid" Content="Hybrid" GroupName="mcp_mode"
+                                                                 Style="{StaticResource T3.Segment}"
+                                                                 ToolTip="Detect the app: CLI where it can run commands, MCP in a chat app"/>
+                                                    <RadioButton x:Name="mode_cli" Content="CLI" GroupName="mcp_mode"
+                                                                 Style="{StaticResource T3.Segment}"
+                                                                 ToolTip="Always the CLI for apps that can run commands; takes T3Lab out of their MCP config"/>
+                                                    <RadioButton x:Name="mode_mcp" Content="MCP" GroupName="mcp_mode"
+                                                                 Style="{StaticResource T3.Segment}"
+                                                                 ToolTip="Always MCP; removes the CLI skills"/>
+                                                </StackPanel>
+                                            </Border>
+                                        </Grid>
+                                    </Border>
+                                    <Border x:Name="cli_claude_code_row" Style="{StaticResource T3.Group.Row}">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <Border Grid.Column="0" Style="{StaticResource T3.AppTile}">
+                                                <Image Source="{StaticResource T3.Logo.ClaudeCode}" Style="{StaticResource T3.AppLogo}"/>
+                                            </Border>
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0">
+                                                <TextBlock Text="Claude Code" Style="{StaticResource T3.BodyStrong}"/>
+                                                <TextBlock x:Name="cli_claude_code_label" Text="Checking..."
+                                                           Style="{StaticResource T3.Caption}" TextWrapping="Wrap"/>
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                                <Button x:Name="cli_claude_code_remove_btn" Content="Remove" Visibility="Collapsed"
+                                                        Style="{StaticResource T3.Button.Link}"
+                                                        ToolTip="Delete the T3Lab CLI skill from Claude Code"/>
+                                                <Button x:Name="cli_claude_code_btn" Content="Set up CLI"
+                                                        Style="{StaticResource T3.Button.Soft}" Margin="12,0,0,0"/>
+                                            </StackPanel>
+                                        </Grid>
+                                    </Border>
+
+                                    <Border x:Name="cli_codex_row" Style="{StaticResource T3.Group.Row}">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <Border Grid.Column="0" Style="{StaticResource T3.AppTile}">
+                                                <Image Source="{StaticResource T3.Logo.Codex}" Style="{StaticResource T3.AppLogo}"/>
+                                            </Border>
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0">
+                                                <TextBlock Text="Codex" Style="{StaticResource T3.BodyStrong}"/>
+                                                <TextBlock x:Name="cli_codex_label" Text="Checking..."
+                                                           Style="{StaticResource T3.Caption}" TextWrapping="Wrap"/>
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                                <Button x:Name="cli_codex_remove_btn" Content="Remove" Visibility="Collapsed"
+                                                        Style="{StaticResource T3.Button.Link}"
+                                                        ToolTip="Delete the T3Lab CLI skill from Codex"/>
+                                                <Button x:Name="cli_codex_btn" Content="Set up CLI"
+                                                        Style="{StaticResource T3.Button.Soft}" Margin="12,0,0,0"/>
+                                            </StackPanel>
+                                        </Grid>
+                                    </Border>
+
+                                    <Border x:Name="cli_antigravity_row" Style="{StaticResource T3.Group.Row}">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <Border Grid.Column="0" Style="{StaticResource T3.AppTile}">
+                                                <Image Source="{StaticResource T3.Logo.Antigravity}" Style="{StaticResource T3.AppLogo}"/>
+                                            </Border>
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0">
+                                                <TextBlock Text="Antigravity" Style="{StaticResource T3.BodyStrong}"/>
+                                                <TextBlock x:Name="cli_antigravity_label" Text="Checking..."
+                                                           Style="{StaticResource T3.Caption}" TextWrapping="Wrap"/>
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                                <Button x:Name="cli_antigravity_remove_btn" Content="Remove" Visibility="Collapsed"
+                                                        Style="{StaticResource T3.Button.Link}"
+                                                        ToolTip="Delete the T3Lab CLI skill from Antigravity"/>
+                                                <Button x:Name="cli_antigravity_btn" Content="Set up CLI"
+                                                        Style="{StaticResource T3.Button.Soft}" Margin="12,0,0,0"/>
+                                            </StackPanel>
+                                        </Grid>
+                                    </Border>
+
+                                    <Border x:Name="cli_copilot_row" Style="{StaticResource T3.Group.Row}">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <Border Grid.Column="0" Style="{StaticResource T3.AppTile}">
+                                                <Image Source="{StaticResource T3.Logo.GitHubCopilot}" Style="{StaticResource T3.AppLogo}"/>
+                                            </Border>
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0">
+                                                <TextBlock Text="GitHub Copilot" Style="{StaticResource T3.BodyStrong}"/>
+                                                <TextBlock x:Name="cli_copilot_label" Text="Checking..."
+                                                           Style="{StaticResource T3.Caption}" TextWrapping="Wrap"/>
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                                <Button x:Name="cli_copilot_remove_btn" Content="Remove" Visibility="Collapsed"
+                                                        Style="{StaticResource T3.Button.Link}"
+                                                        ToolTip="Delete the T3Lab CLI skill from GitHub Copilot"/>
+                                                <Button x:Name="cli_copilot_btn" Content="Set up CLI"
+                                                        Style="{StaticResource T3.Button.Soft}" Margin="12,0,0,0"/>
+                                            </StackPanel>
+                                        </Grid>
+                                    </Border>
+
+                                    <Border Style="{StaticResource T3.Group.Row}">
+                                        <TextBlock x:Name="cli_status_label"
+                                                   Text="Set up CLI, then start a new chat in the app."
+                                                   Style="{StaticResource T3.Caption}" TextWrapping="Wrap"/>
                                     </Border>
                                 </StackPanel>
                             </Border>
@@ -3079,6 +3225,63 @@
                                     Style="{StaticResource T3.Button.Soft}" Margin="12,0,0,0"
                                     ToolTip="Watch the AI agents work in a 3D garden and share tasks between them. Opens in your browser"/>
                         </Grid>
+                    </Grid>
+                </TabItem>
+
+                <!-- ════════ TAB 3: TOKENS ════════ (docs/tokens.md) -->
+                <TabItem>
+                    <Grid Margin="16">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+                        <Grid Grid.Row="0" Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
+                                <TextBlock Text="Tokens per AI app" Style="{StaticResource T3.BodyStrong}"/>
+                                <TextBlock Text="What T3Lab sends to and gets from each app. ~ is an estimate: 4 characters = 1 token."
+                                           Style="{StaticResource T3.Caption}" TextWrapping="Wrap"/>
+                            </StackPanel>
+                            <Border Grid.Column="1" Style="{StaticResource T3.Segmented}" VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal">
+                                    <RadioButton x:Name="tokens_1" Content="Today" GroupName="mcp_tokens" IsChecked="True"
+                                                 Style="{StaticResource T3.Segment}" ToolTip="Calls since midnight"/>
+                                    <RadioButton x:Name="tokens_7" Content="7 days" GroupName="mcp_tokens"
+                                                 Style="{StaticResource T3.Segment}" ToolTip="Today and the 6 days before"/>
+                                    <RadioButton x:Name="tokens_30" Content="30 days" GroupName="mcp_tokens"
+                                                 Style="{StaticResource T3.Segment}" ToolTip="Today and the 29 days before: the log keeps 30 days"/>
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+                        <Grid Grid.Row="1">
+                            <DataGrid x:Name="tokens_grid" Style="{StaticResource T3.DataGrid}"
+                                      SelectionMode="Single"
+                                      HorizontalScrollBarVisibility="Disabled"
+                                      EnableRowVirtualization="True">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="APP" Width="*" Binding="{Binding app}"/>
+                                    <DataGridTextColumn Header="CALLS" Width="64" Binding="{Binding calls}"
+                                                        ElementStyle="{StaticResource T3.Cell.Number}"/>
+                                    <DataGridTextColumn Header="TOOL LIST" Width="84" Binding="{Binding tool_list}"
+                                                        ElementStyle="{StaticResource T3.Cell.Number}"/>
+                                    <DataGridTextColumn Header="SENT" Width="72" Binding="{Binding sent}"
+                                                        ElementStyle="{StaticResource T3.Cell.Number}"/>
+                                    <DataGridTextColumn Header="RESULTS" Width="76" Binding="{Binding got}"
+                                                        ElementStyle="{StaticResource T3.Cell.Number}"/>
+                                    <DataGridTextColumn Header="TOTAL" Width="76" Binding="{Binding total}"
+                                                        ElementStyle="{StaticResource T3.Cell.Number}"/>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                            <TextBlock x:Name="tokens_empty" Style="{StaticResource T3.Empty}" IsHitTestVisible="False"
+                                       Text="No call counted in this period.&#x0a;Ask an AI app something about the model, then come back."
+                                       Margin="16,32,16,8" Visibility="Collapsed"/>
+                        </Grid>
+                        <TextBlock Grid.Row="2" x:Name="tokens_status" Text="The app's own prompts and answers are not included."
+                                   Style="{StaticResource T3.Caption}" TextWrapping="Wrap" Margin="0,8,0,0"/>
                     </Grid>
                 </TabItem>
 

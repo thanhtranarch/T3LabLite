@@ -25,6 +25,7 @@ sys.path.insert(0, os.path.join(REPO, 'lite_guard'))
 APPDATA = tempfile.mkdtemp(prefix='t3lab_lite_recipes_')
 os.environ['APPDATA'] = APPDATA
 os.environ.pop('T3LAB_AGENT', None)
+os.environ.pop('CLAUDECODE', None)
 
 import core.bridge as B                       # noqa: E402
 import core.server as S                       # noqa: E402

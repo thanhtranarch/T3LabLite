@@ -24,6 +24,7 @@ import threading
 import time
 
 SERVER = 't3lab-revit'          # = Services.mcp_service.MCP_SERVER_NAME
+MAX_DESIGN_S = 5 * 60         # one garden object (core/garden.py)
 MAX_RUN_S = 60 * 60             # a run costs the person's credit: it never goes on for ever
 OUTPUT_CHARS = 1500
 NAMES = {'claude-code': 'claude', 'codex': 'codex'}
@@ -66,14 +67,29 @@ def command(agent, exe, folder, bridge, tier):
             json.dump({'mcpServers': {SERVER: {
                 'type': 'stdio', 'command': sys.executable,
                 'args': ['-E', bridge, '--agent=claude-code', '--toolset=full'],
-                'env': {'T3LAB_TIER': tier}}}}, f)
+                'env': {'T3LAB_TIER': tier, 'T3LAB_STUDIO_RUN': '1'}}}}, f)
         return [exe, '-p', '--strict-mcp-config', '--mcp-config', config, '--tools', '',
                 '--allowedTools', 'mcp__' + SERVER, '--permission-mode', 'dontAsk',
                 '--no-session-persistence', '--output-format', 'text']
     server = 'mcp_servers.{}.'.format(SERVER)       # the entry MCP Control > Connect wrote
     return [exe, 'exec', '--skip-git-repo-check', '--ephemeral', '--sandbox', 'read-only',
             '--color', 'never', '-c', server + 'default_tools_approval_mode=approve',
-            '-c', server + 'env.T3LAB_TIER=' + tier, '-']
+            '-c', server + 'env.T3LAB_TIER=' + tier,
+            '-c', server + 'env.T3LAB_STUDIO_RUN="1"', '-']
+
+
+def design_command(agent, exe, folder):
+    """argv of a run that only answers: no tool, no T3Lab server."""
+    if agent == 'claude-code':
+        config = os.path.join(folder, 'no_mcp.json')
+        with open(config, 'w', encoding='utf-8') as f:
+            json.dump({'mcpServers': {}}, f)
+        return [exe, '-p', '--strict-mcp-config', '--mcp-config', config, '--tools', '',
+                '--permission-mode', 'dontAsk', '--no-session-persistence',
+                '--output-format', 'text']
+    off = ['-c', 'mcp_servers.{}.enabled=false'.format(SERVER)] if codex_connected() else []
+    return [exe, 'exec', '--skip-git-repo-check', '--ephemeral', '--sandbox', 'read-only',
+            '--color', 'never'] + off + ['-']
 
 
 class Runner(object):
@@ -85,6 +101,7 @@ class Runner(object):
         self._lock = threading.Lock()
         self._runs = {}             # agent -> its last run
         self._looked = (0, {})
+        self._design = None         # the object being designed now
 
     def available(self):
         """{agent: '' when it can start, else what is missing}. Looked up every 30 s."""
@@ -97,6 +114,44 @@ class Runner(object):
                 found['codex'] = 'Connect Codex in MCP Control first.'
             self._looked = (self._clock(), found)
         return dict(found)
+
+    def designers(self):
+        """The command-line agents of this PC that can design a garden object."""
+        self.available()
+        return [a for a, name in NAMES.items() if self._find(name)]
+
+    def design(self, agent, prompt, done):
+        """Ask one agent once, with the person's own words on stdin; done(text, error)
+        runs on another thread. Uses the person's plan or credit."""
+        exe = self._find(NAMES[agent]) if agent in NAMES else None
+        if not exe:
+            raise RunError('Claude Code or Codex was not found on this PC.')
+        with self._lock:
+            if self._design is not None and self._design.poll() is None:
+                raise RunError('It is still making the last object.', 'run_busy')
+            os.makedirs(self.folder, exist_ok=True)
+            proc = self._popen(design_command(agent, exe, self.folder), subprocess.PIPE)
+            self._design = proc
+
+        def wait():
+            try:
+                out = proc.communicate(prompt.encode('utf-8'), MAX_DESIGN_S)[0]
+                error = '' if proc.returncode == 0 else 'stopped'
+            except subprocess.TimeoutExpired:
+                self._kill(proc)
+                out, error = proc.communicate()[0], 'timeout'
+            except OSError as ex:
+                out, error = b'', '{}'.format(ex)
+            done(out.decode('utf-8', 'replace'), error)
+        threading.Thread(target=wait, daemon=True).start()
+
+    def _popen(self, argv, out):
+        env = dict((k, v) for k, v in os.environ.items()
+                   if k not in ('PYTHONPATH', 'PYTHONHOME', 'T3LAB_AGENT', 'T3LAB_TURBO'))
+        own = ({'creationflags': subprocess.CREATE_NO_WINDOW} if os.name == 'nt'
+               else {'start_new_session': True})
+        return subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=out,
+                                stderr=subprocess.STDOUT, cwd=self.folder, env=env, **own)
 
     def start(self, agent, task):
         reason = self.available().get(agent, 'Only Claude Code and Codex can start from here.')
@@ -116,14 +171,9 @@ class Runner(object):
             os.makedirs(self.folder, exist_ok=True)
             tier = 'read' if self._tier(agent) == 'read' else 'trusted'
             argv = command(agent, self._find(NAMES[agent]), self.folder, self.bridge, tier)
-            env = dict((k, v) for k, v in os.environ.items()
-                       if k not in ('PYTHONPATH', 'PYTHONHOME', 'T3LAB_AGENT', 'T3LAB_TURBO'))
-            own = ({'creationflags': subprocess.CREATE_NO_WINDOW} if os.name == 'nt'
-                   else {'start_new_session': True})
             log = os.path.join(self.folder, agent + '.log')
             with open(log, 'wb') as out:
-                proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=out,
-                                        stderr=subprocess.STDOUT, cwd=self.folder, env=env, **own)
+                proc = self._popen(argv, out)
             run = {'agent': agent, 'task': item['id'], 'started': self._clock(), 'ended': None,
                    'state': 'running', 'proc': proc, 'log': log}
             self._runs[agent] = run
@@ -191,6 +241,8 @@ class Runner(object):
         return self.view(run)
 
     def stop_all(self):
+        if self._design is not None:
+            self._kill(self._design)
         for run in list(self._runs.values()):
             if run['ended'] is None:
                 run['state'] = 'stopped'
@@ -198,7 +250,8 @@ class Runner(object):
                 self._finish(run, None)
 
     def busy(self):
-        return any(r['ended'] is None for r in self._runs.values())
+        return (any(r['ended'] is None for r in self._runs.values())
+                or (self._design is not None and self._design.poll() is None))
 
     @staticmethod
     def view(run):

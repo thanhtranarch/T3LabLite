@@ -19,6 +19,8 @@ Releasing a new version:
 
 ## [Unreleased]
 
+## [2.14.0] - 2026-12-23
+
 ### Added
 - **Agent Studio:** a 3D page on your PC that shows each AI app at work, with a shared task board. Open it from the Agent Cursors bar, Settings > Agent Cursors or MCP Control > Agents.
 - **BatchOut can export in a second Revit** ("Protect this Revit session" in the PDF, DWG and DGN settings, off by default). It works on a copy of the last saved file, so a sheet that crashes Revit no longer closes yours.

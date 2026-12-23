@@ -116,7 +116,9 @@
           <!-- ══════════════════ 2 · TYPE ══════════════════ -->
           <FontFamily x:Key="T3.Font">Inter, Segoe UI Variable Text, Segoe UI</FontFamily>
           <FontFamily x:Key="T3.Font.Display">Barlow Condensed, Bahnschrift SemiCondensed, Segoe UI</FontFamily>
-          <FontFamily x:Key="T3.Font.Mono">JetBrains Mono, Cascadia Mono, Consolas</FontFamily>
+          <!-- Không dùng font đi kèm app Store (Cascadia Mono của Windows Terminal): app tự cập nhật
+               là file font bị dời, WPF ném FileNotFoundException và Revit văng (2026-12-23). -->
+          <FontFamily x:Key="T3.Font.Mono">JetBrains Mono, Consolas</FontFamily>
           <sys:Double x:Key="T3.Size.Display">28</sys:Double>
           <sys:Double x:Key="T3.Size.Title">15</sys:Double>
           <sys:Double x:Key="T3.Size.Body">13</sys:Double>
@@ -2484,7 +2486,7 @@
                                 </Grid.RowDefinitions>
 
                                 <!-- Toolbar (left): type search -->
-                                <Grid Grid.Row="0" Grid.Column="0">
+                                <Grid x:Name="dim_side_tools" Grid.Row="0" Grid.Column="0">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto"/>
                                         <ColumnDefinition Width="*"/>
@@ -2496,7 +2498,7 @@
                                 </Grid>
 
                                 <!-- Toolbar (right): mode chips + table filter … count -->
-                                <Grid Grid.Row="0" Grid.Column="2">
+                                <Grid x:Name="dim_main_tools" Grid.Row="0" Grid.Column="2">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto"/>
                                         <ColumnDefinition Width="*"/>
@@ -2521,7 +2523,7 @@
                                 </Grid>
 
                                 <!-- Panel (left): dimension type list -->
-                                <Border Grid.Row="2" Grid.Column="0" Style="{StaticResource T3.Panel}"
+                                <Border x:Name="dim_side_panel" Grid.Row="2" Grid.Column="0" Style="{StaticResource T3.Panel}"
                                         Padding="0" ClipToBounds="True">
                                     <Grid>
                                         <Grid.RowDefinitions>
@@ -2530,8 +2532,17 @@
                                         </Grid.RowDefinitions>
                                         <Grid Grid.Row="0">
                                             <ListBox x:Name="lb_dim_types" Style="{StaticResource T3.ListBox}"
+                                                     ItemContainerStyle="{StaticResource T3.ListBoxItem.Multiline}"
                                                      BorderThickness="0" Foreground="{StaticResource T3.Text}"
-                                                     ToolTip="Click a type to filter the table by its name"/>
+                                                     ToolTip="Click a type to filter the table by its name">
+                                                <ListBox.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <!-- Wrapped: long names often differ only at the end. -->
+                                                        <TextBlock Text="{Binding}" Style="{StaticResource T3.Body}"
+                                                                   TextWrapping="Wrap" Margin="0,4"/>
+                                                    </DataTemplate>
+                                                </ListBox.ItemTemplate>
+                                            </ListBox>
                                             <TextBlock x:Name="lb_dim_types_empty" Style="{StaticResource T3.Empty}" Margin="16"
                                                        Text="No dimension types match this search.&#x0a;Clear the search box to show all types."
                                                        Visibility="Collapsed" IsHitTestVisible="False"/>
@@ -2545,7 +2556,7 @@
                                 </Border>
 
                                 <!-- Panel (right): table + count strip (rule 19) -->
-                                <Border Grid.Row="2" Grid.Column="2" Style="{StaticResource T3.Panel}"
+                                <Border x:Name="dim_main_panel" Grid.Row="2" Grid.Column="2" Style="{StaticResource T3.Panel}"
                                         Padding="0" ClipToBounds="True">
                                     <Grid>
                                         <Grid.RowDefinitions>
@@ -2605,6 +2616,8 @@
                                                         </DataGridTextColumn.CellStyle>
                                                     </DataGridTextColumn>
                                                     <DataGridTextColumn Header="VIEW" Binding="{Binding View}" Width="200" IsReadOnly="True"
+                                                                        ElementStyle="{StaticResource T3.Body.Secondary}"/>
+                                                    <DataGridTextColumn Header="KIND" Binding="{Binding Kind}" Width="100" IsReadOnly="True" Visibility="Collapsed"
                                                                         ElementStyle="{StaticResource T3.Body.Secondary}"/>
                                                     <DataGridTextColumn Header="SIZE" Binding="{Binding Size}" Width="88" IsReadOnly="True" Visibility="Collapsed"
                                                                         HeaderStyle="{StaticResource T3.DataGridColumnHeader.Center}"
@@ -2708,7 +2721,7 @@
                                 </Grid.RowDefinitions>
 
                                 <!-- Toolbar (left): type search -->
-                                <Grid Grid.Row="0" Grid.Column="0">
+                                <Grid x:Name="txt_side_tools" Grid.Row="0" Grid.Column="0">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto"/>
                                         <ColumnDefinition Width="*"/>
@@ -2720,7 +2733,7 @@
                                 </Grid>
 
                                 <!-- Toolbar (right): mode chips + table filter … count -->
-                                <Grid Grid.Row="0" Grid.Column="2">
+                                <Grid x:Name="txt_main_tools" Grid.Row="0" Grid.Column="2">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto"/>
                                         <ColumnDefinition Width="*"/>
@@ -2745,7 +2758,7 @@
                                 </Grid>
 
                                 <!-- Panel (left): text note type list -->
-                                <Border Grid.Row="2" Grid.Column="0" Style="{StaticResource T3.Panel}"
+                                <Border x:Name="txt_side_panel" Grid.Row="2" Grid.Column="0" Style="{StaticResource T3.Panel}"
                                         Padding="0" ClipToBounds="True">
                                     <Grid>
                                         <Grid.RowDefinitions>
@@ -2754,8 +2767,17 @@
                                         </Grid.RowDefinitions>
                                         <Grid Grid.Row="0">
                                             <ListBox x:Name="lb_txt_types" Style="{StaticResource T3.ListBox}"
+                                                     ItemContainerStyle="{StaticResource T3.ListBoxItem.Multiline}"
                                                      BorderThickness="0" Foreground="{StaticResource T3.Text}"
-                                                     ToolTip="Click a type to filter the table by its name"/>
+                                                     ToolTip="Click a type to filter the table by its name">
+                                                <ListBox.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <!-- Wrapped: long names often differ only at the end. -->
+                                                        <TextBlock Text="{Binding}" Style="{StaticResource T3.Body}"
+                                                                   TextWrapping="Wrap" Margin="0,4"/>
+                                                    </DataTemplate>
+                                                </ListBox.ItemTemplate>
+                                            </ListBox>
                                             <TextBlock x:Name="lb_txt_types_empty" Style="{StaticResource T3.Empty}" Margin="16"
                                                        Text="No text note types match this search.&#x0a;Clear the search box to show all types."
                                                        Visibility="Collapsed" IsHitTestVisible="False"/>
@@ -2769,7 +2791,7 @@
                                 </Border>
 
                                 <!-- Panel (right): table + count strip (rule 19) -->
-                                <Border Grid.Row="2" Grid.Column="2" Style="{StaticResource T3.Panel}"
+                                <Border x:Name="txt_main_panel" Grid.Row="2" Grid.Column="2" Style="{StaticResource T3.Panel}"
                                         Padding="0" ClipToBounds="True">
                                     <Grid>
                                         <Grid.RowDefinitions>

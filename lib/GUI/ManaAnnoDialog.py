@@ -38,11 +38,11 @@ clr.AddReference('PresentationFramework')
 clr.AddReference('System')
 clr.AddReference('System.Data')
 
-from System import Action, TimeSpan
+from System import Action, Array, Object, TimeSpan
 from System.Collections.Generic import List
 from System.Data import DataTable
 from System.Windows import Visibility, WindowState, RoutedEventHandler
-from System.Windows.Controls import CheckBox, DataGridEditingUnit
+from System.Windows.Controls import CheckBox, DataGridEditingUnit, Grid
 from System.Windows.Threading import DispatcherPriority, DispatcherTimer
 import Autodesk.Revit.DB as DB
 from Autodesk.Revit.DB import (
@@ -268,6 +268,15 @@ def _type_name(element, default=""):
         return default
 
 
+def _dim_kind(dim_type):
+    """'Linear', 'Spot Elevation' ... Revit allows the same type name once per
+    kind, so the kind is what tells same-named types apart."""
+    try:
+        return re.sub(r"(?<=[a-z])(?=[A-Z])", " ", str(dim_type.StyleType))
+    except Exception:
+        return ""
+
+
 def _is_grouped(element):
     try:
         return element.GroupId != ElementId.InvalidElementId
@@ -454,7 +463,7 @@ PAGE_DIM, PAGE_TXT, PAGE_DIMTEXT = 0, 1, 2
 
 # Grid columns by BINDING PATH (GridPendingEdits.column_key), never by header
 # text: instance rows show where they sit, type rows show their text settings.
-_TYPE_ONLY_COLUMNS = ("Size", "Font", "Background", "Color", "Count")
+_TYPE_ONLY_COLUMNS = ("Kind", "Size", "Font", "Background", "Color", "Count")
 _INSTANCE_ONLY_COLUMNS = ("Details", "View")
 # Columns that hold a size measured on paper: the header carries the unit.
 _PAPER_SIZE_COLUMNS = {"Size": "SIZE"}
@@ -502,6 +511,10 @@ ANNO_EDIT_FIELDS = ("Name",)           # dev/test_grid_pending_edits.py reads th
 EDIT_FIELD = ANNO_EDIT_FIELDS[0]       # by binding path (column_key), never header
 ORIG_PREFIX, DIRTY_PREFIX, TIP_PREFIX = "orig_", "dirty_", "tip_"
 STAGE_CLEAN, STAGE_PENDING, STAGE_FAILED = "False", "True", "Failed"
+# DataTable columns after "Selected", in the order _dt_add writes them.
+ROW_COLUMNS = ("_id", "_cat", "Name", "Kind", "Size", "Font", "Background", "Color",
+               "Details", "View", "Type", "Count", "Status",
+               ORIG_PREFIX + EDIT_FIELD, DIRTY_PREFIX + EDIT_FIELD, TIP_PREFIX + EDIT_FIELD)
 _TYPE_KINDS = ("DimType", "TxtType")
 _EDITABLE_KINDS = ("DimType", "TxtType", "TxtInst")
 
@@ -636,14 +649,10 @@ class AnnotationManagerWindow(T3WPFWindow):
             self._staged = {PAGE_DIM: {}, PAGE_TXT: {}}
 
             import System
-            columns = ["_id", "_cat", "Name", "Size", "Font", "Background", "Color",
-                       "Details", "View", "Type", "Count", "Status",
-                       ORIG_PREFIX + EDIT_FIELD, DIRTY_PREFIX + EDIT_FIELD,
-                       TIP_PREFIX + EDIT_FIELD]
             # ── Dimension DataTable ──────────────────────────────────────────
             self._dim_dt = DataTable()
             self._dim_dt.Columns.Add("Selected", System.Boolean)
-            for col in columns:
+            for col in ROW_COLUMNS:
                 self._dim_dt.Columns.Add(col)
             self.dg_dim.ItemsSource = self._dim_dt.DefaultView
             self._dim_map = {}   # id-str → Revit element
@@ -652,7 +661,7 @@ class AnnotationManagerWindow(T3WPFWindow):
             # ── TextNote DataTable ───────────────────────────────────────────
             self._txt_dt = DataTable()
             self._txt_dt.Columns.Add("Selected", System.Boolean)
-            for col in columns:
+            for col in ROW_COLUMNS:
                 self._txt_dt.Columns.Add(col)
             self.dg_txt.ItemsSource = self._txt_dt.DefaultView
             self._txt_map = {}   # id-str → Revit element
@@ -688,14 +697,15 @@ class AnnotationManagerWindow(T3WPFWindow):
             self.dim_kw.TextChanged += self.dim_kw_changed
             self.txt_kw.TextChanged += self.txt_kw_changed
 
-            # Four collectors total at startup (instances/types for each tool).
-            # All search and sidebar operations below work from these snapshots.
+            # Search and sidebar work from these snapshots. The Text Notes page
+            # is read when it is first shown (_ensure_txts_loaded), so opening
+            # the tool does not wait for it.
+            self._txts_loaded = False
+            self._txt_type_names = {}
             self._refresh_dim_cache()
-            self._refresh_txt_cache()
             self._apply_dim_mode()
             self._apply_txt_mode()
             self._load_all_dims()
-            self._load_all_txts()
             self._load_sidebar_lists()
 
             # Bind after initial population so selection sync does not run for
@@ -833,7 +843,18 @@ class AnnotationManagerWindow(T3WPFWindow):
 
     # ── Pages: one frame, one footer primary that relabels per page ──────
 
+    def _ensure_txts_loaded(self):
+        """Read the project's text notes once, on the first visit to their page."""
+        if self._txts_loaded:
+            return
+        self._refresh_txt_cache()
+        self._load_all_txts()
+        self._load_txt_sidebar()
+        self._txts_loaded = True
+
     def _on_page_shown(self, page):
+        if page == PAGE_TXT:
+            self._ensure_txts_loaded()
         self._page = page
         msg, kind = self._page_status.get(page, ("Ready.", "idle"))
         self._paint_status(msg, kind)
@@ -917,6 +938,17 @@ class AnnotationManagerWindow(T3WPFWindow):
                 if name_header:
                     col.Header = name_header
                 col.IsReadOnly = not name_editable
+
+    def _show_type_list(self, prefix, shown):
+        """The left type list filters instances. In Types mode the table lists
+        the same types, so the list is hidden and the table takes its width."""
+        for name in ("_side_tools", "_side_panel"):
+            getattr(self, prefix + name).Visibility = (
+                Visibility.Visible if shown else Visibility.Collapsed)
+        for name in ("_main_tools", "_main_panel"):
+            part = getattr(self, prefix + name)
+            Grid.SetColumn(part, 2 if shown else 0)
+            Grid.SetColumnSpan(part, 1 if shown else 3)
 
     # ── Staged NAME / TEXT edits (yellow cells, written by Apply Changes) ──
 
@@ -1451,33 +1483,25 @@ class AnnotationManagerWindow(T3WPFWindow):
 
     def _dt_add(self, dt, elem_id, cat_code, name, details,
                 size="", font="", bg="", color="", selected=False, count="1", status="Active",
-                view="", page=None):
+                view="", page=None, kind=""):
         """Add one row; `name` is the model value. A staged edit of the
-        element (store of `page`) comes back as the shown value + yellow flag."""
+        element (store of `page`) comes back as the shown value + yellow flag.
+
+        The row goes in as one array: writing 16 cells one by one is 16 pythonnet
+        calls and took 2.1 s for 9000 rows instead of 0.16 s."""
         entry = self._staged.get(page, {}).get(elem_id) if page is not None else None
         if entry is not None and entry.get("kind") != cat_code:
             entry = None
-        row = dt.NewRow()
-        row["Selected"]   = selected
-        row["_id"]        = elem_id
-        row["_cat"]       = cat_code
-        row["Name"]       = name
-        row["Size"]       = size
-        row["Font"]       = font
-        row["Background"] = bg
-        row["Color"]      = color
-        row["Details"]    = details
-        row["View"]       = view
-        row["Type"]       = "Dimension Style" if "Dim" in cat_code else "Text Note Style"
-        row["Count"]      = count
-        row["Status"]     = status
-        row[ORIG_PREFIX + EDIT_FIELD] = name
+        shown = name
         if entry is not None:
-            row[EDIT_FIELD] = entry["value"]
-            if entry.get("status"):
-                row["Status"] = entry["status"]
-        self._paint_staged(row, entry)
-        dt.Rows.Add(row)
+            shown = entry["value"]
+            status = entry.get("status") or status
+        flag, tip = _cell_flags(entry)
+        style = "Dimension Style" if "Dim" in cat_code else "Text Note Style"
+        # Same order as ROW_COLUMNS.
+        dt.Rows.Add(Array[Object]([
+            selected, elem_id, cat_code, shown, kind, size, font, bg, color,
+            details, view, style, count, status, name, flag, tip]))
 
     @staticmethod
     def _get_dim_params(dt, paper=None):
@@ -1549,7 +1573,7 @@ class AnnotationManagerWindow(T3WPFWindow):
                     self._dt_add(self._dim_dt, elem_id, "DimType", name,
                                  "Dimension Type", size, font, bg, color,
                                  selected=False, count=str(count), status=status,
-                                 page=PAGE_DIM)
+                                 page=PAGE_DIM, kind=_dim_kind(item))
                     self._dim_map[elem_id] = item
 
         self._replace_table(self._dim_dt, self.dg_dim, populate)
@@ -1666,6 +1690,7 @@ class AnnotationManagerWindow(T3WPFWindow):
     def _apply_dim_mode(self):
         is_type = self._dim_submode == "types"
         self._set_mode_columns(self.dg_dim, is_type, name_editable=is_type)
+        self._show_type_list("dim", not is_type)
         self.btn_dim_apply.Visibility = Visibility.Visible if is_type else Visibility.Collapsed
         self._sync_apply(PAGE_DIM)
         self.dim_hint.Text = _DIM_HINTS[self._dim_submode]
@@ -1844,6 +1869,7 @@ class AnnotationManagerWindow(T3WPFWindow):
     def _apply_txt_mode(self):
         is_type = self._txt_submode == "types"
         self._set_mode_columns(self.dg_txt, is_type, "TYPE NAME" if is_type else "TEXT")
+        self._show_type_list("txt", not is_type)
         # Both modes edit the NAME / TEXT column, so both stage and apply.
         self.btn_txt_apply.Visibility = Visibility.Visible
         self._sync_apply(PAGE_TXT)
@@ -2159,11 +2185,13 @@ class AnnotationManagerWindow(T3WPFWindow):
         self._all_dim_type_names = sorted(set(
             name for name in self._dim_type_names.values() if name
         ), key=lambda value: value.lower())
+        self.filter_sidebar_dim_list()
+        self._load_txt_sidebar()
+
+    def _load_txt_sidebar(self):
         self._all_txt_type_names = sorted(set(
             name for name in self._txt_type_names.values() if name
         ), key=lambda value: value.lower())
-
-        self.filter_sidebar_dim_list()
         self.filter_sidebar_txt_list()
 
     def _fill_type_list(self, listbox, names, search, empty_name, count_label):

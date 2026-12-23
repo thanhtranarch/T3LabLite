@@ -6,7 +6,7 @@ and the auto_dimension AI tool (core/tools/auto_dimension.py).
 Each view runs in its own Transaction; a caller that needs one undo step wraps
 the views in a TransactionGroup. on_error(message) receives a failed view's
 transaction error (the window shows it; the AI tool returns it).
-Test: lite_guard/test_tools_create_domain.py.
+Test: lite_guard/test_auto_dimension_frame.py (axes), lite_guard/test_tools_create_domain.py.
 """
 
 import math
@@ -20,6 +20,7 @@ from Autodesk.Revit.DB import (
     DimensionType,
     DimensionStyleType,
     Transaction,
+    Reference,
     ReferenceArray,
     Line,
     XYZ,
@@ -44,7 +45,7 @@ except Exception:   # outside pyRevit
 # CONSTANTS
 # ==================================================
 MM_TO_FEET  = 1.0 / 304.8
-# How far (sine of the angle, ~0.1°) a direction may stray from a world axis
+# How far (sine of the angle, ~0.1°) a direction may stray from a plan axis
 # and still count as on it. NewDimension needs every reference in a string
 # parallel to the others: one face or grid a few degrees off makes Revit
 # reject the WHOLE string with "Invalid number of references".
@@ -103,18 +104,117 @@ def _curve_direction(curve):
     return XYZ(delta.X / length, delta.Y / length, delta.Z / length)
 
 
-def _along_axis(vec, axis):
-    """True if the (unit) vector runs along world axis 'X' or 'Y' within
-    PARALLEL_TOL, either sense."""
-    if axis == 'X':
-        across = math.hypot(vec.Y, vec.Z)
-    else:
-        across = math.hypot(vec.X, vec.Z)
-    return across <= PARALLEL_TOL
+class _Box(object):
+    """Extents of an element along a frame's axes (same shape as BoundingBoxXYZ)."""
+
+    def __init__(self, us, vs):
+        self.Min = XYZ(min(us), min(vs), 0.0)
+        self.Max = XYZ(max(us), max(vs), 0.0)
 
 
-def _wall_run_axis(wall):
-    """'X' or 'Y' when the wall is straight and runs along that world axis;
+class _Frame(object):
+    """The plan axes strings are measured along: 'X' = u, 'Y' = v = u turned 90°.
+    A building may sit at an angle to the model axes (2026-12-23: grids at 45°,
+    every one was skipped), so nothing below may compare world X/Y directly."""
+
+    def __init__(self, ux=1.0, uy=0.0):
+        self.ux, self.uy = ux, uy
+        self.is_world = ux == 1.0 and uy == 0.0
+        self._boxes = {}
+
+    def coord(self, pt, axis):
+        if axis == 'X':
+            return pt.X * self.ux + pt.Y * self.uy
+        return pt.Y * self.ux - pt.X * self.uy
+
+    def point(self, u, v, z):
+        return XYZ(u * self.ux - v * self.uy, u * self.uy + v * self.ux, z)
+
+    def along(self, vec, axis):
+        """True if the (unit) vector runs along the axis within PARALLEL_TOL,
+        either sense."""
+        across = self.coord(vec, 'Y' if axis == 'X' else 'X')
+        return math.hypot(across, vec.Z) <= PARALLEL_TOL
+
+    def box(self, elem, view):
+        """Extents in this frame. Off the world axes Revit's own box is too big
+        (a wall at 45° fills a square), so the solids are measured instead."""
+        if self.is_world:
+            return elem.get_BoundingBox(view)
+        key = (element_id_int(elem.Id), view is None)
+        if key not in self._boxes:
+            self._boxes[key] = self._measure(elem, view)
+        return self._boxes[key]
+
+    def _measure(self, elem, view):
+        pts = []
+        try:
+            _solid_points(elem.get_Geometry(Options()), pts)
+        except Exception as ex:
+            logger.debug("Solid extents not read: {}".format(ex))
+        if not pts:
+            bb = elem.get_BoundingBox(view)
+            if bb is None:
+                return None
+            pts = [XYZ(x, y, 0.0) for x in (bb.Min.X, bb.Max.X)
+                   for y in (bb.Min.Y, bb.Max.Y)]
+        return _Box([self.coord(p, 'X') for p in pts],
+                    [self.coord(p, 'Y') for p in pts])
+
+
+def _solid_points(geometry, out):
+    """Append the edge points of every solid, in model coordinates."""
+    for obj in geometry or ():
+        if isinstance(obj, GeometryInstance):
+            _solid_points(obj.GetInstanceGeometry(), out)
+            continue
+        for edge in getattr(obj, 'Edges', None) or ():
+            out.extend(edge.Tessellate())
+
+
+def _plan_frame(grids, view):
+    """The frame most straight grids of the view run along. World axes when they
+    do (or there is no straight grid); otherwise 'X' is the grid direction
+    closest to the view's right, so X/Y match what the user sees."""
+    groups = []     # [angle in [0, 90), count]
+    tol = math.degrees(PARALLEL_TOL)
+    for g in grids:
+        try:
+            curve = g.Curve
+        except Exception:
+            continue
+        if not isinstance(curve, Line):
+            continue
+        d = curve.Direction
+        angle = math.degrees(math.atan2(d.Y, d.X)) % 90.0
+        for grp in groups:
+            gap = abs(grp[0] - angle)
+            if min(gap, 90.0 - gap) <= tol:
+                grp[1] += 1
+                break
+        else:
+            groups.append([angle, 1])
+    if not groups:
+        return _Frame()
+
+    def off_world(angle):
+        return min(angle, 90.0 - angle)
+
+    angle = min(groups, key=lambda grp: (-grp[1], off_world(grp[0])))[0]
+    if off_world(angle) <= tol:
+        return _Frame()
+    try:
+        right = view.RightDirection
+        rx, ry = right.X, right.Y
+    except Exception:
+        rx, ry = 1.0, 0.0
+    turns = [math.radians(angle + 90.0 * i) for i in range(4)]
+    best = max(turns, key=lambda a: math.cos(a) * rx + math.sin(a) * ry)
+    return _Frame(math.cos(best), math.sin(best))
+
+
+def _wall_run_axis(fr, wall):
+    """'X' or 'Y' when the wall is straight and runs along that plan axis;
     None for curved or angled walls — their side faces are not planes an
     X/Y string can measure."""
     loc = wall.Location
@@ -124,17 +224,17 @@ def _wall_run_axis(wall):
     if not isinstance(curve, Line):
         return None
     d = curve.Direction
-    if _along_axis(d, 'X'):
+    if fr.along(d, 'X'):
         return 'X'
-    if _along_axis(d, 'Y'):
+    if fr.along(d, 'Y'):
         return 'Y'
     return None
 
 
-def _elem_centroid(elem, view):
-    """Return (cx, cy) centroid of an element in world coords."""
+def _elem_centroid(fr, elem, view):
+    """Return (cx, cy) centroid of an element along the frame's axes."""
     try:
-        bb = elem.get_BoundingBox(view) or elem.get_BoundingBox(None)
+        bb = fr.box(elem, view) or fr.box(elem, None)
         if bb:
             return (bb.Min.X + bb.Max.X) * 0.5, (bb.Min.Y + bb.Max.Y) * 0.5
     except Exception:
@@ -142,16 +242,16 @@ def _elem_centroid(elem, view):
     try:
         loc = elem.Location
         if isinstance(loc, LocationPoint):
-            return loc.Point.X, loc.Point.Y
+            return fr.coord(loc.Point, 'X'), fr.coord(loc.Point, 'Y')
         if isinstance(loc, LocationCurve):
             mid = loc.Curve.Evaluate(0.5, True)
-            return mid.X, mid.Y
+            return fr.coord(mid, 'X'), fr.coord(mid, 'Y')
     except Exception:
         pass
     return 0.0, 0.0
 
 
-def _nearest_grid(centroid_x, centroid_y, grids, axis):
+def _nearest_grid(fr, centroid_x, centroid_y, grids, axis):
     """
     Find the nearest grid to the centroid along the given axis.
     axis='X': want vertical grids (running in Y) — measure X distance.
@@ -166,15 +266,15 @@ def _nearest_grid(centroid_x, centroid_y, grids, axis):
             d = _curve_direction(g.Curve)
             pt = g.Curve.GetEndPoint(0)
             if axis == 'X':
-                if abs(d.Y) < 0.5:   # not primarily vertical
+                if not fr.along(d, 'Y'):
                     continue
-                dist = abs(centroid_x - pt.X)
-                pos  = pt.X
+                pos  = fr.coord(pt, 'X')
+                dist = abs(centroid_x - pos)
             else:
-                if abs(d.X) < 0.5:   # not primarily horizontal
+                if not fr.along(d, 'X'):
                     continue
-                dist = abs(centroid_y - pt.Y)
-                pos  = pt.Y
+                pos  = fr.coord(pt, 'Y')
+                dist = abs(centroid_y - pos)
             if dist < best_dist:
                 best_dist = dist
                 best_grid = g
@@ -184,7 +284,7 @@ def _nearest_grid(centroid_x, centroid_y, grids, axis):
     return best_grid, best_pos
 
 
-def _nearest_grid_nonzero(centroid_x, centroid_y, grids, axis,
+def _nearest_grid_nonzero(fr, centroid_x, centroid_y, grids, axis,
                           zero_tol=1.0 / 304.8):
     """Like _nearest_grid but skips the nearest grid when the column sits on it
     (distance < zero_tol). Falls back to the second-nearest in that case."""
@@ -194,15 +294,15 @@ def _nearest_grid_nonzero(centroid_x, centroid_y, grids, axis,
             d = _curve_direction(g.Curve)
             pt = g.Curve.GetEndPoint(0)
             if axis == 'X':
-                if abs(d.Y) < 0.5:
+                if not fr.along(d, 'Y'):
                     continue
-                dist = abs(centroid_x - pt.X)
-                pos  = pt.X
+                pos  = fr.coord(pt, 'X')
+                dist = abs(centroid_x - pos)
             else:
-                if abs(d.X) < 0.5:
+                if not fr.along(d, 'X'):
                     continue
-                dist = abs(centroid_y - pt.Y)
-                pos  = pt.Y
+                pos  = fr.coord(pt, 'Y')
+                dist = abs(centroid_y - pos)
             candidates.append((dist, g, pos))
         except Exception:
             continue
@@ -303,6 +403,12 @@ def _get_grid_reference(grid, view):
                     continue
         except Exception as ex:
             logger.warning("Grid ref error (use_view={}): {}".format(use_view, ex))
+    # A straight grid's curves can all come back without a Reference (Revit 2026,
+    # 2026-12-23); the element's own reference measures the same line.
+    try:
+        return Reference(grid)
+    except Exception as ex:
+        logger.warning("Grid element ref error: {}".format(ex))
     return None
 
 
@@ -314,7 +420,7 @@ def element_id_int(elem_id):
         return elem_id.IntegerValue   # Revit 2023 and earlier
 
 
-def _collect_facade_walls(doc, view, perimeter_tol):
+def _collect_facade_walls(fr, doc, view, perimeter_tol):
     """
     Return walls grouped by facade side: {'NORTH': [...], 'SOUTH': [...], 'EAST': [...], 'WEST': [...]}.
     A wall belongs to a facade if its centroid is within perimeter_tol of the
@@ -331,7 +437,7 @@ def _collect_facade_walls(doc, view, perimeter_tol):
 
     xs, ys, bbs = [], [], {}
     for w in walls:
-        bb = w.get_BoundingBox(view)
+        bb = fr.box(w, view)
         if bb:
             wid = element_id_int(w.Id)
             bbs[wid] = bb
@@ -390,23 +496,23 @@ def _group_elements_by_pos(elements, get_pos, tolerance):
         for grp in groups:
             if abs(grp[0] - pos) <= tolerance:
                 grp[1].append(elem)
-                grp[0] = sum(get_pos(e) for e in grp[1]) / len(grp[1])
+                grp[0] = sum([get_pos(e) for e in grp[1]]) / len(grp[1])
                 break
         else:
             groups.append([pos, [elem]])
     return [(g[0], g[1]) for g in groups]
 
 
-def _col_ref_from_geom(col, view, axis):
+def _col_ref_from_geom(fr, col, view, axis):
     """Last-resort: a planar face Reference from the element's geometry whose
-    normal runs along the world axis ('X' → left/right face, 'Y' → front/back).
+    normal runs along the plan axis ('X' → left/right face, 'Y' → front/back).
     Tries with and without view context to maximise ref availability.
 
     Faces inside a GeometryInstance are read with GetSymbolGeometry(): Revit
     documents that GetInstanceGeometry() returns a copy whose references
     cannot host a dimension — NewDimension rejects them with "Invalid number
     of references". The symbol face normal is mapped through the instance
-    transform to test its world direction.
+    transform to test its direction in the model.
     """
     for use_view in (True, False):
         try:
@@ -434,16 +540,16 @@ def _col_ref_from_geom(col, view, axis):
                             continue
                         if tf is not None:
                             n = tf.OfVector(n)
-                        if _along_axis(n, axis) and face.Reference is not None:
+                        if fr.along(n, axis) and face.Reference is not None:
                             return face.Reference
         except Exception:
             pass
     return None
 
 
-def _separate_grids(grids):
+def _separate_grids(fr, grids):
     """Split grids into vertical (running Y, fixed X) and horizontal (running X, fixed Y),
-    sorted by position. Arc grids and grids off the world axes are left out:
+    sorted by position. Arc grids and grids off the plan axes are left out:
     an X/Y string cannot measure them, and one of them in a string makes
     NewDimension reject the whole string."""
     v, h = [], []
@@ -455,26 +561,25 @@ def _separate_grids(grids):
         if not isinstance(curve, Line):
             continue
         d = curve.Direction
-        if _along_axis(d, 'Y'):
+        if fr.along(d, 'Y'):
             v.append(g)
-        elif _along_axis(d, 'X'):
+        elif fr.along(d, 'X'):
             h.append(g)
-    v.sort(key=lambda g: g.Curve.GetEndPoint(0).X)
-    h.sort(key=lambda g: g.Curve.GetEndPoint(0).Y)
+    v.sort(key=lambda g: _grid_pos(fr, g, 'X'))
+    h.sort(key=lambda g: _grid_pos(fr, g, 'Y'))
     return v, h
 
 
-def _grid_pos(g, axis):
+def _grid_pos(fr, g, axis):
     """Fixed position of a grid along its perpendicular axis."""
-    pt = g.Curve.GetEndPoint(0)
-    return pt.X if axis == 'X' else pt.Y
+    return fr.coord(g.Curve.GetEndPoint(0), axis)
 
 
-def _flanking_grids(sorted_grids, lo, hi, axis):
+def _flanking_grids(fr, sorted_grids, lo, hi, axis):
     """Return (left/bottom, right/top) grids flanking the range [lo, hi] along axis."""
     left = right = None
     for g in sorted_grids:
-        gp = _grid_pos(g, axis)
+        gp = _grid_pos(fr, g, axis)
         if gp <= lo + 1e-6:
             left = g
         elif gp >= hi - 1e-6 and right is None:
@@ -482,7 +587,7 @@ def _flanking_grids(sorted_grids, lo, hi, axis):
     return left, right
 
 
-def _col_ref_one(col, view, axis, *primary_rtypes):
+def _col_ref_one(fr, col, view, axis, *primary_rtypes):
     """Return one face reference for col along axis. Tries primary_rtypes,
     then geometry faces (direction-verified), then blind type scans last —
     a blind scan can return a plane perpendicular to the chain direction,
@@ -494,7 +599,7 @@ def _col_ref_one(col, view, axis, *primary_rtypes):
                 return refs[0]
         except Exception:
             pass
-    r = _col_ref_from_geom(col, view, axis)
+    r = _col_ref_from_geom(fr, col, view, axis)
     if r:
         return r
     for rt in (FamilyInstanceReferenceType.WeakReference,
@@ -516,8 +621,8 @@ def _col_ref_one(col, view, axis, *primary_rtypes):
     return None
 
 
-def _hand_matches_axis(elem, axis):
-    """True if the family's hand (local width) direction runs along the world
+def _hand_matches_axis(fr, elem, axis):
+    """True if the family's hand (local width) direction runs along the plan
     axis. Doors/windows in a wall running Y, or columns rotated 90°, have
     their hand along Y — their Left/Right planes then face X and are invalid
     for an X-measuring chain. An instance rotated off both axes (e.g. 30°)
@@ -526,21 +631,21 @@ def _hand_matches_axis(elem, axis):
         hand = elem.HandOrientation
     except Exception:
         return True
-    return _along_axis(hand, axis)
+    return fr.along(hand, axis)
 
 
-def _instance_axis_aligned(elem):
-    """False for a family instance rotated off the world axes: none of its
+def _instance_axis_aligned(fr, elem):
+    """False for a family instance rotated off the plan axes: none of its
     reference planes can sit in an X/Y string."""
-    return _hand_matches_axis(elem, 'X') or _hand_matches_axis(elem, 'Y')
+    return _hand_matches_axis(fr, elem, 'X') or _hand_matches_axis(fr, elem, 'Y')
 
 
-def _axis_ref_types(elem, axis):
-    """Primary FamilyInstanceReferenceTypes that measure the given WORLD axis,
+def _axis_ref_types(fr, elem, axis):
+    """Primary FamilyInstanceReferenceTypes that measure the given plan axis,
     accounting for instance rotation: Left/Right planes are perpendicular to
     the family's hand direction, Front/Back to its facing — for a rotated
     instance the pairs swap."""
-    if _hand_matches_axis(elem, axis):
+    if _hand_matches_axis(fr, elem, axis):
         return (FamilyInstanceReferenceType.Left,
                 FamilyInstanceReferenceType.Right,
                 FamilyInstanceReferenceType.CenterLeftRight)
@@ -635,7 +740,7 @@ def _dimension_string(doc_ref, view, line, refs, dim_type, label,
     return None
 
 
-def _create_chain_dim(doc_ref, view, ref_pos_list, axis, perp, margin, dim_type, dim_z,
+def _create_chain_dim(fr, doc_ref, view, ref_pos_list, axis, perp, margin, dim_type, dim_z,
                       span_lo=None, span_hi=None, failures=None, reported=None):
     """
     Create a chained/string dimension.
@@ -664,9 +769,9 @@ def _create_chain_dim(doc_ref, view, ref_pos_list, axis, perp, margin, dim_type,
     if abs(hi - lo) < 1e-6:
         hi += margin
     if axis == 'X':
-        line = Line.CreateBound(XYZ(lo, perp, dim_z), XYZ(hi, perp, dim_z))
+        line = Line.CreateBound(fr.point(lo, perp, dim_z), fr.point(hi, perp, dim_z))
     else:
-        line = Line.CreateBound(XYZ(perp, lo, dim_z), XYZ(perp, hi, dim_z))
+        line = Line.CreateBound(fr.point(perp, lo, dim_z), fr.point(perp, hi, dim_z))
     return _dimension_string(doc_ref, view, line, [r for _, r in deduped],
                              dim_type, "Chain dim ({})".format(axis),
                              failures=failures, reported=reported)
@@ -712,7 +817,11 @@ def dim_one_view(doc, view, do_walls, do_struct_cols, do_arch_cols, do_grids,
         return (0, 0, ["No grid is visible in view '{}': show the grids there "
                        "and run again".format(view.Name)], [])
 
-    v_grids, h_grids = _separate_grids(all_grids)
+    fr = _plan_frame(all_grids, view)
+    v_grids, h_grids = _separate_grids(fr, all_grids)
+    if not v_grids and not h_grids:
+        return (0, 0, ["View '{}' only shows curved grids: strings need a straight "
+                       "grid to measure from".format(view.Name)], [])
 
     def _collect(category):
         try:
@@ -742,41 +851,41 @@ def dim_one_view(doc, view, do_walls, do_struct_cols, do_arch_cols, do_grids,
     for e in all_elems_for_bb:
         bb_e = None
         try:
-            bb_e = e.get_BoundingBox(view) or e.get_BoundingBox(None)
+            bb_e = fr.box(e, view) or fr.box(e, None)
         except Exception:
             pass
         if bb_e:
             all_cx += [bb_e.Min.X, bb_e.Max.X]
             all_cy += [bb_e.Min.Y, bb_e.Max.Y]
         else:
-            cx_e, cy_e = _elem_centroid(e, view)
+            cx_e, cy_e = _elem_centroid(fr, e, view)
             if cx_e or cy_e:   # skip the (0,0) "unknown" fallback
                 all_cx.append(cx_e)
                 all_cy.append(cy_e)
     for g in v_grids:
-        all_cx.append(_grid_pos(g, 'X'))
+        all_cx.append(_grid_pos(fr, g, 'X'))
     for g in h_grids:
-        all_cy.append(_grid_pos(g, 'Y'))
+        all_cy.append(_grid_pos(fr, g, 'Y'))
 
     x_min = min(all_cx) if all_cx else 0.0
     x_max = max(all_cx) if all_cx else 0.0
     y_min = min(all_cy) if all_cy else 0.0
     y_max = max(all_cy) if all_cy else 0.0
 
-    # Instances rotated off the world axes still count for the extents
+    # Instances rotated off the plan axes still count for the extents
     # above, but no X/Y string can measure them — one of their planes in
     # a string made Revit reject it ("Invalid number of references").
-    all_cols = [e for e in all_cols if _instance_axis_aligned(e)]
-    windows  = [e for e in windows if _instance_axis_aligned(e)]
-    doors    = [e for e in doors if _instance_axis_aligned(e)]
-    lifts    = [e for e in lifts if _instance_axis_aligned(e)]
+    all_cols = [e for e in all_cols if _instance_axis_aligned(fr, e)]
+    windows  = [e for e in windows if _instance_axis_aligned(fr, e)]
+    doors    = [e for e in doors if _instance_axis_aligned(fr, e)]
+    lifts    = [e for e in lifts if _instance_axis_aligned(fr, e)]
 
     # Full grid spans — dim lines extend to these extents for alignment
     margin = l2_feet * 0.5
-    v_span_lo = (min(_grid_pos(g, 'X') for g in v_grids) - margin) if v_grids else None
-    v_span_hi = (max(_grid_pos(g, 'X') for g in v_grids) + margin) if v_grids else None
-    h_span_lo = (min(_grid_pos(g, 'Y') for g in h_grids) - margin) if h_grids else None
-    h_span_hi = (max(_grid_pos(g, 'Y') for g in h_grids) + margin) if h_grids else None
+    v_span_lo = (min([_grid_pos(fr, g, 'X') for g in v_grids]) - margin) if v_grids else None
+    v_span_hi = (max([_grid_pos(fr, g, 'X') for g in v_grids]) + margin) if v_grids else None
+    h_span_lo = (min([_grid_pos(fr, g, 'Y') for g in h_grids]) - margin) if h_grids else None
+    h_span_hi = (max([_grid_pos(fr, g, 'Y') for g in h_grids]) + margin) if h_grids else None
 
     dims_created = 0
     created_dims = []  # track for conflict detection
@@ -794,7 +903,7 @@ def dim_one_view(doc, view, do_walls, do_struct_cols, do_arch_cols, do_grids,
         rp_list = list(ref_pos)
         if len(rp_list) >= 2:
             dim_attempts[0] += 1
-        d = _create_chain_dim(doc, view, rp_list, axis,
+        d = _create_chain_dim(fr, doc, view, rp_list, axis,
                               primary_perp + offset_val, margin, dim_type, dim_z,
                               span_lo=span_lo, span_hi=span_hi,
                               failures=dim_failures, reported=reported)
@@ -803,7 +912,7 @@ def dim_one_view(doc, view, do_walls, do_struct_cols, do_arch_cols, do_grids,
         if both_sides and mirror_perp is not None:
             if len(rp_list) >= 2:
                 dim_attempts[0] += 1
-            d2 = _create_chain_dim(doc, view, rp_list, axis,
+            d2 = _create_chain_dim(fr, doc, view, rp_list, axis,
                                    mirror_perp - offset_val, margin, dim_type, dim_z,
                                    span_lo=span_lo, span_hi=span_hi,
                                    failures=dim_failures, reported=reported)
@@ -825,7 +934,7 @@ def dim_one_view(doc, view, do_walls, do_struct_cols, do_arch_cols, do_grids,
                 for g in v_grids:
                     r = _get_grid_reference(g, view)
                     if r:
-                        ref_pos.append((_grid_pos(g, 'X'), r))
+                        ref_pos.append((_grid_pos(fr, g, 'X'), r))
                 made = _chain(ref_pos, 'X', y_max, l3_feet,
                               span_lo=v_span_lo, span_hi=v_span_hi,
                               mirror_perp=y_min)
@@ -837,7 +946,7 @@ def dim_one_view(doc, view, do_walls, do_struct_cols, do_arch_cols, do_grids,
                 for g in h_grids:
                     r = _get_grid_reference(g, view)
                     if r:
-                        ref_pos.append((_grid_pos(g, 'Y'), r))
+                        ref_pos.append((_grid_pos(fr, g, 'Y'), r))
                 made = _chain(ref_pos, 'Y', x_min, -l3_feet,
                               span_lo=h_span_lo, span_hi=h_span_hi,
                               mirror_perp=x_max)
@@ -846,20 +955,20 @@ def dim_one_view(doc, view, do_walls, do_struct_cols, do_arch_cols, do_grids,
 
         # ══ PHASE 2 (L2): Column String Dimensions ══════════════════════
         if all_cols:
-            col_ctr = {element_id_int(c.Id): _elem_centroid(c, view) for c in all_cols}
+            col_ctr = {element_id_int(c.Id): _elem_centroid(fr, c, view) for c in all_cols}
 
             if check_mode:
                 for col in all_cols:
                     cx, cy = col_ctr[element_id_int(col.Id)]
-                    bb_c = col.get_BoundingBox(view)
+                    bb_c = fr.box(col, view)
                     if run_x:
                         ref_pos = []
-                        rts = _axis_ref_types(col, 'X')
-                        r = _col_ref_one(col, view, 'X',
+                        rts = _axis_ref_types(fr, col, 'X')
+                        r = _col_ref_one(fr, col, view, 'X',
                                          rts[2], rts[0], rts[1])
                         if r:
                             ref_pos.append((cx, r))
-                        ng, ng_pos = _nearest_grid_nonzero(cx, cy, v_grids, 'X')
+                        ng, ng_pos = _nearest_grid_nonzero(fr, cx, cy, v_grids, 'X')
                         if ng:
                             nr = _get_grid_reference(ng, view)
                             if nr:
@@ -871,12 +980,12 @@ def dim_one_view(doc, view, do_walls, do_struct_cols, do_arch_cols, do_grids,
                         dims_created += len(made)
                     if run_y:
                         ref_pos = []
-                        rts = _axis_ref_types(col, 'Y')
-                        r = _col_ref_one(col, view, 'Y',
+                        rts = _axis_ref_types(fr, col, 'Y')
+                        r = _col_ref_one(fr, col, view, 'Y',
                                          rts[2], rts[0], rts[1])
                         if r:
                             ref_pos.append((cy, r))
-                        ng, ng_pos = _nearest_grid_nonzero(cx, cy, h_grids, 'Y')
+                        ng, ng_pos = _nearest_grid_nonzero(fr, cx, cy, h_grids, 'Y')
                         if ng:
                             nr = _get_grid_reference(ng, view)
                             if nr:
@@ -904,17 +1013,17 @@ def dim_one_view(doc, view, do_walls, do_struct_cols, do_arch_cols, do_grids,
                     ):
                         xs = [col_ctr[element_id_int(c.Id)][0] for c in row_cols]
                         ref_pos = []
-                        lg, rg = _flanking_grids(v_grids, min(xs), max(xs), 'X')
+                        lg, rg = _flanking_grids(fr, v_grids, min(xs), max(xs), 'X')
                         for g in (lg, rg):
                             if g:
                                 r = _get_grid_reference(g, view)
                                 if r:
-                                    ref_pos.append((_grid_pos(g, 'X'), r))
+                                    ref_pos.append((_grid_pos(fr, g, 'X'), r))
                         col_ref_count = 0
                         for col in row_cols:
                             cx = col_ctr[element_id_int(col.Id)][0]
-                            bb_c = col.get_BoundingBox(view)
-                            rts = _axis_ref_types(col, 'X')
+                            bb_c = fr.box(col, view)
+                            rts = _axis_ref_types(fr, col, 'X')
                             added = 0
                             for rt, pos_fn in (
                                 (rts[0],
@@ -930,7 +1039,7 @@ def dim_one_view(doc, view, do_walls, do_struct_cols, do_arch_cols, do_grids,
                                 except Exception:
                                     pass
                             if added == 0:
-                                r = _col_ref_one(col, view, 'X', *rts)
+                                r = _col_ref_one(fr, col, view, 'X', *rts)
                                 if r:
                                     ref_pos.append((cx, r))
                                     added = 1
@@ -949,17 +1058,17 @@ def dim_one_view(doc, view, do_walls, do_struct_cols, do_arch_cols, do_grids,
                     ):
                         ys = [col_ctr[element_id_int(c.Id)][1] for c in line_cols]
                         ref_pos = []
-                        bg, tg = _flanking_grids(h_grids, min(ys), max(ys), 'Y')
+                        bg, tg = _flanking_grids(fr, h_grids, min(ys), max(ys), 'Y')
                         for g in (bg, tg):
                             if g:
                                 r = _get_grid_reference(g, view)
                                 if r:
-                                    ref_pos.append((_grid_pos(g, 'Y'), r))
+                                    ref_pos.append((_grid_pos(fr, g, 'Y'), r))
                         col_ref_count = 0
                         for col in line_cols:
                             cy = col_ctr[element_id_int(col.Id)][1]
-                            bb_c = col.get_BoundingBox(view)
-                            rts = _axis_ref_types(col, 'Y')
+                            bb_c = fr.box(col, view)
+                            rts = _axis_ref_types(fr, col, 'Y')
                             added = 0
                             for rt, pos_fn in (
                                 (rts[0],
@@ -975,7 +1084,7 @@ def dim_one_view(doc, view, do_walls, do_struct_cols, do_arch_cols, do_grids,
                                 except Exception:
                                     pass
                             if added == 0:
-                                r = _col_ref_one(col, view, 'Y', *rts)
+                                r = _col_ref_one(fr, col, view, 'Y', *rts)
                                 if r:
                                     ref_pos.append((cy, r))
                                     added = 1
@@ -990,16 +1099,16 @@ def dim_one_view(doc, view, do_walls, do_struct_cols, do_arch_cols, do_grids,
         # ══ PHASE 3 (L1): Inner Element String — windows + doors ════════
         inner_elems = windows + doors
         if inner_elems:
-            inner_ctr = {element_id_int(e.Id): _elem_centroid(e, view)
+            inner_ctr = {element_id_int(e.Id): _elem_centroid(fr, e, view)
                          for e in inner_elems}
 
             if check_mode:
                 for elem in inner_elems:
                     cx_e, cy_e = inner_ctr[element_id_int(elem.Id)]
-                    bb = elem.get_BoundingBox(view)
+                    bb = fr.box(elem, view)
                     if run_x:
                         ref_pos = []
-                        rts = _axis_ref_types(elem, 'X')
+                        rts = _axis_ref_types(fr, elem, 'X')
                         added = 0
                         for rt, pos_fn in (
                             (rts[0],
@@ -1015,10 +1124,10 @@ def dim_one_view(doc, view, do_walls, do_struct_cols, do_arch_cols, do_grids,
                             except Exception:
                                 pass
                         if added == 0:
-                            r = _col_ref_one(elem, view, 'X', *rts)
+                            r = _col_ref_one(fr, elem, view, 'X', *rts)
                             if r:
                                 ref_pos.append((cx_e, r))
-                        ng, ng_pos = _nearest_grid(cx_e, cy_e, v_grids, 'X')
+                        ng, ng_pos = _nearest_grid(fr, cx_e, cy_e, v_grids, 'X')
                         if ng:
                             nr = _get_grid_reference(ng, view)
                             if nr:
@@ -1030,7 +1139,7 @@ def dim_one_view(doc, view, do_walls, do_struct_cols, do_arch_cols, do_grids,
                         dims_created += len(made)
                     if run_y:
                         ref_pos = []
-                        rts = _axis_ref_types(elem, 'Y')
+                        rts = _axis_ref_types(fr, elem, 'Y')
                         added = 0
                         for rt, pos_fn in (
                             (rts[0],
@@ -1046,10 +1155,10 @@ def dim_one_view(doc, view, do_walls, do_struct_cols, do_arch_cols, do_grids,
                             except Exception:
                                 pass
                         if added == 0:
-                            r = _col_ref_one(elem, view, 'Y', *rts)
+                            r = _col_ref_one(fr, elem, view, 'Y', *rts)
                             if r:
                                 ref_pos.append((cy_e, r))
-                        ng, ng_pos = _nearest_grid(cx_e, cy_e, h_grids, 'Y')
+                        ng, ng_pos = _nearest_grid(fr, cx_e, cy_e, h_grids, 'Y')
                         if ng:
                             nr = _get_grid_reference(ng, view)
                             if nr:
@@ -1068,20 +1177,20 @@ def dim_one_view(doc, view, do_walls, do_struct_cols, do_arch_cols, do_grids,
                     ):
                         xs = [inner_ctr[element_id_int(e.Id)][0] for e in row_elems]
                         ref_pos = []
-                        lg, rg = _flanking_grids(v_grids, min(xs), max(xs), 'X')
+                        lg, rg = _flanking_grids(fr, v_grids, min(xs), max(xs), 'X')
                         for g in (lg, rg):
                             if g:
                                 r = _get_grid_reference(g, view)
                                 if r:
-                                    ref_pos.append((_grid_pos(g, 'X'), r))
+                                    ref_pos.append((_grid_pos(fr, g, 'X'), r))
                         elem_ref_count = 0
                         for elem in row_elems:
                             # An opening whose width runs along Y belongs
                             # to the Y pass — its jamb planes face X and
                             # would be rejected by NewDimension here.
-                            if not _hand_matches_axis(elem, 'X'):
+                            if not _hand_matches_axis(fr, elem, 'X'):
                                 continue
-                            bb   = elem.get_BoundingBox(view)
+                            bb   = fr.box(elem, view)
                             cx_e = inner_ctr[element_id_int(elem.Id)][0]
                             added = 0
                             for rt, pos_fn in (
@@ -1098,7 +1207,7 @@ def dim_one_view(doc, view, do_walls, do_struct_cols, do_arch_cols, do_grids,
                                 except Exception:
                                     pass
                             if added == 0:
-                                r = _col_ref_one(elem, view, 'X',
+                                r = _col_ref_one(fr, elem, view, 'X',
                                                  FamilyInstanceReferenceType.Left,
                                                  FamilyInstanceReferenceType.Right)
                                 if r:
@@ -1121,19 +1230,19 @@ def dim_one_view(doc, view, do_walls, do_struct_cols, do_arch_cols, do_grids,
                     ):
                         ys = [inner_ctr[element_id_int(e.Id)][1] for e in col_elems]
                         ref_pos = []
-                        bg, tg = _flanking_grids(h_grids, min(ys), max(ys), 'Y')
+                        bg, tg = _flanking_grids(fr, h_grids, min(ys), max(ys), 'Y')
                         for g in (bg, tg):
                             if g:
                                 r = _get_grid_reference(g, view)
                                 if r:
-                                    ref_pos.append((_grid_pos(g, 'Y'), r))
+                                    ref_pos.append((_grid_pos(fr, g, 'Y'), r))
                         elem_ref_count = 0
                         for elem in col_elems:
                             # An opening whose width runs along X belongs
                             # to the X pass above.
-                            if not _hand_matches_axis(elem, 'Y'):
+                            if not _hand_matches_axis(fr, elem, 'Y'):
                                 continue
-                            bb   = elem.get_BoundingBox(view)
+                            bb   = fr.box(elem, view)
                             cy_e = inner_ctr[element_id_int(elem.Id)][1]
                             added = 0
                             # Width along Y → the jamb planes are the
@@ -1152,7 +1261,7 @@ def dim_one_view(doc, view, do_walls, do_struct_cols, do_arch_cols, do_grids,
                                 except Exception:
                                     pass
                             if added == 0:
-                                r = _col_ref_one(elem, view, 'Y',
+                                r = _col_ref_one(fr, elem, view, 'Y',
                                                  FamilyInstanceReferenceType.Left,
                                                  FamilyInstanceReferenceType.Right)
                                 if r:
@@ -1170,7 +1279,7 @@ def dim_one_view(doc, view, do_walls, do_struct_cols, do_arch_cols, do_grids,
         # ══ PHASE 4 (L2): Wall Chain Dimensions (wall_mode) ═════════════
         for wall in walls:
             try:
-                run_axis = _wall_run_axis(wall)
+                run_axis = _wall_run_axis(fr, wall)
                 if run_axis is None:
                     # Curved or angled wall (even a few degrees off) —
                     # its faces are not parallel to the grids, and
@@ -1179,9 +1288,9 @@ def dim_one_view(doc, view, do_walls, do_struct_cols, do_arch_cols, do_grids,
                 all_wall_refs = _collect_wall_core_refs(wall)
                 if not all_wall_refs:
                     continue
-                cx, cy = _elem_centroid(wall, view)
+                cx, cy = _elem_centroid(fr, wall, view)
                 is_h   = run_axis == 'X'
-                bb     = wall.get_BoundingBox(view)
+                bb     = fr.box(wall, view)
 
                 if is_h and run_y:
                     ext_y = bb.Max.Y if bb else cy
@@ -1199,18 +1308,18 @@ def dim_one_view(doc, view, do_walls, do_struct_cols, do_arch_cols, do_grids,
                             ref_pos.append((int_y, all_wall_refs[1]))
                     face_ys = [rp[0] for rp in ref_pos]
                     if check_mode:
-                        ng, ng_pos = _nearest_grid(cx, cy, h_grids, 'Y')
+                        ng, ng_pos = _nearest_grid(fr, cx, cy, h_grids, 'Y')
                         if ng:
                             nr = _get_grid_reference(ng, view)
                             if nr:
                                 ref_pos.append((ng_pos, nr))
                     else:
-                        bg, tg = _flanking_grids(h_grids, min(face_ys), max(face_ys), 'Y')
+                        bg, tg = _flanking_grids(fr, h_grids, min(face_ys), max(face_ys), 'Y')
                         for g in (bg, tg):
                             if g:
                                 r = _get_grid_reference(g, view)
                                 if r:
-                                    ref_pos.append((_grid_pos(g, 'Y'), r))
+                                    ref_pos.append((_grid_pos(fr, g, 'Y'), r))
                     made = _chain(ref_pos, 'Y', cx,
                                   -(ck_off if check_mode else l2_feet),
                                   span_lo=h_span_lo, span_hi=h_span_hi,
@@ -1234,18 +1343,18 @@ def dim_one_view(doc, view, do_walls, do_struct_cols, do_arch_cols, do_grids,
                             ref_pos.append((int_x, all_wall_refs[1]))
                     face_xs = [rp[0] for rp in ref_pos]
                     if check_mode:
-                        ng, ng_pos = _nearest_grid(cx, cy, v_grids, 'X')
+                        ng, ng_pos = _nearest_grid(fr, cx, cy, v_grids, 'X')
                         if ng:
                             nr = _get_grid_reference(ng, view)
                             if nr:
                                 ref_pos.append((ng_pos, nr))
                     else:
-                        lg, rg = _flanking_grids(v_grids, min(face_xs), max(face_xs), 'X')
+                        lg, rg = _flanking_grids(fr, v_grids, min(face_xs), max(face_xs), 'X')
                         for g in (lg, rg):
                             if g:
                                 r = _get_grid_reference(g, view)
                                 if r:
-                                    ref_pos.append((_grid_pos(g, 'X'), r))
+                                    ref_pos.append((_grid_pos(fr, g, 'X'), r))
                     made = _chain(ref_pos, 'X', cy,
                                   ck_off if check_mode else l2_feet,
                                   span_lo=v_span_lo, span_hi=v_span_hi,
@@ -1257,19 +1366,19 @@ def dim_one_view(doc, view, do_walls, do_struct_cols, do_arch_cols, do_grids,
 
         # ══ PHASE 5 (L1): Lift String Dimensions ════════════════════════
         if lifts:
-            lift_ctr = {element_id_int(l.Id): _elem_centroid(l, view) for l in lifts}
+            lift_ctr = {element_id_int(l.Id): _elem_centroid(fr, l, view) for l in lifts}
 
             if check_mode:
                 for lift in lifts:
                     lx, ly = lift_ctr[element_id_int(lift.Id)]
-                    bb_l = lift.get_BoundingBox(view)
+                    bb_l = fr.box(lift, view)
                     if run_x:
                         ref_pos = []
-                        r = _col_ref_one(lift, view, 'X',
-                                         *_axis_ref_types(lift, 'X'))
+                        r = _col_ref_one(fr, lift, view, 'X',
+                                         *_axis_ref_types(fr, lift, 'X'))
                         if r:
                             ref_pos.append((lx, r))
-                        ng, ng_pos = _nearest_grid(lx, ly, v_grids, 'X')
+                        ng, ng_pos = _nearest_grid(fr, lx, ly, v_grids, 'X')
                         if ng:
                             nr = _get_grid_reference(ng, view)
                             if nr:
@@ -1281,11 +1390,11 @@ def dim_one_view(doc, view, do_walls, do_struct_cols, do_arch_cols, do_grids,
                         dims_created += len(made)
                     if run_y:
                         ref_pos = []
-                        r = _col_ref_one(lift, view, 'Y',
-                                         *_axis_ref_types(lift, 'Y'))
+                        r = _col_ref_one(fr, lift, view, 'Y',
+                                         *_axis_ref_types(fr, lift, 'Y'))
                         if r:
                             ref_pos.append((ly, r))
-                        ng, ng_pos = _nearest_grid(lx, ly, h_grids, 'Y')
+                        ng, ng_pos = _nearest_grid(fr, lx, ly, h_grids, 'Y')
                         if ng:
                             nr = _get_grid_reference(ng, view)
                             if nr:
@@ -1304,16 +1413,16 @@ def dim_one_view(doc, view, do_walls, do_struct_cols, do_arch_cols, do_grids,
                     ):
                         xs = [lift_ctr[element_id_int(l.Id)][0] for l in row_lifts]
                         ref_pos = []
-                        lg, rg = _flanking_grids(v_grids, min(xs), max(xs), 'X')
+                        lg, rg = _flanking_grids(fr, v_grids, min(xs), max(xs), 'X')
                         for g in (lg, rg):
                             if g:
                                 r = _get_grid_reference(g, view)
                                 if r:
-                                    ref_pos.append((_grid_pos(g, 'X'), r))
+                                    ref_pos.append((_grid_pos(fr, g, 'X'), r))
                         lift_ref_count = 0
                         for lift in row_lifts:
-                            r = _col_ref_one(lift, view, 'X',
-                                             *_axis_ref_types(lift, 'X'))
+                            r = _col_ref_one(fr, lift, view, 'X',
+                                             *_axis_ref_types(fr, lift, 'X'))
                             if r:
                                 ref_pos.append((lift_ctr[element_id_int(lift.Id)][0], r))
                                 lift_ref_count += 1
@@ -1333,16 +1442,16 @@ def dim_one_view(doc, view, do_walls, do_struct_cols, do_arch_cols, do_grids,
                     ):
                         ys = [lift_ctr[element_id_int(l.Id)][1] for l in col_lifts]
                         ref_pos = []
-                        bg, tg = _flanking_grids(h_grids, min(ys), max(ys), 'Y')
+                        bg, tg = _flanking_grids(fr, h_grids, min(ys), max(ys), 'Y')
                         for g in (bg, tg):
                             if g:
                                 r = _get_grid_reference(g, view)
                                 if r:
-                                    ref_pos.append((_grid_pos(g, 'Y'), r))
+                                    ref_pos.append((_grid_pos(fr, g, 'Y'), r))
                         lift_ref_count = 0
                         for lift in col_lifts:
-                            r = _col_ref_one(lift, view, 'Y',
-                                             *_axis_ref_types(lift, 'Y'))
+                            r = _col_ref_one(fr, lift, view, 'Y',
+                                             *_axis_ref_types(fr, lift, 'Y'))
                             if r:
                                 ref_pos.append((lift_ctr[element_id_int(lift.Id)][1], r))
                                 lift_ref_count += 1
@@ -1356,7 +1465,7 @@ def dim_one_view(doc, view, do_walls, do_struct_cols, do_arch_cols, do_grids,
 
         # ══ PHASE 6: Facade Dimension Chains ══════════════════════════════
         if do_facade:
-            facade_walls_map = _collect_facade_walls(doc, view, facade_tol)
+            facade_walls_map = _collect_facade_walls(fr, doc, view, facade_tol)
 
             for facade_name in ('NORTH', 'SOUTH', 'EAST', 'WEST'):
                 fwalls = facade_walls_map.get(facade_name, [])
@@ -1382,7 +1491,7 @@ def dim_one_view(doc, view, do_walls, do_struct_cols, do_arch_cols, do_grids,
                 # Flanking grids
                 fwall_positions = []
                 for w in fwalls:
-                    bb_w = w.get_BoundingBox(view)
+                    bb_w = fr.box(w, view)
                     if bb_w:
                         if axis == 'X':
                             fwall_positions += [bb_w.Min.X, bb_w.Max.X]
@@ -1390,19 +1499,19 @@ def dim_one_view(doc, view, do_walls, do_struct_cols, do_arch_cols, do_grids,
                             fwall_positions += [bb_w.Min.Y, bb_w.Max.Y]
                 if fwall_positions:
                     if axis == 'X':
-                        lg, rg = _flanking_grids(v_grids, min(fwall_positions), max(fwall_positions), 'X')
+                        lg, rg = _flanking_grids(fr, v_grids, min(fwall_positions), max(fwall_positions), 'X')
                         for g in (lg, rg):
                             if g:
                                 r = _get_grid_reference(g, view)
                                 if r:
-                                    ref_pos.append((_grid_pos(g, 'X'), r))
+                                    ref_pos.append((_grid_pos(fr, g, 'X'), r))
                     else:
-                        bg, tg = _flanking_grids(h_grids, min(fwall_positions), max(fwall_positions), 'Y')
+                        bg, tg = _flanking_grids(fr, h_grids, min(fwall_positions), max(fwall_positions), 'Y')
                         for g in (bg, tg):
                             if g:
                                 r = _get_grid_reference(g, view)
                                 if r:
-                                    ref_pos.append((_grid_pos(g, 'Y'), r))
+                                    ref_pos.append((_grid_pos(fr, g, 'Y'), r))
 
                 # Wall face refs — only walls running ACROSS the string
                 # (returns, corners): their side faces face the string
@@ -1410,13 +1519,13 @@ def dim_one_view(doc, view, do_walls, do_struct_cols, do_arch_cols, do_grids,
                 # made NewDimension reject the whole facade string.
                 cross_axis = 'Y' if axis == 'X' else 'X'
                 for wall in fwalls:
-                    if _wall_run_axis(wall) != cross_axis:
+                    if _wall_run_axis(fr, wall) != cross_axis:
                         continue
                     try:
                         wall_refs = _collect_wall_core_refs(wall)
                         if not wall_refs:
                             continue
-                        bb_w = wall.get_BoundingBox(view)
+                        bb_w = fr.box(wall, view)
                         if not bb_w:
                             continue
                         if axis == 'X':
@@ -1431,8 +1540,8 @@ def dim_one_view(doc, view, do_walls, do_struct_cols, do_arch_cols, do_grids,
                 # Window + door refs along this facade
                 for elem in (windows + doors):
                     try:
-                        cx_e, cy_e = _elem_centroid(elem, view)
-                        bb_e = elem.get_BoundingBox(view)
+                        cx_e, cy_e = _elem_centroid(fr, elem, view)
+                        bb_e = fr.box(elem, view)
                         if axis == 'X':
                             facade_y = y_max if facade_name == 'NORTH' else y_min
                             if abs(cy_e - facade_y) > facade_tol:
@@ -1440,7 +1549,7 @@ def dim_one_view(doc, view, do_walls, do_struct_cols, do_arch_cols, do_grids,
                             # Only openings whose width runs along the
                             # facade — perpendicular jambs would be
                             # rejected by NewDimension.
-                            if not _hand_matches_axis(elem, 'X'):
+                            if not _hand_matches_axis(fr, elem, 'X'):
                                 continue
                             for rt, pos_fn in (
                                 (FamilyInstanceReferenceType.Left,
@@ -1458,7 +1567,7 @@ def dim_one_view(doc, view, do_walls, do_struct_cols, do_arch_cols, do_grids,
                             facade_x = x_max if facade_name == 'EAST' else x_min
                             if abs(cx_e - facade_x) > facade_tol:
                                 continue
-                            if not _hand_matches_axis(elem, 'Y'):
+                            if not _hand_matches_axis(fr, elem, 'Y'):
                                 continue
                             # Hand runs along Y → jamb planes are the
                             # family's Left/Right.
@@ -1479,7 +1588,7 @@ def dim_one_view(doc, view, do_walls, do_struct_cols, do_arch_cols, do_grids,
 
                 if len(ref_pos) >= 2:
                     dim_attempts[0] += 1
-                    d = _create_chain_dim(doc, view, ref_pos, axis, perp, margin,
+                    d = _create_chain_dim(fr, doc, view, ref_pos, axis, perp, margin,
                                           dim_type, dim_z,
                                           span_lo=span_lo, span_hi=span_hi,
                                           failures=dim_failures, reported=reported)

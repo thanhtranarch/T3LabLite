@@ -101,6 +101,9 @@ python lite_guard/test_family_transfer.py
 python lite_guard/test_mana_sheets.py
 python lite_guard/test_mana_views.py
 python lite_guard/test_annotation_data_fixes.py
+python lite_guard/test_auto_dimension_frame.py
+python lite_guard/test_mana_anno_import_safety.py
+python lite_guard/test_store_fonts.py
 python lite_guard/test_assembly_rules.py
 python lite_guard/test_assistant_turns.py
 python lite_guard/test_auto_join_embedded.py

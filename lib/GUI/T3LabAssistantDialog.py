@@ -6275,7 +6275,7 @@ class T3LabAssistantWindow(T3WPFWindow):
                 if bold:
                     r.FontWeight = FontWeights.SemiBold
                 if c_idx % 2 == 1:              # inside `code`
-                    r.FontFamily = _WpfFontFamily(u"JetBrains Mono, Cascadia Mono, Consolas")
+                    r.FontFamily = _WpfFontFamily(u"JetBrains Mono, Consolas")
                     _bind_fg(r, 'CodeFg')
                 text_block.Inlines.Add(r)
 
@@ -6437,7 +6437,7 @@ class T3LabAssistantWindow(T3WPFWindow):
 
         tb = TextBlock()
         tb.Text       = u"\n".join(code_lines).rstrip(u"\n")
-        tb.FontFamily = FontFamily(u"JetBrains Mono, Cascadia Mono, Consolas")
+        tb.FontFamily = FontFamily(u"JetBrains Mono, Consolas")
         tb.FontSize   = 12
         _bind_fg(tb, 'Ink')
 

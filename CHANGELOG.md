@@ -19,6 +19,8 @@ Releasing a new version:
 
 ## [Unreleased]
 
+## [2.17.0] - 2026-12-24
+
 ### Changed
 - **Agent Studio is now a 3D office:** a desk for each AI app, a meeting room, library, lounge and pantry, with lamps in the evening. It opens in its own window with the look of FamiGen Studio, dark when it is night in the office; if that window cannot start, it opens in Edge.
 - **Agent Studio is simpler:** Tasks and Objects are in the title bar. The garden, the snow games and the Activity page are gone.

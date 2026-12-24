@@ -82,11 +82,10 @@ def send_code(email, client=None):
 
 
 def verify(email, code, client=None):
-    """Finish signing in with the 6-digit code or the pasted link."""
+    """Finish signing in with the code from the owner."""
     client = client or ToolHubClient()
     if not (code or u'').strip():
-        raise auth.AuthError(u'Type the 6-digit code from the e-mail, or paste '
-                             u'its sign-in link.')
+        raise auth.AuthError(u'Type the 8-digit code from the T3Lab owner.')
     auth.verify(email, code, client._http)
     return refresh(client)
 

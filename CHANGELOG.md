@@ -19,6 +19,10 @@ Releasing a new version:
 
 ## [Unreleased]
 
+### Changed
+- **Tool Hub** runs on t3lab.space. Sign in again: no e-mail is sent, ask the T3Lab owner for your 8-digit code.
+- **Usage statistics** are stored on Cloudflare instead of Supabase. What is sent does not change ([privacy notice](https://github.com/thanhtranarch/T3LabLite/blob/main/docs/PRIVACY.md)).
+
 ### Fixed
 - **Column filter popups** in tables have a solid background, so the list is easy to read over the table.
 - **Fami Transfer** tooltip says that you can tick more than one target project.

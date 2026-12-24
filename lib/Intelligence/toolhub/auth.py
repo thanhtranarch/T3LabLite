@@ -1,15 +1,14 @@
 # -*- coding: utf-8 -*-
-"""Tool Hub sign-in: Supabase e-mail OTP, token refresh, session on disk.
+"""Tool Hub sign-in: code from the owner, token refresh, session on disk.
 
-    send_code(email)          POST /auth/v1/otp          (a 6-digit code is e-mailed)
+    send_code(email)          POST /auth/v1/otp          (asks for a code)
     verify(email, code)       POST /auth/v1/verify       -> session
-                              (code = the 6 digits, or the pasted sign-in link)
     access_token()            refreshes when < 60 s left -> str or None
     sign_out()
 
-The e-mail must carry the code: in the Supabase dashboard, Authentication →
-Email Templates → "Magic Link" has to include {{ .Token }} (the default
-template only has a link). See dev/plan/assistant-roadmap-toolhub.md.
+No e-mail is sent: the owner sees the request with its 8-digit code on
+t3lab.space (Revit tracking) and passes the code on, so the owner decides who
+joins. A code works once, for 24 hours.
 
 Session file %APPDATA%\\T3LabAI\\toolhub\\session.json keeps both tokens as
 DPAPI blobs (config.secret_store), so a copied file is useless elsewhere.
@@ -44,7 +43,7 @@ def _secrets():
 def _post(path, payload, http=None, bearer=None):
     url, key = config.endpoint()
     headers = {'apikey': key, 'Content-Type': 'application/json',
-               'Accept': 'application/json'}
+               'Accept': 'application/json', 'User-Agent': config.USER_AGENT}
     if bearer:
         headers['Authorization'] = 'Bearer ' + bearer
     try:
@@ -85,51 +84,19 @@ def _save(data, email=None):
 def send_code(email, http=None):
     email = (email or '').strip()
     if '@' not in email:
-        raise AuthError('Type the e-mail address the code should go to (LLMs Setting > Tool Hub > Send code, or /toolhub login you@company.com).')
+        raise AuthError('Type your e-mail address (LLMs Setting > Tool Hub > Request code, or /toolhub login you@company.com).')
     _post('/auth/v1/otp', {'email': email, 'create_user': True}, http)
     return email
 
 
-def link_token(text):
-    """(token_hash, type) from a pasted sign-in link, else None.
-
-    Supabase's default e-mail (no custom SMTP, so the template cannot carry
-    {{ .Token }}) holds only a link:
-        https://<ref>.supabase.co/auth/v1/verify?token=<hash>&type=magiclink&redirect_to=...
-    Copying that link (without opening it: opening uses it up) and pasting it
-    into /toolhub code signs in just like the 6-digit code.
-    """
-    text = (text or '').strip().strip('<>"\'')
-    if '/auth/v1/verify' not in text or '?' not in text:
-        return None
-    try:
-        from urllib.parse import parse_qs, urlsplit, unquote
-    except ImportError:                          # IronPython 2.7
-        from urlparse import parse_qs, urlsplit  # noqa: F401
-        from urllib import unquote
-    query = parse_qs(urlsplit(text).query)
-    token = (query.get('token') or [''])[0]
-    kind = (query.get('type') or ['magiclink'])[0]
-    if not token:
-        return None
-    return unquote(token), kind
-
-
 def verify(email, code, http=None):
-    """Finish sign-in with the 6-digit code OR the link from the e-mail."""
-    raw = (code or '').strip()
-    link = link_token(raw)
-    if link:
-        token_hash, kind = link
-        data = _post('/auth/v1/verify', {'type': kind, 'token_hash': token_hash}, http)
-    else:
-        digits = raw.replace(' ', '')
-        if not digits.isdigit():
-            raise AuthError('Type the code from the e-mail (/toolhub code 123456), or paste the '
-                            'sign-in link from it (right-click the link > Copy link; do not open it).')
-        data = _post('/auth/v1/verify', {'type': 'email', 'email': email, 'token': digits}, http)
+    """Finish sign-in with the code the owner passed on."""
+    digits = (code or '').strip().replace(' ', '')
+    if not digits.isdigit():
+        raise AuthError('Type the 8-digit code from the T3Lab owner (/toolhub code 12345678).')
+    data = _post('/auth/v1/verify', {'type': 'email', 'email': email, 'token': digits}, http)
     if not data.get('access_token'):
-        raise AuthError('That code or link was not accepted. Ask for a new one (LLMs Setting > Tool Hub > Send code, or /toolhub login).')
+        raise AuthError('That code was not accepted. Request a new one (LLMs Setting > Tool Hub > Request code, or /toolhub login).')
     return _save(data, email)
 
 

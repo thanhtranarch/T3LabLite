@@ -85,6 +85,14 @@ thời hạn chuyển tiếp 12 tháng (Điều 35, tới 01/03/2027 cho hệ th
 | Mới | Client cũ (chưa có hộp thoại) vẫn gửi → `/api/revit/tracking` bỏ qua mọi dòng không có `consent_version` (trả 202, không lưu). Client mới gửi `consent_version`. |
 | Mới (bảo mật) | `auth/route.ts` có mật khẩu admin mặc định viết thẳng trong code (`TRACKING_ADMIN_PASSWORD || '…'`). Nếu biến môi trường chưa đặt, ai cũng đọc được toàn bộ dữ liệu. Đã bỏ giá trị mặc định, so sánh timing-safe. |
 
+## Cập nhật 24/12/2026 — chuyển server sang Cloudflare
+
+| # | Thay đổi |
+|---|---|
+| T06, T08 | Hosting: Cloudflare Workers; lưu tại Cloudflare D1 (Eastern North America). Vẫn là chuyển dữ liệu ra nước ngoài. `docs/PRIVACY.md` đã sửa. Dữ liệu gửi đi không đổi nên giữ nguyên `CONSENT_VERSION`. |
+| T04 | Script đổi khoá `user_hash`/`doc_name` của dữ liệu cũ **chưa từng chạy** trên Supabase; các dòng cũ được chuyển sang D1 với `user_hash` như cũ. ⏳ Chủ sở hữu quyết định. |
+| T10 | Lọc dữ liệu nằm trong code server (`lib/tracking/scrub.ts`), không lưu IP + thành phố. Dòng quá 12 tháng bị xoá khi có dòng mới. |
+
 ## Ảnh hưởng tới dashboard (do các sửa đổi)
 
 - Số dòng sẽ giảm mạnh: chỉ máy đã bấm *Allow* mới gửi.

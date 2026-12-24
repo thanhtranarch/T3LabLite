@@ -415,6 +415,9 @@ def _http(method, url, body=None, headers=None, timeout=HTTP_TIMEOUT):
         accept = headers.pop("Accept", None)
         if accept:
             req.Accept = accept
+        agent = headers.pop("User-Agent", None)
+        if agent:
+            req.UserAgent = agent        # .NET Framework refuses it in Headers
         for k, v in headers.items():
             req.Headers.Add(k, v)
         if body is not None:

@@ -41,7 +41,7 @@ shared with third parties for their own use.
 | Install ID | `3f9a0c…` (16 hex) | random, made on this computer; **not** your name or computer name. Delete `tracking_install_id` in `mcp_paths.json` to get a new one |
 | Model code | `doc_1a2b3c4d5e6f` | a salted code of the model title; the title itself is **not** sent |
 | Time | UTC timestamp | |
-| Country | `VN` | worked out from the IP by the hosting provider (Vercel). The IP address and city are **not stored** |
+| Country | `VN` | worked out from the IP by the hosting provider (Cloudflare). The IP address and city are **not stored** |
 
 **Never sent:** model geometry or data, code sent to Revit, full file paths,
 prompts and other free text (goal, description, query, message, comment …),
@@ -50,13 +50,17 @@ passwords, tokens.
 
 ## 4. Where it is stored and for how long
 
-- Server: `t3lab.space` runs on Vercel (region `iad1`, Washington D.C., USA);
-  records are stored in Supabase (region `us-east-1`, USA). This is a transfer
-  of personal data outside Vietnam (Luật 91/2025/QH15, Điều 20).
+- Server: `t3lab.space` runs on Cloudflare Workers, which handle a request in a
+  Cloudflare data centre near you; records are stored in Cloudflare D1 (region
+  Eastern North America). This is a transfer of personal data outside Vietnam
+  (Luật 91/2025/QH15, Điều 20).
+- Until December 2026 the records were stored in Supabase (region `us-east-1`,
+  USA). They were moved to Cloudflare D1.
 - The server drops the IP address and city before storing, removes e-mails and
   user folder names from every text field, and stores nothing from T3Lab Lite
   versions that never asked for consent.
-- Kept for **12 months**, then deleted automatically every night.
+- Kept for **12 months**. Older records are deleted automatically when new ones
+  arrive.
 
 ## 5. Your rights
 
@@ -74,8 +78,8 @@ its processing, withdraw consent, and complain (Luật 91/2025/QH15, Điều 4).
 ## 6. Security
 
 Records are sent over HTTPS. Only the T3Lab owner can read them: the
-dashboard needs an admin password, and the database allows inserts only
-(no public read). If the data leaks, T3Lab notifies the authority within 72
+dashboard needs an admin password, and the database is reachable only through
+the server (no public read). If the data leaks, T3Lab notifies the authority within 72
 hours (Luật 91/2025/QH15, Điều 23) and posts a notice in this repository.
 
 ---
@@ -86,7 +90,7 @@ hours (Luật 91/2025/QH15, Điều 23) and posts a notice in this repository.
   = không gửi.
 - Gửi: tên công cụ, kết quả, phiên bản Revit, một ID ngẫu nhiên của máy, mã
   hoá của tên model. Server chỉ lưu quốc gia, không lưu IP và thành phố.
-- Lưu trên Vercel + Supabase tại Mỹ, giữ 12 tháng rồi tự xoá.
+- Lưu trên Cloudflare D1 (miền Đông Bắc Mỹ), giữ 12 tháng rồi tự xoá.
 - Không gửi: model, code, đường dẫn đầy đủ, prompt/văn bản bạn gõ, email,
   số điện thoại, API key.
 - Rút lại đồng ý: đặt `"tracking_enabled": false` trong

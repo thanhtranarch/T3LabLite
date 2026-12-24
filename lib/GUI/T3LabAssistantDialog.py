@@ -4023,7 +4023,7 @@ class T3LabAssistantWindow(T3WPFWindow):
                 return
 
             # /skills + "cài skill từ <repo link>" (never re-read as a Revit
-            # command), /toolhub (team catalog on Supabase, network only).
+            # command), /toolhub (team catalog on t3lab.space, network only).
             if not attached and raw and self._commands._try_skills_command(raw):
                 return
 

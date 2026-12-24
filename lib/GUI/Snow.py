@@ -6,7 +6,7 @@ that shows it asks once whether to turn it off.
 One overlay per window, never hit-testable, so it cannot take a click. WPF
 moves two tiled brushes; no Python runs per frame. The frame rate is capped
 because a transparent window (AllowsTransparency) repaints whole on each frame.
-The switch is snow.json, shared with Agent Studio and T3Lab Lite; BG Theme > Snow.
+The switch is snow.json, shared with T3Lab Lite; BG Theme > Snow.
 Test: python lite_guard/test_snow.py. NOT verified in Revit.
 """
 import io
@@ -64,24 +64,6 @@ def set_on(on):
         return True
     except Exception:
         return False
-
-
-def show_garden():
-    """Agent Studio opens on its Garden scene: only that one has snow to play with."""
-    folder = os.path.join(paths.settings_dir(), 'studio')       # = core/agent_studio.studio_dir
-    path, look = os.path.join(folder, 'look.json'), {}
-    try:
-        with io.open(path, 'r', encoding='utf-8') as f:
-            look = json.load(f)
-    except (IOError, OSError, ValueError):
-        pass
-    look = dict(look if isinstance(look, dict) else {}, scene='Garden')
-    try:
-        if not os.path.isdir(folder):
-            os.makedirs(folder)
-        paths.atomic_write(path, json.dumps(look, ensure_ascii=False).encode('utf-8'))
-    except Exception:
-        pass                        # the Studio still opens, on the scene used last
 
 
 def level(now=None):

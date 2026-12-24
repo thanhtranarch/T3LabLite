@@ -55,7 +55,6 @@ _MIME_MAP = {
     '.bmp':  'image/png',   # convert via re-encode or just send as png
 }
 
-# Max sizes
 MAX_IMAGE_BYTES = 5 * 1024 * 1024   # 5 MB
 MAX_PDF_BYTES   = 20 * 1024 * 1024  # 20 MB
 MAX_PDF_CHARS   = 12000             # truncate extracted text to this length

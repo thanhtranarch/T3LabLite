@@ -150,20 +150,12 @@ _MODELING_PHRASES = ('dung model', 'dung nha', 'dung cong trinh',
                      # keyword table at all before.
                      'join', 'unjoin', 'join geometry', 'noi hinh hoc')
 
-# The literal table above can only list the exact wordings somebody thought
-# of, and every build request it misses lands in `general` or `revit_action`
-# — neither of which HAS a geometry-creation tool. The model then answers
-# with the nearest thing it can see: "dựng hệ grid 5x5" was written into the
-# model as a create_text_note reading "Grid 5x5". So build verb + geometry
-# noun is matched as a pair instead, with only a classifier/quantity allowed
-# between them ("dựng HỆ grid", "tạo HỆ lưới trục", "add 3 levels").
-#
-# Adjacency is what keeps this off the action specialist's turf: only the
-# noun directly governed by the verb counts, so "tạo sheet", "tạo view" and
-# "thêm tham số cho tường" (them → tham, not a geometry noun) still route to
-# revit_action. "ve" (vẽ) is deliberately NOT a verb here — it folds
-# together with the far more common "về" ("hỏi về tường"); the literal
-# 've tuong' above covers the one wording that is worth the risk.
+# The literal table misses wordings, and a missed build request lands on a specialist
+# with no geometry tool ("dựng hệ grid 5x5" became a text note). So build verb +
+# geometry noun is matched as a pair, only a classifier/quantity between them
+# ("dựng HỆ grid", "add 3 levels"). Adjacency keeps "tạo sheet" / "thêm tham số cho
+# tường" on revit_action. "ve" (vẽ) is NOT a verb here: it folds together with "về";
+# the literal 've tuong' above covers that wording.
 _BUILD_VERBS = ('tao', 'dung', 'them', 'dat', 'create', 'build', 'draw',
                 'add', 'place', 'make', 'generate', 'model')
 # Optional filler between verb and noun: Vietnamese classifiers, articles,

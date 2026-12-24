@@ -92,9 +92,7 @@ PATTERNS = [
 PATTERN_LABELS = dict(PATTERNS)
 
 
-# ═════════════════════════════════════════════════════════════════════════════
-# SECTION 1 — 2-D GEOMETRY (pure Python)
-# ═════════════════════════════════════════════════════════════════════════════
+# ── SECTION 1 — 2-D GEOMETRY (pure Python) ──
 
 class V2(object):
     __slots__ = ('x', 'y')
@@ -241,9 +239,7 @@ def tile_rect(ox, oy, tw, th):
     return [V2(ox, oy), V2(ox+tw, oy), V2(ox+tw, oy+th), V2(ox, oy+th)]
 
 
-# ═════════════════════════════════════════════════════════════════════════════
-# SECTION 2 — TILE GRID GENERATOR
-# ═════════════════════════════════════════════════════════════════════════════
+# ── SECTION 2 — TILE GRID GENERATOR ──
 
 class TileGrid(object):
     """Virtual grid generator; supports origin offset for layout variants.
@@ -436,9 +432,7 @@ class TileGrid(object):
         return kept
 
 
-# ═════════════════════════════════════════════════════════════════════════════
-# SECTION 3 — DATA MODELS
-# ═════════════════════════════════════════════════════════════════════════════
+# ── SECTION 3 — DATA MODELS ──
 
 class TilePiece(object):
     """A cut/full/reuse/waste piece — may consist of multiple convex fragments
@@ -508,9 +502,7 @@ class OffCut(object):
         self.nested     = False
 
 
-# ═════════════════════════════════════════════════════════════════════════════
-# SECTION 4 — NESTING ENGINE
-# ═════════════════════════════════════════════════════════════════════════════
+# ── SECTION 4 — NESTING ENGINE ──
 
 class NestingEngine(object):
 
@@ -722,9 +714,7 @@ class NestingEngine(object):
         return 'ABCDEFGHIJ'[idx] if idx < 10 else str(idx)
 
 
-# ═════════════════════════════════════════════════════════════════════════════
-# SECTION 5 — LAYOUT OPTION + SCORING + OPTION GENERATOR
-# ═════════════════════════════════════════════════════════════════════════════
+# ── SECTION 5 — LAYOUT OPTION + SCORING + OPTION GENERATOR ──
 
 class LayoutOption(object):
     """One candidate tiling arrangement for a single floor."""

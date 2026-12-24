@@ -29,6 +29,7 @@ import System.Windows.Controls as WPFControls
 from Autodesk.Revit.DB import (FilteredElementCollector, View, ViewType, Viewport,
                                  XYZ, BoundingBoxUV, Transaction, TransactionStatus, ViewSheet)
 from GUI.T3Dialog import confirm, show_error, show_info, show_warning
+from Services.workset_naming import natural_sort_key
 
 # ─── T3Lab Brand Colors ───────────────────────────────────────────────────────
 def _brush(hex_color):
@@ -159,7 +160,6 @@ class PlaceViewsDialog(Window):
             rd.Height = GridLength(h) if h != 1 else GridLength(1, System.Windows.GridUnitType.Star)
             left_grid.RowDefinitions.Add(rd)
 
-        # Filter row
         filter_sp = StackPanel()
         filter_sp.Orientation = Orientation.Horizontal
         filter_sp.VerticalAlignment = VerticalAlignment.Center
@@ -186,7 +186,6 @@ class PlaceViewsDialog(Window):
 
         left_grid.Children.Add(filter_sp)
 
-        # Search row
         search_sp = StackPanel()
         search_sp.Orientation = Orientation.Horizontal
         search_sp.VerticalAlignment = VerticalAlignment.Center
@@ -212,7 +211,6 @@ class PlaceViewsDialog(Window):
 
         left_grid.Children.Add(search_sp)
 
-        # View ListBox
         sv = ScrollViewer()
         sv.VerticalScrollBarVisibility = WPFControls.ScrollBarVisibility.Auto
         Grid.SetRow(sv, 2)
@@ -227,7 +225,6 @@ class PlaceViewsDialog(Window):
         sv.Content = self._view_listbox
         left_grid.Children.Add(sv)
 
-        # Bottom: Select All / Select None
         sel_sp = StackPanel()
         sel_sp.Orientation = Orientation.Horizontal
         sel_sp.Margin = Thickness(0, 4, 0, 0)
@@ -286,7 +283,6 @@ class PlaceViewsDialog(Window):
         self._mode_gb.Content = mode_sp
         mid_stack.Children.Add(self._mode_gb)
 
-        # Auto-Arrange
         self._arrange_gb = GroupBox()
         self._arrange_gb.Header = "Auto-Arrange"
         self._arrange_gb.BorderBrush = BORDER
@@ -387,7 +383,6 @@ class PlaceViewsDialog(Window):
         self._sheet_grid.RowHeight = 22
         self._sheet_grid.GridLinesVisibility = WPFControls.DataGridGridLinesVisibility.Horizontal
 
-        # Column: Sheet Number
         col_num = DataGridTextColumn()
         col_num.Header = "Sheet No."
         col_num.Binding = System.Windows.Data.Binding("SheetNumber")
@@ -395,7 +390,6 @@ class PlaceViewsDialog(Window):
         col_num.IsReadOnly = True
         self._sheet_grid.Columns.Add(col_num)
 
-        # Column: Sheet Name
         col_sname = DataGridTextColumn()
         col_sname.Header = "Sheet Name"
         col_sname.Binding = System.Windows.Data.Binding("SheetName")
@@ -403,7 +397,6 @@ class PlaceViewsDialog(Window):
         col_sname.IsReadOnly = True
         self._sheet_grid.Columns.Add(col_sname)
 
-        # Column: View Name (assigned view)
         col_vname = DataGridTextColumn()
         col_vname.Header = "View Name"
         col_vname.Binding = System.Windows.Data.Binding("ViewName")
@@ -489,7 +482,7 @@ class PlaceViewsDialog(Window):
                     'on_sheet': on_sheet
                 })
 
-            self._all_views.sort(key=lambda x: x['name'])
+            self._all_views.sort(key=lambda x: natural_sort_key(x['name']))
             self._apply_filter()
             self._populate_sheet_grid()
 
@@ -565,7 +558,6 @@ class PlaceViewsDialog(Window):
     # ── Place Views (Manual) ─────────────────────────────────────────────────
     def _on_place_views(self, sender, args):
         try:
-            # Get selected view indices
             selected_indices = list(self._view_listbox.SelectedItems)
             if not selected_indices:
                 show_warning("Please select at least one view.",
@@ -585,7 +577,6 @@ class PlaceViewsDialog(Window):
                 show_warning("No sheets selected.", owner=self)
                 return
 
-            # Determine mode
             if self._rb_one.IsChecked:
                 mode = 'one_per_sheet'
             elif self._rb_all.IsChecked:

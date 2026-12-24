@@ -24,7 +24,6 @@ import math
 import traceback
 import threading
 
-# .NET / WPF
 clr.AddReference("System")
 clr.AddReference("PresentationFramework")
 clr.AddReference("PresentationCore")
@@ -526,7 +525,6 @@ def _parse_parcel(item):
     item_id   = item.get("id", "")
     parcel_apn = item.get("parcelApn", item_id or "N/A")
 
-    # Address parts
     location = item.get("location") or {}
     street   = location.get("streetAddress", "")
     city     = location.get("locality", "")
@@ -544,7 +542,6 @@ def _parse_parcel(item):
 
     geometry = {"type": "Polygon", "coordinates": [coords]}
 
-    # Area
     derived  = item.get("derived") or {}
     area_raw = derived.get("calculatedLotArea")
     metadata = item.get("$metadata") or {}
@@ -868,7 +865,6 @@ def create_property_lines_in_revit(doc, coordinates, elevation_ft=0.0,
             dy_ft = (p['x'] - c_north) * M2FT  # Northing delta -> Revit Y
             revit_pts.append(DB.XYZ(dx_ft, dy_ft, elevation_ft))
     else:
-        # Compute centroid for coordinate origin
         centroid_lat, centroid_lon = compute_centroid(coordinates)
 
         # Convert all coords to Revit XYZ (feet)
@@ -1293,7 +1289,6 @@ class PropertyLineDialog(T3WPFWindow):
         self._hide_address_warning()
         self._parcels = list(parcels)
 
-        # Populate ListView
         self.lv_parcels.Items.Clear()
         for p in parcels:
             self.lv_parcels.Items.Add(ParcelItem(p))
@@ -1724,14 +1719,12 @@ class PropertyLineDialog(T3WPFWindow):
         coords = get_polygon_coords(item.geometry)
         self.txt_detail_vertices.Text = "{} vertices".format(len(coords))
 
-        # Extended fields
         self.txt_detail_zoning.Text       = item.zoning_code       or "N/A"
         self.txt_detail_legal.Text        = item.legal_description  or "N/A"
         self.txt_detail_flood.Text        = ("FEMA Zone " + item.flood_zone
                                              if item.flood_zone else "N/A")
         self.txt_detail_land_use.Text     = item.land_use           or "N/A"
 
-        # Refresh project-data preview
         self._refresh_project_data(item)
         self._refresh_metes_and_bounds(item)
 
@@ -1918,20 +1911,17 @@ class PropertyLineDialog(T3WPFWindow):
             self._set_status("No active Revit document.", error=True)
             return
 
-        # Get options
         elevation_ft = self._elevation_in_feet()
         if elevation_ft is None:
             self._set_status("Elevation is not a number. Type a value such as 12.5.", error=True)
             return
 
-        # ComboBox selected item text
         line_cat_item = self.cmb_line_type.SelectedItem
         line_cat = line_cat_item.Content if line_cat_item else "Model Lines"
 
         origin_item = self.cmb_origin.SelectedItem
         origin_mode = origin_item.Content if origin_item else "Project Base Point"
 
-        # Get coordinates
         coords = get_polygon_coords(self._selected_parcel.geometry)
         if len(coords) < 3:
             self._set_status("Invalid geometry: not enough coordinates.", error=True)

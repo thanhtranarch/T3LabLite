@@ -259,14 +259,12 @@ def wgs84_to_vn2000(lat_deg, lon_deg, central_meridian_deg=105.0, scale_factor=K
     c = E_PRIME2 * cos_lat * cos_lat
     m = _meridional_arc(lat_rad)
 
-    # Easting
     easting = FALSE_EASTING + scale_factor * n * (
         delta_lon_rad * cos_lat
         + math.pow(delta_lon_rad * cos_lat, 3) / 6.0 * (1.0 - t + c)
         + math.pow(delta_lon_rad * cos_lat, 5) / 120.0 * (5.0 - 18.0 * t + t * t + 72.0 * c - 58.0 * E_PRIME2)
     )
 
-    # Northing
     northing = scale_factor * (
         m
         + n * tan_lat * (
@@ -299,7 +297,6 @@ def create_vn2000_parcel(points, name="Thửa đất VN-2000", province="Hà N�
 
     meridian = PROVINCE_MERIDIANS.get(province, 105.0)
 
-    # Calculate geographic coordinates for each point
     ring = []
     for p in points:
         lat, lon = vn2000_to_wgs84(p['x'], p['y'], central_meridian_deg=meridian)

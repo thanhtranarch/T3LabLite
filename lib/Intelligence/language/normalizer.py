@@ -93,15 +93,10 @@ _SHORTHAND_DOMAIN = {
     'thx': u'thanks', 'asap': u'urgent',
 }
 
-# ─── Domain lexicon for one-edit typo repair ─────────────────────────────────
-# Folded, lowercase, length >= _MIN_TYPO_LEN. Only words that CHANGE ROUTING
-# are listed: verbs, Revit categories, tool names. Repairing a typo in a noun
-# the router never reads buys nothing and risks corrupting a parameter name.
-#
-# SAFETY NOTE — the repaired text is used for ROUTING SIGNALS ONLY. The message
-# sent to the model, saved to history, and shown in the transcript is always
-# the user's original wording. A wrong repair can therefore nudge a route; it
-# can never put words in the user's mouth.
+# ─── Domain lexicon for one-edit typo repair ───
+# Folded, lowercase, length >= _MIN_TYPO_LEN. Only words that CHANGE ROUTING: verbs,
+# Revit categories, tool names. The repaired text is a routing signal ONLY; the model,
+# the history and the transcript always get the user's original wording.
 _TYPO_LEXICON = frozenset([
     # Vietnamese verbs / nouns that decide a route
     'chuyen', 'kiem', 'thong', 'liet', 'xuat', 'nhap', 'khoa',

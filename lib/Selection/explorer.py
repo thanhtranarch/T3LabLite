@@ -170,9 +170,7 @@ def _skip_category_ids():
 _SKIP_CATEGORIES = _skip_category_ids()
 
 
-# ==========================================================================
-# RECORD
-# ==========================================================================
+# ── RECORD ──
 class ElementRecord(object):
     """Một phần tử trong cây.
 
@@ -295,9 +293,7 @@ class ElementRecord(object):
         return 'Main Model'
 
 
-# ==========================================================================
-# NODE
-# ==========================================================================
+# ── NODE ──
 class Node(object):
     """Một node của cây. `records` chỉ có ở node lá; node cha gộp từ con."""
 
@@ -340,9 +336,7 @@ class Node(object):
                 yield node
 
 
-# ==========================================================================
-# COLLECT
-# ==========================================================================
+# ── COLLECT ──
 def _category_of(element):
     try:
         category = element.Category
@@ -530,9 +524,7 @@ def collect(doc, uidoc=None, scope=SCOPE_VIEW, filter_name=FILTER_NONE):
     return records
 
 
-# ==========================================================================
-# TREE
-# ==========================================================================
+# ── TREE ──
 def _search_tokens(search):
     """Chuỗi tìm kiếm -> các từ thường hoá. Mọi từ phải khớp (AND), nên gõ
     "door 900" ra đúng cửa 900 thay vì mọi cửa + mọi thứ 900."""
@@ -624,9 +616,7 @@ def _attach_instances(root):
             leaf.note = note
 
 
-# ==========================================================================
-# EXPORT
-# ==========================================================================
+# ── EXPORT ──
 def tree_rows(root):
     """Cây -> [(depth, label, count)] để ghi CSV, thứ tự đúng như đang hiện."""
     rows = []

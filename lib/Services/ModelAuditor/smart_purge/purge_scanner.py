@@ -101,7 +101,6 @@ class BasePurgeScanner(object):
                 if name.startswith('<') and name.endswith('>'):
                     return True
                 
-                # Check for empty or null names
                 if not name or name.strip() == "":
                     return True
             
@@ -133,7 +132,6 @@ class BasePurgeScanner(object):
         Returns:
             Tuple of (can_delete: bool, reason: str)
         """
-        # Check if system element
         if self.is_system_element(element):
             return (False, "System element")
         
@@ -171,7 +169,6 @@ class BasePurgeScanner(object):
         except:
             pass
         
-        # For loadable families, show "FamilyName: TypeName"
         if is_loadable_family and hasattr(element, 'FamilyName'):
             try:
                 family = element.FamilyName
@@ -254,7 +251,6 @@ class BasePurgeScanner(object):
             'warning': reason if not can_delete else None
         }
         
-        # Add additional info if provided
         if additional_info:
             item.update(additional_info)
         
@@ -386,11 +382,9 @@ class FilterScanner(BasePurgeScanner):
         """Scan for unused filters"""
         self.unused_items = []
         
-        # Get all filters
         collector = FilteredElementCollector(self.doc)
         all_filters = collector.OfClass(FilterElement).ToElements()
         
-        # Separate ParameterFilterElement from other filters
         param_filters = []
         for f in all_filters:
             try:
@@ -402,7 +396,6 @@ class FilterScanner(BasePurgeScanner):
         self.total_items = len(param_filters)
         self.report_progress(0, self.total_items, "Collecting filters...")
         
-        # Build usage dictionary from views
         usage_dict = {}
         
         all_views = FilteredElementCollector(self.doc).OfClass(View).ToElements()
@@ -417,7 +410,6 @@ class FilterScanner(BasePurgeScanner):
                                    "Scanning views/templates ({}/{})...".format(i, len(views_and_templates)))
             
             try:
-                # Get filters applied to view
                 filter_ids = view.GetFilters()
                 for fid in filter_ids:
                     if fid and _eid_int(fid) > 0:
@@ -425,7 +417,6 @@ class FilterScanner(BasePurgeScanner):
             except:
                 pass
         
-        # Check which filters are unused
         for i, filter_elem in enumerate(param_filters):
             if self.is_cancelled():
                 return []
@@ -433,13 +424,11 @@ class FilterScanner(BasePurgeScanner):
             self.report_progress(i, self.total_items, 
                                "Analyzing filters ({}/{})...".format(i + 1, self.total_items))
             
-            # Skip system filters
             if self.is_system_element(filter_elem):
                 continue
             
             # Check if used
             if _eid_int(filter_elem.Id) not in usage_dict:
-                # Get filter categories
                 try:
                     cats = filter_elem.GetCategories()
                     cat_names = []
@@ -466,7 +455,6 @@ class FilterScanner(BasePurgeScanner):
         return self.unused_items
 
 
-# SCANNER FACTORY
 def create_scanner(scanner_class_name, doc):
     """
     Create scanner instance by class name

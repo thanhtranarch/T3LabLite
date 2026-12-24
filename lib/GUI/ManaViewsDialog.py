@@ -29,12 +29,12 @@ from System.Windows.Controls import Grid as WPFGrid
 
 from pyrevit import revit, DB, forms
 from GUI.WPF_Base import T3WPFWindow, to_items_source
+from Services.workset_naming import natural_sort_key
 from Autodesk.Revit.DB import (
     FilteredElementCollector, View, ViewType, ElementId,
     BuiltInParameter, ViewDetailLevel, StorageType, Transaction
 )
 
-# Import Core/Execution functions
 from core.advanced_view_manager import (
     _eid_int,
     EnhancedViewItem,
@@ -61,7 +61,6 @@ try:
 except Exception:
     doc = None
 
-# XAML Path
 GUI_DIR = os.path.dirname(__file__)
 XAML_FILE = os.path.join(GUI_DIR, 'Tools', 'ManaViews.xaml')
 
@@ -79,9 +78,7 @@ VIEW_EDIT_FIELDS = ("name", "view_template", "scale", "detail_level", "title_on_
 TMPL_EDIT_FIELDS = ("name",)
 
 
-# =====================================================
-# VIEW TEMPLATE ITEM WRAPPER
-# =====================================================
+# ── VIEW TEMPLATE ITEM WRAPPER ──
 
 try:
     _Reactive = getattr(forms, 'Reactive', object)
@@ -183,9 +180,7 @@ class ViewTemplateItem(_Reactive):
             handler(self, args)
 
 
-# =====================================================
-# VIEW MANAGER DIALOG CLASS
-# =====================================================
+# ── VIEW MANAGER DIALOG CLASS ──
 
 class ViewManagerWindow(T3WPFWindow):
 
@@ -205,23 +200,19 @@ class ViewManagerWindow(T3WPFWindow):
         self.uidoc = revit.uidoc
 
         
-        # Data collections
         self.all_views = []
         self.filtered_views = ObservableCollection[Object]()
         self.all_templates_data = []
         self.filtered_templates = ObservableCollection[Object]()
         
-        # Chrome controls
         self.btn_minimize.Click += self._minimize
         self.btn_maximize.Click += self._maximize
         self.btn_close.Click += self._close_chrome
         self.Closing += self._on_closing
         
-        # Radio Tab navigation
         self.nav_views.Checked += self._on_tab_changed
         self.nav_templates.Checked += self._on_tab_changed
         
-        # Bind events: VIEWS Tab
         self.views_search_box.TextChanged += self._on_views_search_changed
         self.views_type_combo.SelectionChanged += self._on_views_filter_changed
         self.views_template_combo.SelectionChanged += self._on_views_filter_changed
@@ -244,7 +235,6 @@ class ViewManagerWindow(T3WPFWindow):
         self.views_grid.CellEditEnding += self._on_views_cell_edit
         self.views_grid.ItemsSource = self.filtered_views
         
-        # Bind events: TEMPLATES Tab
         self.tmpl_search_box.TextChanged += self._on_tmpl_search_changed
         self.tmpl_usage_combo.SelectionChanged += self._on_tmpl_filter_changed
         self.tmpl_type_combo.SelectionChanged += self._on_tmpl_filter_changed
@@ -287,12 +277,10 @@ class ViewManagerWindow(T3WPFWindow):
             on_changed=self._apply_tmpl_filters,
             status_setter=self._set_status)
 
-        # Load combobox data
         self.template_items = self._get_all_templates_names()
         self.col_template.ItemsSource = to_items_source(self.template_items)
         self.col_detail.ItemsSource = to_items_source(["Coarse", "Medium", "Fine"])
         
-        # Load initial data
         self._load_views_data()
         self._load_templates_data()
         self._apply_views_filters()
@@ -414,7 +402,7 @@ class ViewManagerWindow(T3WPFWindow):
         self.views_type_combo.SelectedItem = selected_type if selected_type in types else "All Views"
 
     def _get_all_templates_names(self):
-        templates = ["None"]
+        templates = []
         collector = FilteredElementCollector(self.doc).OfClass(View).WhereElementIsNotElementType()
         for view in collector:
             if view.ViewType in [ViewType.ProjectBrowser, ViewType.SystemBrowser,
@@ -425,7 +413,7 @@ class ViewManagerWindow(T3WPFWindow):
                     templates.append(view.Name)
             except:
                 pass
-        return templates
+        return ["None"] + sorted(templates, key=natural_sort_key)
 
     def _get_combo_value(self, combo, default=""):
         if combo and combo.SelectedItem:
@@ -595,7 +583,6 @@ class ViewManagerWindow(T3WPFWindow):
                         ["Export", "Import"], title="Excel", owner=self)
         
         if result == "Export":
-            # EXPORT
             sfd = SaveFileDialog()
             sfd.Filter = "Excel Files (*.xlsx)|*.xlsx"
             sfd.FileName = "T3Lab_ViewManager_Export.xlsx"
@@ -612,7 +599,6 @@ class ViewManagerWindow(T3WPFWindow):
                                "then try again.".format(ex), owner=self)
                     
         elif result == "Import":
-            # IMPORT
             ofd = OpenFileDialog()
             ofd.Filter = "Excel Files (*.xlsx)|*.xlsx"
             if ofd.ShowDialog() == DialogResult.OK:
@@ -1136,9 +1122,7 @@ class ViewManagerWindow(T3WPFWindow):
         self._update_tmpl_summary()
 
 
-# =====================================================
-# LAUNCHER FUNCTION
-# =====================================================
+# ── LAUNCHER FUNCTION ──
 
 def show_view_manager():
     """Launch the unified View Manager Dialog"""

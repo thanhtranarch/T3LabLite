@@ -252,19 +252,19 @@ T3Lab offers to turn it on.
 
 ### Agent Studio
 
-A page on this computer that shows the AI apps as characters in a 3D studio:
-who works in Revit, who waits, what finished. Open it from the Agent Cursors
+A window on this computer that shows the AI apps as characters in a 3D office:
+who works in Revit, who waits, what finished. It stays open when Revit closes. Open it from the Agent Cursors
 bar, **Settings ▸ Agent Cursors** or **MCP Control ▸ Agents**.
 
 - **Task board** — write tasks, give each to an AI app and set which one comes
   first. The apps take and finish them with the MCP tool `t3lab_tasks`.
 - **Start** runs one task with Claude Code or Codex (needs `claude` or `codex`
   on this PC, uses your own plan). An agent started this way cannot run code.
-- **Objects** — place furniture, plants and lamps, or describe one and let Claude
+- **Objects** — place furniture and plants, or describe an object and let Claude
   Code or Codex design it. Other AI apps can do it with `t3lab_garden`.
-- **Look** — a white studio room or a garden with snow, how agents look, light
-  trees for a slow graphics card, and the colour of each AI app, shared with
-  Agent Cursors.
+- **Office** — a desk for each AI app, a meeting room, library, lounge and pantry.
+  Lamps go on in the evening, by the clock of the PC. Click an agent to change its
+  colour, shared with Agent Cursors.
 - The board gives no permission: Revit still asks for your OK as usual.
 
 More: [Agent Studio](agent-studio.md).

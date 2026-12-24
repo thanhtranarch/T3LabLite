@@ -212,9 +212,7 @@ def inner_lists(lst):
 
 
 def unique(list1):
-    # insert the list to the set
     list_set = set(list1)
-    # convert the set to the list
     unique_list = list(list_set)
     for x in unique_list:
         print(x)
@@ -223,7 +221,6 @@ def unique(list1):
 def dashboardRectMaker(value, description, treshold):
     """dashboard HTMl maker - rectangle with large number"""
     content = str(value)
-    # normal button
     if value <= treshold:
         html_code = (
             "<a class='dashboardLink' title='OK - maximum value "
@@ -236,7 +233,6 @@ def dashboardRectMaker(value, description, treshold):
             "</p></a>"
         )
         return coreutils.prepare_html_str(html_code)
-    # mediocre button
     elif value < treshold * 2:
         html_code = (
             "<a class='dashboardLink' href='"
@@ -251,7 +247,6 @@ def dashboardRectMaker(value, description, treshold):
             "</p></a>"
         )
         return coreutils.prepare_html_str(html_code)
-    # critical button
     else:
         html_code = (
             "<a class='dashboardLink' href='"
@@ -286,7 +281,6 @@ def path2fileName(file_path, divider):
     """returns file name - everything in path from "\\" or "/" to the end"""
     lastDivider = file_path.rindex(divider) + 1
     file_name = file_path[lastDivider:]
-    # print file_name
     return file_name
 
 
@@ -321,7 +315,6 @@ def checkModel(doc, output):
     )
     if len(rvtlinks_id_collector) != 0:
         rvtlinkdocsName, rvtlink_status = [], []
-        # checking loaded models
         for i in rvtlinks_id_collector:
             if str(i.GetLinkedFileStatus()) == "Loaded":
                 rvtlink_status.append(True)
@@ -338,7 +331,6 @@ def checkModel(doc, output):
                     revitLinksdoc_unique_name.append(i.GetLinkDocument().Title)
                     revitLinksdoc_unique.append(i)
             rvtlinkdocsName = revitLinksdoc_unique_name
-            # RVTLinks
             rvtlinks_collector = (
                 DB.FilteredElementCollector(doc)
                 .OfCategory(DB.BuiltInCategory.OST_RvtLinks)
@@ -376,10 +368,8 @@ def checkModel(doc, output):
             fileWarnings = list(chunks(intermezzo, 3))
 
             ## Warnings file dashboard section
-            # output.print_md(str(fileWarnings))
             output.print_md("# Warnings count<br />")
 
-            # Doughnut pie
             chartWarnings = output.make_doughnut_chart()
             chartWarnings.options.title = {
                 "display": True,
@@ -396,7 +386,6 @@ def checkModel(doc, output):
             set_w.backgroundColor = COLORS
             chartWarnings.draw()
 
-            # tables
             output.print_table(
                 links_warnings_count,
                 columns=["File Name", "Warnings count"],

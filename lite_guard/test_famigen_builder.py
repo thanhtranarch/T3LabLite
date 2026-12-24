@@ -289,7 +289,7 @@ class FamilyDoc(object):
 
 
 class App(object):
-    VersionNumber = '2026'
+    VersionNumber = "0000"          # no such Revit: never this PC's own templates
 
     def __init__(self, template_dir, doc):
         self.FamilyTemplatePath = template_dir

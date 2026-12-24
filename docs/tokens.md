@@ -2,7 +2,7 @@
 
 Code: `lib/core/token_log.py` (same file as t3lab_dev). Test: `python lite_guard/test_token_log.py`.
 
-Where: MCP Control > Tokens (today / 7 / 30 days), Agent Studio > Activity (today),
+Where: MCP Control > Tokens (today / 7 / 30 days), Agent Studio, tooltip of "tokens today",
 `bridge.py tokens [--days=7]`.
 
 The bridge writes the size of what an app sends and gets, never the text, to

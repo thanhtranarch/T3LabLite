@@ -11,7 +11,6 @@ class SheetModel(object):
     """Sheet model with change tracking"""
     
     def __init__(self, sheet_element):
-        # Revit element
         self.element = sheet_element
         self.id = sheet_element.Id
         
@@ -29,7 +28,6 @@ class SheetModel(object):
         self.drawn_by = self._get_param_value(sheet_element, "Drawn By")
         self.approved_by = self._get_param_value(sheet_element, "Approved By")
         
-        # UI state
         self.is_selected = False
         self.is_modified = False
         self.status = u"✓"

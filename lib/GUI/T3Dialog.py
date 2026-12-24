@@ -58,7 +58,6 @@ class T3Dialog(_WPFWindow):
             except Exception:
                 pass
 
-        # Wire Title and Texts
         if hasattr(self, 'dlg_title') and self.dlg_title:
             self.dlg_title.Text = title
         if hasattr(self, 'txt_message') and self.txt_message:
@@ -71,7 +70,6 @@ class T3Dialog(_WPFWindow):
                 self.txt_details.Text = ""
                 self.txt_details.Visibility = _Visibility.Collapsed
 
-        # Configure Style & Icon based on mode
         self._configure_appearance(mode, ok_text, cancel_text, danger)
         if mode == self.MODE_PROMPT and getattr(self, 'txt_input', None) is not None:
             self.txt_input.Text = default_text or u""
@@ -91,7 +89,6 @@ class T3Dialog(_WPFWindow):
                 self.btn_close_chrome.Click += self._on_cancel
             return
 
-        # Wire Events
         if hasattr(self, 'btn_ok') and self.btn_ok:
             self.btn_ok.Click += self._on_ok
         if hasattr(self, 'btn_cancel') and self.btn_cancel:
@@ -100,7 +97,6 @@ class T3Dialog(_WPFWindow):
             self.btn_close_chrome.Click += self._on_cancel
 
     def _configure_appearance(self, mode, ok_text, cancel_text, danger):
-        # Configure buttons
         if hasattr(self, 'btn_ok') and self.btn_ok:
             self.btn_ok.Content = ok_text
             if danger:

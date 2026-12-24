@@ -345,16 +345,9 @@ class OllamaProvider(BaseLLMProvider):
         payload["options"]["num_ctx"] = self._num_ctx_for(payload, max_tokens)
 
         try:
-            # Local CPU/GPU inference on a multi-billion-parameter model can
-            # legitimately take minutes, especially with "format": "json"
-            # grammar-constrained decoding — the shared http_post() default
-            # (60s, tuned for cloud APIs) was silently killing every slower
-            # local generation. The caller saw a plain None with no error,
-            # indistinguishable from "the model answered but scored unknown".
-            # A caller that is only waiting on a tiny utility answer (e.g. the
-            # dispatcher's one-label classification) passes a much shorter
-            # timeout_ms — three minutes of dead wait ahead of the real turn
-            # is worse than falling back to the keyword decision.
+            # Local inference can take minutes; the shared http_post() default (60s, for cloud
+            # APIs) killed slow generations and the caller saw a plain None. Tiny utility calls
+            # (the dispatcher's one-label classification) pass a much shorter timeout_ms.
             resp_text = http_post(
                 self._get_host() + "/api/chat",
                 payload,

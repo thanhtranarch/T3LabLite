@@ -235,7 +235,6 @@ class ManaGroupDialog(T3WPFWindow):
         self._cln_rows = []
         self._worksets = []          # [(id_int, name)]
 
-        # Placement tab
         self._placements = []           # [GroupPlacement] for the whole model
         self._plot_levels = []          # level/view labels behind cb_plot_level
         self._plot_legend_rows = []

@@ -21,6 +21,7 @@ import System.Windows
 from GUI.ProjectChecklist import ProjectChecklist
 from GUI.T3Dialog import confirm, show_error, show_info, show_warning
 from GUI.WPF_Base import T3WPFWindow, to_items_source
+from Services.workset_naming import natural_sort_key
 from Snippets import doc_transfer as dt
 
 SHOW_NEW = "Not in target"
@@ -109,6 +110,8 @@ class TransferSources(object):
         for entry in entries:
             if not entry.is_link:
                 entry.label = self._label_of(entry.doc) or entry.label
+        # Open projects first, then links; Revit returns both in opening order.
+        entries = sorted(entries, key=lambda e: (e.is_link, natural_sort_key(e.label)))
 
         index = -1
         wanted = prefer if prefer is not None else (None if prefer_link else self.doc)
@@ -129,9 +132,11 @@ class TransferSources(object):
         self._select(entries[index] if index >= 0 else None)
 
     def fill_targets(self, prefer=None):
-        """TO PROJECTS: every open project but the source. `prefer` gets ticked."""
-        self.targets.fill([d for d in self._projects_of()
-                           if not self._source_only(d) and not dt.same_doc(d, self.doc)], prefer)
+        """TO PROJECTS: every open project but the source, by name. `prefer` gets ticked."""
+        docs = [d for d in self._projects_of()
+                if not self._source_only(d) and not dt.same_doc(d, self.doc)]
+        self.targets.fill(sorted(docs, key=lambda d: natural_sort_key(self._label_of(d) or d.Title)),
+                          prefer)
 
     def indexes(self):
         """What each ticked project already holds, in the order of the ticks."""
@@ -259,6 +264,8 @@ class TransferWindow(T3WPFWindow):
     def __init__(self, projects, active):
         T3WPFWindow.__init__(self, self.XAML_FILE)
         self._rows = []
+        self._sort_member, self._sort_desc = "name", False
+        self.dg_items.Sorting += self._header_sorting
         self._loading = True
         for label in (u"All " + self.MANY, SHOW_NEW, SHOW_EXISTING):
             self.cmb_show.Items.Add(label)
@@ -324,8 +331,27 @@ class TransferWindow(T3WPFWindow):
             if show == SHOW_EXISTING and not row.exists_in_target:
                 continue
             visible.append(row)
-        self.dg_items.ItemsSource = to_items_source(visible)
+        self.dg_items.ItemsSource = to_items_source(self._sorted(visible))
         self._refresh_summary()
+
+    def _sorted(self, rows):
+        """Rows in the order of the chosen column; equal ones by name, then kind."""
+        rows = sorted(rows, key=lambda r: (natural_sort_key(r.name),
+                                           natural_sort_key(getattr(r, self.KIND))))
+        # Second pass is stable (also with reverse), so ties keep the name order.
+        return sorted(rows, key=lambda r: natural_sort_key(getattr(r, self._sort_member)),
+                      reverse=self._sort_desc)
+
+    def _header_sorting(self, sender, args):
+        """Header click. The choice is kept, so a search, filter or target change
+        does not lose it as WPF's own sort does (and that one compares PyObjects)."""
+        args.Handled = True
+        member = args.Column.SortMemberPath     # a text column: its binding path
+        if not member:
+            return
+        self._sort_desc = member == self._sort_member and not self._sort_desc
+        self._sort_member = member
+        self._apply_filters()
 
     def _refresh_summary(self):
         self.sync_header_checkbox(self.chk_all_dg_items, self.dg_items, "is_selected")

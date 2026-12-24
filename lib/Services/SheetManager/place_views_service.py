@@ -26,13 +26,11 @@ class PlaceViewsService(object):
 
             # Default center location if not specified
             if location is None:
-                # Get sheet center
                 outline = sheet.Outline
                 center_x = (outline.Min.U + outline.Max.U) / 2
                 center_y = (outline.Min.V + outline.Max.V) / 2
                 location = XYZ(center_x, center_y, 0)
             
-            # Create viewport
             viewport = Viewport.Create(self.doc, sheet.Id, view.Id, location)
             return viewport
             

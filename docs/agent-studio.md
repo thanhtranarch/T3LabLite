@@ -5,9 +5,18 @@ Chủ extension yêu cầu 2026-12-23. Port từ t3lab_dev; phần khác bản d
 
 ## Mở
 
-- Revit: nút **Agent Studio** trên thanh Agent Cursors, **Settings → Agent Cursors → Open Agent Studio**,
+- Revit: nút **Agent Studio** trên thanh Agent Cursors, **Settings → Agent Cursors → Open**,
   hoặc **MCP Control → Agents → Open Agent Studio** (rồi đóng cửa sổ: cửa sổ modal giữ Revit).
 - Terminal: `python "%APPDATA%\T3LabAI\bridge.py" studio [--studio-port=N] [--no-open] [--idle-exit=<phút>]`
+
+Hiện trong cửa sổ riêng không viền, một title bar duy nhất do trang tự vẽ (`lib/core/agent_window.ps1`:
+Windows PowerShell 5.1 + WebView2 có sẵn trong pyRevit 7, `bin/netfx` và `bin/netcore/isolated`). Cửa sổ chạy
+ngoài Revit nên vẫn sống khi Revit bận hoặc đã đóng; vì vậy không dùng cửa sổ output của pyRevit như FamiGen
+Studio. Không có WebView2 hay IT chặn script thì `open_window` lùi về Edge / Chrome chế độ `--app`, rồi tới tab
+trình duyệt; khi đó cửa sổ đã có tiêu đề của hệ thống nên trang bỏ tên của mình. Địa chỉ có token nên đi qua biến
+môi trường, không nằm trên dòng lệnh. Lý do phải dùng trình duyệt nằm ở
+`%APPDATA%\T3LabAI\agent_window.log`. 2026-12-24: máy của chủ extension vẫn rơi về Edge với bản đầu; bản sửa thêm
+`-IgnoreWarnings` và lấy WebView2 của đúng pyRevit mà Revit đang chạy (`T3LAB_PYREVIT_HOME`), chưa chạy thử trên Windows.
 
 Chạy trong process của bridge, ngoài Revit. Mở lần hai thì dùng lại Studio đang chạy. Mở từ Revit thì
 tự tắt sau 10 phút không có trang nào mở. Không tải gì từ internet.
@@ -98,33 +107,47 @@ Test: `lite_guard/test_task_board.py`, `test_agent_studio.py`, `test_agent_runne
   chữ tự chọn đen hoặc trắng theo độ tương phản. Test: `LookTests` trong `lite_guard/test_agent_studio.py`.
 - 3D: vật liệu PBR (three.js r158 có sẵn), hoa văn gỗ / đá / ngói / lá vẽ ngay trong trang, không tải
   ảnh ngoài. Ánh sáng tự theo giờ máy tính (ngày 6:30–17:00, bình minh / hoàng hôn
-  5:30–6:30 và 17:00–18:30, còn lại là đêm; không có nút chọn); bầu trời dùng luôn làm ánh sáng phản chiếu.
-- Khung cửa sổ: thanh tiêu đề, rail icon (Tasks · Objects · Activity), sân 3D chiếm hết chỗ còn lại. Panel phải
-  đóng sẵn, bấm icon thì mở, bấm lại hoặc bấm X thì đóng; không lặp lại điều sân 3D đã nói (chủ extension,
-  2026-12-23: bỏ trang Agents và Look). Icon lấy từ T3 Space Solid của stylesheet (có test so từng path).
-- Hai cảnh (nút cây / phòng trên thanh nút của sân 3D), mỗi cảnh có đồ vật riêng:
-  - **Studio** (mặc định, theo ảnh mẫu của chủ extension 2026-12-23): phòng trắng nhìn từ trên. Agent đang
-    dùng Revit ngồi vào bàn; có task thì đứng ở bảng trắng; đọc data hub thì ở két; chờ đồng ý thì ở cổng.
-    Bảng Tasks và tường Model vẽ theo task và số lần sửa thật. Nhãn chỉ ghi điều biết chắc.
-  - **Garden**: khu vườn tròn, chơi tuyết ở đây.
-- Agent chỉ có một kiểu (chủ extension chọn 2026-12-23; không còn trang Look): thú bông lông ngắn mang màu
-  agent, mắt miệng nằm thẳng trên lông, logo app ở bụng và lưng (`plush`, `furry`, `stroll`; thiết kế riêng, không chép nhân vật
+  5:30–6:30 và 17:00–18:30, còn lại là đêm; không có nút chọn).
+- Cùng kiểu với FamiGen Studio: theme sáng, wordmark + tên + dòng phụ, nút cửa sổ 40 × 32, viền T3.BorderStrong
+  (chủ extension, 2026-12-24). Khi văn phòng vào ban đêm thì title bar, viền và panel
+  cũng tối theo (`frameTheme`; theo giờ máy, không theo Windows). Không vẽ đường đi dưới chân nhân vật.
+- Khung cửa sổ: một title bar chứa hai nút Tasks · Objects, không có rail bên trái; sân 3D chiếm hết chỗ còn lại.
+  Panel phải đóng sẵn, bấm nút thì mở, bấm lại hoặc bấm X thì đóng; không lặp lại điều sân 3D đã nói (chủ
+  extension, 2026-12-23: bỏ trang Agents và Look; 2026-12-24: bỏ rail và trang Activity). Icon lấy từ T3 Space Solid của stylesheet (có test so từng path).
+- Sân 3D không có thanh nút nổi, và chỉ có một cảnh: văn phòng (chủ extension, 2026-12-24: bỏ cảnh Garden cùng phần chơi
+  tuyết). Bấm đúp vào sân để thấy lại toàn cảnh. Camera trực giao nhìn từ trên nên cạnh đứng luôn thẳng đứng. Mỗi agent
+  có bàn và máy riêng (màu + logo ở mặt bàn, `deskPaint`; 8 bàn). Các khu:
+
+  | Khu | Agent tới khi |
+  |---|---|
+  | Bàn Revit (giữa phòng, 2 màn hình) | đang dùng Revit |
+  | Bàn riêng | đang làm task, vừa xong việc |
+  | Phòng dữ liệu (két + tủ máy chủ) | đọc data hub |
+  | Thư viện | dùng recipe / skill |
+  | Phòng họp (tường Tasks + bảng trắng) | vừa gọi `t3lab_tasks` |
+  | Cổng | chờ bạn duyệt |
+  | Lounge, pantry, ghế đọc | rảnh trên 90 giây, đổi chỗ mỗi 90 giây (`restOf`) |
+
+  Tường Tasks và tường Model vẽ theo task và số lần sửa thật. Đồ cố định gộp theo vật liệu (`still3d`) để nhẹ card
+  đồ họa. Thêm đồ to thì thêm ô vào `SOLID` (đường đi vòng) và `TAKEN` của `garden.py`.
+  Chiều tối và ban đêm đèn từng khu tự bật và hắt sáng thật (`LIGHTS`, `roomLights`; không đổ bóng để nhẹ máy).
+- Agent chỉ có một kiểu (chủ extension chọn 2026-12-23; không còn trang Look): thú bông trơn, không lông (2026-12-24), mang màu
+  agent, mắt miệng nằm thẳng trên da, logo app ở bụng và lưng (`plush`, `stroll`; tay nhỏ, gốc loe liền vào thân, uốn theo một đường cong nên không gãy: `bend`; thiết kế riêng, không chép nhân vật
   của hãng khác). Mặt đổi theo việc: cười khi rảnh, mở mắt khi làm, "oh" và vẫy tay khi chờ bạn. Logo cũng là avatar trong panel. Logo thuộc về chủ của nó, chỉ dùng để cho biết app nào; hình vẽ từ `@lobehub/icons` (MIT).
   App lạ dùng hình robot. Thêm app: thêm `<symbol id="g-app-<agent id>">`.
 - Trong sân 3D chỉ agent có thẻ. Các vị trí không có nhãn: rê chuột mới hiện tên, chấm đỏ = chỗ cần bạn.
-- Cây chỉ có một kiểu: tán trong suốt, không có lá rời, nhẹ cho card đồ họa (chủ extension, 2026-12-23).
+- Món có sẵn chỉ gồm đồ trong nhà (chủ extension, 2026-12-24: bỏ nhà, hàng rào, cây, ao...). Món ngoài trời đã đặt trước đó không còn hiện.
 - Nhường GPU cho Revit: tối đa ~30 khung hình / giây; máy chậm thì `budget()` tự giảm độ phân giải
   và số lần vẽ bóng.
-- Tuyết: `docs/snow-theme.md`.
 
 ## Đồ vật và nhờ AI làm thêm (`lib/core/garden.py`)
 
 - Trang Objects: bấm một món rồi bấm lên sàn để đặt; kéo để dời; chọn món để xoay (Q / E), phóng to,
-  thu nhỏ, nhân đôi, xoá (Delete). Không phần nào của món đồ ra khỏi phòng hay đảo (`fit`).
+  thu nhỏ, nhân đôi, xoá (Delete). Không phần nào của món đồ ra khỏi phòng (`fit`).
 - **Ask AI**: gõ mô tả, Studio chạy `claude -p` hoặc `codex exec` một lần, không có tool nào
   (`agent_runner.design_command`), bằng gói của chính người dùng, tối đa 5 phút. Đang chọn một món thì AI
   sửa món đó. Câu trả lời chỉ là **dữ liệu** (khối hộp, cầu, trụ... với giới hạn trong `clean_kind`),
   không bao giờ được chạy như code.
-- Tool MCP `t3lab_garden` (list / make / add / move / remove) làm việc trên cảnh đang mở, cho AI app không
+- Tool MCP `t3lab_garden` (list / make / add / move / remove) đặt đồ vào cùng văn phòng, cho AI app không
   có dòng lệnh.
-- Lưu ở `garden.db` cạnh `look.json`. Test: `python lite_guard/test_garden.py`.
+- Lưu ở `garden.db`, dòng 2; dòng 1 là khu vườn cũ của người dùng, giữ nguyên, không đọc. Test: `python lite_guard/test_garden.py`.

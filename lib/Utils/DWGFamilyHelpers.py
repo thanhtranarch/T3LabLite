@@ -31,9 +31,7 @@ from Autodesk.Revit.DB import (
 )
 
 
-# ---------------------------------------------------------------------------
-# get_dwg_filename
-# ---------------------------------------------------------------------------
+# ── get_dwg_filename ──
 
 def get_dwg_filename(dwg_instance, doc, write_log):
     """Return the source DWG filename stored in the element type, or the
@@ -57,9 +55,7 @@ def get_dwg_filename(dwg_instance, doc, write_log):
     return None
 
 
-# ---------------------------------------------------------------------------
-# extract_curves_from_dwg
-# ---------------------------------------------------------------------------
+# ── extract_curves_from_dwg ──
 
 def extract_curves_from_dwg(dwg_instance, app, write_log):
     """Extract every valid, bound curve from a DWG ImportInstance.
@@ -146,9 +142,7 @@ def extract_curves_from_dwg(dwg_instance, app, write_log):
     return curves
 
 
-# ---------------------------------------------------------------------------
-# calculate_center_point
-# ---------------------------------------------------------------------------
+# ── calculate_center_point ──
 
 def calculate_center_point(curves, write_log):
     """Return the arithmetic mean of all curve endpoints."""
@@ -173,9 +167,7 @@ def calculate_center_point(curves, write_log):
     return center
 
 
-# ---------------------------------------------------------------------------
-# get_dwg_import_center_point
-# ---------------------------------------------------------------------------
+# ── get_dwg_import_center_point ──
 
 def get_dwg_import_center_point(dwg_instance, doc, write_log):
     """Return the centre of the DWG element's axis-aligned bounding box,
@@ -192,9 +184,7 @@ def get_dwg_import_center_point(dwg_instance, doc, write_log):
     return None
 
 
-# ---------------------------------------------------------------------------
-# get_outline_boundary
-# ---------------------------------------------------------------------------
+# ── get_outline_boundary ──
 
 def get_outline_boundary(curves, write_log):
     """Return the input curves as the outline profile set.
@@ -210,9 +200,7 @@ def get_outline_boundary(curves, write_log):
     return profile_curves
 
 
-# ---------------------------------------------------------------------------
-# Internal helpers
-# ---------------------------------------------------------------------------
+# ── Internal helpers ──
 
 def _find_template(app, write_log):
     """Locate the Generic Model family template (.rft) for the running Revit
@@ -318,9 +306,7 @@ def _project_curve_to_z(curve, offset_x, offset_y, z):
         return None
 
 
-# ---------------------------------------------------------------------------
-# create_generic_model_family
-# ---------------------------------------------------------------------------
+# ── create_generic_model_family ──
 
 def create_generic_model_family(curves, outline_curves, app, write_log, write_error):
     """Create a Generic Model family document containing:
@@ -443,9 +429,7 @@ def create_generic_model_family(curves, outline_curves, app, write_log, write_er
     return fam_doc, has_extrusion
 
 
-# ---------------------------------------------------------------------------
-# save_and_load_family
-# ---------------------------------------------------------------------------
+# ── save_and_load_family ──
 
 def sanitize_name(dwg_filename):
     """Convert a DWG filename into a valid Revit family name.

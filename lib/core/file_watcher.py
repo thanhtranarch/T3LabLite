@@ -533,7 +533,6 @@ class TaskFileWatcher(object):
             'error':     error  or '',
             'timestamp': ts,
         }
-        # Always write structured JSON
         try:
             _write_text(RESULT_FILE, jsonsafe.dumps(result, indent=2))
         except Exception:

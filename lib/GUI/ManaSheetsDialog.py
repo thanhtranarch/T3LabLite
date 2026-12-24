@@ -42,7 +42,6 @@ SERVICES_DIR = os.path.join(EXT_DIR, 'lib', 'Services', 'SheetManager')
 if SERVICES_DIR not in sys.path:
     sys.path.append(SERVICES_DIR)
 
-# Import Sheet Manager services
 try:
     from Services.SheetManager.sheet_core.revit_service import RevitService
     from Services.SheetManager.sheet_core.data_models import ChangeTracker, SheetModel
@@ -50,7 +49,6 @@ try:
     from Services.SheetManager.place_views_service import PlaceViewsService
     from Services.SheetManager.custom_parameters_service import CustomParametersService
 except Exception as e:
-    # Print error in case imports fail
     print("Error importing services: {}".format(e))
 
 
@@ -78,9 +76,7 @@ SHEET_EDIT_FIELDS = ("sheet_number", "sheet_name", "designed_by",
                      "checked_by", "approved_by", "drawn_by")
 
 
-# =====================================================
-# RENUMBER WRAPPER MODEL
-# =====================================================
+# ── RENUMBER WRAPPER MODEL ──
 
 try:
     _Reactive = getattr(forms, 'Reactive', object)
@@ -137,9 +133,7 @@ class RenumberItem(_Reactive):
             pass
 
 
-# =====================================================
-# MAIN WINDOW CONTROLLER
-# =====================================================
+# ── MAIN WINDOW CONTROLLER ──
 
 class SheetManagerWindow(T3WPFWindow):
     # Checkbox từng dòng nằm trong DataTemplate: không bật cờ này thì
@@ -161,7 +155,6 @@ class SheetManagerWindow(T3WPFWindow):
         self.doc = revit.doc
 
         
-        # Initialize Core Services
         self.revit_service = RevitService(self.doc)
         self.change_tracker = ChangeTracker()
         
@@ -180,22 +173,18 @@ class SheetManagerWindow(T3WPFWindow):
         except:
             self.params_service = None
 
-        # Data collection
         self.all_sheets = []
         self.filtered_sheets = ObservableCollection[Object]()
         self.renumber_items = ObservableCollection[Object]()
         
-        # Chrome controls
         self.btn_minimize.Click += self._minimize
         self.btn_maximize.Click += self._maximize
         self.btn_close.Click += self._close_chrome
         self.Closing += self._on_closing
         
-        # Radio Tab navigation
         self.nav_sheets.Checked += self._on_tab_changed
         self.nav_renumber.Checked += self._on_tab_changed
         
-        # Bind events: SHEETS Tab
         self.sheets_search_box.TextChanged += self._on_sheets_search_changed
         self.sheets_filter_combo.SelectionChanged += self._on_sheets_filter_changed
 
@@ -217,7 +206,6 @@ class SheetManagerWindow(T3WPFWindow):
         self.sheets_grid.CellEditEnding += self._on_sheets_cell_edit
         self.sheets_grid.ItemsSource = self.filtered_sheets
         
-        # Bind events: RENUMBER Tab
         self.renum_refresh_btn.Click += self._on_renum_refresh
         self.renum_preview_btn.Click += self._on_renum_preview
         self.renum_run_btn.Click += self._on_renum_run
@@ -241,7 +229,6 @@ class SheetManagerWindow(T3WPFWindow):
             on_changed=self._apply_sheets_filters,
             status_setter=self._set_status)
 
-        # Load initial data
         self._load_sheets_data()
         self._apply_sheets_filters()
         self._load_renumber_preview_data()
@@ -357,12 +344,10 @@ class SheetManagerWindow(T3WPFWindow):
         filter_index = self.sheets_filter_combo.SelectedIndex
         
         for item in self.all_sheets:
-            # Search
             if search_text:
                 if search_text not in item.sheet_number.lower() and \
                    search_text not in item.sheet_name.lower():
                     continue
-            # Placeholder Filter
             if filter_index == 1: # Placeholder Only
                 # Check direct property on element
                 if not item.element.IsPlaceholder:
@@ -788,9 +773,7 @@ class SheetManagerWindow(T3WPFWindow):
         self._update_renum_summary()
 
 
-# =====================================================
-# LAUNCHER FUNCTION
-# =====================================================
+# ── LAUNCHER FUNCTION ──
 
 def show_sheet_manager():
     """Launch the unified Sheet Manager Dialog"""

@@ -50,9 +50,7 @@ JOIN_CANCELLED_MESSAGE = (
     "Cancelled by user; completed changes were committed. Use Undo to revert this run."
 )
 
-# ==================================================
-# CATEGORY DEFINITIONS
-# ==================================================
+# ── CATEGORY DEFINITIONS ──
 
 JOINABLE_CATEGORIES = {
     "Walls":                  BuiltInCategory.OST_Walls,
@@ -168,9 +166,7 @@ def _get_intersecting_elements(doc, el, target_bic, scope, view_id=None):
         return []
 
 
-# ==================================================
-# EMBEDDED ELEMENTS — keep an element that sits inside another one visible
-# ==================================================
+# ── EMBEDDED ELEMENTS — keep an element that sits inside another one visible ──
 # Một join luôn có một bên CẮT và một bên BỊ CẮT. Nếu bên bị cắt nằm trọn trong
 # bên cắt (dầm chìm trong sàn, cột nằm trong tường, tường ngắn trong tường dày)
 # thì Revit khoét mất toàn bộ hình của nó — element vẫn còn trong model nhưng

@@ -12,7 +12,6 @@ import traceback
 import clr
 import builtins as __builtin__
 
-# Add required assemblies
 clr.AddReference("System")
 clr.AddReference("System.Windows.Forms")
 clr.AddReference("PresentationCore")
@@ -44,13 +43,13 @@ from pyrevit import script, forms
 from Services.ifcsg_report import report_sheets
 from Snippets.schedule_data import write_xlsx
 from GUI.WPF_Base import T3WPFWindow
+from Services.workset_naming import natural_sort_key
 from GUI.ProgressPauseMixin import ProgressPauseMixin
 from GUI.T3Dialog import confirm, show_error, show_info, show_warning
 from GUI.ExcelColumnMapDialog import read_records
 from Snippets import requirement_table as rt
 from Snippets._compat import committed, make_eid, eid_value
 
-# Dynamically find the XAML layout
 _XAML = os.path.join(os.path.dirname(__file__), 'Tools', 'IFCSG.xaml')
 
 # Global variables for Revit session (initialized when showing the dialog)
@@ -59,15 +58,12 @@ uidoc = None
 output = None
 
 
-# ==============================================================================
-# Category Maps & Forge API Helpers
-# ==============================================================================
+# ── Category Maps & Forge API Helpers ──
 
 # Toposolid replaced the topography surface in Revit 2024; older models keep both.
 _TOPO_CATS = [bic for bic in (getattr(BuiltInCategory, 'OST_Toposolid', None),
                               BuiltInCategory.OST_Topography) if bic is not None]
 
-# Subtype Category Map
 REVIT_CAT_MAP = {
     "Areas": [BuiltInCategory.OST_Areas],
     "Ceilings": [BuiltInCategory.OST_Ceilings],
@@ -108,7 +104,6 @@ REVIT_CAT_MAP = {
     "Windows": [BuiltInCategory.OST_Windows],
 }
 
-# Checker Category Map
 CATEGORY_MAP = {
     "Areas": BuiltInCategory.OST_Areas,
     "Generic Models": BuiltInCategory.OST_GenericModel,
@@ -157,9 +152,7 @@ def _eid_int(eid):
         return eid.IntegerValue  # Revit 2024/2025
 
 
-# ==============================================================================
-# IFC Parameter Read/Write Helpers
-# ==============================================================================
+# ── IFC Parameter Read/Write Helpers ──
 
 def _try_bip_get(elem, bip_name):
     try:
@@ -408,9 +401,7 @@ def plan_auto_rows(comp_rows):
     return plan, len(shared), other
 
 
-# ==============================================================================
-# Compliance Checker Configuration Parser & Checker Engine
-# ==============================================================================
+# ── Compliance Checker Configuration Parser & Checker Engine ──
 
 class ParamCheckConfig:
     """Config structure to represent XML, Excel or JSON compliance check rules."""
@@ -630,9 +621,7 @@ class ParamChecker:
         return results
 
 
-# ==============================================================================
-# Config & report storage
-# ==============================================================================
+# ── Config & report storage ──
 # Compliance configs come from two folders. The ones shipped with the tool
 # (IFC-SG.pushbutton/configs) are read-only: the extension is a shared git
 # clone, and every open used to create configs/ and reports/ inside it and
@@ -743,9 +732,7 @@ def _default_report_dir(document=None):
     return ''
 
 
-# ==============================================================================
-# Unified IFC-SG Suite Window
-# ==============================================================================
+# ── Unified IFC-SG Suite Window ──
 
 class IFCSGSuiteWindow(T3WPFWindow):
     AI_TOOL = "IFCSG"
@@ -776,7 +763,6 @@ class IFCSGSuiteWindow(T3WPFWindow):
         self.btn_tab_assigner.Checked += self._on_tab_changed
         self.btn_tab_checker.Checked += self._on_tab_changed
 
-        # Chrome Window controls
         self.btn_minimize = self.FindName("btn_minimize")
         self.btn_maximize = self.FindName("btn_maximize")
         self.btn_close_chrome = self.FindName("btn_close_chrome")
@@ -807,7 +793,6 @@ class IFCSGSuiteWindow(T3WPFWindow):
 
         self._setup_assigner_columns()
 
-        # Event Handlers for Tab 1
         self.lstComponents.SelectionChanged += self._on_comp_selected
         self.btnLoadExcel.Click += self._on_load_excel
         self.btnAutoAssign.Click += self._on_auto_assign
@@ -818,7 +803,6 @@ class IFCSGSuiteWindow(T3WPFWindow):
         self.txtFilter.TextChanged += self._on_filter_changed
         self._update_ai_status()
 
-        # State variables for Tab 1
         self.mapping = {}
         self.current_comp = ""
         self.current_rows = []
@@ -868,7 +852,6 @@ class IFCSGSuiteWindow(T3WPFWindow):
         self.txtResultsCount = self.FindName("txtResultsCount")
         self.spResults_empty = self.FindName("spResults_empty")
 
-        # Event Handlers for Tab 2
         self.btnImportXML.Click += self._on_import_xml
         self.btnImportExcel.Click += self._on_import_excel
         self.btnSaveConfig.Click += self._on_save_config
@@ -897,7 +880,6 @@ class IFCSGSuiteWindow(T3WPFWindow):
         if self.ifc_btn_stop is not None:
             self.ifc_btn_stop.Click += self.stop_clicked
 
-        # State variables for Tab 2
         self.config = None
         self.results = None
         self.all_results = []
@@ -932,9 +914,7 @@ class IFCSGSuiteWindow(T3WPFWindow):
         # set (same fix as ManaSheets/ManaViews/ManaAnno/ManaPara/ManaContains).
         self.main_tab_control.SelectedIndex = 0
 
-    # ==============================================================================
-    # Window Chrome Handlers
-    # ==============================================================================
+    # ── Window Chrome Handlers ──
 
     def _minimize(self, sender, e):
         self.WindowState = WindowState.Minimized
@@ -1013,9 +993,7 @@ class IFCSGSuiteWindow(T3WPFWindow):
             element.Style = style
         return element
 
-    # ==============================================================================
-    # Tab 1: Subtype Assigner Logic
-    # ==============================================================================
+    # ── Tab 1: Subtype Assigner Logic ──
 
     def _setup_assigner_columns(self):
         from System.Windows.Controls import DataGridLength, DataGridLengthUnitType
@@ -1557,9 +1535,7 @@ class IFCSGSuiteWindow(T3WPFWindow):
         self.current_rows = rows
         self._populate_datagrid(rows)
 
-    # ==============================================================================
-    # Tab 2: Compliance Checker Logic
-    # ==============================================================================
+    # ── Tab 2: Compliance Checker Logic ──
 
     def _load_saved_configs(self):
         self.cmbConfig.Items.Clear()
@@ -1695,7 +1671,8 @@ class IFCSGSuiteWindow(T3WPFWindow):
         disc_style = self._t3("T3.BodyStrong")   # 13 SemiBold
         cat_style = self._t3("T3.Body")          # 13 Regular
 
-        for disc_name, disc_data in self.config.disciplines.items():
+        for disc_name, disc_data in sorted(
+                self.config.disciplines.items(), key=lambda d: natural_sort_key(d[0])):
             disc_item = TreeViewItem()
             disc_item.IsExpanded = True
 
@@ -1720,7 +1697,8 @@ class IFCSGSuiteWindow(T3WPFWindow):
             disc_sp.Children.Add(lbl_disc)
             disc_item.Header = disc_sp
 
-            for cat_name, cat_data in disc_data.get("categories", {}).items():
+            for cat_name, cat_data in sorted(disc_data.get("categories", {}).items(),
+                                             key=lambda c: natural_sort_key(c[0])):
                 cat_item = TreeViewItem()
 
                 cat_sp = StackPanel()
@@ -2174,14 +2152,12 @@ class IFCSGSuiteWindow(T3WPFWindow):
         current_cat = ""
 
         for r in results:
-            # Discipline header
             if r.discipline != current_disc:
                 current_disc = r.discipline
                 current_cat = ""
                 self.spResults.Children.Add(self._res_discipline_strip(
                     t, r.discipline, self.spResults.Children.Count == 0))
 
-            # Category header with pass-rate meter
             if r.category != current_cat:
                 current_cat = r.category
                 stat_key = "{}|{}".format(r.discipline, r.category)
@@ -2197,7 +2173,6 @@ class IFCSGSuiteWindow(T3WPFWindow):
                 self.spResults.Children.Add(
                     self._res_category_header(t, r, stat, all_fail_ids))
 
-            # Parameter row
             self.spResults.Children.Add(self._res_row(t, r))
 
         self._update_results_state(len(results))
@@ -2264,9 +2239,7 @@ class IFCSGSuiteWindow(T3WPFWindow):
                 self.Cursor = System.Windows.Input.Cursors.Arrow
 
 
-# ==============================================================================
-# Entry Point function
-# ==============================================================================
+# ── Entry Point function ──
 
 def show_ifcsg_suite(script_dir, revit):
     global doc, uidoc, output

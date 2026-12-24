@@ -34,6 +34,7 @@ from Autodesk.Revit.DB import (
 
 from pyrevit import forms, revit
 from GUI.WPF_Base import T3WPFWindow
+from Services.workset_naming import natural_sort_key
 from GUI.inline_rename import InlineRenameController
 from GUI.RenameDialog import ask_rename
 from GUI.T3Dialog import confirm, show_error, show_info, show_warning
@@ -67,7 +68,6 @@ from System.Collections.ObjectModel import ObservableCollection
 from System import Object
 from System.ComponentModel import INotifyPropertyChanged, PropertyChangedEventArgs
 
-# Global references
 doc = None
 uidoc = None
 
@@ -158,9 +158,7 @@ def _hatch_geometry(grids):
     return " ".join(parts)
 
 
-# ============================================================================
-# STYLE MANAGER WORKER ENTITIES
-# ============================================================================
+# ── STYLE MANAGER WORKER ENTITIES ──
 
 try:
     _Reactive = getattr(forms, 'Reactive', object)
@@ -314,7 +312,6 @@ class LineStyleItem(_Reactive):
                            or self._id < 0)
         self._usage_count = 0
 
-        # Construct color_hex & wpf_brush
         if has_color:
             if c_red > 240 and c_green > 240 and c_blue > 240:
                 self._color_hex = "#A1A1AA"
@@ -336,14 +333,12 @@ class LineStyleItem(_Reactive):
         except Exception:
             self._wpf_brush = None
             
-        # Construct thickness_val
         try:
             w = float(self._weight)
             self._thickness_val = max(1.0, min(8.0, 0.75 * w + 0.5))
         except Exception:
             self._thickness_val = 1.5
             
-        # Construct dash_array & dash_str
         self._dash_array = None
         self._dash_str = ""
         try:
@@ -588,9 +583,7 @@ class LinePatternItem(_Reactive):
         for h in self._handlers: h(self, PropertyChangedEventArgs(prop))
 
 
-# ============================================================================
-# COLOR SPLASHER UTILITIES
-# ============================================================================
+# ── COLOR SPLASHER UTILITIES ──
 
 SPECIAL_PARAMS = [
     "Family and Type",
@@ -1132,9 +1125,7 @@ def generate_random(n):
     return colors
 
 
-# ============================================================================
-# MAIN WINDOW CLASS
-# ============================================================================
+# ── MAIN WINDOW CLASS ──
 
 _XAML = os.path.join(os.path.dirname(__file__), 'Tools', 'ManaStyles.xaml')
 
@@ -1148,7 +1139,6 @@ class ManaStylesWindow(T3WPFWindow):
         uidoc = revit.ActiveUIDocument
         doc = uidoc.Document
         
-        # Style Manager Caches
         self.fill_patterns = []
         self.line_styles = []
         self.line_patterns = []
@@ -1156,7 +1146,6 @@ class ManaStylesWindow(T3WPFWindow):
         self.filtered_line_styles = ObservableCollection[Object]()
         self.filtered_line_patterns = ObservableCollection[Object]()
         
-        # Color Splasher Caches
         self.categories = []
         self.elements_by_value = OrderedDict()
         self.color_map = {}
@@ -1184,7 +1173,6 @@ class ManaStylesWindow(T3WPFWindow):
         # explicitly set (same fix as ManaSheets/ManaViews/ManaAnno/ManaPara/ManaContains).
         self.style_tab_control.SelectedIndex = 0
 
-        # Bind Style Manager UI actions
         self.txt_search_style.TextChanged += self._on_style_filter_changed
         self.btn_style_calc_usage.Click += self._on_style_calc_usage
         self.btn_style_refresh.Click += self._on_style_refresh
@@ -1207,7 +1195,6 @@ class ManaStylesWindow(T3WPFWindow):
         self.btn_fill_duplicate.Click += self._on_fill_duplicate
         self.btn_fill_delete.Click += self._on_fill_delete
         
-        # Bind Color Splasher UI actions
         self.cbSource.SelectionChanged += self._on_source_changed
         self.cbCat.SelectionChanged += self._on_cat_changed
         self.txtSearch.TextChanged += self._on_param_search_changed
@@ -1219,7 +1206,6 @@ class ManaStylesWindow(T3WPFWindow):
         self.btnReset.Click += self._on_reset_clicked
         self.btnApply.Click += self._on_apply_clicked
         
-        # Chrome actions
         self.btn_minimize.Click += self._minimize
         self.btn_maximize.Click += self._maximize
         self.btn_close_chrome.Click += self._close_chrome
@@ -1235,9 +1221,7 @@ class ManaStylesWindow(T3WPFWindow):
         ]
 
 
-    # ========================================================================
-    # MAIN WINDOW NAVIGATION & CHROME CONTROLS
-    # ========================================================================
+    # ── MAIN WINDOW NAVIGATION & CHROME CONTROLS ──
     
     _NAV_STATUS = [
         "Style Manager — Rename and manage Line Styles, Patterns, and Fill Patterns",
@@ -1300,9 +1284,7 @@ class ManaStylesWindow(T3WPFWindow):
     def _close_chrome(self, sender, e):
         self.Close()
 
-    # ========================================================================
-    # STYLE MANAGER LOADING & FILTERING
-    # ========================================================================
+    # ── STYLE MANAGER LOADING & FILTERING ──
     
     def _load_style_manager_data(self):
         self._load_fill_patterns()
@@ -1313,7 +1295,7 @@ class ManaStylesWindow(T3WPFWindow):
         try:
             col = FilteredElementCollector(doc).OfClass(FillPatternElement)
             self.fill_patterns = [FillPatternItem(e) for e in col]
-            self.fill_patterns.sort(key=lambda x: x.name)
+            self.fill_patterns.sort(key=lambda x: natural_sort_key(x.name))
             self._filter_fill_patterns()
         except Exception as ex:
             print("Error loading fill patterns: {}".format(str(ex)))
@@ -1347,7 +1329,7 @@ class ManaStylesWindow(T3WPFWindow):
             if lines_category and lines_category.SubCategories:
                 for subcat in lines_category.SubCategories:
                     self.line_styles.append(LineStyleItem(subcat))
-            self.line_styles.sort(key=lambda x: x.name)
+            self.line_styles.sort(key=lambda x: natural_sort_key(x.name))
             self._filter_line_styles()
         except Exception as ex:
             print("Error loading line styles: {}".format(str(ex)))
@@ -1393,7 +1375,7 @@ class ManaStylesWindow(T3WPFWindow):
             col = FilteredElementCollector(doc).OfClass(LinePatternElement)
             paper = project_paper_unit(doc)
             self.line_patterns = [LinePatternItem(e, paper) for e in col]
-            self.line_patterns.sort(key=lambda x: x.name)
+            self.line_patterns.sort(key=lambda x: natural_sort_key(x.name))
             self._filter_line_patterns()
         except Exception as ex:
             print("Error loading line patterns: {}".format(str(ex)))
@@ -1413,9 +1395,7 @@ class ManaStylesWindow(T3WPFWindow):
     def _on_style_filter_changed(self, s, e): self._filter_line_styles()
     def _on_pattern_filter_changed(self, s, e): self._filter_line_patterns()
 
-    # ========================================================================
-    # RENAME — one path for the inline editor AND the footer Rename buttons
-    # ========================================================================
+    # ── RENAME — one path for the inline editor AND the footer Rename buttons ──
     # kind -> (all rows attr, filtered ObservableCollection attr, grid x:Name)
     _RENAME_KINDS = {
         LINE_STYLE: ('line_styles', 'filtered_line_styles', 'grid_style'),
@@ -1522,7 +1502,7 @@ class ManaStylesWindow(T3WPFWindow):
         """Keep the lists sorted by name after a rename, without reloading:
         move the row to its new place, keep it selected and in view."""
         all_attr, filtered_attr, grid_name = self._RENAME_KINDS[kind]
-        getattr(self, all_attr).sort(key=lambda x: x.name)
+        getattr(self, all_attr).sort(key=lambda x: natural_sort_key(x.name))
         coll = getattr(self, filtered_attr)
         index = -1
         for i in range(coll.Count):
@@ -1623,9 +1603,7 @@ class ManaStylesWindow(T3WPFWindow):
             show_warning(self.status_text.Text, title=title, details="\n".join(problems[:10]),
                          owner=self)
 
-    # ========================================================================
-    # ACTIONS HANDLERS (LINE STYLES)
-    # ========================================================================
+    # ── ACTIONS HANDLERS (LINE STYLES) ──
     def _on_style_select_custom(self, s, e):
         for item in self.filtered_line_styles: item.is_selected = not item.is_system
 
@@ -1735,9 +1713,7 @@ class ManaStylesWindow(T3WPFWindow):
                             self._load_line_styles)
 
 
-    # ========================================================================
-    # ACTIONS HANDLERS (LINE PATTERNS)
-    # ========================================================================
+    # ── ACTIONS HANDLERS (LINE PATTERNS) ──
     def _on_pattern_select_custom(self, s, e):
         for item in self.filtered_line_patterns: item.is_selected = not item.is_system
 
@@ -1757,9 +1733,7 @@ class ManaStylesWindow(T3WPFWindow):
                             self._load_line_patterns, usage.NOT_CHECKED)
 
 
-    # ========================================================================
-    # ACTIONS HANDLERS (FILL PATTERNS)
-    # ========================================================================
+    # ── ACTIONS HANDLERS (FILL PATTERNS) ──
     def _on_fill_select_custom(self, s, e):
         for item in self.filtered_fill_patterns: item.is_selected = not item.is_system
 
@@ -1779,9 +1753,7 @@ class ManaStylesWindow(T3WPFWindow):
                             self._load_fill_patterns, usage.NOT_CHECKED)
 
 
-    # ========================================================================
-    # COLOR SPLASHER BACKEND LOGIC
-    # ========================================================================
+    # ── COLOR SPLASHER BACKEND LOGIC ──
     
     def _init_color_splasher(self):
         try:
@@ -1791,10 +1763,9 @@ class ManaStylesWindow(T3WPFWindow):
         except:
             self.txtFooterStatus.Text = "Active View: -"
             
-        # Fill sources
         self.cbSource.Items.Clear()
         self.cbSource.Items.Add("<Current Project>")
-        self.link_instances = get_link_instances()
+        self.link_instances = sorted(get_link_instances(), key=self._link_order)
         for li in self.link_instances:
             try:
                 ld = li.GetLinkDocument()
@@ -1805,6 +1776,16 @@ class ManaStylesWindow(T3WPFWindow):
             except:
                 self.cbSource.Items.Add("Link: Unknown")
         self.cbSource.SelectedIndex = 0
+
+    @staticmethod
+    def _link_order(link):
+        """Loaded links by title, unloaded ones last."""
+        try:
+            link_doc = link.GetLinkDocument()
+            title = link_doc.Title if link_doc else ""
+        except Exception:
+            title = ""
+        return (not title, natural_sort_key(title))
 
     def _on_source_changed(self, sender, e):
         idx = self.cbSource.SelectedIndex
@@ -2007,7 +1988,6 @@ class ManaStylesWindow(T3WPFWindow):
         idx = self.cbCat.SelectedIndex
         cat_name = self.categories[idx][0] if idx >= 0 else "Category"
         
-        # Find emptiest legend view
         existing_legend = None
         min_elements = 999999
         for v in FilteredElementCollector(doc).OfClass(DB.View):

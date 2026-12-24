@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """Agent Studio server (core/agent_studio.py): state from known facts, locked to this PC."""
 import http.client
+import io
 import json
 import os
 import re
@@ -10,6 +11,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LIB = os.path.join(REPO, 'lib')
@@ -62,7 +64,7 @@ class StateTests(Case):
         self.assertIsNone(state['revit'])
         self.studio.probe()
         state = self.studio.state()
-        self.assertEqual((state['revit'], state['tasks'], state['log']), ([], [], []))
+        self.assertEqual((state['revit'], state['tasks'], list(self.studio._tail.calls)), ([], [], []))
         self.assertEqual(set(a['state'] for a in state['agents']), {'away'})
         self.assertFalse(os.path.exists(self.board.path))
 
@@ -101,12 +103,12 @@ class StateTests(Case):
                         doc_title='Tower'))
         self.log('{"event": "dropped"}\nnot json\n' + record(None, 'x', 'error', error='bad')[:-1])
         state = self.studio.state()
-        self.assertEqual([c['tool'] for c in state['log']], ['create_wall'])
+        self.assertEqual([c['tool'] for c in self.studio._tail.calls], ['create_wall'])
         self.assertEqual((state['changes'], state['writes'], state['document']), (4, 1, 'Tower'))
         self.assertEqual(self.agent('codex')['last']['tool'], 'create_wall')
         self.log('\n')                          # the half written line is now whole
         state = self.studio.state()
-        self.assertEqual((state['log'][0]['agent'], state['log'][0]['error']),
+        self.assertEqual((self.studio._tail.calls[-1]['agent'], self.studio._tail.calls[-1]['error']),
                          ('mcp-client', 'bad'))
         self.assertEqual(state['writes'], 1)
 
@@ -117,14 +119,6 @@ class StateTests(Case):
         A.note_read('codex', self.dir, lambda: self.now)
         self.assertEqual((self.agent('codex')['state'], self.agent('codex')['read_at']),
                          ('free', self.now))
-
-    def test_look_keeps_only_known_values(self):
-        look = self.studio.act('look', {'scene': 'Garden', 'follow': 1, 'shape': 'Tank', 'evil': 1})
-        self.assertEqual((look['scene'], look['follow']), ('Garden', True))
-        self.assertEqual(self.studio.act('look', {'scene': 'Moon'})['scene'], 'Studio')
-        look = self.studio.act('look', look)
-        self.assertEqual(self.studio.state()['look'], look)
-        self.assertEqual(set(look), {'scene', 'follow', 'snow'})
 
     def test_colours_are_the_ones_of_agent_cursors(self):
         from core import agent_cursors
@@ -224,6 +218,77 @@ class ServeTests(Case):
         self.assertEqual(A.serve(other, open_browser=False, say=said.append), 0)
         self.assertIn('already running', said[-1])
 
+    def test_opens_in_its_own_window(self):
+        edge = 'C:\\PF\\Microsoft\\Edge\\Application\\msedge.exe'
+        self.assertEqual(A.app_browser({'ProgramFiles': 'C:\\PF'}, lambda p: p == edge), edge)
+        self.assertEqual(A.app_browser({'ProgramFiles': 'C:\\PF'}, lambda p: False), '')
+        ran, tabs, no = [], [], lambda url: False
+        self.assertEqual(A.open_window('u', edge, None, tabs.append, lambda url: True), 'own')
+        self.assertEqual(A.open_window('http://x/#t', edge, lambda a, **kw: ran.append(a),
+                                       tabs.append, no), 'window')
+        self.assertEqual(ran[0][:2], [edge, '--app=http://x/#t'])
+
+        def broken(args, **kw):
+            raise OSError('blocked')
+        self.assertEqual(A.open_window('u', edge, broken, tabs.append, no), 'tab')
+        self.assertEqual(A.open_window('u', '', None, tabs.append, no), 'tab')
+        self.assertEqual(tabs, ['u', 'u'])
+
+    def test_own_window_uses_the_webview_of_pyrevit_or_says_no(self):
+        with tempfile.TemporaryDirectory() as home:
+            def put(*path):
+                path = os.path.join(home, *path)
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                open(path, 'w').close()
+                return path
+            env = {'APPDATA': home}
+            self.assertIsNone(A.webview_files(env))
+            core = put('pyRevit-Master', 'bin', 'netfx', 'Microsoft.Web.WebView2.Core.dll')
+            self.assertIsNone(A.webview_files(env))         # no loader: the browser then
+            loader = put('pyRevit-Master', 'bin', 'netcore', 'isolated', 'WebView2Loader.dll')
+            self.assertEqual(A.webview_files(env), (core, os.path.dirname(loader)))
+            other = put('work', 'bin', 'netfx', 'Microsoft.Web.WebView2.Core.dll')
+            put('work', 'bin', 'netfx', 'WebView2Loader.dll')
+            with open(put('pyRevit', 'pyRevit_config.ini'), 'w') as f:
+                f.write('[environment]\nclones = {"dev":"%s"}\n' % os.path.join(home, 'work'))
+            self.assertEqual(A.webview_files(env)[0], other)
+            env['T3LAB_PYREVIT_HOME'] = os.path.join(home, 'pyRevit-Master')     # the one Revit runs
+            self.assertEqual(A.webview_files(env)[0], core)
+
+        class Shell(object):
+            def __init__(self, line, why=b''):
+                self.stdout, self.stderr = io.BytesIO(line), io.BytesIO(why)
+                self.killed, self.args, self.env = False, None, None
+
+            def __call__(self, args, **kw):
+                self.args, self.env = args, kw['env']
+                return self
+
+            def kill(self):
+                self.killed = True
+        good, bad = Shell(b'ready\r\n'), Shell(b'', b'Add-Type failed')
+        self.assertTrue(A.own_window('http://x/#secret', ('c', 'l'), good))
+        self.assertNotIn('secret', ' '.join(good.args))     # a command line is no place for the token
+        self.assertEqual((good.env['T3LAB_STUDIO_URL'], good.killed), ('http://x/#secret', False))
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, APPDATA=home):
+            os.mkdir(os.path.join(home, 'T3LabAI'))
+            self.assertFalse(A.own_window('u', ('c', 'l'), bad))
+            with open(os.path.join(home, 'T3LabAI', 'agent_window.log')) as f:
+                self.assertIn('Add-Type failed', f.read())      # why it is in Edge
+        self.assertTrue(bad.killed)
+        self.assertFalse(A.own_window('u', (), good))
+
+    def test_the_page_and_its_window_speak_the_same_words(self):
+        with open(os.path.join(LIB, 'core', 'agent_window.ps1'), encoding='utf-8') as f:
+            host = f.read()
+        with open(os.path.join(LIB, 'core', 'agent_studio.html'), encoding='utf-8') as f:
+            page = f.read()
+        for word in ('min', 'max', 'close', 'drag', 'dark'):
+            self.assertIn('m == "%s"' % word, host)
+            self.assertIn("'%s'" % word, page)
+        self.assertIn('-IgnoreWarnings', host)              # else a compiler warning is an error
+        self.assertTrue(all(ord(c) < 128 for c in host))    # PowerShell 5.1 reads a file without BOM as ANSI
+
     def test_started_from_mcp_control(self):
         from Services import mcp_agent_settings as M
         got = []
@@ -270,12 +335,24 @@ class LookTests(unittest.TestCase):
             light = re.search(r'--%s:light-dark\((#\w+)' % var, self.css).group(1)
             self.assertEqual(argb(light), tokens[key].lower(), var)
 
+    def test_same_look_as_famigen_studio(self):
+        with open(os.path.join(LIB, 'FamilyGen', 'studio', 'studio.css'), encoding='utf-8') as f:
+            css = f.read()
+        self.assertIn('color-scheme: light;', css)
+        self.assertIn(':root{color-scheme:light;', self.css)
+        self.assertIn("const dark=sky==='Night'", self.html)       # dark only with the office
+        self.assertNotIn('prefers-color-scheme', self.html)
+        self.assertIn('class="sub"', self.html)
+
+    def test_no_line_on_the_floor(self):
+        self.assertNotIn('THREE.Line(', self.html)
+
     def test_icons_are_the_glyphs_of_the_stylesheet(self):
         with open(os.path.join(LIB, 'GUI', 'Tools', 'BGTheme.xaml'), encoding='utf-8') as f:
             glyphs = dict(re.findall(r'x:Key="T3\.Glyph\.([\w-]+)">F[01] ([^<]+)<', f.read()))
         icons = dict(re.findall(r'<symbol id="g-([\w-]+)"[^>]*><path[^>]* d="([^"]+)"/></symbol>',
                                 self.html))
-        for name in ('agent', 'list', 'runs', 'close', 'add', 'delete', 'undo'):
+        for name in ('agent', 'list', 'close', 'add', 'delete', 'undo'):
             self.assertEqual(icons[name], glyphs[name].strip(), name)
         used = set(re.findall(r"\bic\('([\w-]+)'", self.html))
         self.assertTrue(used <= set(re.findall(r'<symbol id="g-([\w-]+)"', self.html)), used)

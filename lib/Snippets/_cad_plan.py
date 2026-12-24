@@ -377,9 +377,7 @@ def plan_mep(doc, layers, level, level_name, key, mep_type, system_id, double, w
                 "No parallel line pairs found. Switch to Single line or tick the layer with both edges.")
 
 
-# ═══════════════════════════════════════════════════════════════════════════
-# A layer mapping (AI tool) -> plans. Lengths in mm; defaults = the window's.
-# ═══════════════════════════════════════════════════════════════════════════
+# ── A layer mapping (AI tool) -> plans. Lengths in mm; defaults = the window's. ──
 
 MEP_KEYS = tuple(c["key"] for c in geo.MEP_CATEGORIES)
 ELEMENTS = ("wall", "floor", "ceiling", "room", "column", "beam", "grid", "lines") + MEP_KEYS

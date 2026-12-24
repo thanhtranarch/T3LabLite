@@ -1,10 +1,9 @@
 # -*- coding: utf-8 -*-
 """Settings > Agent Cursors window: the on/off switch and the few choices that are left
-(owner, 2026-12-23: the rest is always on). Laid out like BatchOut's Format page (owner,
-2026-11-19): a card with a sunken header.
+(owner, 2026-12-23: the rest is always on). Grouped rows with switches, like MCP Control.
 
 No Revit API and no settings I/O here: the button script passes the current values and
-core.agent_cursors.usable in and saves what ask() returns. Checkboxes are found by name,
+core.agent_cursors.usable in and saves what ask() returns. Switches are found by name,
 `opt_<option>` in Tools/AgentCursorsSettings.xaml; an option without one is kept as it
 was. Test: lite_guard/test_agent_cursors_overlay.py (on a fake WPF).
 """
@@ -43,15 +42,11 @@ class AgentCursorsSettingsWindow(_Window):
         self._sync()
 
     def _sync(self):
-        """Grey out what cannot act. A greyed box keeps its tick."""
+        """Grey out what cannot act. A greyed switch keeps its state."""
         on = bool(self.chk_enabled.IsChecked)
         ticks = self._ticks()
         for name, box in self._boxes.items():
             box.IsEnabled = on and self._usable(name, ticks)
-        try:                                    # BatchOut: the card of a ticked format is inked
-            self.card_options.BorderBrush = self.FindResource('T3.Ink' if on else 'T3.Border')
-        except Exception:
-            pass
 
     def _ticks(self):
         out = dict(self._options)
@@ -69,7 +64,7 @@ class AgentCursorsSettingsWindow(_Window):
     def open_studio_clicked(self, sender, e):
         try:
             self._open_studio()
-            text = 'Agent Studio opens in your browser.'
+            text = 'Agent Studio opens in its own window.'
         except Exception as ex:
             text = 'Agent Studio did not start: {}. Open MCP Control > Agents and try there.'.format(ex)
         self.studio_status.Text = text

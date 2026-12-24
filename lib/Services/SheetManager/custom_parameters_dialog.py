@@ -35,14 +35,12 @@ class CustomParametersDialog(Window):
         self.WindowStartupLocation = System.Windows.WindowStartupLocation.CenterScreen
         t3_code_ui.skin(self)
         
-        # Main grid
         main_grid = Grid()
         main_grid.Margin = Thickness(20)
         main_grid.RowDefinitions.Add(RowDefinition(Height=GridLength(40)))  # Info
         main_grid.RowDefinitions.Add(RowDefinition(Height=GridLength(1, System.Windows.GridUnitType.Star)))  # Content
         main_grid.RowDefinitions.Add(RowDefinition(Height=GridLength(50)))  # Buttons
         
-        # Info
         info_label = Label()
         info_label.Content = "Edit parameters for {} selected sheet(s)".format(len(self.selected_sheets))
         info_label.FontSize = 15
@@ -50,14 +48,12 @@ class CustomParametersDialog(Window):
         Grid.SetRow(info_label, 0)
         main_grid.Children.Add(info_label)
         
-        # Content - Two panels
         content_grid = Grid()
         content_grid.ColumnDefinitions.Add(ColumnDefinition(Width=GridLength(350)))
         content_grid.ColumnDefinitions.Add(ColumnDefinition(Width=GridLength(20)))
         content_grid.ColumnDefinitions.Add(ColumnDefinition(Width=GridLength(1, System.Windows.GridUnitType.Star)))
         Grid.SetRow(content_grid, 1)
         
-        # Left - Parameters list
         left_panel = Grid()
         left_panel.RowDefinitions.Add(RowDefinition(Height=GridLength(40)))
         left_panel.RowDefinitions.Add(RowDefinition(Height=GridLength(1, System.Windows.GridUnitType.Star)))
@@ -76,14 +72,12 @@ class CustomParametersDialog(Window):
         
         content_grid.Children.Add(left_panel)
         
-        # Right - Edit & Templates
         right_panel = Grid()
         right_panel.RowDefinitions.Add(RowDefinition(Height=GridLength(1, System.Windows.GridUnitType.Star)))
         right_panel.RowDefinitions.Add(RowDefinition(Height=GridLength(20)))
         right_panel.RowDefinitions.Add(RowDefinition(Height=GridLength(1, System.Windows.GridUnitType.Star)))
         Grid.SetColumn(right_panel, 2)
         
-        # Edit group
         edit_group = GroupBox()
         edit_group.Header = "Bulk Edit Parameter"
         Grid.SetRow(edit_group, 0)
@@ -119,7 +113,6 @@ class CustomParametersDialog(Window):
         edit_group.Content = edit_panel
         right_panel.Children.Add(edit_group)
         
-        # Templates group
         templates_group = GroupBox()
         templates_group.Header = "Parameter Templates"
         Grid.SetRow(templates_group, 2)
@@ -132,7 +125,6 @@ class CustomParametersDialog(Window):
         templates_label.Foreground = t3_code_ui.brush("T3.TextMuted")
         templates_panel.Children.Add(templates_label)
         
-        # Predefined templates
         template_btns = StackPanel()
         template_btns.Margin = Thickness(0, 10, 0, 0)
         
@@ -169,7 +161,6 @@ class CustomParametersDialog(Window):
         content_grid.Children.Add(right_panel)
         main_grid.Children.Add(content_grid)
         
-        # Buttons
         btn_panel = StackPanel()
         btn_panel.Orientation = System.Windows.Controls.Orientation.Horizontal
         btn_panel.HorizontalAlignment = System.Windows.HorizontalAlignment.Right
@@ -278,7 +269,6 @@ class CustomParametersDialog(Window):
     def apply_template(self, template_name):
         """Apply parameter template"""
         if template_name == 'standard':
-            # Standard template
             template = {
                 'name': 'Standard',
                 'parameters': {

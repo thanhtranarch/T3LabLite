@@ -46,7 +46,6 @@ class ViewSheetSetsDialog(Window):
         from GUI import t3_code_ui
         t3_code_ui.skin(self)
         
-        # Main grid
         main_grid = Grid()
         main_grid.Margin = Thickness(20)
         main_grid.RowDefinitions.Add(RowDefinition(Height=GridLength(1, System.Windows.GridUnitType.Star)))
@@ -55,7 +54,6 @@ class ViewSheetSetsDialog(Window):
         main_grid.ColumnDefinitions.Add(ColumnDefinition(Width=GridLength(20)))
         main_grid.ColumnDefinitions.Add(ColumnDefinition(Width=GridLength(1, System.Windows.GridUnitType.Star)))
         
-        # Left panel - Sets list
         left_panel = Grid()
         left_panel.RowDefinitions.Add(RowDefinition(Height=GridLength(40)))
         left_panel.RowDefinitions.Add(RowDefinition(Height=GridLength(1, System.Windows.GridUnitType.Star)))
@@ -63,20 +61,17 @@ class ViewSheetSetsDialog(Window):
         Grid.SetRow(left_panel, 0)
         Grid.SetColumn(left_panel, 0)
         
-        # Sets label
         sets_label = Label()
         sets_label.Content = "Sheet Sets:"
         sets_label.FontWeight = System.Windows.FontWeights.SemiBold
         Grid.SetRow(sets_label, 0)
         left_panel.Children.Add(sets_label)
         
-        # Sets listbox
         self.sets_listbox = ListBox()
         self.sets_listbox.SelectionChanged += self.on_set_selected
         Grid.SetRow(self.sets_listbox, 1)
         left_panel.Children.Add(self.sets_listbox)
         
-        # Sets buttons
         sets_btn_panel = StackPanel()
         sets_btn_panel.Orientation = System.Windows.Controls.Orientation.Horizontal
         sets_btn_panel.HorizontalAlignment = System.Windows.HorizontalAlignment.Center
@@ -109,7 +104,6 @@ class ViewSheetSetsDialog(Window):
         left_panel.Children.Add(sets_btn_panel)
         main_grid.Children.Add(left_panel)
         
-        # Right panel - Sheets in set
         right_panel = Grid()
         right_panel.RowDefinitions.Add(RowDefinition(Height=GridLength(40)))
         right_panel.RowDefinitions.Add(RowDefinition(Height=GridLength(1, System.Windows.GridUnitType.Star)))
@@ -117,7 +111,6 @@ class ViewSheetSetsDialog(Window):
         Grid.SetRow(right_panel, 0)
         Grid.SetColumn(right_panel, 2)
         
-        # Sheets label
         sheets_label = Label()
         sheets_label.Content = "Sheets in Set:"
         sheets_label.FontWeight = System.Windows.FontWeights.SemiBold
@@ -134,7 +127,6 @@ class ViewSheetSetsDialog(Window):
         scroll.Content = self.sheets_panel
         right_panel.Children.Add(scroll)
         
-        # Sheets buttons
         sheets_btn_panel = StackPanel()
         sheets_btn_panel.Orientation = System.Windows.Controls.Orientation.Horizontal
         sheets_btn_panel.HorizontalAlignment = System.Windows.HorizontalAlignment.Center
@@ -167,7 +159,6 @@ class ViewSheetSetsDialog(Window):
         right_panel.Children.Add(sheets_btn_panel)
         main_grid.Children.Add(right_panel)
         
-        # Close button
         close_btn = Button()
         close_btn.Content = "Close"
         close_btn.Width = 100
@@ -183,10 +174,8 @@ class ViewSheetSetsDialog(Window):
     
     def _load_data(self):
         """Load sheet sets and all sheets"""
-        # Load sets
         self.refresh_sets()
         
-        # Load all sheets
         from Autodesk.Revit.DB import FilteredElementCollector, ViewSheet
         collector = FilteredElementCollector(self.doc).OfClass(ViewSheet).WhereElementIsNotElementType()
         
@@ -216,14 +205,12 @@ class ViewSheetSetsDialog(Window):
         
         set_name = self.sets_listbox.SelectedItem
         
-        # Find set
         sets = self.sets_service.get_all_sheet_sets()
         for set_info in sets:
             if set_info['name'] == set_name:
                 self.current_set = set_info['element']
                 break
         
-        # Load sheets in set
         self.load_sheets_in_set()
     
     def load_sheets_in_set(self):
@@ -231,7 +218,6 @@ class ViewSheetSetsDialog(Window):
         sheets_in_set = (self.sets_service.get_sheets_in_set(self.current_set)
                          if self.current_set else [])
         
-        # Clear and rebuild checkboxes
         self.sheets_panel.Children.Clear()
         
         for sheet_info in self.all_sheets:
@@ -269,10 +255,8 @@ class ViewSheetSetsDialog(Window):
             new_set = self.sets_service.create_sheet_set(set_name, ticked)
             _commit(t)
             
-            # Refresh and select the new set
             self.refresh_sets()
             
-            # Find and select the new set
             for i in range(self.sets_listbox.Items.Count):
                 if self.sets_listbox.Items[i] == set_name:
                     self.sets_listbox.SelectedIndex = i
@@ -295,10 +279,8 @@ class ViewSheetSetsDialog(Window):
             show_warning("Please select a set to rename", title="Nothing Selected", owner=self)
             return
         
-        # Get current name
         current_name = self.current_set.Name
         
-        # Create simple input dialog
         input_window = Window()
         input_window.Title = "Rename Sheet Set"
         input_window.Width = 400
@@ -313,20 +295,17 @@ class ViewSheetSetsDialog(Window):
         grid.RowDefinitions.Add(RowDefinition(Height=GridLength(40)))
         grid.RowDefinitions.Add(RowDefinition(Height=GridLength(40)))
         
-        # Label
         label = Label()
         label.Content = "New name:"
         Grid.SetRow(label, 0)
         grid.Children.Add(label)
         
-        # TextBox
         textbox = TextBox()
         textbox.Text = current_name
         textbox.Padding = Thickness(5)
         Grid.SetRow(textbox, 1)
         grid.Children.Add(textbox)
         
-        # Buttons
         btn_panel = StackPanel()
         btn_panel.Orientation = System.Windows.Controls.Orientation.Horizontal
         btn_panel.HorizontalAlignment = System.Windows.HorizontalAlignment.Right
@@ -360,10 +339,8 @@ class ViewSheetSetsDialog(Window):
         grid.Children.Add(btn_panel)
         input_window.Content = grid
         
-        # Show dialog
         input_window.ShowDialog()
         
-        # Process result
         if not result_holder[0]:
             return
         
@@ -371,7 +348,6 @@ class ViewSheetSetsDialog(Window):
         if not new_name or new_name == current_name:
             return
         
-        # Rename in transaction
         from Autodesk.Revit.DB import Transaction
         t = Transaction(self.doc, "Rename Sheet Set")
         t.Start()
@@ -382,10 +358,8 @@ class ViewSheetSetsDialog(Window):
             if success:
                 _commit(t)
                 
-                # Refresh list and reselect
                 self.refresh_sets()
                 
-                # Find and select renamed set
                 for i in range(self.sets_listbox.Items.Count):
                     if self.sets_listbox.Items[i] == new_name:
                         self.sets_listbox.SelectedIndex = i
@@ -457,7 +431,6 @@ class ViewSheetSetsDialog(Window):
         if not self.current_set:
             return
         
-        # Get selected sheets
         selected_ids = self._ticked_ids()
         
         from Autodesk.Revit.DB import Transaction
@@ -465,12 +438,10 @@ class ViewSheetSetsDialog(Window):
         t.Start()
         
         try:
-            # Clear current sheets
             current_sheets = self.sets_service.get_sheets_in_set(self.current_set)
             if current_sheets:
                 self.sets_service.remove_sheets_from_set(self.current_set, current_sheets)
             
-            # Add selected sheets
             if selected_ids:
                 self.sets_service.add_sheets_to_set(self.current_set, selected_ids)
             

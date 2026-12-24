@@ -310,7 +310,6 @@ def test_agent_names():
 def test_visible_work():
     print('[visible work: one cursor, tags, scan, created label, change capture]')
     rect = (0, 0, 1000, 800)
-    # tags
     check('tag right-below by default', AC.place_tags([(100, 100, 200, 20)], rect) == [(12.0, 12.0)])
     dx, dy = AC.place_tags([(900, 100, 200, 20)], rect)[0]
     check('tag flips left at the right edge', dx == -204.0 and 900 + dx >= 0 and dy == 12.0, (dx, dy))
@@ -338,7 +337,6 @@ def test_visible_work():
     check('scan: kept inside the view',
           all(24 <= x <= 976 and 24 <= y <= 776 for x, y in AC.scan_points((2000, -50), rect, 3, 3)))
     check('scan: no anchor -> middle of the view', AC.scan_points(None, rect, 1, 1) == [(500.0, 400.0)])
-    # labels
     wl = AC.work_label
     check('created label', wl(['Walls', 'Walls', 'Walls'], 'create') == u'Walls \u00d73 created', wl(['Walls'] * 3, 'create'))
     check('two categories + the rest',
@@ -346,7 +344,6 @@ def test_visible_work():
           == u'Walls \u00d72 \u00b7 Doors \u00d71 \u00b7 +3 more changed',
           wl(['Doors', 'Walls', 'Walls', 'Floors', 'Roofs', ''], 'modify'))
     check('no elements -> no label', wl([], 'create') == '' and wl(None, 'create') == '')
-    # targets
     mt = AC.merge_targets
     check('named ids first, then added', mt([5, 6], [6, 7, 8], [99]) == [5, 6, 7, 8])
     check('modified only when nothing else', mt([], [], [3, 4]) == [3, 4] and mt([1], [], [3]) == [1])
@@ -786,8 +783,10 @@ def test_files_hud():
 
 
 def test_settings_dialog():
-    print('[settings window: BatchOut-style cards, a checkbox per option]')
-    btn = open(os.path.join(REPO, *BUTTON.split('/')), encoding='utf-8').read()
+    print('[settings window: grouped rows, a switch per option]')
+    sys.path.insert(0, os.path.join(REPO, 'lite_guard'))
+    from tabdir import bundle_path  # the tab folder name changes
+    btn = open(bundle_path('AgentCursors.pushbutton', 'script.py'), encoding='utf-8').read()
     check('the button opens the settings window and saves what it returns',
           'from GUI.AgentCursorsDialog import ask' in btn
           and 'ask(on, agent_cursors.options(), agent_cursors.usable, open_studio)' in btn
@@ -808,28 +807,22 @@ def test_settings_dialog():
     import xml.etree.ElementTree as ET
     ui, xname = '{http://schemas.microsoft.com/winfx/2006/xaml/presentation}', \
         '{http://schemas.microsoft.com/winfx/2006/xaml}Name'
-    groups, boxes, group = {}, {}, None
-    for node in ET.fromstring(xaml.encode('utf-8')).iter():      # document order
-        if node.tag == ui + 'TextBlock' and node.get('Style') == '{StaticResource T3.BodyStrong}':
-            group = node.get('Text')
-        elif node.tag == ui + 'CheckBox' and (node.get(xname) or '').startswith('opt_'):
-            groups.setdefault(group, []).append(node.get(xname)[4:])
-            boxes[node.get(xname)[4:]] = (node.get('Content'), node.get('ToolTip'))
-    check('On model, then what belongs to the bar', groups == {None: ['model'],
-          'Bar': ['bar', 'keep', 'studio']}, groups)
     root = ET.fromstring(xaml.encode('utf-8'))
     parent = dict((child, node) for node in root.iter() for child in node)
-    named = dict((node.get(xname), node) for node in root.iter() if node.get(xname))
-
-    def left(value):            # WPF thickness: "16", "12,8" or "0,4,0,16"
-        return float((value or '0').split(',')[0])
-    check('checkboxes line up: the on/off box sits where the option boxes do (owner, 2026-11-19)',
-          left(parent[named['chk_enabled']].get('Margin')) == left(named['options_body'].get('Padding'))
-          and all(left(named['opt_' + n].get('Margin')) == (24 if n in AC.NEEDS else 0)
-                  for n in boxes),
-          (parent[named['chk_enabled']].get('Margin'), named['options_body'].get('Padding')))
+    switches = [n for n in root.iter(ui + 'CheckBox') if n.get(xname)]      # document order
+    check('the on/off switch, then On model, then what belongs to the bar',
+          [n.get(xname) for n in switches]
+          == ['chk_enabled', 'opt_model', 'opt_bar', 'opt_keep', 'opt_studio'])
+    check('one column of switches at the right of the rows (they line up: owner, 2026-11-19)',
+          all(n.get('Style') == '{StaticResource T3.Toggle}' and not n.get('Margin')
+              and int(n.get('Grid.Column')) == len(parent[n].find(ui + 'Grid.ColumnDefinitions')) - 1
+              for n in switches))
+    # T3.Toggle draws no Content: the name beside it is a TextBlock of the same row.
+    boxes = dict((n.get(xname)[4:], (n.get('AutomationProperties.Name'), n.get('ToolTip'),
+                                     [t.get('Text') for t in parent[n].iter(ui + 'TextBlock')][0]))
+                 for n in switches if n.get(xname).startswith('opt_'))
     check('each checkbox is called what its switch is called on the bar',
-          all(boxes[n][0] == AC.OPTION_LABELS[n][0] for n in boxes), boxes)
+          all(boxes[n][0] == boxes[n][2] == AC.OPTION_LABELS[n][0] for n in boxes), boxes)
     check('and says what it does: the same text as on the bar (tooltip)',
           all(boxes[n][1] == AC.OPTION_LABELS[n][1] for n in boxes))
 
@@ -858,18 +851,19 @@ def test_settings_dialog():
     check('the three window buttons are handled by the base window',
           all('def {}(self, sender=None, e=None):'.format(h) in dsrc0 for h in (
               'minimize_button_clicked', 'maximize_button_clicked', 'close_button_clicked')))
-    check('BatchOut card: sunken header with the checkbox',
-          'x:Name="chk_enabled"' in body and body.count('{StaticResource T3.SurfaceSunken}') == 1)
+    check('grouped rows on the shared styles, no card border (owner, 2026-12-24)',
+          body.count('Style="{StaticResource T3.Group}"') == 2
+          and body.count('Style="{StaticResource T3.Group.Row}"') == len(AC.OPTIONS)
+          and 'BorderBrush="{StaticResource T3.Ink}"' not in body)
     check('nothing else to choose: no benefits card, colours or modes (owner, 2026-12-23)',
           not re.search(r'pnl_|mode_|details_', body) and 'x:Name="btn_studio"' in body)
     check('all user-facing text is ASCII English',
           all(ord(c) < 128 for t in re.findall(r'(?:Text|Content|ToolTip)="([^"&]*)"', body)
               for c in t))
     dsrc = open(os.path.join(LIB, 'GUI', 'AgentCursorsDialog.py'), encoding='utf-8').read()
-    check('window class: one base, no settings I/O, T3 names looked up guarded',
+    check('window class: one base, no settings I/O',
           'class AgentCursorsSettingsWindow(_Window):' in dsrc and 'from core' not in dsrc
-          and 'import agent_cursors' not in dsrc and 'set_option' not in dsrc
-          and "self.FindResource('T3.Ink' if on else 'T3.Border')" in dsrc)
+          and 'import agent_cursors' not in dsrc and 'set_option' not in dsrc)
     tsrc = open(os.path.join(LIB, 'GUI', 'T3Dialog.py'), encoding='utf-8').read()
     check('the shared T3Dialog is left as it was (plain checkbox rows)',
           "FindResource('T3.CheckBox')" in tsrc and 'def confirm_options(' in tsrc

@@ -21,6 +21,7 @@ from pyrevit import revit, script
 
 from GUI.T3Dialog import confirm, show_error, show_info, show_warning
 from GUI.WPF_Base import T3WPFWindow, to_items_source
+from Services.workset_naming import natural_sort_key
 import Snippets.finish_floors as finish_floors
 from Snippets._compat import eid_value, net_list, short_error
 from Snippets._units import project_length_unit
@@ -153,7 +154,7 @@ class FinishFloorsWindow(T3WPFWindow):
 
         self.lbl_offset.Text = self._unit.label("Height Offset") + ":"
         self.txt_offset.Text = self._unit.text(0.0)
-        for name in sorted(self._floor_types):
+        for name in sorted(self._floor_types, key=natural_sort_key):
             self.cmb_floor_type.Items.Add(name)
         if self._floor_types:
             self.cmb_floor_type.SelectedIndex = 0
@@ -175,7 +176,8 @@ class FinishFloorsWindow(T3WPFWindow):
         if key not in self._rows_of:
             rows = [self._source.row(e, self._doc, eid_value(e.Id) in self._picked_before)
                     for e in self._source.elements(self._doc)]
-            self._rows_of[key] = sorted(rows, key=lambda r: (r.Level, r.Number))
+            self._rows_of[key] = sorted(rows, key=lambda r: (
+                natural_sort_key(r.Level), natural_sort_key(r.Number)))
         return self._rows_of[key]
 
     def _show_source(self):

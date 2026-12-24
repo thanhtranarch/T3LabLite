@@ -239,41 +239,18 @@ def force_theme(theme):
     _forced_theme = theme if theme in _PALETTES else None
 
 
-# ─── Host palette bridge ──────────────────────────────────────────────────────
-# The two palettes above are a *curated copy* of Revit's greys — values read off
-# the product and typed in here. Close, but still a copy: it drifts the moment
-# Autodesk retunes a grey, and by construction it can never be more than close.
-#
-# It does not have to be a copy. Revit paints its own dialogs from a WPF
-# ResourceDictionary that ships inside UIFramework.dll and is reachable from
-# in-process:
-#
-#     UIFramework.ApplicationTheme.CurrentTheme     the dictionary Revit is
-#                                                   painting with right now
-#     UIFramework.ApplicationTheme.FullLightTheme   the light one, explicitly
-#     UIFramework.ApplicationTheme.FullDarkTheme    the dark one, explicitly
-#
-# Pulling a colour out of there is not "matching Revit"; it is the same brush
-# value the host uses for its own combo boxes. A T3Lab field and a Revit field
-# then agree to the pixel, and keep agreeing across product updates.
-#
-# Key naming is version-dependent. Verified against the installed products:
-#
-#   Revit 2025 / 2026   keys carry a theme suffix — ComboBoxBorderBrush_LightTheme,
-#                       ComboBoxBorderBrush_DarkTheme — and both Full*Theme
-#                       dictionaries exist. Full coverage.
-#   Revit 2023          one unsuffixed set (ComboBoxBorderBrush) and no light/dark
-#                       split, because the product has no dark mode. Partial
-#                       coverage. Note the shipped spelling CheckBoxBackGroundBrush
-#                       — capital G — which is why the candidate lists below carry
-#                       both spellings.
-#   Revit 2024          could not be verified here. The lookup simply finds
-#                       nothing and the curated value stands.
-#
-# Every token the host does not expose keeps its curated value, so an unknown
-# host degrades to exactly today's behaviour — never to an unpainted control.
-# ``use_host_palette(False)`` turns the whole bridge off if a mapping ever reads
-# wrong on a version we could not test.
+# ─── Host palette bridge ───
+# The palettes above are a typed-in copy of Revit's greys and drift when Autodesk
+# retunes them. Revit paints its own dialogs from a ResourceDictionary in
+# UIFramework.dll, reachable in-process:
+#   UIFramework.ApplicationTheme.CurrentTheme / .FullLightTheme / .FullDarkTheme
+# Key names per version (checked against the installed products):
+#   2025 / 2026   theme suffix (ComboBoxBorderBrush_LightTheme / _DarkTheme): full coverage
+#   2023          one unsuffixed set, no dark mode, partial coverage; shipped spelling
+#                 CheckBoxBackGroundBrush (capital G), so candidates carry both
+#   2024          not verified: the lookup finds nothing, the curated value stands
+# A token the host does not expose keeps its curated value.
+# ``use_host_palette(False)`` turns the bridge off.
 
 #: token -> Revit resource keys to try, best first. Only tokens with a genuine
 #: counterpart in Revit's own chrome appear here; the rest are ours to choose.

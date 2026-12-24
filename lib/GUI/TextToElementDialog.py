@@ -15,6 +15,7 @@ clr.AddReference('RevitAPIUI')
 
 from GUI.T3Dialog import confirm, show_info, show_warning
 from GUI.WPF_Base import T3WPFWindow, to_items_source
+from Services.workset_naming import natural_sort_key
 from Snippets import param_values
 from Snippets._compat import committed, eid_value
 from Snippets._picking import pick_element_ids
@@ -422,6 +423,8 @@ class TextToElementDialog(T3WPFWindow):
             return
 
         # Populate DataGrid
+        rows.sort(key=lambda r: (natural_sort_key(r.TextContent),
+                                 natural_sort_key(r.ElementName)))
         self.dg_preview.ItemsSource = to_items_source(rows)
 
         if rows:

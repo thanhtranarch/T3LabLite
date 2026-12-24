@@ -47,7 +47,6 @@ lib_dir = os.path.join(extension_dir, 'lib')
 if lib_dir not in sys.path:
     sys.path.append(lib_dir)
 
-# Import and show the dialog
 import GUI.AutoDimensionDialog as AutoDimensionDialog
 
 if __name__ == '__main__':

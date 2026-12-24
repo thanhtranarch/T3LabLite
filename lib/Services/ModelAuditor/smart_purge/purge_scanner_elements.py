@@ -112,7 +112,6 @@ class WallTypeScanner(BasePurgeScanner):
         
         for wall in walls:
             try:
-                # Skip in-place families
                 if hasattr(wall, 'Symbol') and wall.Symbol:
                     symbol = wall.Symbol
                     if hasattr(symbol, 'Family') and symbol.Family:
@@ -130,7 +129,6 @@ class WallTypeScanner(BasePurgeScanner):
         # Step 3: Find unused wall types
         for wall_type in wall_types:
             try:
-                # Skip system/built-in types
                 if self._is_system_type(wall_type):
                     continue
                 
@@ -145,10 +143,8 @@ class WallTypeScanner(BasePurgeScanner):
                 if self.protect_defaults and self._is_default_type(wall_type):
                     continue
                 
-                # Get wall type kind
                 wall_kind = self._get_wall_kind(wall_type)
                 
-                # Create item dictionary using base class method
                 item = self.create_item_dict(wall_type, {
                     'type': wall_kind
                 })
@@ -172,7 +168,6 @@ class WallTypeScanner(BasePurgeScanner):
             if _eid_int(wall_type.Id) < 100:
                 return True
             
-            # Check name pattern
             name = (_elem_name(wall_type) or "")
             if name.startswith('<') and name.endswith('>'):
                 return True
@@ -192,7 +187,6 @@ class WallTypeScanner(BasePurgeScanner):
                 if default_name.lower() in name.lower():
                     return True
             
-            # Check if it's a basic generic type
             if wall_type.Kind == WallKind.Basic:
                 if "generic" in name.lower() or "basic" in name.lower():
                     return True
@@ -256,7 +250,6 @@ class FloorTypeScanner(BasePurgeScanner):
         
         for floor in floors:
             try:
-                # Skip in-place families
                 if hasattr(floor, 'Symbol') and floor.Symbol:
                     symbol = floor.Symbol
                     if hasattr(symbol, 'Family') and symbol.Family:
@@ -274,7 +267,6 @@ class FloorTypeScanner(BasePurgeScanner):
         # Step 3: Find unused floor types
         for floor_type in floor_types:
             try:
-                # Skip system/built-in types
                 if self._is_system_type(floor_type):
                     continue
                 
@@ -289,10 +281,8 @@ class FloorTypeScanner(BasePurgeScanner):
                 if self.protect_defaults and self._is_default_type(floor_type):
                     continue
                 
-                # Get thickness info
                 thickness = self._get_thickness(floor_type)
                 
-                # Create item dictionary using base class method
                 item = self.create_item_dict(floor_type, {
                     'type': 'Floor Type',
                     'thickness': thickness
@@ -317,7 +307,6 @@ class FloorTypeScanner(BasePurgeScanner):
             if _eid_int(floor_type.Id) < 100:
                 return True
             
-            # Check name pattern
             name = (_elem_name(floor_type) or "")
             if name.startswith('<') and name.endswith('>'):
                 return True
@@ -345,13 +334,11 @@ class FloorTypeScanner(BasePurgeScanner):
     def _get_thickness(self, floor_type):
         """Get floor thickness as string"""
         try:
-            # Try to get thickness parameter
             thickness_param = floor_type.get_Parameter(
                 DB.BuiltInParameter.FLOOR_ATTR_THICKNESS_PARAM
             )
             
             if thickness_param and thickness_param.HasValue:
-                # Convert from feet to mm
                 thickness_feet = thickness_param.AsDouble()
                 thickness_mm = thickness_feet * 304.8
                 return "Thickness: {:.0f}mm".format(thickness_mm)
@@ -398,7 +385,6 @@ class RoofTypeScanner(BasePurgeScanner):
         
         for roof in roofs:
             try:
-                # Skip in-place families
                 if hasattr(roof, 'Symbol') and roof.Symbol:
                     symbol = roof.Symbol
                     if hasattr(symbol, 'Family') and symbol.Family:
@@ -416,7 +402,6 @@ class RoofTypeScanner(BasePurgeScanner):
         # Step 3: Find unused roof types
         for roof_type in roof_types:
             try:
-                # Skip system/built-in types
                 if self._is_system_type(roof_type):
                     continue
                 
@@ -431,10 +416,8 @@ class RoofTypeScanner(BasePurgeScanner):
                 if self.protect_defaults and self._is_default_type(roof_type):
                     continue
                 
-                # Get thickness info
                 thickness = self._get_thickness(roof_type)
                 
-                # Create item dictionary using base class method
                 item = self.create_item_dict(roof_type, {
                     'type': 'Roof Type',
                     'thickness': thickness
@@ -459,7 +442,6 @@ class RoofTypeScanner(BasePurgeScanner):
             if _eid_int(roof_type.Id) < 100:
                 return True
             
-            # Check name pattern
             name = (_elem_name(roof_type) or "")
             if name.startswith('<') and name.endswith('>'):
                 return True
@@ -487,13 +469,11 @@ class RoofTypeScanner(BasePurgeScanner):
     def _get_thickness(self, roof_type):
         """Get roof thickness as string"""
         try:
-            # Try to get thickness parameter
             thickness_param = roof_type.get_Parameter(
                 DB.BuiltInParameter.ROOF_ATTR_THICKNESS_PARAM
             )
             
             if thickness_param and thickness_param.HasValue:
-                # Convert from feet to mm
                 thickness_feet = thickness_param.AsDouble()
                 thickness_mm = thickness_feet * 304.8
                 return "Thickness: {:.0f}mm".format(thickness_mm)

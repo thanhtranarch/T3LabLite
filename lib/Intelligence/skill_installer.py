@@ -82,9 +82,7 @@ _NOT_A_SKILL_MD = frozenset([
 ])
 
 
-# ═════════════════════════════════════════════════════════════════════════════
-# 1. Understanding the request
-# ═════════════════════════════════════════════════════════════════════════════
+# ── 1. Understanding the request ──
 
 _REPO_RE = re.compile(
     r'(?:https?://)?(?:www\.)?github\.com[/:]'
@@ -213,9 +211,7 @@ def parse_skills_command(text):
     return None
 
 
-# ═════════════════════════════════════════════════════════════════════════════
-# 2. Downloading
-# ═════════════════════════════════════════════════════════════════════════════
+# ── 2. Downloading ──
 
 def zipball_url(owner, repo, ref=None):
     """GitHub zipball endpoint. Without `ref` this is the default branch,
@@ -281,9 +277,7 @@ def fetch_bytes(url, timeout=90):
     raise IOError('Download failed — ' + ' | '.join(errors))
 
 
-# ═════════════════════════════════════════════════════════════════════════════
-# 3. Finding skills inside the archive (pure)
-# ═════════════════════════════════════════════════════════════════════════════
+# ── 3. Finding skills inside the archive (pure) ──
 
 def _is_junk(name):
     parts = [p.lower() for p in name.split('/') if p]
@@ -406,9 +400,7 @@ def _norm_rel(path):
     return posixpath.join(*parts) if parts else ''
 
 
-# ═════════════════════════════════════════════════════════════════════════════
-# 4. Claude → T3Lab frontmatter (pure)
-# ═════════════════════════════════════════════════════════════════════════════
+# ── 4. Claude → T3Lab frontmatter (pure) ──
 
 # Written back in this order so an installed SKILL.md reads like a built-in.
 _META_ORDER = ('name', 'description', 'triggers', 'agents', 'tools',
@@ -487,9 +479,7 @@ def _one_line(value):
     return re.sub(r'\s+', ' ', '{}'.format(value)).strip()
 
 
-# ═════════════════════════════════════════════════════════════════════════════
-# 5. Installing
-# ═════════════════════════════════════════════════════════════════════════════
+# ── 5. Installing ──
 
 def _blank_report():
     return {'installed': [], 'updated': [], 'skipped': [], 'notes': [],
@@ -702,9 +692,7 @@ def install_from_github(text_or_url, dest_dir=None, fetcher=None):
     return install_from_zip_bytes(data, source, dest_dir=dest_dir)
 
 
-# ═════════════════════════════════════════════════════════════════════════════
-# 6. Inventory & auto-update
-# ═════════════════════════════════════════════════════════════════════════════
+# ── 6. Inventory & auto-update ──
 
 def list_installed(dest_dir=None):
     """Every skill in the user folder that came from a repo (its stamp)."""
@@ -794,9 +782,7 @@ def remove_installed(skill_id, dest_dir=None):
     return True, 'Removed skill "{}".'.format(sid)
 
 
-# ═════════════════════════════════════════════════════════════════════════════
-# 7. Reporting
-# ═════════════════════════════════════════════════════════════════════════════
+# ── 7. Reporting ──
 
 def format_report(report, viet=False):
     """Human-readable markdown summary of an install/update run."""

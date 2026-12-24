@@ -130,9 +130,7 @@ def is_odd(value_mm, step_mm=1.0):
     return off > ODD_TOL_MM
 
 
-# ==================================================
-# DATA MODEL
-# ==================================================
+# ── DATA MODEL ──
 
 class LevelItem(object):
     """One entry in the level ComboBox — holds only plain Python values."""
@@ -319,9 +317,7 @@ class ElementData(object):
             self.x, self.y, self.z = self._orig_mm
 
 
-# ==================================================
-# TYPE CACHE
-# ==================================================
+# ── TYPE CACHE ──
 
 class _TypeCache(object):
     def __init__(self):
@@ -380,9 +376,7 @@ class _TypeCache(object):
 _T = _TypeCache()
 
 
-# ==================================================
-# EXTERNAL EVENT HANDLER
-# ==================================================
+# ── EXTERNAL EVENT HANDLER ──
 
 from Snippets._compat import clr_namespace   # per-load .NET type name (CLAUDE.md rule 5)
 class LocationManagerHandler(IExternalEventHandler):
@@ -778,9 +772,7 @@ class LocationManagerHandler(IExternalEventHandler):
         self._invoke(lambda: self.window._set_status(msg))
 
 
-# ==================================================
-# UI WINDOW
-# ==================================================
+# ── UI WINDOW ──
 
 class LocationManagerWindow(T3WPFWindow):
     # Click= trong DataTemplate không nằm trong namescope của window, nếu

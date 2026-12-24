@@ -96,7 +96,6 @@ def direct_export(batchout_mod, config, progress_cb=None, cancel_check=None):
         # Create window WITHOUT showing it — just to access all export logic
         window = batchout_mod.ExportManagerWindow()
 
-        # Configure selections and format
         _apply_sheet_filter(window, filter_kw)
         if config.get('sheet_set'):
             problem = _apply_sheet_set(window, config['sheet_set'])
@@ -105,7 +104,6 @@ def direct_export(batchout_mod, config, progress_cb=None, cancel_check=None):
                 return False, 0, problem
         _apply_format(window, fmt, combine)
 
-        # Collect selected sheets
         selected = [s for s in window.all_sheets if s.IsSelected]
         if not selected:
             msg = "No sheets match '{}'. Check the sheet filter.".format(filter_kw or 'all sheets')
@@ -114,7 +112,6 @@ def direct_export(batchout_mod, config, progress_cb=None, cancel_check=None):
 
         _notify(progress_cb, "Exporting {} sheet(s) to {}...".format(len(selected), fmt.upper()))
 
-        # Ensure output folder exists
         export_folder = os.path.join(folder, _FMT_SUBFOLDER[fmt])
         if not os.path.exists(export_folder):
             os.makedirs(export_folder)
@@ -131,7 +128,6 @@ def direct_export(batchout_mod, config, progress_cb=None, cancel_check=None):
         verify_extension = '.ifc' if fmt == 'ifc' else ('.pdf' if fmt == 'pdf' and combine else None)
         before_files = _output_snapshot(export_folder, verify_extension) if verify_extension else None
 
-        # Dispatch to the correct export method
         combined = fmt == 'ifc' or (fmt == 'pdf' and combine)
         batches = [[item] for item in selected] if cancel_check and not combined else [selected]
         stopped = False
@@ -333,7 +329,6 @@ def _apply_format(window, fmt, combine=False):
         except Exception:
             pass
 
-    # Handle combine PDF option
     if fmt == 'pdf':
         try:
             window.combine_pdf.IsChecked = combine

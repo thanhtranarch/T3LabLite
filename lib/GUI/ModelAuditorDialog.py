@@ -57,9 +57,7 @@ _lib_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _lib_dir not in sys.path:
     sys.path.insert(0, _lib_dir)
 
-# ============================================================================
-# REVIT VERSION COMPATIBILITY (2020 - 2027+)
-# ============================================================================
+# ── REVIT VERSION COMPATIBILITY (2020 - 2027+) ──
 from Snippets._compat import committed, make_eid, eid_value
 
 def _eid_int(eid):
@@ -84,9 +82,7 @@ def _eid_list(ids):
         out.Add(eid)
     return out
 
-# ============================================================================
-# METRIC THRESHOLDS FOR HEALTH CHECK
-# ============================================================================
+# ── METRIC THRESHOLDS FOR HEALTH CHECK ──
 METRIC_THRESHOLDS = OrderedDict([
     ("file_size_mb", {
         "label": "File Size (MB)",
@@ -302,9 +298,7 @@ def _load_metric_config():
 _load_metric_config()
 
 
-# ============================================================================
-# STATUS COLOURS — three T3 token families, never a hand-mixed gradient
-# ----------------------------------------------------------------------------
+# ── STATUS COLOURS — three T3 token families, never a hand-mixed gradient ──
 # The six status names carry the detail; the colour only has to say "fine /
 # look at this / act now". Painting them from T3.Success/Warning/Danger keeps
 # the table, the score badge and the legend strip above the table in step —
@@ -355,9 +349,7 @@ def _status_for(value, thresholds):
     return _STATUS_ORDER[-1]
 
 
-# ----------------------------------------------------------------------------
-# THRESHOLD BANDS — cột THRESHOLDS của bảng Health
-# ----------------------------------------------------------------------------
+# ── THRESHOLD BANDS — cột THRESHOLDS của bảng Health ──
 # Năm ngưỡng cắt ra sáu dải (Good … Severe) theo đúng luật của _status_for:
 # dải N chứa mọi giá trị <= thresholds[N] và > thresholds[N-1]. Trước đây cột
 # chỉ in "100 | 250 | 500 | 750 | 1000" — người dùng không biết số nào là ranh
@@ -524,9 +516,7 @@ def _append_history(doc, record):
     return history
 
 
-# ============================================================================
-# MODEL HEALTH ANALYZER
-# ============================================================================
+# ── MODEL HEALTH ANALYZER ──
 def _duplicates_to_delete(warnings_ids):
     """(ids to delete, number of places) for overlap warnings given as id lists.
 
@@ -834,9 +824,7 @@ class ModelHealthAnalyzer(object):
         self.element_ids["duplicate_elements"] = list(dupe_ids)
 
 
-# ============================================================================
-# COMPLIANCE CHECKER RULE ENGINE
-# ============================================================================
+# ── COMPLIANCE CHECKER RULE ENGINE ──
 class SilenceOutput(object):
     def __enter__(self):
         self._old_out = sys.stdout
@@ -851,9 +839,7 @@ class SilenceOutput(object):
         sys.stdout = self._old_out
         sys.stderr = self._old_err
 
-# ============================================================================
-# UTILITIES
-# ============================================================================
+# ── UTILITIES ──
 class GridRow(object):
     def __init__(self, **kwargs):
         for k, v in kwargs.items():
@@ -867,9 +853,7 @@ class GridRow(object):
     def __contains__(self, key):
         return hasattr(self, key)
 
-# ============================================================================
-# METRIC DETAIL WINDOW
-# ============================================================================
+# ── METRIC DETAIL WINDOW ──
 _DETAIL_XAML = os.path.normpath(
     os.path.join(os.path.dirname(__file__), 'Tools', 'ModelAuditorDetail.xaml'))
 
@@ -1011,9 +995,7 @@ class MetricDetailWindow(T3WPFWindow):
             show_error("Export failed:\n\n{}".format(ex), title="Metric Detail", owner=self)
 
 
-# ============================================================================
-# MAIN AUDITOR WINDOW
-# ============================================================================
+# ── MAIN AUDITOR WINDOW ──
 class ModelAuditorWindow(T3WPFWindow):
     # Nút "Detail" nằm trong DataTemplate của bảng metric và của danh sách
     # khuyến nghị. Element do template sinh ra không có trong namescope của
@@ -1040,7 +1022,6 @@ class ModelAuditorWindow(T3WPFWindow):
         self._doc = self.doc
         self._uidoc = self.uidoc
 
-        # Save instances of health and warning collectors
         self.health_analyzer = ModelHealthAnalyzer(self.doc) if self.doc else None
         self.health_results = {}
         self.purge_items = []
@@ -1083,9 +1064,7 @@ class ModelAuditorWindow(T3WPFWindow):
         self.status_text.Text = "Starting model health analysis…"
         self.ContentRendered += self._on_first_render
 
-    # ========================================================================
-    # WINDOW CONTROL ACTIONS
-    # ------------------------------------------------------------------------
+    # ── WINDOW CONTROL ACTIONS ──
     # minimize_button_clicked / maximize_button_clicked / close_button_clicked
     # live in T3WPFWindow and are wired there by _wire_window_controls().
     # Re-declaring or re-binding them here makes every chrome click fire twice.
@@ -1189,17 +1168,9 @@ class ModelAuditorWindow(T3WPFWindow):
             getattr(self, name).IsChecked = (idx == index)
         self.status_text.Text = self._TABS[index][1]
 
-        # Warnings and Smart Purge fill themselves on first visit so neither
-        # tab ever opens blank. Health stays manual — its scan is the expensive
-        # one and belongs behind the Re-Analyze button.
-        #
-        # "First visit" is tracked with a flag, not by looking at ItemsSource:
-        # a clean model legitimately produces zero rows, and testing the empty
-        # ItemsSource made every single click on that rail tile re-run the
-        # whole scan.
-        # The flag is raised here, before the scan, so a scan that fails does
-        # not turn every later click on the rail tile into another attempt.
-        # Both scans can still be re-run from their own buttons.
+        # Warnings and Smart Purge fill themselves on first visit; Health stays manual
+        # (expensive scan). A flag, not ItemsSource: a clean model has zero rows and would
+        # re-scan on every click. Raised before the scan so a failed scan does not repeat.
         if index == 1 and not self._warnings_loaded:
             self._warnings_loaded = True
             self.on_warning_reload(None, None)
@@ -1229,7 +1200,6 @@ class ModelAuditorWindow(T3WPFWindow):
             self.status_text.Text = "Health analysis cancelled."
             return
 
-        # Calculate score and grade
         weighted_total = 0
         weight_sum = 0
         for key, value in self.health_results.items():
@@ -1306,7 +1276,6 @@ class ModelAuditorWindow(T3WPFWindow):
                 self.txt_health_trend.Text = "No change vs last run"
                 self.txt_health_trend.Foreground = self._brush("T3.TextMuted")
 
-        # Update text info
         doc_name = os.path.basename(self.doc.PathName) if self.doc.PathName else "Unsaved Project"
         self.txt_health_doc_name.Text = "Model: {}".format(doc_name)
         self.txt_health_last_run.Text = "Last analyzed: {}".format(
@@ -1336,7 +1305,6 @@ class ModelAuditorWindow(T3WPFWindow):
             ticks = band["ticks"]
             over_display, over_tooltip = _over_limit(value, thresholds, unit)
 
-            # Element selectability
             has_elements = len(self.health_analyzer.element_ids.get(key, [])) > 0
             selectable = m_info["selectable"] and has_elements
 
@@ -1386,7 +1354,6 @@ class ModelAuditorWindow(T3WPFWindow):
                     impact=_STATUS_ORDER.index(status) * m_info["weight"],
                 ))
 
-        # Build health summary text
         crit_severe = counts["Critical"] + counts["Severe"]
         warn_concern = counts["Warning"] + counts["Concerning"]
         self.txt_health_summary.Text = "{} critical/severe issues, {} warnings. {}".format(
@@ -1509,9 +1476,7 @@ class ModelAuditorWindow(T3WPFWindow):
         except Exception as ex:
             show_error("Failed to export health report:\n{}".format(ex), owner=self)
 
-    # ========================================================================
-    # TAB 2: COMPLIANCE CHECKER
-    # ========================================================================
+    # ── TAB 2: COMPLIANCE CHECKER ──
     # A warning group can hold thousands of elements. Naming them all costs
     # three interop calls each (GetElement, Name, Category.Name) to fill a list
     # nobody scrolls to the end of, so only the head of the group is rendered.
@@ -1711,9 +1676,7 @@ class ModelAuditorWindow(T3WPFWindow):
         except Exception as ex:
             show_error("Failed to export report:\n{}".format(ex), owner=self)
 
-    # ========================================================================
-    # TAB 4: MODEL CLEANUP
-    # ========================================================================
+    # ── TAB 4: MODEL CLEANUP ──
     def load_smart_purge(self):
         self.status_text.Text = "Scanning unused families and styles..."
         try:

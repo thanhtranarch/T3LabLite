@@ -235,7 +235,6 @@ def _build_item_row(item, report, on_run, on_note, on_skip, viet=False):
     proposal.Margin = Thickness(0, 4, 0, 0)
     box.Children.Add(proposal)
 
-    # buttons + status
     bar = StackPanel()
     bar.Orientation = Orientation.Horizontal
     bar.Margin = Thickness(0, 8, 0, 0)

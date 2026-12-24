@@ -1,16 +1,17 @@
 # -*- coding: utf-8 -*-
-"""Agent Studio: a 3D garden in the browser where the AI agents work
+"""Agent Studio: a 3D office in its own window where the AI agents work
 (docs/agent-studio.md).
 
 `bridge.py studio` serves agent_studio.html on 127.0.0.1, outside Revit. It shows
 what is known, nothing guessed: /health (who holds Revit, who waits), the audit log
 (calls that finished), the task board, pending approvals and the agents it started
-(agent_runner.py). It changes only the board, approvals and its own look. Text written by agents is sent as JSON and shown
+(agent_runner.py). It changes only the board, approvals, the agents' colours and its own objects. Text written by agents is sent as JSON and shown
 with textContent. Test: lite_guard/test_agent_studio.py.
 """
 import collections
 import glob
 import hmac
+import io
 import json
 import os
 import re
@@ -24,7 +25,6 @@ PORT_TRIES = 8
 PAGE_FILE, THREE_FILE = 'agent_studio.html', 'three.min.js'
 RUNNING_FILE = 'studio.json'    # {port, token} of the Studio that is up
 READS_FILE = 'reads.json'       # agent -> time of its last data hub read
-LOOK_FILE = 'look.json'
 TOKEN_HEADER = 'X-T3Lab-Studio'
 LOCAL_HOSTS = ('127.0.0.1', 'localhost', '[::1]', '::1')
 MAX_BODY = 256 * 1024
@@ -32,12 +32,11 @@ POLL_S = 0.6                    # /health of the Revit windows found
 SCAN_S = 6                      # all ports: a refused connect takes ~2 s on Windows
 SLEEP_AFTER_S = 15              # no page asked: stop probing Revit
 TAIL_BYTES = 1024 * 1024
-LOG_KEPT, LOG_SENT = 2000, 60
+LOG_KEPT = 2000
 TOKENS_S = 10
 WISH_CHARS = 600
 SEEN_S = 8 * 3600               # an agent stays in the garden this long after a call
 ID_RE = re.compile(r'^[\w.@/-]{1,60}$')
-SCENES = ('Studio', 'Garden')
 
 ASSIGNABLE = ('claude-desktop', 'codex', 'antigravity', 'claude-code')
 
@@ -64,15 +63,6 @@ garden = _load('garden')
 def studio_dir():               # = core/task_board.studio_dir
     base = os.environ.get('APPDATA') or os.path.expanduser('~')
     return os.environ.get('T3LAB_STUDIO_DIR') or os.path.join(base, 'T3LabAI', 'studio')
-
-
-def snow_file():                # = GUI/Snow.snow_file: one switch for the whole of T3Lab
-    base = os.environ.get('APPDATA') or os.path.expanduser('~')
-    return os.path.join(base, 'T3LabAI', 'snow.json')
-
-
-def snow_on():
-    return _read_json(snow_file()).get('on') is not False
 
 
 def audit_dir():                # = core/t3lab_audit.audit_dir, never created here
@@ -245,10 +235,6 @@ class Studio(object):
                     pass
 
     # ── state ───────────────────────────────────────────────────────────
-    def look(self):
-        return dict(clean_look(_read_json(os.path.join(self.folder, LOOK_FILE))),
-                    snow=snow_on())
-
     def state(self):
         now = self._clock()
         with self._lock:
@@ -301,12 +287,12 @@ class Studio(object):
         for agent, entry in agents.items():
             entry['name'], entry['color'] = faces.agent_style(agent)
         return {'now': now, 'agents': sorted(agents.values(), key=lambda a: a['id']),
-                'revit': revit, 'tasks': tasks, 'approvals': approvals, 'look': self.look(),
-                'log': calls[-LOG_SENT:][::-1], 'tokens': self.tokens(),
+                'revit': revit, 'tasks': tasks, 'approvals': approvals,
+                'tokens': self.tokens(),
                 'changes': sum(c['added'] + c['modified'] + c['deleted'] for c in writes),
                 'writes': len(writes),
                 'runs': self.runner.views() if self.runner else [],
-                'garden': {'rev': self.garden.read()['rev'], 'place': self.garden.place(),
+                'garden': {'rev': self.garden.read()['rev'],
                            'chat': self.chat[-8:],
                            'designers': self.runner.designers() if self.runner else []},
                 'can_start': self.runner.available() if self.runner else {},
@@ -340,12 +326,6 @@ class Studio(object):
                 colors = dict.fromkeys(faces.custom_colors())
             return {'colors': faces.set_colors(dict((k, v) for k, v in colors.items()
                                                     if ID_RE.match(k)))}
-        if action == 'look':
-            look = clean_look(args)
-            _write_json(os.path.join(self.folder, LOOK_FILE), look)
-            if isinstance(args.get('snow'), bool) and args['snow'] != snow_on():
-                _write_json(snow_file(), {'on': args['snow'], 'asked': True})
-            return dict(look, snow=snow_on())
         return {'error': 'Unknown action.', 'error_code': 'bad_arguments'}
 
     def _garden(self, do, args):
@@ -395,12 +375,6 @@ class Studio(object):
 
 def _wish(text):
     return re.sub(r'\s+', ' ', '{}'.format(text or '')).strip()[:WISH_CHARS]
-
-
-def clean_look(data):
-    """Only known keys and values reach the file and the page."""
-    return {'scene': data.get('scene') if data.get('scene') in SCENES else SCENES[0],
-            'follow': bool(data.get('follow'))}
 
 
 # ─── HTTP ────────────────────────────────────────────────────────────────────
@@ -540,15 +514,141 @@ def running_url(folder):
         return ''
 
 
+APP_BROWSERS = (r'Microsoft\Edge\Application\msedge.exe', r'Google\Chrome\Application\chrome.exe')
+
+
+def app_browser(environ=None, isfile=os.path.isfile):
+    """Path of Edge or Chrome, or ''. Windows only."""
+    environ = os.environ if environ is None else environ
+    for name in APP_BROWSERS:
+        for root in ('ProgramFiles(x86)', 'ProgramFiles', 'LOCALAPPDATA'):
+            if environ.get(root):
+                path = environ[root] + '\\' + name
+                if isfile(path):
+                    return path
+    return ''
+
+
+WINDOW_FILE = 'agent_window.ps1'
+READY_S = 25
+
+
+def webview_files(environ=None):
+    """(Microsoft.Web.WebView2.Core.dll, folder of WebView2Loader.dll) of a pyRevit 7 on
+    this PC, or None. The .NET Framework build: Windows PowerShell loads it."""
+    environ = os.environ if environ is None else environ
+    homes = [environ['T3LAB_PYREVIT_HOME']] if environ.get('T3LAB_PYREVIT_HOME') else []
+    for root in ('APPDATA', 'LOCALAPPDATA', 'PROGRAMDATA', 'ProgramFiles'):
+        if environ.get(root):
+            homes += sorted(glob.glob(os.path.join(glob.escape(environ[root]), 'pyRevit*')), reverse=True)
+    try:                        # clones in other folders, as `pyrevit clones` lists them
+        with io.open(os.path.join(environ.get('APPDATA') or '', 'pyRevit', 'pyRevit_config.ini'),
+                     encoding='utf-8-sig') as f:
+            line = re.search(r'(?m)^\s*clones\s*=\s*(.+)$', f.read())
+        homes = [c.replace('\\\\', '\\') for c in
+                 re.findall(r':\s*"([^"]+)"', line.group(1) if line else '')] + homes
+        homes.sort(key=lambda h: h != environ.get('T3LAB_PYREVIT_HOME'))     # the one Revit runs first
+    except (IOError, OSError, ValueError):
+        pass
+    for home in homes:
+        bin_dir = os.path.join(home, 'bin')
+        core = os.path.join(bin_dir, 'netfx', 'Microsoft.Web.WebView2.Core.dll')
+        if not os.path.isfile(core):
+            continue
+        for loader in (('netfx',), ('netfx', 'runtimes', 'win-x64', 'native'), ('netcore', 'isolated'),
+                       ('netcore', 'isolated', 'runtimes', 'win-x64', 'native'), ()):
+            folder = os.path.join(bin_dir, *loader)
+            if os.path.isfile(os.path.join(folder, 'WebView2Loader.dll')):
+                return core, folder
+    return None
+
+
+def _window_log(why):
+    """Why the page opened in a browser and not in its own window (last time only)."""
+    home = os.environ.get('APPDATA')
+    if home:
+        try:
+            with io.open(os.path.join(home, 'T3LabAI', 'agent_window.log'), 'w', encoding='utf-8') as f:
+                f.write(time.strftime('%Y-%m-%d %H:%M:%S ') + why + '\n')
+        except (IOError, OSError):
+            pass
+
+
+def own_window(url, files=None, popen=None, wait_s=READY_S):
+    """Open the page in agent_window.ps1. True once it shows the page; False when it could
+    not (no WebView2, PowerShell scripts blocked by IT): the caller then uses a browser."""
+    files = webview_files() if files is None else files
+    here = os.path.dirname(os.path.abspath(__file__))
+    script = os.path.join(here, WINDOW_FILE)
+    if not files or not os.path.isfile(script):
+        _window_log('No WebView2 files of pyRevit 7 found.' if not files else 'Not deployed: ' + WINDOW_FILE)
+        return False
+    import subprocess
+    shell = os.path.join(os.environ.get('SystemRoot') or r'C:\Windows', 'System32',
+                         'WindowsPowerShell', 'v1.0', 'powershell.exe')
+    logo = [p for p in (os.path.join(here, 'agent_studio.png'),
+                        os.path.join(here, '..', 'GUI', 'T3Lab_logo.png')) if os.path.isfile(p)]
+    # PSModulePath of a PowerShell 7 parent hides Add-Type from Windows PowerShell.
+    env = dict((k, v) for k, v in os.environ.items() if k.upper() != 'PSMODULEPATH')
+    env['T3LAB_STUDIO_URL'] = url
+    try:
+        process = (popen or subprocess.Popen)(
+            [shell, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-STA', '-File', script,
+             '-Core', files[0], '-Loader', files[1]] + (['-Logo', logo[0]] if logo else []),
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
+            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    except OSError as ex:
+        _window_log(str(ex))
+        return False
+    said, wrong = [], []
+    reader = threading.Thread(target=lambda: said.append(process.stdout.readline()), daemon=True)
+    reader.start()
+    errors = threading.Thread(target=lambda: wrong.append(process.stderr.read()), daemon=True)
+    errors.start()              # read all the time: a full pipe would stop the window
+    reader.join(wait_s)
+    if said and said[0].strip() == b'ready':
+        return True
+    try:
+        process.kill()          # never two windows
+    except OSError:
+        pass
+    errors.join(2)
+    _window_log((wrong[0] if wrong else b'').decode('utf-8', 'replace').strip()
+                or 'The window did not show the page in {} s.'.format(wait_s))
+    return False
+
+
+def open_window(url, browser=None, popen=None, fallback=None, own=own_window):
+    """Open the page: its own frameless window, else Edge or Chrome without tabs, else a
+    browser tab. Outside Revit on purpose: it must stay up while Revit is busy or closed."""
+    try:
+        if own(url):
+            return 'own'
+    except Exception:           # whatever went wrong, the person still gets a page
+        pass
+    browser = app_browser() if browser is None else browser
+    if browser:
+        import subprocess
+        try:
+            (popen or subprocess.Popen)([browser, '--app=' + url, '--window-size=1320,860'],
+                                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                        stderr=subprocess.DEVNULL)
+            return 'window'
+        except OSError:
+            pass
+    import webbrowser
+    (fallback or webbrowser.open)(url)
+    return 'tab'
+
+
 def serve(studio, port=None, open_browser=True, say=None, idle_exit_min=None):
     """Blocks until Ctrl+C, or idle_exit_min without a page. Exit code for the CLI."""
     say = say or (lambda text: None)
 
     def browse(url):
         if open_browser:
-            import webbrowser
             try:
-                webbrowser.open(url)
+                open_window(url)
             except Exception:
                 pass
 
@@ -583,7 +683,8 @@ def serve(studio, port=None, open_browser=True, say=None, idle_exit_min=None):
         threading.Thread(target=idle_watch, daemon=True).start()
     say('Agent Studio: {}'.format(url))
     say('Only this PC can open it. Ctrl+C stops it.')
-    browse(url)
+    # The window waits for the page, and the page for the server below.
+    threading.Thread(target=browse, args=(url,), daemon=True).start()
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

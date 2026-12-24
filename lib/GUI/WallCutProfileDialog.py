@@ -12,6 +12,7 @@ import System
 
 from GUI.T3Dialog import confirm, show_error, show_info, show_warning
 from GUI.WPF_Base import T3WPFWindow, set_items_source
+from Services.workset_naming import natural_sort_key
 from Snippets._compat import eid_value
 from Snippets._picking import pick_element_ids
 from Snippets._units import project_length_unit
@@ -273,7 +274,7 @@ class WallCutProfileWindow(T3WPFWindow):
         if not self._doc:
             return
         unique = [OpeningFamilyItem(sym) for sym in opening_symbols(self._doc)]
-        self._opening_families = sorted(unique, key=lambda x: x.name)
+        self._opening_families = sorted(unique, key=lambda x: natural_sort_key(x.name))
         set_items_source(self.cmb_families, [f.name for f in self._opening_families])
         if len(self._opening_families) > 0:
             self.cmb_families.SelectedIndex = 0
@@ -293,7 +294,6 @@ class WallCutProfileWindow(T3WPFWindow):
             return
         sources = self._sources()
 
-        # Get walls
         walls = []
         if self.rb_walls_sel.IsChecked:
             walls = self._picked_walls
@@ -314,7 +314,6 @@ class WallCutProfileWindow(T3WPFWindow):
                         "Open a view that shows the walls, or pick them with Pick Walls.", title=_TITLE, owner=self)
             return
 
-        # Selected categories
         sel_cats = []
         if self.chk_ducts.IsChecked: sel_cats.append(("Ducts", BuiltInCategory.OST_DuctCurves))
         if self.chk_pipes.IsChecked: sel_cats.append(("Pipes", BuiltInCategory.OST_PipeCurves))

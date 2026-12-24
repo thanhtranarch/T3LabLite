@@ -31,6 +31,8 @@ APPDATA = tempfile.mkdtemp(prefix='t3lab_lite_toolcli_')
 os.environ['APPDATA'] = APPDATA
 os.environ.pop('T3LAB_AGENT', None)
 os.environ.pop('CLAUDECODE', None)
+# Ports no Revit listens on: these tests need "Revit down" also while it is open.
+os.environ['T3LAB_PORT_RANGE'] = '49894-49896'
 
 import core.bridge as B          # noqa: E402
 import core.server as S          # noqa: E402

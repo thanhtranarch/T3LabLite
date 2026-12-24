@@ -115,9 +115,7 @@ def _counted(n, noun):
 class CADToElementsWindow(T3WPFWindow):
     AI_TOOL = "CADToElements"
 
-    # ------------------------------------------------------------------
-    # Construction — everything is loaded here (rule S7), not on Loaded
-    # ------------------------------------------------------------------
+    # ── Construction — everything is loaded here (rule S7), not on Loaded ──
 
     def __init__(self):
         T3WPFWindow.__init__(self, _XAML_HUB)
@@ -170,9 +168,7 @@ class CADToElementsWindow(T3WPFWindow):
             self._busy = False
         self._apply_mode(self._mode)
 
-    # ------------------------------------------------------------------
-    # Units — labels, defaults and hints in the project's length unit
-    # ------------------------------------------------------------------
+    # ── Units — labels, defaults and hints in the project's length unit ──
 
     def _apply_units(self):
         unit, size_unit = self._unit, self._size_unit
@@ -195,9 +191,7 @@ class CADToElementsWindow(T3WPFWindow):
         """A length (feet) as the user reads it: '2800 mm' / 9' - 2 1/4"."""
         return with_unit(unit or self._unit, feet)
 
-    # ------------------------------------------------------------------
-    # Loading
-    # ------------------------------------------------------------------
+    # ── Loading ──
 
     def _load_all(self, scan=True):
         keep_cad = self._current_cad_id()
@@ -299,9 +293,7 @@ class CADToElementsWindow(T3WPFWindow):
         elif cad is not None and self._rows:
             self._set_status(u"Read {} layers from {}.".format(len(self._rows), cad["name"]))
 
-    # ------------------------------------------------------------------
-    # Combo helpers
-    # ------------------------------------------------------------------
+    # ── Combo helpers ──
 
     def _fill(self, name, items, empty_text, label="name", default=0, prefer=None, exact=False):
         combo = getattr(self, name)
@@ -364,9 +356,7 @@ class CADToElementsWindow(T3WPFWindow):
         except Exception:
             return False
 
-    # ------------------------------------------------------------------
-    # Status line
-    # ------------------------------------------------------------------
+    # ── Status line ──
 
     def _set_status(self, msg, state="ok"):
         try:
@@ -386,9 +376,7 @@ class CADToElementsWindow(T3WPFWindow):
         """Progress messages from T3WPFWindow.step_progress land here."""
         self._set_status(text)
 
-    # ------------------------------------------------------------------
-    # Modes
-    # ------------------------------------------------------------------
+    # ── Modes ──
 
     def mode_tile_clicked(self, sender, e):
         self._apply_mode(str(sender.Tag))
@@ -533,9 +521,7 @@ class CADToElementsWindow(T3WPFWindow):
             self._busy = busy
         self._update_enabling()
 
-    # ------------------------------------------------------------------
-    # Source / level
-    # ------------------------------------------------------------------
+    # ── Source / level ──
 
     def cad_file_changed(self, sender, e):
         if not self._busy:
@@ -562,9 +548,7 @@ class CADToElementsWindow(T3WPFWindow):
             self._rescan()
             e.Handled = True
 
-    # ------------------------------------------------------------------
-    # Layer list (shared by every mode)
-    # ------------------------------------------------------------------
+    # ── Layer list (shared by every mode) ──
 
     def _store_selection(self):
         if self._rows:
@@ -645,9 +629,7 @@ class CADToElementsWindow(T3WPFWindow):
         self._sync_header()
         self._update_tally()
 
-    # ------------------------------------------------------------------
-    # AI Select — semantic match of layer names (T3 AI Mode)
-    # ------------------------------------------------------------------
+    # ── AI Select — semantic match of layer names (T3 AI Mode) ──
 
     def ai_select_clicked(self, sender, e):
         if not self.ai_require():
@@ -708,9 +690,7 @@ class CADToElementsWindow(T3WPFWindow):
 
         self.run_ai_async(worker, on_success=on_success, on_error=on_error)
 
-    # ------------------------------------------------------------------
-    # Run — plan, confirm (P5), create, report
-    # ------------------------------------------------------------------
+    # ── Run — plan, confirm (P5), create, report ──
 
     def run_clicked(self, sender, e):
         self._store_selection()
@@ -993,9 +973,7 @@ class CADToElementsWindow(T3WPFWindow):
                            fmt=self._len)
 
 
-# ===========================================================================
-# PUBLIC ENTRY POINT
-# ===========================================================================
+# ── PUBLIC ENTRY POINT ──
 
 def show_cad_to_elements(script_dir=None, revit_app=None):
     """Called by the pushbutton script.py (arguments kept for compatibility)."""

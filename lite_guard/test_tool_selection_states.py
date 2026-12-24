@@ -1,6 +1,7 @@
 """Run shipped dialog state handlers with observable collection/control doubles."""
 import ast
 import os
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -8,6 +9,9 @@ from unittest.mock import Mock
 
 
 GUI = Path(__file__).resolve().parents[1] / 'lib' / 'GUI'
+sys.path.insert(0, str(GUI.parent))
+from Services.workset_naming import natural_sort_key       # noqa: E402
+
 VISIBILITY = SimpleNamespace(Collapsed='collapsed', Visible='visible')
 
 
@@ -42,6 +46,10 @@ class Collection(list):
         self.append(item)
         self.CollectionChanged.fire()
 
+    def Insert(self, index, item):
+        self.insert(index, item)
+        self.CollectionChanged.fire()
+
     def Remove(self, item):
         self.remove(item)
         self.CollectionChanged.fire()
@@ -69,7 +77,8 @@ def load_class(filename, class_name, extra_classes=()):
                  and node.name in (class_name,) + extra_classes]
     scope = {'T3WPFWindow': Window, 'Visibility': VISIBILITY,
              'ObservableCollection': Collection, 'Object': object,
-             'os': os, '__file__': str(path), 'to_items_source': list, 'logger': Mock()}
+             'os': os, '__file__': str(path), 'to_items_source': list, 'logger': Mock(),
+             'natural_sort_key': natural_sort_key}
     exec(compile(tree, str(path), 'exec'), scope)
     return scope[class_name]
 
@@ -174,6 +183,13 @@ class FamilySelectionTests(unittest.TestCase):
         dialog.update_family_display()
         self.assertEqual(dialog.txt_selected_count.Text, '1 families selected')
 
+    def test_cards_are_in_name_order(self):
+        dialog = self.dialog()
+        for family, name in zip(dialog.all_families, ('Door 10', 'Door 2')):
+            family.Name = name
+        dialog.update_family_display()
+        self.assertEqual([f.Name for f in dialog.filtered_families], ['Door 2', 'Door 10'])
+
     def test_clear_visible_does_not_clear_hidden_selection(self):
         dialog = self.dialog()
         dialog.all_families[1].IsChecked = True
@@ -197,7 +213,7 @@ class FamilySelectionTests(unittest.TestCase):
 class ParameterEmptyTests(unittest.TestCase):
     def dialog(self, restore=False):
         dialog = ParameterSelector.__new__(ParameterSelector)
-        item = SimpleNamespace(Name='SheetNumber')
+        item = SimpleNamespace(Name='SheetNumber', DisplayName='Sheet Number')
         dialog.load_parameters = lambda: dialog.available_params.Add(item)
 
         def restore_cache():
@@ -227,6 +243,17 @@ class ParameterEmptyTests(unittest.TestCase):
         dialog._on_remove_parameter(None, None)
         self.assertEqual(dialog.empty_available.Visibility, 'collapsed')
         self.assertEqual(dialog.empty_selected.Visibility, 'visible')
+
+    def test_a_removed_parameter_goes_back_to_its_sorted_place(self):
+        dialog = self.dialog()
+        dialog.available_params[:] = [SimpleNamespace(Name=n, DisplayName=n)
+                                      for n in ('Date', 'Rev 2', 'Rev 10')]
+        item = dialog.available_params[1]
+        dialog.list_available.SelectedItems = [item]
+        dialog._on_add_parameter(None, None)
+        dialog.list_selected.SelectedItems = [item]
+        dialog._on_remove_parameter(None, None)
+        self.assertEqual([p.Name for p in dialog.available_params], ['Date', 'Rev 2', 'Rev 10'])
 
     def test_clear_and_reload_are_observed_without_preview_call(self):
         dialog = self.dialog()

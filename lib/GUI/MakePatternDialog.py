@@ -14,7 +14,6 @@ from math import sqrt, pi, sin, cos, degrees
 # T3Lab Base Window & Styles
 from GUI.WPF_Base import T3WPFWindow
 
-# Core Pattern Engine
 from Pattern.patmaker import (
     PatternCompiler,
     find_pattern,
@@ -23,7 +22,6 @@ from Pattern.patmaker import (
     HAS_REVIT
 )
 
-# CLR / WPF Primitives
 try:
     import clr
     clr.AddReference("PresentationCore")
@@ -96,7 +94,6 @@ class MakePatternDialog(T3WPFWindow):
         self.undo_stack = []      # History stack of line lists
         self.redo_stack = []
 
-        # Current drawing interaction
         self.is_drawing = False
         self.start_pt_mm = None
         self.temp_line_shape = None
@@ -107,7 +104,6 @@ class MakePatternDialog(T3WPFWindow):
         self.shift_ratio = 0.0
         self.shift_columns = False    # True: columns move up instead of rows sideways
 
-        # Snapping & drawing flags
         self.snap_enabled = True
         self.snap_step = 50.0
         self.ortho_enabled = False
@@ -115,7 +111,6 @@ class MakePatternDialog(T3WPFWindow):
         self.active_tool = "line"
         self.preview_repeat = 5
 
-        # Brushes
         self._brush_grid = SolidColorBrush(Color.FromArgb(50, 160, 160, 170))
         self._brush_axis = SolidColorBrush(Color.FromArgb(120, 100, 100, 110))
         self._brush_bound = SolidColorBrush(Color.FromArgb(200, 24, 24, 27))
@@ -130,7 +125,6 @@ class MakePatternDialog(T3WPFWindow):
         self._paper_unit = paper_unit(self._model_unit)
         self._shown_dims = (None, None)   # text last written into the boxes
 
-        # Setup and wire controls
         self._wire_events()
         self._apply_units()
 
@@ -139,7 +133,6 @@ class MakePatternDialog(T3WPFWindow):
         self.canvas_preview.SizeChanged += self._on_preview_size_changed
 
     def _wire_events(self):
-        # Module inputs
         self.txt_mod_w.LostFocus += self._on_dim_text_changed
         self.txt_mod_h.LostFocus += self._on_dim_text_changed
         self.cmb_presets.SelectionChanged += self._on_preset_changed
@@ -147,7 +140,6 @@ class MakePatternDialog(T3WPFWindow):
         self.rb_type_drafting.Checked += self._on_target_changed
         self.cmb_shift_mode.SelectionChanged += self._on_shift_mode_changed
 
-        # Snapping & options
         self.chk_snap.Checked += self._on_snap_toggled
         self.chk_snap.Unchecked += self._on_snap_toggled
         self.cmb_grid_step.SelectionChanged += self._on_grid_step_changed
@@ -156,27 +148,22 @@ class MakePatternDialog(T3WPFWindow):
         self.chk_ghost.Checked += self._on_ghost_toggled
         self.chk_ghost.Unchecked += self._on_ghost_toggled
 
-        # Tools
         self.rb_tool_line.Checked += lambda s, e: self._set_tool("line")
         self.rb_tool_rect.Checked += lambda s, e: self._set_tool("rect")
         self.rb_tool_cross.Checked += lambda s, e: self._set_tool("cross")
 
-        # Edit actions
         self.btn_undo.Click += self._on_undo_click
         self.btn_redo.Click += self._on_redo_click
         self.btn_clear.Click += self._on_clear_click
         self.btn_import_revit.Click += self._on_import_revit_click
 
-        # Canvas mouse interactions
         self.canvas_editor.MouseDown += self._on_canvas_mouse_down
         self.canvas_editor.MouseMove += self._on_canvas_mouse_move
         self.canvas_editor.MouseUp += self._on_canvas_mouse_up
         self.canvas_editor.MouseLeave += self._on_canvas_mouse_leave
 
-        # Preview controls
         self.cmb_preview_repeat.SelectionChanged += self._on_preview_repeat_changed
 
-        # Export & Create
         self.btn_export_pat.Click += self._on_export_pat_click
         self.btn_create_pattern.Click += self._on_create_pattern_click
 
@@ -392,7 +379,6 @@ class MakePatternDialog(T3WPFWindow):
             if is_ortho:
                 cur_mm = self._apply_ortho(self.start_pt_mm, cur_mm)
 
-            # Update preview line
             p1_px = self._module_to_screen(self.start_pt_mm[0], self.start_pt_mm[1])
             p2_px = self._module_to_screen(cur_mm[0], cur_mm[1])
 
@@ -437,7 +423,6 @@ class MakePatternDialog(T3WPFWindow):
         if self.ortho_enabled or shift_pressed:
             snap_mm = self._apply_ortho(self.start_pt_mm, snap_mm)
 
-        # Commit shape based on active tool
         p1 = self.start_pt_mm
         p2 = snap_mm
         length = sqrt((p2[0] - p1[0])**2 + (p2[1] - p1[1])**2)
@@ -449,7 +434,6 @@ class MakePatternDialog(T3WPFWindow):
             if self.active_tool == "line":
                 self.lines.append((p1, p2))
             elif self.active_tool == "rect":
-                # Rectangle: 4 lines
                 min_x, max_x = min(p1[0], p2[0]), max(p1[0], p2[0])
                 min_y, max_y = min(p1[1], p2[1]), max(p1[1], p2[1])
                 self.lines.append(((min_x, min_y), (max_x, min_y)))
@@ -463,7 +447,6 @@ class MakePatternDialog(T3WPFWindow):
                 self.lines.append(((min_x, min_y), (max_x, max_y)))
                 self.lines.append(((min_x, max_y), (max_x, min_y)))
 
-        # Reset temp state
         self.is_drawing = False
         self.start_pt_mm = None
         if self.temp_line_shape:
@@ -605,7 +588,6 @@ class MakePatternDialog(T3WPFWindow):
         # 1. Draw Grid Lines
         if self.snap_enabled and self.snap_step > 0:
             step = self.snap_step
-            # Vertical grid lines
             gx = step
             while gx < self.mod_w:
                 p1 = self._module_to_screen(gx, 0)
@@ -617,7 +599,6 @@ class MakePatternDialog(T3WPFWindow):
                 self.canvas_editor.Children.Add(l)
                 gx += step
 
-            # Horizontal grid lines
             gy = step
             while gy < self.mod_h:
                 p1 = self._module_to_screen(0, gy)
@@ -676,7 +657,6 @@ class MakePatternDialog(T3WPFWindow):
             l.StrokeThickness = 2.0
             self.canvas_editor.Children.Add(l)
 
-        # Update counter
         self.txt_cursor_info.Text = "Module: {} | {} lines".format(
             size_label(self._display_unit(), self.mod_w, self.mod_h, " × "),
             len(self.lines)
@@ -709,7 +689,6 @@ class MakePatternDialog(T3WPFWindow):
             for col in range(repeats):
                 tile_orig_x, tile_orig_y = self._tile_origin(col, row, wrap=True)
 
-                # Module boundary rect in preview
                 px_l = ox + tile_orig_x * scale
                 px_t = oy - (tile_orig_y + self.mod_h) * scale
                 rect = WpfRect()
@@ -721,7 +700,6 @@ class MakePatternDialog(T3WPFWindow):
                 Canvas.SetTop(rect, px_t)
                 self.canvas_preview.Children.Add(rect)
 
-                # Lines inside tile
                 for (p1, p2) in self.lines:
                     x1 = ox + (tile_orig_x + p1[0]) * scale
                     y1 = oy - (tile_orig_y + p1[1]) * scale
@@ -734,7 +712,6 @@ class MakePatternDialog(T3WPFWindow):
                     pl.StrokeThickness = 1.0
                     self.canvas_preview.Children.Add(pl)
 
-        # Update stats
         cov_w = repeats * self.mod_w
         cov_h = repeats * self.mod_h
         self.txt_preview_stats.Text = "Coverage: {} ({}×{} tiles)".format(
@@ -742,7 +719,6 @@ class MakePatternDialog(T3WPFWindow):
             repeats, repeats
         )
 
-        # Compile check
         compiler = PatternCompiler(
             self.txt_pattern_name.Text or "Test",
             self.mod_w, self.mod_h,

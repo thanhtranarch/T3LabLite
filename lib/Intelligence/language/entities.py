@@ -190,16 +190,9 @@ _BASEMENT_RE = re.compile(
 
 # "A-101", "A101", "TK-05", "E204b"
 _SHEET_RE = re.compile(r'\b([A-Za-z]{1,3})[-\s]?(\d{2,4})([A-Za-z])?\b')
-# "sheet A", "bản vẽ G", "các sheet TK".
-#
-# Matched CASE-SENSITIVELY on the raw text, requiring an uppercase prefix.
-# Lowercase would sweep in the Vietnamese word that follows "sheet" in
-# perfectly ordinary sentences — "export cái sheet này ra pdf" reported a sheet
-# prefix of "NAY". Sheet numbering prefixes are uppercase in every drawing set
-# this extension has ever exported, so the requirement costs nothing.
-#
-# The lookahead rejects the prefix of a full sheet number ("sheet A-101"),
-# which `_SHEET_RE` already reports in full.
+# "sheet A", "bản vẽ G", "các sheet TK". Case-sensitive on the raw text: lowercase
+# would take the next Vietnamese word ("export cái sheet này" gave prefix "NAY").
+# The lookahead leaves a full number ("sheet A-101") to `_SHEET_RE`.
 _SHEET_PREFIX_RE = re.compile(
     r'\b(?:[Ss]heets?|[Bb]ản vẽ|[Bb]an ve)\s+([A-Z]{1,3})\b(?![-\s]*\d)')
 

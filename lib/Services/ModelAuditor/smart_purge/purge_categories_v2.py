@@ -8,11 +8,9 @@ Copyright (c) 2025 T3Lab
 __author__ = "T3Lab"
 
 
-# Safety levels
 SAFETY_SAFE = "SAFE"
 SAFETY_WARNING = "WARNING"
 
-# Priority levels
 PRIORITY_HIGH = "HIGH"
 PRIORITY_MEDIUM = "MEDIUM"
 PRIORITY_LOW = "LOW"
@@ -66,9 +64,7 @@ class PurgeCategory:
         self.scan_error = None
     
 
-# ============================================================================
-# GROUP 1: ELEMENT TYPES (9 categories)
-# ============================================================================
+# ── GROUP 1: ELEMENT TYPES (9 categories) ──
 
 ELEMENT_TYPES_CATEGORIES = [
     {
@@ -173,9 +169,7 @@ ELEMENT_TYPES_CATEGORIES = [
 ]
 
 
-# ============================================================================
-# GROUP 2: VIEWS & SHEETS (6 categories)
-# ============================================================================
+# ── GROUP 2: VIEWS & SHEETS (6 categories) ──
 
 VIEWS_SHEETS_CATEGORIES = [
     {
@@ -247,9 +241,7 @@ VIEWS_SHEETS_CATEGORIES = [
 ]
 
 
-# ============================================================================
-# GROUP 3: FAMILIES & TYPES (5 categories)
-# ============================================================================
+# ── GROUP 3: FAMILIES & TYPES (5 categories) ──
 
 FAMILIES_CATEGORIES = [
     {
@@ -310,9 +302,7 @@ FAMILIES_CATEGORIES = [
 ]
 
 
-# ============================================================================
-# GROUP 4: SYSTEM CLEANUP (6 categories)
-# ============================================================================
+# ── GROUP 4: SYSTEM CLEANUP (6 categories) ──
 
 SYSTEM_CLEANUP_CATEGORIES = [
     {
@@ -384,9 +374,7 @@ SYSTEM_CLEANUP_CATEGORIES = [
 ]
 
 
-# ============================================================================
-# ALL CATEGORIES COMBINED
-# ============================================================================
+# ── ALL CATEGORIES COMBINED ──
 
 ALL_CATEGORIES_DATA = (
     ELEMENT_TYPES_CATEGORIES +

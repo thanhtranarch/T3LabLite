@@ -15,6 +15,7 @@ import System.Windows
 
 from GUI.T3Dialog import confirm, show_error, show_info, show_warning
 from GUI.WPF_Base import T3WPFWindow, to_items_source
+from Services.workset_naming import natural_sort_key
 from Snippets import crop_sync, datum_sync
 from Snippets._compat import committed, disposing, eid_value, short_error
 from Snippets._units import MM_PER_FT, project_length_unit
@@ -163,7 +164,7 @@ class CropMode(object):
 def all_views(doc):
     views = [v for v in DB.FilteredElementCollector(doc).OfClass(DB.View)
              .WhereElementIsNotElementType() if not v.IsTemplate]
-    return sorted(views, key=lambda v: (str(v.ViewType), v.Name))
+    return sorted(views, key=lambda v: (str(v.ViewType), natural_sort_key(v.Name)))
 
 
 def run_sync(doc, mode, targets, data, opts, step=None):

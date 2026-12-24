@@ -34,9 +34,7 @@ _XML_ILLEGAL = re.compile(u'[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]')
 _EID_ALIASES = ('element id', 'elementid', 'element_id', 'id')
 
 
-# ════════════════════════════════════════════════════════════════════
-# REVIT-FREE HELPERS
-# ════════════════════════════════════════════════════════════════════
+# ── REVIT-FREE HELPERS ──
 
 def sheet_names_for(schedule_names):
     """Excel-safe, unique, deterministic worksheet name per schedule name."""
@@ -272,9 +270,7 @@ def _same_number(a, b):
         return False
 
 
-# ════════════════════════════════════════════════════════════════════
-# REVIT SIDE
-# ════════════════════════════════════════════════════════════════════
+# ── REVIT SIDE ──
 
 def _db():
     from Autodesk.Revit import DB

@@ -755,7 +755,6 @@ def _create_chain_dim(fr, doc_ref, view, ref_pos_list, axis, perp, margin, dim_t
     if len(ref_pos_list) < 2:
         return None
     ref_pos_list = sorted(ref_pos_list, key=lambda rp: rp[0])
-    # Deduplicate by position
     deduped = [ref_pos_list[0]]
     for rp in ref_pos_list[1:]:
         if abs(rp[0] - deduped[-1][0]) > 1e-4:
@@ -996,15 +995,9 @@ def dim_one_view(doc, view, do_walls, do_struct_cols, do_arch_cols, do_grids,
                         created_dims.extend(made)
                         dims_created += len(made)
             else:
-                # Row/column strings: ONE chained dimension per column row
-                # (X) and per column line (Y). Each chain runs
-                # flanking grid → col face L → col face R → … → flanking grid,
-                # giving offset + width + offset segments like a manual
-                # structural plan. The old per-column loop created a
-                # separate 2-ref dim for every column at the same offset,
-                # which stacked dozens of overlapping strings.
-                # A column whose references cannot be extracted simply
-                # drops out of the chain — no column blocks the others.
+                # ONE chained dimension per column row (X) and line (Y): flanking grid → col face L →
+                # col face R → … → flanking grid. One dim per column stacked dozens of overlapping
+                # strings. A column without usable references drops out of the chain.
                 if run_x:
                     for row_y, row_cols in _group_elements_by_pos(
                         all_cols,

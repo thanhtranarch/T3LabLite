@@ -20,6 +20,11 @@ Releasing a new version:
 ## [Unreleased]
 
 ### Changed
+- **Agent Studio is now a 3D office:** a desk for each AI app, a meeting room, library, lounge and pantry, with lamps in the evening. It opens in its own window with the look of FamiGen Studio, dark when it is night in the office; if that window cannot start, it opens in Edge.
+- **Agent Studio is simpler:** Tasks and Objects are in the title bar. The garden, the snow games and the Activity page are gone.
+- **New T3Lab logo** in every tool window.
+- **Agent Cursors settings** are grouped rows with a switch for each option.
+- **Lists in every tool** are in natural order (Level 2 before Level 10).
 - **Tool Hub** runs on t3lab.space. Sign in again: no e-mail is sent, ask the T3Lab owner for your 8-digit code.
 - **Usage statistics** are stored on Cloudflare instead of Supabase. What is sent does not change ([privacy notice](https://github.com/thanhtranarch/T3LabLite/blob/main/docs/PRIVACY.md)).
 

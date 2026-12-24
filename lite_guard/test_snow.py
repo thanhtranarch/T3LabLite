@@ -1,12 +1,10 @@
 # -*- coding: utf-8 -*-
 """Snow theme (GUI/Snow.py, docs/snow-theme.md): on by default, one question, one switch
-shared with Agent Studio, overlay markup that WPF can parse. Fakes, no WPF.
+shared with T3Lab Lite, overlay markup that WPF can parse. Fakes, no WPF.
 
 Run:  python lite_guard/test_snow.py
 """
-import json
 import os
-import re
 import shutil
 import sys
 import tempfile
@@ -19,7 +17,6 @@ LIB = os.path.join(REPO, 'lib')
 sys.path.insert(0, LIB)
 
 from GUI import Snow                    # noqa: E402
-from core import agent_studio           # noqa: E402
 
 
 class Event(list):
@@ -50,11 +47,10 @@ class SnowTests(unittest.TestCase):
         os.environ['APPDATA'] = self.dir
         os.environ.pop(Snow.SINCE_ENV, None)
 
-    def test_on_until_turned_off_and_shared_with_the_studio(self):
-        self.assertTrue(Snow.is_on() and agent_studio.snow_on())
-        self.assertEqual(Snow.snow_file(), agent_studio.snow_file())
+    def test_on_until_turned_off(self):
+        self.assertTrue(Snow.is_on())
         self.assertTrue(Snow.set_on(False))
-        self.assertFalse(Snow.is_on() or agent_studio.snow_on())
+        self.assertFalse(Snow.is_on())
         with open(Snow.snow_file(), 'w') as f:
             f.write('broken')
         self.assertTrue(Snow.is_on())
@@ -112,16 +108,6 @@ class SnowTests(unittest.TestCase):
         self.assertEqual(self.ask('Turn off', behind), 0)
         self.assertEqual(self.ask('Keep snow'), 1)      # the next window asks
 
-    def test_play_opens_the_garden_and_keeps_the_rest_of_the_look(self):
-        path = os.path.join(os.path.dirname(Snow.snow_file()), 'studio', 'look.json')
-        for before in (None, {'scene': 'Studio', 'light': 'Night'}):
-            if before:
-                with open(path, 'w') as f:
-                    json.dump(before, f)
-            Snow.show_garden()
-            with open(path) as f:
-                self.assertEqual(json.load(f), dict(before or {}, scene='Garden'))
-
     def test_overlay_markup(self):
         for layer in Snow.LAYERS + tuple(Snow.scatter(l) for l in Snow.LAYERS * 20):
             size, _seconds, opacity, flakes = layer
@@ -151,17 +137,6 @@ class SnowTests(unittest.TestCase):
         self.assertFalse(Snow.attach(Window()))
         self.assertFalse(Snow.attach(None))
 
-    def test_studio_page_switch(self):
-        studio = agent_studio.Studio(None, None, [], None, None, folder=self.dir)
-        self.assertIs(studio.act('look', {'snow': False})['snow'], False)
-        self.assertFalse(Snow.is_on())
-        self.assertIs(studio.act('look', {'scene': 'Garden'})['snow'], False)    # left as it is
-        with open(Snow.snow_file()) as f:
-            self.assertTrue(json.load(f)['asked'])
-        with open(os.path.join(LIB, 'core', 'agent_studio.html'), encoding='utf-8') as f:
-            page = f.read()
-        for tool in ('Draw', 'Roll', 'Snowman', 'Remove'):
-            self.assertTrue(re.search(r"\b%s:'" % tool, page), tool)
 
 
 if __name__ == '__main__':

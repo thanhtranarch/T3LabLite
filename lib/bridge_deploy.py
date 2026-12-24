@@ -40,6 +40,8 @@ COMPANIONS = (('skills_registry.json', 'skills.json'),
               ('garden.py', 'garden.py'),
               ('token_log.py', 'token_log.py'),
               ('agent_studio.html', 'agent_studio.html'),
+              ('agent_window.ps1', 'agent_window.ps1'),
+              ('../GUI/T3Lab_logo.png', 'agent_studio.png'),
               ('../FamilyGen/studio/vendor/three.min.js', 'three.min.js'),
               ('../Intelligence/toolhub/recipes.py', 'toolhub_recipes.py'))
 SOURCE_FILE = 'bridge_source.txt'

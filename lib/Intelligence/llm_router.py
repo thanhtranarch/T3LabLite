@@ -587,7 +587,6 @@ class LLMRouter(object):
                     return "Claude · Auto"
             except Exception:
                 pass
-            # Shorten the model name for display
             if "haiku" in model:
                 return "Haiku"
             if "sonnet" in model:

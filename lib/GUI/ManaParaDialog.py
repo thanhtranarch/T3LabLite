@@ -34,6 +34,7 @@ from System.Reflection import BindingFlags
 
 from pyrevit import revit, DB, forms, script
 from GUI.WPF_Base import T3WPFWindow, to_items_source
+from Services.workset_naming import natural_sort_key
 from GUI.T3Dialog import show_error, show_info, show_warning, confirm as t3_confirm
 from GUI import t3_code_ui as t3ui
 
@@ -49,9 +50,7 @@ def _hex_brush(hex_color):
         return SolidColorBrush()
 
 
-# ============================================================================
-# VERSION HELPERS
-# ============================================================================
+# ── VERSION HELPERS ──
 from Snippets._compat import committed, make_eid, eid_value
 from Snippets._project_params import definition_key, delete_project_parameters
 from Snippets import param_transfer as pt
@@ -73,9 +72,7 @@ def _get_revit_version():
         return 2024
 
 
-# ============================================================================
-# MODULE-LEVEL HELPER FUNCTIONS (used by dialog classes and window methods)
-# ============================================================================
+# ── MODULE-LEVEL HELPER FUNCTIONS (used by dialog classes and window methods) ──
 
 def _get_group_name_from_definition(definition):
     """Return (group_display_name, group_id) — compatible across versions."""
@@ -400,9 +397,7 @@ def _update_parameter_binding(param_name, new_binding_type, def_key=None):
         return False, str(ex)
 
 
-# ============================================================================
-# PARAMETER DATA MODEL
-# ============================================================================
+# ── PARAMETER DATA MODEL ──
 
 try:
     _Reactive = getattr(forms, 'Reactive', object)
@@ -517,9 +512,7 @@ class ParameterItem(_Reactive):
         self.OnPropertyChanged("is_selected")
 
 
-# ============================================================================
-# EDIT DIALOGS (pure Python WPF windows — no XAML needed)
-# ============================================================================
+# ── EDIT DIALOGS (pure Python WPF windows — no XAML needed) ──
 
 class EditGroupDialog(Window):
     def __init__(self, item, all_groups):
@@ -864,9 +857,7 @@ class EditBindingDialog(Window):
             show_error("Failed:\n\n{}".format(msg), owner=self)
 
 
-# ============================================================================
-# TRANSFER PARAMETERS SUPPORT
-# ============================================================================
+# ── TRANSFER PARAMETERS SUPPORT ──
 
 # Category map for Transfer tab — display name -> BuiltInCategory enum
 CATEGORY_MAP = {
@@ -917,9 +908,7 @@ class TransferPreviewRow(object):
         self.Status = status
 
 
-# ============================================================================
-# PARAMETER LOADER SUPPORT
-# ============================================================================
+# ── PARAMETER LOADER SUPPORT ──
 
 class ParamRequirement(object):
     """A single parameter requirement: param name -> list of categories."""
@@ -1132,7 +1121,6 @@ class ParameterAdder(object):
                     results.append(result)
                     continue
 
-                # Check for existing binding
                 existing_binding = None
                 bm = self.doc.ParameterBindings
                 it = bm.ForwardIterator()
@@ -1199,9 +1187,7 @@ class ParameterAdder(object):
         return results
 
 
-# ============================================================================
-# LOADER GRID DATA ROW
-# ============================================================================
+# ── LOADER GRID DATA ROW ──
 
 class LoaderGridRow(_Reactive):
     """WPF-bindable row for dg_loader_params."""
@@ -1260,9 +1246,7 @@ class LoaderGridRow(_Reactive):
         return ", ".join(cats[:3]) + " +{}".format(len(cats) - 3)
 
 
-# ============================================================================
-# FILE-TO-FILE TRANSFER GRID ROW
-# ============================================================================
+# ── FILE-TO-FILE TRANSFER GRID ROW ──
 
 XFER_KIND_ALL = "Shared and project"
 XFER_KIND_SHARED = "Shared only"
@@ -1342,9 +1326,7 @@ class XferRow(_Reactive):
         self.OnPropertyChanged("target_status")
 
 
-# ============================================================================
-# MAIN WINDOW
-# ============================================================================
+# ── MAIN WINDOW ──
 
 class ManaParaWindow(T3WPFWindow):
     AI_TOOL = "ManaPara"
@@ -1361,13 +1343,11 @@ class ManaParaWindow(T3WPFWindow):
         self._doc = revit.doc
         self._app = revit_obj
 
-        # Window chrome buttons
         self.btn_minimize.Click += self._minimize
         self.btn_maximize.Click += self._maximize
         self.btn_close_chrome.Click += self._close_chrome
         self.PreviewKeyDown += self._on_key_down
 
-        # Sidebar navigation
         self.btn_nav_browse.Checked += self._on_nav_browse
         self.btn_nav_transfer.Checked += self._on_nav_transfer
         self.btn_nav_values.Checked += self._on_nav_values
@@ -1376,7 +1356,6 @@ class ManaParaWindow(T3WPFWindow):
         # Browse Parameters tab — populate ComboBox items from Python
         self._populate_filter_combos()
 
-        # Browse Parameters tab event handlers
         self.txt_param_search.TextChanged += self._on_param_filter_changed
         self.cmb_param_type.SelectionChanged += self._on_param_filter_changed
         self.cmb_param_binding.SelectionChanged += self._on_param_filter_changed
@@ -1393,20 +1372,16 @@ class ManaParaWindow(T3WPFWindow):
                               on_change=self._update_param_selection_count)
         self.dg_parameters.SelectionChanged += self._on_param_highlight_changed
 
-        # State
         self._all_param_items = []
         self._all_groups = []
         self._all_categories = []
 
-        # Initialize new tabs
         self._init_file_transfer_tab()
         self._init_transfer_tab()
         self._init_loader_tab()
 
-        # Load parameter data
         self._load_param_data()
 
-        # AI Mode initialization
         self._init_ai_mode()
 
         # Force initial tab content to render: btn_nav_browse.IsChecked was already
@@ -1415,9 +1390,7 @@ class ManaParaWindow(T3WPFWindow):
         # (same fix as ManaSheets/ManaViews/ManaAnno).
         self.tab_main.SelectedIndex = 0
 
-    # ------------------------------------------------------------------
-    # Helpers
-    # ------------------------------------------------------------------
+    # ── Helpers ──
 
     def _vis(self, state):
         from System.Windows import Visibility
@@ -1445,9 +1418,7 @@ class ManaParaWindow(T3WPFWindow):
             except Exception:
                 pass
 
-    # ------------------------------------------------------------------
-    # Sidebar navigation handlers
-    # ------------------------------------------------------------------
+    # ── Sidebar navigation handlers ──
 
     def _on_nav_browse(self, s, e):
         self.tab_main.SelectedIndex = 0
@@ -1461,9 +1432,7 @@ class ManaParaWindow(T3WPFWindow):
     def _on_nav_loader(self, s, e):
         self.tab_main.SelectedIndex = 3
 
-    # ------------------------------------------------------------------
-    # Browse Parameters helpers
-    # ------------------------------------------------------------------
+    # ── Browse Parameters helpers ──
 
     def _populate_filter_combos(self):
         for text in ["All", "Shared Only", "Project Only"]:
@@ -1519,7 +1488,7 @@ class ManaParaWindow(T3WPFWindow):
                     def_key=definition_key(definition)
                 )
                 self._all_param_items.append(item)
-            self._all_param_items.sort(key=lambda x: x.name)
+            self._all_param_items.sort(key=lambda x: natural_sort_key(x.name))
             self._all_groups = _get_all_parameter_groups()
             self._all_categories = _get_all_categories()
             self._apply_param_filters()
@@ -1572,9 +1541,7 @@ class ManaParaWindow(T3WPFWindow):
         except:
             return None
 
-    # ------------------------------------------------------------------
-    # Browse Parameters event handlers
-    # ------------------------------------------------------------------
+    # ── Browse Parameters event handlers ──
 
     def _on_param_filter_changed(self, sender, e):
         self._apply_param_filters()
@@ -2089,18 +2056,14 @@ class ManaParaWindow(T3WPFWindow):
             from GUI.T3Dialog import show_info
             show_info(message, title="Transfer Parameters", details=details, owner=self)
 
-    # ------------------------------------------------------------------
-    # Copy Values tab (this model): one parameter's values into another
-    # ------------------------------------------------------------------
+    # ── Copy Values tab (this model): one parameter's values into another ──
 
     def _init_transfer_tab(self):
         """Wire events and initialise state for the Transfer Parameters tab."""
-        # Populate category dropdown
         self.cmb_transfer_category.Items.Clear()
         for name in sorted(CATEGORY_MAP.keys()):
             self.cmb_transfer_category.Items.Add(name)
 
-        # Wire events
         self.cmb_transfer_category.SelectionChanged += self._on_transfer_category_changed
         self.txt_transfer_src_search.TextChanged += self._on_transfer_src_search
         self.txt_transfer_tgt_search.TextChanged += self._on_transfer_tgt_search
@@ -2109,10 +2072,8 @@ class ManaParaWindow(T3WPFWindow):
         if hasattr(self, "btn_transfer_ai_match"):
             self.btn_transfer_ai_match.Click += self._on_transfer_ai_match
 
-        # Set up DataGrid columns for preview
         self._setup_transfer_preview_columns()
 
-        # State
         self._transfer_elements = []
         self._transfer_source_items = []
         self._transfer_target_items = []
@@ -2251,7 +2212,6 @@ class ManaParaWindow(T3WPFWindow):
         self._paint_param_item(border, txt, False)
         border.Child = txt
 
-        # Capture variables for closure
         item_data = [name, border, txt, False]  # [name, border, txt, selected]
 
         def on_click(s, e, _name=name, _border=border, _txt=txt, _data=item_data, _role=role):
@@ -2383,11 +2343,9 @@ class ManaParaWindow(T3WPFWindow):
                 confidence = result.get("confidence", 0.0)
                 reasoning = result.get("reasoning", "")
 
-                # Find matching item in target list
                 found = False
                 for name, border, txt in self._transfer_target_items:
                     if name.lower() == str(best_param).lower():
-                        # Trigger selection handler
                         self._on_target_param_selected(name, border, txt, [name, border, txt, True], 'target')
                         found = True
                         break
@@ -2512,9 +2470,7 @@ class ManaParaWindow(T3WPFWindow):
         if tally.failed:
             show_warning(tally.message, title="Copy Values", details=tally.details, owner=self)
 
-    # ------------------------------------------------------------------
-    # Parameter Loader tab
-    # ------------------------------------------------------------------
+    # ── Parameter Loader tab ──
 
     def _init_loader_tab(self):
         """Wire events and initialise state for the Parameter Loader tab."""
@@ -2532,7 +2488,6 @@ class ManaParaWindow(T3WPFWindow):
         self._setup_loader_grid_columns()
         self.enable_bulk_tick(self.dg_loader_params, "is_selected")
 
-        # State
         self._loader_requirements = []
 
     def _setup_loader_grid_columns(self):
@@ -2604,7 +2559,8 @@ class ManaParaWindow(T3WPFWindow):
         """Populate dg_loader_params with current requirements."""
         try:
             self.dg_loader_params.ItemsSource = to_items_source(
-                [LoaderGridRow(r) for r in self._loader_requirements])
+                [LoaderGridRow(r) for r in sorted(
+                    self._loader_requirements, key=lambda r: natural_sort_key(r.name))])
         except Exception as ex:
             self.txt_loader_status.Text = "Grid error: {}".format(str(ex))
 
@@ -2671,9 +2627,7 @@ class ManaParaWindow(T3WPFWindow):
         self.toggle_all_rows(self.dg_loader_params, "is_selected", sender.IsChecked)
 
 
-# ============================================================================
-# PUBLIC API
-# ============================================================================
+# ── PUBLIC API ──
 
 def show_parameter_manager(script_dir, revit_obj):
     ManaParaWindow(script_dir, revit_obj).ShowDialog()

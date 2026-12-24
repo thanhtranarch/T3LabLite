@@ -35,7 +35,6 @@ class RevitService(object):
         try:
             sheet = sheet_model.element
             
-            # Update sheet number - use direct property
             if sheet_model.sheet_number != sheet_model._original_sheet_number:
                 sheet.SheetNumber = sheet_model.sheet_number
             
@@ -53,7 +52,6 @@ class RevitService(object):
         try:
             new_sheet = ViewSheet.Create(self.doc, titleblock_id)
             
-            # Set number - use direct property
             new_sheet.SheetNumber = sheet_number
             
             # Set name - use direct property

@@ -564,17 +564,10 @@ class PointCloudAnalyzer(object):
                     continue
                 thresh = max(10, max(counts.values()) * 0.25)
 
-                # Merge consecutive dense bins into thickness bands.
-                # The gap tolerance must span a whole wall, not just sampling
-                # noise: a wall scanned from both sides gives TWO dense faces
-                # with an EMPTY core between them (no points inside solid
-                # masonry). A 100 mm tolerance split every partition thicker
-                # than ~150 mm into two parallel walls, and each half-band
-                # then measured ~0 thickness and fell back to the 75 mm floor
-                # clamp — so every generated wall also got the thinnest wall
-                # type in the project. Merging across max_thickness lets both
-                # faces land in one band; the 900 mm band-width guard below
-                # still throws out genuine oblique smears.
+                # Merge consecutive dense bins into thickness bands. The gap must span a whole wall:
+                # scanned from both sides it gives TWO dense faces with an empty core, and a 100 mm
+                # tolerance split it into two parallel walls of the thinnest type. The 900 mm
+                # band-width guard below throws out oblique smears.
                 max_gap_bins = max(2, int(max_thickness / bin_n))
                 bands, band = [], []
                 for k in sorted(counts.keys()):

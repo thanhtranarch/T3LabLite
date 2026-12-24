@@ -774,7 +774,7 @@ class CastUnitDialog(T3WPFWindow):
                                                         row.assembly_text)).lower():
                 continue
             out.append(row)
-        return out
+        return sorted(out, key=lambda r: _natural_key(r.host_text))
 
     def _apply_filter_create(self):
         shown = self._visible_host_rows()
@@ -1424,7 +1424,7 @@ class CastUnitDialog(T3WPFWindow):
                     row.current_text, row.new_text)).lower():
                 continue
             out.append(row)
-        return out
+        return sorted(out, key=lambda r: (_natural_key(r.host_text), _natural_key(r.rebar_text)))
 
     def _apply_filter_partition(self):
         shown = self._visible_part_rows()

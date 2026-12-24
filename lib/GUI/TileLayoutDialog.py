@@ -165,9 +165,7 @@ COL_WASTE = Color(231,  76,  60)
 # LayoutOption/OptionGenerator) live in lib/TileLayoutCore.py — pure Python,
 # unit-tested by dev/debug/tile_layout_harness.py (no Revit required).
 
-# ═════════════════════════════════════════════════════════════════════════════
-# SECTION 6 — FLOOR INFO (wizard-level data model)
-# ═════════════════════════════════════════════════════════════════════════════
+# ── SECTION 6 — FLOOR INFO (wizard-level data model) ──
 
 class FloorInfo(object):
     """Data carried between wizard steps for one floor."""
@@ -183,14 +181,11 @@ class FloorInfo(object):
         self.height_ft = by1 - by0
         self.area_ft2  = poly_area(pts) - sum(poly_area(h) for h in self.holes)
 
-        # wizard state
         self.options           = []       # [LayoutOption]
         self.chosen_option_id  = None     # 'A' | 'B' | ...
 
 
-# ═════════════════════════════════════════════════════════════════════════════
-# SECTION 7 — REVIT FLOOR BOUNDARY EXTRACTION
-# ═════════════════════════════════════════════════════════════════════════════
+# ── SECTION 7 — REVIT FLOOR BOUNDARY EXTRACTION ──
 
 def _curveloop_to_v2(curveloop):
     """Tessellate a CurveLoop into a V2 polygon so arcs/splines are captured
@@ -266,9 +261,7 @@ def get_floor_level_name(floor):
         return "—"
 
 
-# ═════════════════════════════════════════════════════════════════════════════
-# SECTION 8 — REVIT VISUALISER (DirectShape + TextNote)
-# ═════════════════════════════════════════════════════════════════════════════
+# ── SECTION 8 — REVIT VISUALISER (DirectShape + TextNote) ──
 
 class RevitVisualizer(object):
 
@@ -424,9 +417,7 @@ def clear_previous_preview(view):
     return dead.Count
 
 
-# ═════════════════════════════════════════════════════════════════════════════
-# SECTION 9 — WPF PREVIEW RENDERER (mini canvas drawing of a LayoutOption)
-# ═════════════════════════════════════════════════════════════════════════════
+# ── SECTION 9 — WPF PREVIEW RENDERER (mini canvas drawing of a LayoutOption) ──
 
 # Import WPF drawing primitives lazily to keep pyRevit startup light.
 def _wpf():
@@ -548,7 +539,6 @@ def render_option_preview(option, floor_pts, canvas_w=190, canvas_h=130):
                 polygon.StrokeThickness = 0.4
                 canvas.Children.Add(polygon)
 
-        # Floor outline
         outline = w['Polyline']()
         pc = w['Points']()
         for v in list(floor_pts) + [floor_pts[0]]:
@@ -558,7 +548,6 @@ def render_option_preview(option, floor_pts, canvas_w=190, canvas_h=130):
         outline.StrokeThickness = 1.5
         canvas.Children.Add(outline)
 
-    # Zoom transform
     scale = ScaleTransform(1.0, 1.0)
     canvas.LayoutTransform = scale
 
@@ -626,9 +615,7 @@ def render_option_preview(option, floor_pts, canvas_w=190, canvas_h=130):
     return sv
 
 
-# ═════════════════════════════════════════════════════════════════════════════
-# SECTION 10 — REPORTING
-# ═════════════════════════════════════════════════════════════════════════════
+# ── SECTION 10 — REPORTING ──
 
 def _dims_text(fi, unit):
     """Floor bounding size 'W × H mm' in the project unit."""
@@ -719,7 +706,6 @@ class ReportGenerator(object):
             chosen_id, chosen_pat = chosen_ids.get(
                 id(fi), (None, getattr(fi, '_pattern', 'grid')))
 
-            # Floor header
             hdr = Paragraph()
             hdr.Inlines.Add(Run(u"Floor #{}  ".format(fi_idx + 1)))
             hdr.Inlines.Add(Run(u"(id {})  \u2014  {:.1f} m\u00b2  \u00b7  "
@@ -827,7 +813,6 @@ class ReportGenerator(object):
         preview_host.Margin = SW.Thickness(0, 0, 0, 6)
         stack.Children.Add(preview_host)
 
-        # Stats rows
         def _row(k, v, color=None):
             row = WC.StackPanel(); row.Orientation = WC.Orientation.Horizontal
             row.Margin = SW.Thickness(0, 1, 0, 1)
@@ -881,9 +866,7 @@ class ReportGenerator(object):
         return True
 
 
-# ═════════════════════════════════════════════════════════════════════════════
-# SECTION 11 — SELECTION FILTER
-# ═════════════════════════════════════════════════════════════════════════════
+# ── SECTION 11 — SELECTION FILTER ──
 
 import uuid
 # The pushbutton script importlib.reload()s this module on every click; a
@@ -900,9 +883,7 @@ class _FloorFilter(ISelectionFilter):
     def AllowReference(self, r, p): return False
 
 
-# ═════════════════════════════════════════════════════════════════════════════
-# SECTION 12 — LIST-VIEW ROW VIEWMODELS (for ListView + ItemsControl binding)
-# ═════════════════════════════════════════════════════════════════════════════
+# ── SECTION 12 — LIST-VIEW ROW VIEWMODELS (for ListView + ItemsControl binding) ──
 
 class FloorRowVM(object):
     """Row data for the Step 1 ListView (read-only display)."""
@@ -923,9 +904,7 @@ class FloorRowVM(object):
         self.VertexCount = str(len(floor_info.pts))
 
 
-# ═════════════════════════════════════════════════════════════════════════════
-# SECTION 13 — WIZARD WINDOW
-# ═════════════════════════════════════════════════════════════════════════════
+# ── SECTION 13 — WIZARD WINDOW ──
 
 STEP_BOUNDARIES = 0
 STEP_PATTERN    = 1
@@ -1033,9 +1012,7 @@ class TileLayoutWindow(T3WPFWindow):
     def _every_floor_has_choice(self):
         return all(fi.chosen_option_id is not None for fi in self._floors)
 
-    # ═════════════════════════════════════════════════════════════════════════
-    # STEP 1 — floor selection
-    # ═════════════════════════════════════════════════════════════════════════
+    # ── STEP 1 — floor selection ──
 
     def select_floors_clicked(self, sender, args):
         # Calling PickObjects from inside a modal WPF dialog causes fatal
@@ -1103,7 +1080,6 @@ class TileLayoutWindow(T3WPFWindow):
                 cd = WC.ColumnDefinition(); cd.Width = w
                 grid.ColumnDefinitions.Add(cd)
 
-            # Label block
             lbl = WC.StackPanel(); lbl.VerticalAlignment = SW.VerticalAlignment.Center
             name_tb = WC.TextBlock()
             name_tb.Text = row.Name
@@ -1132,7 +1108,6 @@ class TileLayoutWindow(T3WPFWindow):
             cmb.VerticalAlignment = SW.VerticalAlignment.Center
             WC.Grid.SetColumn(cmb, 1); grid.Children.Add(cmb)
 
-            # Angle box
             txt = WC.TextBox()
             txt.Text = "0"
             txt.FontSize = 12
@@ -1147,9 +1122,7 @@ class TileLayoutWindow(T3WPFWindow):
             host.Children.Add(outer)
             self._pattern_ctrls.append((cmb, txt))
 
-    # ═════════════════════════════════════════════════════════════════════════
-    # STEP 2 → generate options
-    # ═════════════════════════════════════════════════════════════════════════
+    # ── STEP 2 → generate options ──
 
     def _generate_concepts(self):
         try:
@@ -1274,7 +1247,6 @@ class TileLayoutWindow(T3WPFWindow):
         self._selection_buttons = {}
 
         for fi_idx, fi in enumerate(self._floors):
-            # Section header
             hdr = WC.TextBlock()
             hdr.Text = u"{}  —  {} · {}".format(
                 self._rows[fi_idx].Name,
@@ -1358,7 +1330,6 @@ class TileLayoutWindow(T3WPFWindow):
         desc.Margin = SW.Thickness(0, 0, 0, 8)
         stack.Children.Add(desc)
 
-        # Preview canvas
         preview = render_option_preview(opt, fi.pts, canvas_w=190, canvas_h=130)
         preview_host = WC.Border()
         preview_host.Background = SolidColorBrush(WColor.FromRgb(250, 250, 250))
@@ -1370,7 +1341,6 @@ class TileLayoutWindow(T3WPFWindow):
         preview_host.Margin = SW.Thickness(0, 0, 0, 8)
         stack.Children.Add(preview_host)
 
-        # Stat rows
         def _stat_row(k, v, color=None):
             row = WC.StackPanel(); row.Orientation = WC.Orientation.Horizontal
             row.Margin = SW.Thickness(0, 1, 0, 1)
@@ -1489,7 +1459,6 @@ class TileLayoutWindow(T3WPFWindow):
         shift_row.Children.Add(btn_reset)
         stack.Children.Add(shift_row)
 
-        # Shift readout
         cur_dx = opt.gen_params.get('dx', 0.0) or 0.0
         cur_dy = opt.gen_params.get('dy', 0.0) or 0.0
         shift_readout = WC.TextBlock()
@@ -1510,7 +1479,6 @@ class TileLayoutWindow(T3WPFWindow):
             self._refresh_step_ui()
         outer.MouseLeftButtonUp += _on_click
 
-        # Angle handlers
         def _apply_angle(new_angle):
             if not opt.regenerate(angle=new_angle):
                 return
@@ -1558,7 +1526,6 @@ class TileLayoutWindow(T3WPFWindow):
         btn_down.Click  += _on_down
         btn_reset.Click += _on_reset
 
-        # Expand handler
         def _on_expand(s, e):
             self._open_option_detail(fi_idx, fi, opt)
             # After dialog closes, refresh the card to reflect any changes.
@@ -1647,7 +1614,6 @@ class TileLayoutWindow(T3WPFWindow):
         stats_panel.Margin = SW.Thickness(0, 0, 0, 16)
         panel.Children.Add(stats_panel)
 
-        # Angle row
         def _row_label(t):
             b = WC.TextBlock()
             b.Text = t; b.Style = self.FindResource("T3.Label")
@@ -1677,7 +1643,6 @@ class TileLayoutWindow(T3WPFWindow):
         angle_row.Children.Add(btn_a_apply)
         panel.Children.Add(angle_row)
 
-        # Shift row
         panel.Children.Add(_row_label("Shift"))
         shift_row = WC.StackPanel(); shift_row.Orientation = WC.Orientation.Horizontal
         def _nav(content, tt):
@@ -1707,7 +1672,6 @@ class TileLayoutWindow(T3WPFWindow):
         shift_readout.Margin = SW.Thickness(0, 8, 0, 0)
         panel.Children.Add(shift_readout)
 
-        # Close button at bottom
         spacer = WC.Grid(); spacer.Height = 24
         panel.Children.Add(spacer)
         btn_close = WC.Button()
@@ -1724,7 +1688,6 @@ class TileLayoutWindow(T3WPFWindow):
 
             variant_lbl.Text = opt.variant
 
-            # Rebuild stats
             stats_panel.Children.Clear()
             def _stat(k, v, color=None):
                 r = WC.StackPanel(); r.Orientation = WC.Orientation.Horizontal
@@ -1845,9 +1808,7 @@ class TileLayoutWindow(T3WPFWindow):
                 border.BorderBrush = normal
                 border.BorderThickness = SW.Thickness(2)
 
-    # ═════════════════════════════════════════════════════════════════════════
-    # STEP 3 → apply to model
-    # ═════════════════════════════════════════════════════════════════════════
+    # ── STEP 3 → apply to model ──
 
     def _apply_selection(self):
         chosen = []
@@ -1917,9 +1878,7 @@ class TileLayoutWindow(T3WPFWindow):
                 "Applied {} option(s). DirectShapes created in 'Tile Layout Preview'."
                 .format(len(chosen)))
 
-    # ═════════════════════════════════════════════════════════════════════════
-    # Action-bar buttons
-    # ═════════════════════════════════════════════════════════════════════════
+    # ── Action-bar buttons ──
 
     def clear_preview_clicked(self, sender, args):
         """Remove the preview tiles (real Generic Models) from the model."""
@@ -2015,9 +1974,7 @@ class TileLayoutWindow(T3WPFWindow):
             show_error(str(exc),
                        title="Report Export Error", details=traceback.format_exc(), owner=self)
 
-    # ═════════════════════════════════════════════════════════════════════════
-    # Input parsing
-    # ═════════════════════════════════════════════════════════════════════════
+    # ── Input parsing ──
 
     def _read_params(self):
         """Tile size and joint, typed in the project unit (or with an
@@ -2039,9 +1996,7 @@ class TileLayoutWindow(T3WPFWindow):
         )
 
 
-# ═════════════════════════════════════════════════════════════════════════════
-# ENTRY POINT
-# ═════════════════════════════════════════════════════════════════════════════
+# ── ENTRY POINT ──
 
 def _get_all_floors():
     """Floors of the active view; every floor in the model when the view shows none."""

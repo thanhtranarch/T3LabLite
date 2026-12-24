@@ -20,7 +20,6 @@ class CustomParametersService(object):
     def get_all_sheet_parameters(self):
         """Get all parameters available on sheets"""
         try:
-            # Get a sample sheet
             sheets = FilteredElementCollector(self.doc).OfClass(ViewSheet).WhereElementIsNotElementType()
             sample_sheet = None
             
@@ -32,7 +31,6 @@ class CustomParametersService(object):
             if not sample_sheet:
                 return []
             
-            # Get all parameters
             parameters = []
             for param in sample_sheet.Parameters:
                 group_name = ""
@@ -58,7 +56,6 @@ class CustomParametersService(object):
                 }
                 parameters.append(param_info)
             
-            # Sort alphabetically by name
             parameters.sort(key=lambda x: x['name'].lower())
             
             return parameters

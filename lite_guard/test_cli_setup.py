@@ -22,7 +22,9 @@ sys.path.insert(0, LIB)
 
 TMP = tempfile.mkdtemp(prefix='t3lab_cli_setup_')
 os.environ.update(HOME=TMP, USERPROFILE=TMP, APPDATA=os.path.join(TMP, 'Roaming'),
-                  LOCALAPPDATA=os.path.join(TMP, 'Local'))
+                  LOCALAPPDATA=os.path.join(TMP, 'Local'),
+                  T3LAB_AUDIT_DIR=os.path.join(TMP, 'audit'),
+                  T3LAB_PORT_RANGE='49894-49896')     # "Revit down" also while it is open
 for name in ('CODEX_HOME', 'COPILOT_HOME', 'CLAUDECODE', 'T3LAB_AGENT', 'T3LAB_TIER'):
     os.environ.pop(name, None)
 
@@ -131,7 +133,8 @@ class CliSetupTests(unittest.TestCase):
     def test_status_says_cli_and_who(self):
         rc, out = cli('status')
         data = json.loads(out)
-        self.assertEqual((rc, data['connection'], data['agent']), (1, 'CLI', 'cli'))
+        # 'cli' from a person's terminal; the app's id when an AI app runs this test
+        self.assertEqual((rc, data['connection'], data['agent']), (1, 'CLI', B._host_label()))
         self.assertEqual(json.loads(cli('status', CLAUDECODE='1')[1])['agent'], 'claude-code')
         self.assertEqual(json.loads(cli('status', '--agent=codex', CLAUDECODE='1')[1])['agent'],
                          'codex')

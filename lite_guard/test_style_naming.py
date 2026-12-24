@@ -35,9 +35,7 @@ X = '{http://schemas.microsoft.com/winfx/2006/xaml}'
 P = '{http://schemas.microsoft.com/winfx/2006/xaml/presentation}'
 
 
-# ═════════════════════════════════════════════════════════════════════════
-# 1 · pure name checks
-# ═════════════════════════════════════════════════════════════════════════
+# ── 1 · pure name checks ──
 
 class ValidateTests(unittest.TestCase):
     def v(self, new, old='A', existing=('A', 'B', 'Hidden'), kind=LINE_PATTERN, system=False):
@@ -132,9 +130,7 @@ class SortedPositionTests(unittest.TestCase):
         self.check(['Only'], 0, 'Other')
 
 
-# ═════════════════════════════════════════════════════════════════════════
-# 2 · Revit operations: one transaction, rollback on failure
-# ═════════════════════════════════════════════════════════════════════════
+# ── 2 · Revit operations: one transaction, rollback on failure ──
 
 class NameHelperTests(unittest.TestCase):
     def test_filter_names(self):
@@ -434,9 +430,7 @@ class RenameServiceTests(unittest.TestCase):
         self.assertTrue(t.rolled_back and t.disposed)
 
 
-# ═════════════════════════════════════════════════════════════════════════
-# 3 · inline editor controller against fake WPF objects
-# ═════════════════════════════════════════════════════════════════════════
+# ── 3 · inline editor controller against fake WPF objects ──
 
 class Event(object):
     def __init__(self):
@@ -738,9 +732,7 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(h.applied, [])
 
 
-# ═════════════════════════════════════════════════════════════════════════
-# 4 · XAML + dialog wiring
-# ═════════════════════════════════════════════════════════════════════════
+# ── 4 · XAML + dialog wiring ──
 
 def _find_grid(root, name):
     for el in root.iter(P + 'DataGrid'):

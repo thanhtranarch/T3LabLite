@@ -21,20 +21,11 @@ import re
 from Intelligence.knowledge import vi_text
 
 
-# ─── Continuation (answering the assistant's own question) ───────────────────
-# When the assistant asks a clarifying question, the user's short reply ("1",
-# "toàn bộ project", "ok") is the ANSWER to it, and the turn must continue with
-# the same specialist/skill and full history instead of being routed from
-# scratch — where it matches nothing and the model loses the thread.
-#
-# The old test was `'?' in last_bot[-250:] and len(raw.strip()) <= 80`. Both
-# halves were too loose: a question mark ANYWHERE in the last 250 characters
-# counted (including one inside a mid-message aside), and 80 characters is
-# long enough for a complete new command. "tô vàng sàn" typed right after a
-# clarifying question satisfied both, so a brand-new command rode the previous
-# turn's decision and replayed the finished task. Only the keyword escape
-# hatch caught it — one check standing alone. Now the shape of the reply has
-# to look like an answer too.
+# ─── Continuation (answering the assistant's own question) ───
+# A short reply to a clarifying question ("1", "toàn bộ project", "ok") continues the
+# same specialist/skill with full history instead of being routed from scratch.
+# The reply must also LOOK like an answer: "a '?' near the end + 80 chars or less" let
+# a new command ("tô vàng sàn") replay the finished task.
 
 # Longest reply still treated as an answer rather than a new request.
 MAX_ANSWER_CHARS = 80
@@ -208,15 +199,9 @@ def is_continuation(last_bot, raw, prev_decision, fresh_keyword_hit=False):
     return looks_like_answer(raw)
 
 
-# ─── "Which model are you using?" ────────────────────────────────────────────
-# "model" is the single most overloaded word in this product: to the user it is
-# either the .rvt file or the LLM behind the chat. Asked "model bạn đang dùng
-# là gì", the assistant had no deterministic answer, fell through to the LLM,
-# and a local model replied "Tôi chưa mở bất kỳ model Revit nào" — the wrong
-# noun AND an ungrounded claim about the open document.
-#
-# The assistant knows its own provider and model id for certain, so this is
-# answered from that fact and never sent to the LLM.
+# ─── "Which model are you using?" ───
+# "model" is the .rvt file or the LLM. Answered from the known provider + model id,
+# never sent to the LLM: a local model replied about the open Revit document.
 
 _SECOND_PERSON = ('ban', 'cau', 'may', 'minh', 'you', 'your', "you're", 'ur')
 # Words that make the question unambiguously about the AI, with no need for a

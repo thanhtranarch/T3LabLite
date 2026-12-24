@@ -28,9 +28,7 @@ from Snippets.revit_handlers import silence_warnings
 TOL = geo.TOL
 
 
-# ═══════════════════════════════════════════════════════════════════════════
-# RESULT + TRANSACTION
-# ═══════════════════════════════════════════════════════════════════════════
+# ── RESULT + TRANSACTION ──
 
 class RunResult(object):
     """Counts of one run. `notes` are extra lines for the result dialog."""
@@ -83,9 +81,7 @@ def _tick(progress, i, total):
             pass
 
 
-# ═══════════════════════════════════════════════════════════════════════════
-# DOCUMENT LOOKUPS
-# ═══════════════════════════════════════════════════════════════════════════
+# ── DOCUMENT LOOKUPS ──
 
 def get_cad_instances(doc):
     """[{element, name, id}] for every imported or linked CAD instance."""
@@ -263,9 +259,7 @@ def existing_grid_lines(doc):
     return out, names
 
 
-# ═══════════════════════════════════════════════════════════════════════════
-# CAD SCAN
-# ═══════════════════════════════════════════════════════════════════════════
+# ── CAD SCAN ──
 
 class LayerGeom(object):
     """Flattened (XY, feet) geometry of one CAD layer."""
@@ -444,9 +438,7 @@ def _add_object(lg, obj):
                 lg.spline_edges.append(("L", a, b, None))
 
 
-# ═══════════════════════════════════════════════════════════════════════════
-# GEOMETRY -> REVIT
-# ═══════════════════════════════════════════════════════════════════════════
+# ── GEOMETRY -> REVIT ──
 
 def xyz(p, z):
     return DB.XYZ(p[0], p[1], z)
@@ -563,9 +555,7 @@ def _family_symbols(doc, symbol):
         return [symbol]
 
 
-# ═══════════════════════════════════════════════════════════════════════════
-# CREATORS — one transaction each
-# ═══════════════════════════════════════════════════════════════════════════
+# ── CREATORS — one transaction each ──
 
 def _wall_type_name(base_type, thickness_mm):
     base = elem_name(base_type)

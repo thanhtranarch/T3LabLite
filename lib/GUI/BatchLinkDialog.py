@@ -311,7 +311,6 @@ class BatchLinkDialog(T3WPFWindow):
         self._cloud_catalog = None     # _cloud_links.CloudCatalog, built on first use
         self._link_stale = False       # Link Models waits for its tab to scan
 
-        # Manage Links tab state
         self._mng_rows = []
         self._mng_filtered = []
 
@@ -321,7 +320,6 @@ class BatchLinkDialog(T3WPFWindow):
         self._ws_worksets = []
         self._ws_workshared = False
 
-        # Display tab state
         self._disp_rows = []
         self._disp_filtered = []
         self._disp_focus = None

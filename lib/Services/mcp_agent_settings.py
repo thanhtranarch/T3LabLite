@@ -13,6 +13,7 @@ from __future__ import unicode_literals
 import io
 import json
 import os
+import sys
 import time
 import uuid
 
@@ -199,8 +200,8 @@ STUDIO_IDLE_EXIT_MIN = 10       # started from Revit it has no terminal to stop 
 
 
 def open_studio(python=None, bridge=None, popen=None):
-    """Start Agent Studio (docs/agent-studio.md) detached. It opens the browser
-    itself, on the Studio already running if there is one."""
+    """Start Agent Studio (docs/agent-studio.md) detached. It opens its
+    window itself, on the Studio already running if there is one."""
     import subprocess
     if python is None or bridge is None:
         from Services import mcp_service
@@ -208,6 +209,9 @@ def open_studio(python=None, bridge=None, popen=None):
         bridge = bridge or mcp_service._get_bridge_path()
     env = dict((k, v) for k, v in os.environ.items() if k not in _CHILD_ENV_DROP)
     env['PYTHONIOENCODING'] = 'utf-8'
+    here = getattr(sys.modules.get('pyrevit'), '__file__', None)     # <home>/pyrevitlib/pyrevit/__init__.py
+    if here:                    # its WebView2 files draw the window
+        env['T3LAB_PYREVIT_HOME'] = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(here))))
     kwargs = {'creationflags': _CREATE_NO_WINDOW} if os.name == 'nt' else {}
     with io.open(os.devnull, 'wb') as sink:
         return (popen or subprocess.Popen)(

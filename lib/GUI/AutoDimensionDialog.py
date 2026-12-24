@@ -44,6 +44,7 @@ from Autodesk.Revit.DB import (
 from Autodesk.Revit.DB.Structure import StructuralType
 from pyrevit import revit, forms, script
 from GUI.WPF_Base import T3WPFWindow
+from Services.workset_naming import natural_sort_key
 from GUI.T3Dialog import show_error, show_info, show_warning
 from Snippets._units import project_length_unit, paper_unit
 
@@ -272,6 +273,14 @@ class AutoDimensionWindow(T3WPFWindow):
 
     # ── Populate DimensionType combobox ──────────────────────────────────
 
+    @staticmethod
+    def _dim_type_name(dim_type):
+        try:
+            param = dim_type.get_Parameter(BuiltInParameter.ALL_MODEL_TYPE_NAME)
+            return param.AsString() if param and param.AsString() else dim_type.Name
+        except Exception:
+            return "Type {}".format(element_id_int(dim_type.Id))
+
     def _populate_dim_types(self):
         try:
             all_types = FilteredElementCollector(self.doc)\
@@ -286,6 +295,7 @@ class AutoDimensionWindow(T3WPFWindow):
                         self._dim_types.append(dt)
                 except Exception:
                     pass
+            self._dim_types.sort(key=lambda t: natural_sort_key(self._dim_type_name(t)))
 
             self.cmb_dim_type.Items.Clear()
             try:
@@ -293,11 +303,7 @@ class AutoDimensionWindow(T3WPFWindow):
             except Exception:
                 pass
             for dt in self._dim_types:
-                try:
-                    param = dt.get_Parameter(BuiltInParameter.ALL_MODEL_TYPE_NAME)
-                    name = param.AsString() if param and param.AsString() else dt.Name
-                except Exception:
-                    name = "Type {}".format(element_id_int(dt.Id))
+                name = self._dim_type_name(dt)
                 self.cmb_dim_type.Items.Add(name)
                 try:
                     self.cmb_check_dim_type.Items.Add(name)
@@ -334,7 +340,7 @@ class AutoDimensionWindow(T3WPFWindow):
             views = sorted(
                 [v for v in all_views
                  if not v.IsTemplate and v.ViewType in plan_types],
-                key=lambda v: (v.Name, str(v.ViewType))
+                key=lambda v: (natural_sort_key(v.Name), str(v.ViewType))
             )
             self._views = _view_labels(views)
             self.lst_views.Items.Clear()

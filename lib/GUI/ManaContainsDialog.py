@@ -27,6 +27,7 @@ import System.Windows
 
 from pyrevit import revit, DB, forms
 from GUI.WPF_Base import T3WPFWindow
+from Services.workset_naming import natural_sort_key
 from GUI.T3Dialog import confirm, show_error, show_info, show_warning
 from Snippets import param_values
 from Snippets._compat import committed
@@ -1362,7 +1363,10 @@ class ManaContainsWindow(T3WPFWindow):
         ft = self.tab1_sp_search.Text.lower() if self.tab1_sp_search.Text else ""
         hide = bool(self.tab1_sp_hide.IsChecked)
         
-        for item in self.t1_spatial_items:
+        # Sorted for display only: Find gives an element that sits in two rooms to
+        # the first one of t1_spatial_items.
+        for item in sorted(self.t1_spatial_items,
+                           key=lambda i: natural_sort_key(i.display_name)):
             if hide and not item.is_selected: continue
             if ft and ft not in item.display_name.lower(): continue
             
@@ -1568,19 +1572,23 @@ class ManaContainsWindow(T3WPFWindow):
             self.t1_sort_key = key
             self.t1_sort_ascending = True
             
-        # Perform sort
-        if key == "category":
-            self.t1_result_groups.sort(key=lambda g: g.category_name, reverse=not self.t1_sort_ascending)
-        elif key == "family":
-            self.t1_result_groups.sort(key=lambda g: g.family_name, reverse=not self.t1_sort_ascending)
-        elif key == "type":
-            self.t1_result_groups.sort(key=lambda g: g.type_name, reverse=not self.t1_sort_ascending)
-        elif key == "define":
-            self.t1_result_groups.sort(key=lambda g: g.get_define_value(self.t1_define_params, self.t1_define_separator), reverse=not self.t1_sort_ascending)
-        elif key == "count":
-            self.t1_result_groups.sort(key=lambda g: g.count, reverse=not self.t1_sort_ascending)
-            
+        self._t1_sort_groups()
         self._t1_ref_res()
+
+    def _t1_sort_groups(self):
+        """Category, family, type, room; then the column whose header was clicked."""
+        define = lambda g: natural_sort_key(
+            g.get_define_value(self.t1_define_params, self.t1_define_separator))
+        self.t1_result_groups.sort(key=lambda g: (
+            natural_sort_key(g.category_name), natural_sort_key(g.family_name),
+            natural_sort_key(g.type_name), natural_sort_key(g.spatial_item.display_name)))
+        key = {"category": lambda g: natural_sort_key(g.category_name),
+               "family": lambda g: natural_sort_key(g.family_name),
+               "type": lambda g: natural_sort_key(g.type_name),
+               "define": define,
+               "count": lambda g: g.count}.get(self.t1_sort_key)
+        if key is not None:
+            self.t1_result_groups.sort(key=key, reverse=not self.t1_sort_ascending)
 
     def _t1_reset(self, s, e):
         for item in self.t1_spatial_items: item.is_selected = False
@@ -1656,6 +1664,7 @@ class ManaContainsWindow(T3WPFWindow):
             
             self.t1_all_groups = list(groups.values())
             self.t1_result_groups = list(groups.values())
+            self._t1_sort_groups()
             self._t1_ref_res()
             self._t1_ucards()
             

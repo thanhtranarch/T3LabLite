@@ -40,19 +40,11 @@ _PREF_VISION  = ("sonnet", "opus", "fable", "haiku")   # capable-first for image
 _PREF_FAST    = ("haiku", "sonnet")                    # latency-first for classify calls
 _PREF_QUALITY = ("opus", "fable", "sonnet", "haiku")   # Opus-parity mode
 
-# Extended-thinking config for agent turns (agents.extended_thinking).
-#
-# Adaptive thinking ("type": "adaptive") is the current-generation format —
-# required (not just preferred) on Claude Opus 4.7/4.8, Sonnet 5 and Fable 5,
-# which reject the older "enabled"/budget_tokens shape with a 400. It is also
-# accepted on Opus 4.6 / Sonnet 4.6. Some older-but-still-served models (e.g.
-# Opus 4.5, Sonnet 4.5) only understand the legacy "enabled"+budget_tokens
-# shape and 400 on "adaptive" instead. Since models are resolved live from
-# /v1/models with no hardcoded whitelist (see module docstring), we can't
-# know in advance which shape a given account's selected model wants — try
-# adaptive first (the modern default for every current-generation model) and
-# fall back to the legacy shape only if the API rejects it. The outcome is
-# cached per-model so the fallback round-trip only happens once.
+# Extended thinking for agent turns (agents.extended_thinking). "adaptive" is required
+# by current models (Opus 4.7+, Sonnet 5, Fable 5 reject budget_tokens with a 400);
+# older ones (Opus 4.5, Sonnet 4.5) accept only "enabled" + budget_tokens. Models come
+# live from /v1/models, so try adaptive first, fall back when the API rejects it, and
+# cache the outcome per model.
 _THINK_BUDGET = 3000
 _THINK_EFFORT = "high"
 _THINK_BETA   = "interleaved-thinking-2025-05-14"   # legacy-mode only; GA (no header needed) on 4.6+ adaptive thinking

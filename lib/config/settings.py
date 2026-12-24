@@ -453,9 +453,7 @@ class T3LabAISettings(object):
             s['username'] = username
         return self._update(_m)
 
-    # ------------------------------------------------------------------
-    # Knowledge directories (RAG sources)
-    # ------------------------------------------------------------------
+    # ── Knowledge directories (RAG sources) ──
 
     def get_knowledge_dirs(self):
         """Return the list of user-added knowledge directories."""
@@ -487,9 +485,7 @@ class T3LabAISettings(object):
             s.setdefault('knowledge', {})[key] = value
         return self._update(_m)
 
-    # ------------------------------------------------------------------
-    # Multi-agent switches
-    # ------------------------------------------------------------------
+    # ── Multi-agent switches ──
 
     def is_multi_agent_enabled(self):
         """Kill switch for the specialist dispatcher (default on)."""
@@ -616,9 +612,7 @@ class T3LabAISettings(object):
             lang = 'auto'
         return self.set_agent_option('reply_language', lang)
 
-    # ------------------------------------------------------------------
-    # Personal instructions (user level, every chat + every project)
-    # ------------------------------------------------------------------
+    # ── Personal instructions (user level, every chat + every project) ──
 
     def get_user_instructions(self):
         """The user's personal instructions ('' when none).
@@ -677,9 +671,7 @@ class T3LabAISettings(object):
             s.setdefault('agents', {})[key] = value
         return self._update(_m)
 
-    # ------------------------------------------------------------------
-    # Skills
-    # ------------------------------------------------------------------
+    # ── Skills ──
 
     def get_disabled_skills(self):
         """Return the list of skill ids the user switched off."""
@@ -695,9 +687,7 @@ class T3LabAISettings(object):
                 items.remove(skill_id)
         return self._update(_m)
 
-    # ------------------------------------------------------------------
-    # Active project
-    # ------------------------------------------------------------------
+    # ── Active project ──
 
     def get_active_project(self):
         """Return the active project id, or None."""
@@ -709,9 +699,7 @@ class T3LabAISettings(object):
             s['active_project'] = project_id
         return self._update(_m)
 
-    # ------------------------------------------------------------------
-    # AI Mode (Tool Copilot & Augmented Features)
-    # ------------------------------------------------------------------
+    # ── AI Mode (Tool Copilot & Augmented Features) ──
 
     def is_ai_mode_enabled(self):
         """Return True if global AI Mode is enabled."""

@@ -525,8 +525,8 @@ class ConnectFeedbackTests(_TempHome):
 
     def test_hand_written_multiline_toml(self):
         path = os.path.join(self.dir, '.codex', 'config.toml')
-        _write(path, ('[mcp_servers.t3lab-revit]\ncommand = "{}"\nargs = [\n  "-E",\n'
-                      '  "{}",\n  "48884",\n  "--agent=codex",\n]\n').format(
+        _write(path, ('[mcp_servers.t3lab-revit]\ncommand = \'{}\'\nargs = [\n  "-E",\n'
+                      '  \'{}\',\n  "48884",\n  "--agent=codex",\n]\n').format(
                           self.py, self.dir + '/gone.py').encode('utf-8'))
         status = M.MCPService.client_status('chatgpt')
         self.assertTrue(status['configured'])

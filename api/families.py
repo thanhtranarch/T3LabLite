@@ -143,13 +143,11 @@ class handler(BaseHTTPRequestHandler):
             "lastUpdated": "2024-12-24T00:00:00Z"
         }
 
-        # Set response headers
         self.send_response(200)
         self.send_header('Content-type', 'application/json')
         self.send_header('Access-Control-Allow-Origin', '*')  # Enable CORS
         self.end_headers()
 
-        # Send response
         self.wfile.write(json.dumps(families_data, indent=2).encode())
 
         return

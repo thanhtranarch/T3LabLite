@@ -423,7 +423,6 @@ class PatternCompiler(object):
         for fr in fr_collector:
             fr_name = DB.Element.Name.__get__(fr)
             if fr_name == name:
-                # Update existing
                 if HOST_APP and HOST_APP.is_newer_than(2018):
                     fr.ForegroundPatternId = pattern_id
                 else:

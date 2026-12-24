@@ -132,9 +132,7 @@ def mep_category(key):
     raise KeyError(key)
 
 
-# ═══════════════════════════════════════════════════════════════════════════
-# SMALL HELPERS
-# ═══════════════════════════════════════════════════════════════════════════
+# ── SMALL HELPERS ──
 
 def parse_number(text, default, minimum=None, maximum=None):
     """Read a number typed by the user; `default` when empty/invalid/out of range.
@@ -192,9 +190,7 @@ def beam_height_for_width(width_mm):
     return int(width_mm * 2)
 
 
-# ═══════════════════════════════════════════════════════════════════════════
-# COLLINEAR MERGE
-# ═══════════════════════════════════════════════════════════════════════════
+# ── COLLINEAR MERGE ──
 
 def merge_collinear(segs, gap_tol=MERGE_TOL, parallel_tol=PARALLEL_TOL):
     """Join collinear pieces that touch, overlap or leave a gap <= gap_tol.
@@ -248,9 +244,7 @@ def merge_collinear(segs, gap_tol=MERGE_TOL, parallel_tol=PARALLEL_TOL):
     return result
 
 
-# ═══════════════════════════════════════════════════════════════════════════
-# PARALLEL PAIRS -> CENTERLINES (walls, beams, double-line ducts/trays)
-# ═══════════════════════════════════════════════════════════════════════════
+# ── PARALLEL PAIRS -> CENTERLINES (walls, beams, double-line ducts/trays) ──
 
 def find_parallel_pairs(segs, max_sep=MAX_WALL_THICKNESS, min_sep=TOL,
                         min_overlap=0.2, same_side_tol=None):
@@ -427,9 +421,7 @@ def group_by_size(items, size_of, step_mm=1):
     return groups
 
 
-# ═══════════════════════════════════════════════════════════════════════════
-# OUTLINES — chain loose edges into closed loops
-# ═══════════════════════════════════════════════════════════════════════════
+# ── OUTLINES — chain loose edges into closed loops ──
 
 class _NodeIndex(object):
     """Snap points closer than `tol` to one shared node (grid hashing)."""
@@ -649,9 +641,7 @@ def _circumcenter(a, b, c):
     return (ux, uy)
 
 
-# ═══════════════════════════════════════════════════════════════════════════
-# POLYGONS
-# ═══════════════════════════════════════════════════════════════════════════
+# ── POLYGONS ──
 
 def polygon_area(poly):
     """Signed area (counter-clockwise > 0)."""
@@ -841,9 +831,7 @@ def dedupe_polygons(polys, tol=TOL * 5):
     return kept
 
 
-# ═══════════════════════════════════════════════════════════════════════════
-# COLUMN FOOTPRINTS
-# ═══════════════════════════════════════════════════════════════════════════
+# ── COLUMN FOOTPRINTS ──
 
 def _simplify(poly, tol=TOL):
     """Drop repeated and collinear vertices."""
@@ -963,9 +951,7 @@ def footprint_type_name(fp, step_ft, size_unit=None):
     return "{}x{}{}".format(unit.text(w), unit.text(d), tag)
 
 
-# ═══════════════════════════════════════════════════════════════════════════
-# GRIDS
-# ═══════════════════════════════════════════════════════════════════════════
+# ── GRIDS ──
 
 def collapse_axis_lines(segs, min_len=0.0, angle_tol=math.radians(0.5), offset_tol=TOL * 3):
     """One line per CAD axis: collinear pieces (dashed axes) become one line

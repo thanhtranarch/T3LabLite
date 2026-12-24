@@ -620,7 +620,6 @@ def init_cpython_paths():
     if ext_lib not in sys.path:
         sys.path.insert(0, ext_lib)
 
-    # Prepend existing candidates to sys.path
     for c in reversed(candidates):
         if os.path.exists(c) and c not in sys.path:
             sys.path.insert(0, c)

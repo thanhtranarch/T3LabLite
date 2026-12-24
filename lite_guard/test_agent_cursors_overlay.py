@@ -1030,7 +1030,7 @@ def settings_window(options, enabled=False, studio=lambda: None):
     """The window class on stand-in controls (the XAML itself needs WPF)."""
     import GUI.AgentCursorsDialog as SD
     win = SD.AgentCursorsSettingsWindow.__new__(SD.AgentCursorsSettingsWindow)
-    for name in ['chk_enabled', 'btn_ok', 'card_options', 'studio_status'] + [
+    for name in ['chk_enabled', 'btn_ok', 'studio_status'] + [
             'opt_' + n for n, _k, _d in AC.OPTIONS]:
         setattr(win, name, Fake())
     win.opt_future = None
@@ -1065,8 +1065,6 @@ def test_settings_window():
     check('each option ticked as saved',
           dict((n, b.IsChecked) for n, b in win._boxes.items()) == options
           and all(b.IsEnabled is True for b in win._boxes.values()))
-    check('the card of a ticked feature is inked, like a ticked format in BatchOut',
-          win.card_options.BorderBrush == 'T3.Ink')
     win.opt_bar.IsChecked = False
     win.option_clicked(None, None)
     check('Show bar unticked: what is on the bar greys out and keeps its tick',
@@ -1077,9 +1075,9 @@ def test_settings_window():
     check('Turn On returns every option and the switch', win.result == want, win.result)
     win.chk_enabled.IsChecked = False
     win.option_clicked(None, None)
-    check('feature unticked: every option greys out and keeps its tick, the card loses its ink',
+    check('feature unticked: every option greys out and keeps its tick',
           all(b.IsEnabled is False for b in win._boxes.values())
-          and win.opt_model.IsChecked is options['model'] and win.card_options.BorderBrush == 'T3.Border')
+          and win.opt_model.IsChecked is options['model'])
     check('saving it unticked turns the feature off, options as they were',
           win.values() == dict(want, enabled=False))
     win.cancel_clicked(None, None)

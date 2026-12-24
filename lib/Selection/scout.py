@@ -26,15 +26,10 @@ def _eid_value(element_id):
         return element_id.IntegerValue   # Revit 2023 and earlier
 
 
-# ─── Levels + grids (cached per document) ─────────────────────────────────────
-# The datums every placement / filter / dimension request leans on. Without
-# them in the live context the agent spent its first round-trip of almost any
-# "on Level 2" / "between grids A and C" request calling list_levels. They
-# change rarely, so they are read ONCE per document and kept: the cache is
-# keyed by document (switching models re-reads), dropped when the assistant
-# itself changes the model (invalidate_datums), and re-read after a TTL so an
-# edit the user makes by hand in Revit still shows up. A turn inside the TTL
-# costs nothing at all.
+# ─── Levels + grids (cached per document) ───
+# In the live context so "on Level 2" / "between grids A and C" needs no list_levels
+# round-trip. Dropped when the assistant changes the model (invalidate_datums) and
+# re-read after a TTL to pick up the user's own edits.
 
 _FT_TO_M = 0.3048
 

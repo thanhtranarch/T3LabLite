@@ -95,9 +95,7 @@ class AIModeBridge(object):
         self._cache_lock = threading.Lock()
         self._initialized = True
 
-    # ------------------------------------------------------------------
-    # Settings & Availability
-    # ------------------------------------------------------------------
+    # ── Settings & Availability ──
 
     def get_settings(self):
         """Get T3LabAISettings singleton instance."""
@@ -164,9 +162,7 @@ class AIModeBridge(object):
             "label": display if is_avail else "AI Offline ({})".format(display_name)
         }
 
-    # ------------------------------------------------------------------
-    # Prompt & Completion Execution
-    # ------------------------------------------------------------------
+    # ── Prompt & Completion Execution ──
 
     def ask(self, prompt, system_prompt=None, max_tokens=1000, **kwargs):
         """Execute a text prompt against the active LLM provider.
@@ -259,9 +255,7 @@ class AIModeBridge(object):
 
         return None
 
-    # ------------------------------------------------------------------
-    # Asynchronous Helper
-    # ------------------------------------------------------------------
+    # ── Asynchronous Helper ──
 
     def run_async(self, worker_func, on_done=None, on_error=None):
         """Run worker_func in a background thread and safely call on_done on finish.
@@ -286,9 +280,7 @@ class AIModeBridge(object):
         t.start()
         return t
 
-    # ------------------------------------------------------------------
-    # Result Caching
-    # ------------------------------------------------------------------
+    # ── Result Caching ──
 
     def get_cache(self, key):
         with self._cache_lock:
@@ -305,5 +297,4 @@ class AIModeBridge(object):
             self._cache[key] = (value, time.time() + ttl_seconds)
 
 
-# Global singleton instance
 ai_bridge = AIModeBridge()

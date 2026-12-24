@@ -34,6 +34,7 @@ from System import Uri, UriKind
 
 from pyrevit import revit, DB, forms
 from GUI.WPF_Base import T3WPFWindow
+from Services.workset_naming import natural_sort_key
 from GUI.T3Dialog import show_error, show_warning
 from Autodesk.Revit.DB import (
     BuiltInParameter, ViewSheet, View,
@@ -206,7 +207,7 @@ class ParameterSelectorDialog(T3WPFWindow):
         all_params['Time'] = ParameterItem('Time', 'Time', False)
 
         # Add to available list
-        for param in all_params.values():
+        for param in sorted(all_params.values(), key=lambda p: natural_sort_key(p.DisplayName)):
             self.available_params.Add(param)
 
     def _get_sample_element(self):
@@ -287,7 +288,10 @@ class ParameterSelectorDialog(T3WPFWindow):
         """Remove selected parameters from selected list back to available."""
         selected_items = list(self.list_selected.SelectedItems)
         for item in selected_items:
-            self.available_params.Add(item)
+            key = natural_sort_key(item.DisplayName)
+            index = sum(1 for p in self.available_params
+                        if natural_sort_key(p.DisplayName) < key)
+            self.available_params.Insert(index, item)
             self.selected_params.Remove(item)
         self.update_preview(sender, e)
 

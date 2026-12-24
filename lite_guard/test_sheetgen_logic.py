@@ -19,6 +19,7 @@ PATH = Path(__file__).resolve().parents[1] / 'lib/GUI/SheetGenDialog.py'
 sys.path.insert(0, str(PATH.parents[1]))
 from Snippets import _units as U  # noqa: E402  (pure Python)
 from Snippets import sheetgen as SG  # noqa: E402  (Revit through SG.api())
+from Services.workset_naming import natural_sort_key  # noqa: E402
 from t3dialog_stub import t3_dialogs  # noqa: E402
 STATUS = NS(Uninitialized='Uninitialized', Started='Started', Committed='Committed',
             RolledBack='RolledBack', Pending='Pending')
@@ -95,7 +96,7 @@ class SheetGenTests(unittest.TestCase):
                      project_length_unit=U.project_length_unit, paper_unit=U.paper_unit,
                      MILLIMETERS=U.MILLIMETERS, DEFAULT_OFFSET_MM=1000.0,
                      DEFAULT_STRIP_MM=70.0, short_error=str,
-                     to_items_source=list)
+                     to_items_source=list, natural_sort_key=natural_sort_key)
         tree = ast.parse(PATH.read_text(encoding='utf-8'))
         tree.body = [n for n in tree.body if isinstance(n, (ast.ClassDef, ast.FunctionDef))]
         exec(compile(tree, str(PATH), 'exec'), scope)

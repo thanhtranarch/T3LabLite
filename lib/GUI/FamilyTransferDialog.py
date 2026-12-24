@@ -15,6 +15,7 @@ import os
 from GUI.TransferShell import (TransferRow, TransferWindow, as_bool, open_transfer, plural,
                                presence)
 from GUI.WPF_Base import to_items_source
+from Services.workset_naming import natural_sort_key
 from Snippets import family_transfer as ft
 
 
@@ -153,7 +154,8 @@ class FamilyTransferDialog(TransferWindow):
             self.dg_types.ItemsSource = to_items_source([])
         else:
             self.txt_types_family.Text = u"{} · {}".format(row.name, plural(len(row.types), "type"))
-            self.dg_types.ItemsSource = to_items_source(row.types)
+            self.dg_types.ItemsSource = to_items_source(
+                sorted(row.types, key=lambda t: natural_sort_key(t.name)))
         self.sync_header_checkbox(self.chk_all_dg_types, self.dg_types, "is_selected")
 
     def _items_changed(self):

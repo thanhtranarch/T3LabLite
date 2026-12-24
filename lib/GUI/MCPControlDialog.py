@@ -407,7 +407,6 @@ class MCPControlWindow(T3WPFWindow):
         self._doc_indicator = self.FindName('active_doc_indicator')
         self._doc_label     = self.FindName('active_doc_label')
 
-        # Manual Config tab
         self.config_box          = self.FindName('config_box')
         self.copy_btn            = self.FindName('copy_btn')
         self._copy_status        = self.FindName('copy_status_label')
@@ -1337,7 +1336,7 @@ class MCPControlWindow(T3WPFWindow):
             self._agents_say('Agent Studio did not start: {} — click Connect on the first '
                              'tab, then try again.'.format(ex), 'T3.Danger.Accent')
             return
-        self._agents_say('Agent Studio opens in your browser. Close this window so the '
+        self._agents_say('Agent Studio opens in its own window. Close this window so the '
                          'agents can use Revit.', 'T3.Success.Accent')
 
     @staticmethod

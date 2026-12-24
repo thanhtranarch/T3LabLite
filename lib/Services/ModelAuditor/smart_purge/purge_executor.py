@@ -46,7 +46,6 @@ class PurgeExecutor(object):
         self.failed_items = []
         self.stopped = False
         
-        # Create transaction group for undo
         tg = TransactionGroup(self.doc, "T3Lab: Smart Purge")
         
         try:
@@ -54,7 +53,6 @@ class PurgeExecutor(object):
             total_items = sum(len(cat.unused_items) for cat in categories_to_purge)
             current_item = 0
             
-            # Process each category
             for category in categories_to_purge:
                 if not category.unused_items:
                     continue
@@ -67,7 +65,6 @@ class PurgeExecutor(object):
                     self.stopped = True     # finished categories stay, as one undo step
                     break
                 
-                # Delete items in this category
                 deleted, failed = self.delete_category_items(
                     category.name,
                     category.unused_items
@@ -124,7 +121,6 @@ class PurgeExecutor(object):
         deleted = []
         failed = []
         
-        # Create transaction for this category
         t = Transaction(self.doc, "T3Lab: Purge {}".format(category_name))
         
         try:
@@ -152,7 +148,6 @@ class PurgeExecutor(object):
                         # Simulate success - just count what WOULD be deleted
                         deleted.append(item)
                     else:
-                        # ACTUALLY DELETE
                         deleted_ids = self.doc.Delete(element_id)
                         
                         if deleted_ids and deleted_ids.Count > 0:

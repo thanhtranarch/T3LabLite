@@ -34,6 +34,7 @@ from System.Windows.Threading import DispatcherTimer
 
 from pyrevit import forms
 from GUI.WPF_Base import T3WPFWindow, to_items_source
+from Services.workset_naming import natural_sort_key
 from Intelligence.family_schema import (
     CATEGORY_TABLE, SUPPORTED_CATEGORIES, build_system_prompt, color_hex,
     generate_family_schema, material_parameter_name, parse_color, schema_summary,
@@ -83,9 +84,7 @@ from FamilyGen import guidance as family_guidance
 from FamilyGen import preview_mesh
 from FamilyGen import proposals as family_proposals
 
-# ==============================================================================
-# CONSTANTS
-# ==============================================================================
+# ── CONSTANTS ──
 SCL = 1.0 / 304.8
 _PREVIEW_DEBOUNCE_MS = 600
 MAX_DETAIL_CURVES = 150
@@ -410,9 +409,7 @@ _CAT_HINTS = [
 ]
 
 
-# ==============================================================================
-# HELPER CLASSES / FUNCTIONS
-# ==============================================================================
+# ── HELPER CLASSES / FUNCTIONS ──
 
 from Snippets._compat import clr_namespace   # per-load .NET type name (CLAUDE.md rule 5)
 from Snippets.revit_handlers import load_family, silence_warnings
@@ -569,9 +566,7 @@ DISCIPLINES       = _DISCIPLINES
 CATEGORY_TEMPLATES = _CATEGORY_TEMPLATES
 
 
-# ==============================================================================
-# COMBINED DIALOG
-# ==============================================================================
+# ── COMBINED DIALOG ──
 
 class FamilyCreatorDialog(T3WPFWindow):
     AI_TOOL = "FamiGen"
@@ -685,7 +680,6 @@ class FamilyCreatorDialog(T3WPFWindow):
             if panel_json:
                 panel_json.Visibility = WinVis.Visible if mode == 'json' else WinVis.Collapsed
             
-            # Sync button checked status
             mode_cad = self.FindName('mode_cad') or getattr(self, 'mode_cad', None)
             mode_json = self.FindName('mode_json') or getattr(self, 'mode_json', None)
             if mode_cad:
@@ -727,8 +721,8 @@ class FamilyCreatorDialog(T3WPFWindow):
     def _init_cad_files(self):
         collector = FilteredElementCollector(self._doc).OfClass(ImportInstance)
         self.cad_file_combo.Items.Add("<All Imported CAD Files>")
-        for inst in collector:
-            name = self._get_cad_name(inst)
+        named = [(self._get_cad_name(inst), inst) for inst in collector]
+        for name, inst in sorted(named, key=lambda pair: natural_sort_key(pair[0])):
             self._cad_instances.append(inst)
             self.cad_file_combo.Items.Add(name)
         if self._cad_instances:
@@ -1076,7 +1070,7 @@ class FamilyCreatorDialog(T3WPFWindow):
         walk(geom, 0)
 
         items = []
-        for data in sorted(found.values(), key=lambda d: d['name']):
+        for data in sorted(found.values(), key=lambda d: natural_sort_key(d['name'])):
             items.append(BlockItem(
                 data['name'], len(data['curves']), data['count'], data['curves'],
                 layer_level=data.get('layer', ""),
@@ -2858,9 +2852,7 @@ class FamilyCreatorDialog(T3WPFWindow):
         self.toggle_all_rows(self.blocks_grid, "IsSelected", sender.IsChecked)
 
 
-# ==============================================================================
-# ENTRY POINTS
-# ==============================================================================
+# ── ENTRY POINTS ──
 
 def show_family_creator(revit_doc, revit_app, initial_mode='cad'):
     FamilyCreatorDialog(revit_doc, revit_app, initial_mode).ShowDialog()

@@ -201,9 +201,7 @@ class ManaSelectWindow(T3WPFWindow):
         self._loading = False
         self._reload_explore()
 
-    # =========================================================================
-    # SETUP
-    # =========================================================================
+    # ── SETUP ──
     def _res(self, key):
         """Resource T3 theo tên chuẩn dot-notation, không bao giờ ném (luật 21)."""
         try:
@@ -290,13 +288,11 @@ class ManaSelectWindow(T3WPFWindow):
         # _wire_window_controls() — nối tay thêm một lần nữa làm Maximize toggle
         # hai nhịp và trở thành no-op.
 
-        # Query bar
         self.cbo_explore_scope.SelectionChanged += self._on_explore_query_changed
         self.cbo_explore_filter.SelectionChanged += self._on_explore_query_changed
         self.cbo_explore_group.SelectionChanged += self._on_explore_group_changed
         self.txt_explore_search.TextChanged += self._on_explore_search_changed
 
-        # Action bar
         self.btn_explore_refresh.Click += self._on_explore_refresh
         self.btn_explore_pick.Click += self._on_explore_pick
         self.btn_explore_zoom.Click += self._on_explore_zoom
@@ -306,13 +302,11 @@ class ManaSelectWindow(T3WPFWindow):
         self.btn_explore_export.Click += self._on_explore_export
         self.btn_explore_delete.Click += self._on_explore_delete
 
-        # Tally strip
         self.btn_explore_all.Click += self._on_check_all
         self.btn_explore_none.Click += self._on_check_none
         self.btn_explore_expand.Click += self._on_explore_expand_all
         self.btn_explore_collapse.Click += self._on_explore_collapse_all
 
-        # Tree
         self.tree_explore.SelectedItemChanged += self._on_explore_node_highlighted
         # Lazy expand: Expanded là routed event nên một handler trên chính
         # TreeView phục vụ mọi node, không phải nối vào từng item.
@@ -322,7 +316,6 @@ class ManaSelectWindow(T3WPFWindow):
         self.tree_explore.PreviewMouseDoubleClick += self._on_tree_double_click
         self.tree_explore.PreviewKeyDown += self._on_tree_key_down
 
-        # Footer
         self.btn_apply.Click += self._on_apply
         self.btn_add_selection.Click += self._on_add_selection
         self.Closed += self._on_closed
@@ -347,9 +340,7 @@ class ManaSelectWindow(T3WPFWindow):
         except Exception:
             pass
 
-    # =========================================================================
-    # TREE BUILDING
-    # =========================================================================
+    # ── TREE BUILDING ──
     def _make_header(self, node, checkable):
         """Header của một hàng: [checkbox] nhãn (đếm).
 
@@ -469,9 +460,7 @@ class ManaSelectWindow(T3WPFWindow):
         state = binding.checkbox.IsChecked
         return state is not None and bool(state)
 
-    # =========================================================================
-    # CHECKBOX STATE
-    # =========================================================================
+    # ── CHECKBOX STATE ──
     def _on_node_checked(self, sender, e):
         binding = getattr(sender, 'Tag', None)
         if not isinstance(binding, _NodeBinding):
@@ -565,9 +554,7 @@ class ManaSelectWindow(T3WPFWindow):
         binding.checkbox.IsChecked = not self._is_ticked(binding)
         self._apply_check(binding)
 
-    # =========================================================================
-    # EXPLORE
-    # =========================================================================
+    # ── EXPLORE ──
     def _reload_explore(self):
         self._run_in_revit(self._reload_explore_impl)
 
@@ -1116,9 +1103,7 @@ class ManaSelectWindow(T3WPFWindow):
         self._set_status('Exported %d element(s) to %s'
                          % (len(rows), os.path.basename(path)))
 
-    # =========================================================================
-    # FOOTER
-    # =========================================================================
+    # ── FOOTER ──
     def _set_all_checks(self, value):
         root = self._explore_binding
         if root is None:
@@ -1169,9 +1154,7 @@ class ManaSelectWindow(T3WPFWindow):
         else:
             self._set_status('Selected %d element(s) in Revit' % len(ids))
 
-    # =========================================================================
-    # WINDOW CHROME
-    # =========================================================================
+    # ── WINDOW CHROME ──
     def _minimize(self, sender, e):
         self.WindowState = WindowState.Minimized
 

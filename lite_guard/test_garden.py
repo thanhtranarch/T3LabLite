@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-"""core/garden.py: the objects in the 3D garden of Agent Studio, and the AI that adds one."""
+"""core/garden.py: the objects in the office of Agent Studio, and the AI that adds one."""
+import contextlib
 import json
 import math
 import os
@@ -25,15 +26,9 @@ class Case(unittest.TestCase):
         self.dir = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.dir, True)
         self.g = G.Garden(self.dir)
-        self.scene('Garden')
-
-    def scene(self, name):
-        with open(os.path.join(self.dir, 'look.json'), 'w') as f:
-            json.dump({'scene': name}, f)
-
     def far(self, item):
         parts = self.g.kind(item['kind'])['parts']
-        return max(math.hypot(item['x'] + x, item['z'] + z)
+        return max(max(abs(item['x'] + x), abs(item['z'] + z))
                    for x, z in G.corners(item, G.footprint(parts)))
 
 
@@ -54,48 +49,63 @@ class GardenTests(Case):
         self.assertRaises(G.GardenError, self.g.move, a['id'], 1)
         self.assertRaises(G.GardenError, self.g.add, 'castle')
 
-    def test_nothing_sticks_out_of_the_island(self):
+    def test_nothing_sticks_out_of_the_room(self):
         """The owner's rule (2026-12-23): the whole object, not only its centre."""
         self.g.make(dict(SWING, parts=[dict(SWING['parts'][0], at=[3, .5, 3], turn=[0, 40, 0])]))
         self.g.clear()
         for kind in list(G.KINDS) + ['swing']:
             for a in range(0, 360, 60):
                 item = self.g.add(kind, 40 * math.sin(a), 40 * math.cos(a), a * 1.3)
-                self.assertLessEqual(self.far(item), G.EDGE + .01, (kind, a))
+                self.assertLessEqual(self.far(item), G.HALF + .01, (kind, a))
                 item = self.g.move(item['id'], size=2.5)
-                self.assertLessEqual(self.far(self.g.move(item['id'], turn=77)), G.EDGE + .01)
+                self.assertLessEqual(self.far(self.g.move(item['id'], turn=77)), G.HALF + .01)
                 self.g.remove(item['id'])
         self.g.clear(start=True)
         for item in self.g.read()['items']:
-            self.assertLessEqual(self.far(item), G.EDGE + .01, item)
+            self.assertLessEqual(self.far(item), G.HALF + .01, item)
 
     def test_a_free_spot_is_free(self):
         for _ in range(6):
             a = self.g.add('chair')
             for x, z, r in G.TAKEN:
                 self.assertGreater(math.hypot(a['x'] - x, a['z'] - z), r)
-        with open(os.path.join(LIB, 'core', 'agent_studio.html'), encoding='utf-8') as f:
-            homes = json.loads(re.search(r'const HOMES=(\[.*?\]\]);', f.read()).group(1)
-                               .replace('[-.', '[-0.'))
-        self.assertEqual([tuple(h) for h in homes], [t[:2] for t in G.TAKEN[4:]])
 
-    def test_the_room_has_its_own_objects(self):
-        n = len(self.g.view()['items'])
-        self.scene('Studio')
-        self.assertEqual((self.g.view()['place'], self.g.view()['edge']), ('Studio', G.HALF))
-        for kind in ('sofa', 'house', 'plant'):
-            for a in range(0, 360, 45):
-                item = self.g.add(kind, 40 * math.sin(a), 40 * math.cos(a), a)
-                ends = G.corners(item, G.footprint(self.g.kind(kind)['parts']))
-                for x, z in ends:
-                    self.assertLessEqual(max(abs(item['x'] + x), abs(item['z'] + z)),
-                                         G.HALF + .01)
-                self.g.remove(item['id'])
-        a = self.g.add('chair')
-        for x, z, r in G.TAKEN_ROOM:
-            self.assertGreater(math.hypot(a['x'] - x, a['z'] - z), r)
-        self.scene('Garden')
-        self.assertEqual(len(self.g.view()['items']), n)
+    def test_the_outdoor_garden_saved_before_is_left_alone(self):
+        with contextlib.closing(self.g._open()) as db:
+            db.execute("INSERT INTO garden VALUES (1, 'old')")
+        self.g.add('chair')
+        with contextlib.closing(self.g._open()) as db:
+            self.assertEqual(db.execute('SELECT data FROM garden WHERE id = 1').fetchone(), ('old',))
+
+    def test_outdoor_objects_saved_before_are_gone(self):
+        with self.g._change() as data:
+            data['items'].append({'id': 99, 'kind': 'pond', 'x': 0, 'z': 0, 'turn': 0, 'size': 1})
+        self.assertNotIn('pond', [i['kind'] for i in self.g.view()['items']])
+
+    def test_objects_of_the_old_small_room_leave_the_new_desks(self):
+        a, b = self.g.add('plant', 4.6, 3.4), self.g.add('chair', 4.6, 4)
+        with self.g._change() as data:
+            data['items'] = [i for i in data['items'] if i['id'] in (a['id'], b['id'])]
+            data['items'][0].update(x=-7.2, z=7.3)
+        with self.g._change() as data:
+            data['items'][0].update(x=-7.2, z=7.3)
+            del data['office']
+        moved, kept = self.g.read()['items']
+        for x, z, r in G.TAKEN:
+            self.assertGreaterEqual(math.hypot(moved['x'] - x, moved['z'] - z), r)
+        self.assertEqual((kept['x'], kept['z']), (4.6, 4))
+
+    def test_the_page_and_the_objects_agree_on_the_office(self):
+        with open(os.path.join(LIB, 'core', 'agent_studio.html'), encoding='utf-8') as f:
+            page = f.read()
+        solid = page[page.index('const SOLID='):]
+        boxes = [[float(n) for n in m] for m in re.findall(
+            r'\[(-?[\d.]+),(-?[\d.]+),(-?[\d.]+),(-?[\d.]+)\]', solid[:solid.index(']];') + 2])]
+        self.assertGreater(len(boxes), 8)
+        for a, b, c, d in boxes:                # the middle of each large piece is taken
+            if min(b - a, d - c) > 1:
+                x, z = (a + b) / 2, (c + d) / 2
+                self.assertTrue(any(math.hypot(x - p, z - q) < r for p, q, r in G.TAKEN), (x, z))
 
     def test_what_an_ai_sends_is_data_within_limits(self):
         made = self.g.make(json.loads(json.dumps(SWING)))
@@ -113,7 +123,7 @@ class GardenTests(Case):
         self.assertEqual(self.g.make(SWING, replace=a['id'])['id'], a['id'])
         self.g.forget('swing')
         self.assertNotIn('swing', [i['kind'] for i in self.g.read()['items']])
-        self.assertRaises(G.GardenError, self.g.forget, 'tree')
+        self.assertRaises(G.GardenError, self.g.forget, 'chair')
 
     def test_tool(self):
         out = G.tool({'action': 'make', 'object': SWING}, self.g)
@@ -123,7 +133,7 @@ class GardenTests(Case):
 
 
 class StudioTests(Case):
-    """Agent Studio > Garden: by hand, and asked from an AI."""
+    """Agent Studio > Objects: by hand, and asked from an AI."""
 
     def setUp(self):
         Case.setUp(self)

@@ -201,18 +201,11 @@ def _find_python_executable():
     return 'python' if is_windows else 'python3'
 
 
-# ─── Cross-engine server detection ─────────────────────────────────────────────
-# pyRevit runs startup.py and `#! python3` pushbuttons in DIFFERENT Python
-# engines inside ONE Revit process (IronPython vs CPython). core/server.py
-# anchors its singleton on the AppDomain as a Python object, which cannot cross
-# that boundary: the other engine receives an opaque CLR object it cannot call
-# ("'Object_1$1' object has no attribute 'get_server_stats'"), then happily
-# binds a SECOND port in the same process — one Revit was seen LISTENING on
-# both 48884 and 48885.
-#
-# /health is engine-independent and reports the owning pid, so probing it is
-# the only reliable way to answer "does THIS Revit process already host a
-# server?" regardless of which engine started it.
+# ─── Cross-engine server detection ───
+# startup.py (IronPython) and `#! python3` buttons (CPython) share one Revit process,
+# but core/server.py's AppDomain singleton is opaque to the other engine, which then
+# binds a SECOND port. /health reports the owning pid whatever engine started it, so
+# probing it is the only reliable "does THIS process already host a server?".
 
 SERVER_PORT_MIN, SERVER_PORT_MAX = 48884, 48894
 

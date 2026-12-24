@@ -40,9 +40,7 @@ except ImportError:                                  # pragma: no cover
     openpyxl = None
 
 
-# ════════════════════════════════════════════════════════════════════
-# GENERIC HELPERS
-# ════════════════════════════════════════════════════════════════════
+# ── GENERIC HELPERS ──
 
 class Event(object):
     def __init__(self):
@@ -85,9 +83,7 @@ class Bag(object):
         return None
 
 
-# ════════════════════════════════════════════════════════════════════
-# FAKE REVIT API
-# ════════════════════════════════════════════════════════════════════
+# ── FAKE REVIT API ──
 
 def build_fake_db():
     DB = types.ModuleType('Autodesk.Revit.DB')
@@ -736,9 +732,7 @@ def build_fake_system():
             'Microsoft': Microsoft, 'Microsoft.Win32': Win32}
 
 
-# ════════════════════════════════════════════════════════════════════
-# FAKE WPF CONTROLS + WINDOW
-# ════════════════════════════════════════════════════════════════════
+# ── FAKE WPF CONTROLS + WINDOW ──
 
 class Items(list):
     def Clear(self):
@@ -883,9 +877,7 @@ def make_fake_t3dialog():
     return mod
 
 
-# ════════════════════════════════════════════════════════════════════
-# THE FLOW
-# ════════════════════════════════════════════════════════════════════
+# ── THE FLOW ──
 
 @unittest.skipIf(openpyxl is None, "openpyxl not installed")
 class ManaSchedFlowTest(unittest.TestCase):

@@ -486,7 +486,6 @@ class TestBatchLinkLogic(unittest.TestCase):
 
     def test_item_formatting(self):
         """Test RevitModelItem properties and size formatting."""
-        # Mock item
         class MockItem(object):
             def __init__(self, size):
                 self.file_size = size

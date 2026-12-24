@@ -25,15 +25,10 @@ import re
 import sys
 
 
-# ── STALENESS DETECTOR ───────────────────────────────────────────────────────
-# The CPython engine is PERSISTENT: `sys.modules` survives between clicks, so a
-# module keeps running the bytecode it was first imported with until pyRevit is
-# reloaded. pyRevit renders tracebacks by reading the CURRENT file from disk, so
-# a stale module produces a traceback whose line numbers are real but whose code
-# is not — an error message that no longer exists in the source, pointing at a
-# line that belongs to a different function. That has cost two debugging rounds.
-#
-# Recording the file's mtime AT IMPORT lets any error path say so outright.
+# ── STALENESS DETECTOR ──
+# The CPython engine is persistent: a module keeps its first-imported bytecode, but
+# pyRevit renders tracebacks from the CURRENT file on disk, so a stale module shows
+# line numbers of code that did not run. The mtime at import lets error paths say so.
 try:
     _LOADED_MTIME = os.path.getmtime(os.path.abspath(__file__))
 except Exception:
@@ -551,7 +546,6 @@ class T3WPFWindow(Window):
 
     def load_xaml(self, xaml_source, literal_string=False, handle_esc=True, set_owner=True):
         """Loads XAML and wires named elements + event handlers."""
-        # Read XAML content
         self._sanitize_cache_key = None
         if literal_string:
             xaml_content = xaml_source
@@ -935,7 +929,6 @@ class T3WPFWindow(Window):
                     err_msg,
                     stale_module_note()))
 
-        # Copy essential window properties
         for prop in ('Title', 'Width', 'Height', 'MinWidth', 'MinHeight',
                      'MaxWidth', 'MaxHeight', 'SizeToContent', 'WindowStartupLocation',
                      'WindowStyle', 'AllowsTransparency', 'Background',
@@ -1032,7 +1025,6 @@ class T3WPFWindow(Window):
             except BaseException:
                 pass
 
-        # Move content to self
         try:
             content = loaded_win.Content
             loaded_win.Content = None
@@ -1040,7 +1032,6 @@ class T3WPFWindow(Window):
         except BaseException:
             pass
 
-        # Bind event handlers dynamically
         unresolved = []
         for elem_name, event_name, handler_name in event_bindings:
             try:

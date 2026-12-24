@@ -110,8 +110,8 @@ OPTION_LABELS = {
                         'T3Lab ribbon > Settings > Agent Cursors'),
     'keep': ('Keep bar', 'Keep the bar (folded) on screen between calls instead of '
                          'fading out (the x on the bar turns Agent Cursors off)'),
-    'studio': ('Agent Studio', 'A button on the bar that opens Agent Studio in your browser: the '
-                               'agents at work, their tasks and their colours'),
+    'studio': ('Agent Studio', 'A button on the bar that opens Agent Studio in its own window: '
+                               'the agents at work, their tasks and their colours'),
 }
 NEEDS = {'keep': 'bar', 'studio': 'bar'}    # does nothing without the other one
 
@@ -2821,7 +2821,7 @@ def go_to(target):
 
 
 def open_studio():
-    """HUD button, overlay thread: start Agent Studio in the browser."""
+    """HUD button, overlay thread: start Agent Studio in its own window."""
     try:
         from Services.mcp_agent_settings import open_studio as start
         start()

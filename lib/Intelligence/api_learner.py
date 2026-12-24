@@ -42,25 +42,20 @@ class RevitAPILearner(object):
         """
         self.revit_version = int(revit_version)
 
-        # Set cache directory
         if cache_dir is None:
             cache_dir = os.path.join(os.path.expanduser('~'), '.t3lab', 'api_cache')
         self.cache_dir = cache_dir
 
-        # Create cache directory if it doesn't exist
         if not os.path.exists(self.cache_dir):
             try:
                 os.makedirs(self.cache_dir)
             except Exception:
                 pass
 
-        # Cache file path
         self.cache_file = os.path.join(self.cache_dir, 'api_compatibility_{}.json'.format(self.revit_version))
 
-        # Load cached API info
         self.api_info = self._load_cache()
 
-        # API documentation base URL
         self.api_docs_url = 'https://www.revitapidocs.com/{}/'.format(self.revit_version)
 
     def _load_cache(self):
@@ -77,7 +72,6 @@ class RevitAPILearner(object):
             except Exception:
                 pass
 
-        # Return default API info
         return self._get_default_api_info()
 
     def _save_cache(self):
@@ -99,7 +93,6 @@ class RevitAPILearner(object):
             'cached_date': datetime.now().strftime('%Y-%m-%d'),
             'learned_from': 'default',
 
-            # Export API compatibility
             'export_api': {
                 'dwg_export': {
                     'signature': 'Export(String folder, String name, ICollection<ElementId> views, DWGExportOptions options)',
@@ -178,7 +171,6 @@ class RevitAPILearner(object):
             main_page = client.DownloadString(Uri(self.api_docs_url))
 
             if main_page:
-                # Mark as learned from web
                 self.api_info['learned_from'] = 'web'
                 self.api_info['last_web_check'] = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
 
@@ -208,7 +200,6 @@ class RevitAPILearner(object):
             try:
                 cached_date = datetime.strptime(self.api_info['cached_date'], '%Y-%m-%d')
                 if datetime.now() - cached_date > timedelta(days=30):
-                    # Try to learn from web
                     return self.learn_from_web()
             except Exception:
                 pass
@@ -275,7 +266,6 @@ class SmartAPIAdapter(object):
             bool: True if export succeeded
         """
         try:
-            # Get signature info
             sig_info = self.learner.get_export_signature('dwg')
 
             if sig_info and sig_info.get('supports_element_id_collection', True):
@@ -357,7 +347,6 @@ class SmartAPIAdapter(object):
             PDFExportOptions: Configured options object
         """
         try:
-            # Check property availability
             pdf_opts = self.learner.api_info.get('pdf_export_options', {})
 
             if hide_ref_planes:

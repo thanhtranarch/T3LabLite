@@ -66,6 +66,7 @@ from Autodesk.Revit.DB import (
     SpatialElementBoundaryLocation,
 )
 from GUI.WPF_Base import T3WPFWindow, to_items_source
+from Services.workset_naming import natural_sort_key
 # Crop offset = model length (project unit); header strip = paper size (mm
 # in a metric project, inches in an imperial one). Read per window.
 from Snippets._units import project_length_unit, paper_unit, MILLIMETERS
@@ -226,7 +227,7 @@ class CreateRoomPlanWindow(T3WPFWindow):
             self._all_rooms.append(RoomItem(r, plan_counts))
 
         # Sort by number
-        self._all_rooms.sort(key=lambda x: x.Number)
+        self._all_rooms.sort(key=lambda x: natural_sort_key(x.Number))
         self.room_datagrid.ItemsSource = to_items_source(self._all_rooms)
         if self._all_rooms:
             self.room_datagrid.SelectedItem = self._all_rooms[0]
@@ -241,7 +242,7 @@ class CreateRoomPlanWindow(T3WPFWindow):
                                (self.cmb_rcp_template, self._rcp_template_map),
                                (self.cmb_elev_template, self._elev_template_map)):
             combo.Items.Add("<None>")
-            for name in sorted(mapping):
+            for name in sorted(mapping, key=natural_sort_key):
                 combo.Items.Add(name)
             combo.SelectedIndex = 0
 
@@ -254,7 +255,7 @@ class CreateRoomPlanWindow(T3WPFWindow):
         """Load all title block types into cmb_titleblock."""
         self._titleblock_map = sg.titleblock_map(doc)  # display_name -> ElementId
 
-        for name in sorted(self._titleblock_map.keys()):
+        for name in sorted(self._titleblock_map, key=natural_sort_key):
             self.cmb_titleblock.Items.Add(name)
         if self._titleblock_map:
             self.cmb_titleblock.SelectedIndex = 0

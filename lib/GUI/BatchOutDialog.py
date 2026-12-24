@@ -8,7 +8,6 @@ Mail: trantienthanh909@gmail.com
 __author__  = "Tran Tien Thanh"
 __title__   = "BatchOut Dialog"
 
-# IMPORT LIBRARIES
 import os
 import sys
 
@@ -51,6 +50,7 @@ from System.Windows.Threading import DispatcherPriority
 
 from pyrevit import revit, DB, UI, forms, script
 from GUI.WPF_Base import T3WPFWindow, to_items_source
+from Services.workset_naming import natural_sort_key
 from GUI.InputLock import ThreadInputLock
 from GUI.T3Dialog import choose, confirm, show_error, show_info, show_warning
 from Autodesk.Revit.DB import (
@@ -105,7 +105,6 @@ try:
 except Exception:
     pass
 
-# DEFINE VARIABLES
 logger = script.get_logger()
 # CPython has no ScriptOutput.GetDefault; safe_output() returns a no-op window.
 try:
@@ -236,7 +235,6 @@ if not HAS_API_LEARNER:
 from Snippets._host import get_revit_version
 REVIT_VERSION = get_revit_version()
 
-# CLASS/FUNCTIONS
 try:
     _Reactive = getattr(forms, 'Reactive', object)
 except Exception:
@@ -820,7 +818,6 @@ class ExportManagerWindow(T3WPFWindow):
 
             self.main_tabs.SelectionChanged += self.tab_changed
 
-            # Auto-save latest setup on any close path
             self.Closing += self._window_closing_save_setup
             self.Closed += self._window_closed_dispose
 
@@ -1384,7 +1381,7 @@ class ExportManagerWindow(T3WPFWindow):
             collector = FilteredElementCollector(self.doc)\
                 .OfClass(ExportDWGSettings)
 
-            for setup in collector:
+            for setup in sorted(collector, key=lambda s: natural_sort_key(s.Name)):
                 try:
                     setup_name = setup.Name if hasattr(setup, 'Name') else "Setup {}".format(eid_value(setup.Id))
                     item = ComboBoxItem()
@@ -2169,7 +2166,7 @@ class ExportManagerWindow(T3WPFWindow):
             # A placeholder sheet has no graphics: every export of it fails.
             sheets = [s for s in sheets_collector
                       if isinstance(s, ViewSheet) and not s.IsPlaceholder]
-            sheets.sort(key=lambda x: x.SheetNumber)
+            sheets.sort(key=lambda x: natural_sort_key(x.SheetNumber))
 
             self.all_sheets = []
             for sheet in sheets:
@@ -2264,7 +2261,7 @@ class ExportManagerWindow(T3WPFWindow):
                     excluded += 1
                     logger.debug("Skipping unreadable view: {}".format(view_ex))
 
-            views.sort(key=lambda x: x.Name)
+            views.sort(key=lambda x: natural_sort_key(x.Name))
             if excluded:
                 logger.debug("Views list: {} exportable, {} internal/system views "
                              "excluded".format(len(views), excluded))

@@ -12,23 +12,12 @@ from __future__ import unicode_literals
 __author__ = "Tran Tien Thanh"
 __title__  = "T3Lab Agent"
 
-# ─── Intent catalogue ──────────────────────────────────────────────────────────
-# Format: intent_name → (category, description, example_phrase)
-# Categories: Export | Tools | Chat
-#
-# Revit element query/create/modify tools are intentionally NOT hand-maintained
-# here as a static list. They used to be (as "Revit Query"/"Revit Create"/
-# "Revit Modify" categories with names like "revit_create_wall"), but that list
-# had drifted out of sync with the real MCP tool registry in core/server.py —
-# e.g. "revit_create_wall" was advertised to every LLM but the actual
-# registered tool is "place_wall", so the model would confidently call a name
-# that always failed with "Tool not implemented". The real, authoritative tool
-# list (name/description/JSON-schema params) is read live from
-# core/server.py's T3LabAIServer and appended to the prompt by whoever calls
-# build_system_prompt() (see script.py's do_nlp(), which appends the live
-# "Local MCP Server Tools" block). _get_mcp_tools()/is_mcp_intent()/
-# get_intent_info() below read that same live registry so this module can
-# never advertise a Revit tool name that doesn't actually exist.
+# ─── Intent catalogue ───
+# intent_name → (category, description, example_phrase); categories: Export | Tools | Chat
+# Revit query/create/modify tools are NOT listed here: a hand-kept list drifted from
+# core/server.py ("revit_create_wall" vs the real "place_wall") and every call failed.
+# _get_mcp_tools() / is_mcp_intent() / get_intent_info() read the live registry, and
+# the caller of build_system_prompt() appends the live tool list.
 
 AVAILABLE_INTENTS = {
     # ── T3Lab Export ──────────────────────────────────────────────────────────

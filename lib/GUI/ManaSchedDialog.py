@@ -47,6 +47,7 @@ from System.Windows.Controls import (ComboBoxItem, DataGridCellInfo, DataGridLen
 from System.Windows.Markup import XamlReader
 
 from GUI.WPF_Base import T3WPFWindow
+from Services.workset_naming import natural_sort_key
 from GUI import T3Dialog
 from Snippets._compat import eid_value, make_eid, short_error
 from Snippets import xlsx_table as xt
@@ -75,9 +76,7 @@ EXCEL_FILTER = ("Excel workbook or Google Drive shortcut (*.xlsx;*.xlsm;*.gsheet
                 "*.xlsx;*.xlsm;*.gsheet|Excel workbook (*.xlsx;*.xlsm)|*.xlsx;*.xlsm")
 
 
-# ============================================================
-# ROW MODELS (plain Python, read through string bridges)
-# ============================================================
+# ── ROW MODELS (plain Python, read through string bridges) ──
 
 class TableRow(object):
     def __init__(self, view, info):
@@ -138,9 +137,7 @@ def _combo_text(combo):
     return str(getattr(item, 'Content', item) or '')
 
 
-# ============================================================
-# MAIN WINDOW
-# ============================================================
+# ── MAIN WINDOW ──
 
 class ManaSchedWindow(T3WPFWindow):
     """Excel Tables page + Schedule Data page. Chrome is wired by T3WPFWindow."""
@@ -168,13 +165,11 @@ class ManaSchedWindow(T3WPFWindow):
         self._range_bounds = None       # (r1, c1, r2, c2) shown in the summary
         self._keep_range_once = False   # Re-read keeps the range of the same sheet
 
-        # navigation + primary action
         self.nav_new.Checked += self._on_nav
         self.nav_tables.Checked += self._on_nav
         self.nav_data.Checked += self._on_nav
         self.btn_primary.Click += self._on_primary
 
-        # New Table page
         self.btn_browse.Click += self._on_browse
         self.btn_open_link.Click += lambda s, e: self._open_source(self.txt_file.Text)
         self.txt_file.KeyDown += self._on_file_key
@@ -188,12 +183,10 @@ class ManaSchedWindow(T3WPFWindow):
         self.txt_name.TextChanged += lambda s, e: self._update_summary()
         self.chk_keep_link.Click += lambda s, e: self._update_summary()
 
-        # Linked Tables page
         self.tbl_search_box.TextChanged += lambda s, e: self._fill_tables()
         self.btn_tbl_reload.Click += self._on_tbl_reload
         self.btn_tbl_unlink.Click += self._on_tbl_unlink
 
-        # Schedule Data page
         self.data_search_box.TextChanged += lambda s, e: self._fill_schedules()
         self.btn_import.Click += self._on_import
         self.btn_apply.Click += self._on_apply
@@ -209,9 +202,7 @@ class ManaSchedWindow(T3WPFWindow):
         self.tab_main.SelectedItem = self.tab_new
         self._sync_primary()
 
-    # ------------------------------------------------------------------
-    # SHARED
-    # ------------------------------------------------------------------
+    # ── SHARED ──
 
     def _status(self, text):
         self.txt_statusbar.Text = text
@@ -281,9 +272,7 @@ class ManaSchedWindow(T3WPFWindow):
         self.toggle_all_rows(self.dg_changes, "is_checked", sender.IsChecked)
         self._count_changes()
 
-    # ------------------------------------------------------------------
-    # EXCEL TABLES — linked list
-    # ------------------------------------------------------------------
+    # ── EXCEL TABLES — linked list ──
 
     def _load_tables(self, recheck=True):
         """`recheck` re-reads every linked workbook (and downloads every Google
@@ -316,6 +305,7 @@ class ManaSchedWindow(T3WPFWindow):
         q = (self.tbl_search_box.Text or '').strip().lower()
         rows = [r for r in self._table_rows
                 if not q or q in r.name.lower() or q in r.source.lower()]
+        rows.sort(key=lambda r: natural_sort_key(r.name))
         self.set_items_source(self.dg_tables, rows)
         self.tbl_empty.Visibility = _visible(not rows)
         if self._table_rows and not rows:
@@ -423,9 +413,7 @@ class ManaSchedWindow(T3WPFWindow):
         self._load_tables(recheck=False)
         self._status("Unlinked {} table(s).".format(n))
 
-    # ------------------------------------------------------------------
-    # EXCEL TABLES — new table form
-    # ------------------------------------------------------------------
+    # ── EXCEL TABLES — new table form ──
 
     def _on_browse(self, sender, e):
         path = self._pick_file("Pick the Excel workbook")
@@ -852,9 +840,7 @@ class ManaSchedWindow(T3WPFWindow):
         self._status("Created {} '{}' — {}{}.".format(
             etr.KIND_LABEL[kind].lower(), view.Name, size, ", linked" if link else ""))
 
-    # ------------------------------------------------------------------
-    # SCHEDULE DATA — schedule list
-    # ------------------------------------------------------------------
+    # ── SCHEDULE DATA — schedule list ──
 
     def _load_schedules(self):
         # Excel-table schedules (New Table page) hold no element rows: keep them out.
@@ -919,9 +905,7 @@ class ManaSchedWindow(T3WPFWindow):
                 T3Dialog.show_warning("Could not open the file.", "Export Complete",
                                       details=short_error(ex), owner=self)
 
-    # ------------------------------------------------------------------
-    # SCHEDULE DATA — import, review, apply
-    # ------------------------------------------------------------------
+    # ── SCHEDULE DATA — import, review, apply ──
 
     def _on_import(self, sender, e):
         path = self._pick_file("Pick the edited workbook")
@@ -976,9 +960,7 @@ class ManaSchedWindow(T3WPFWindow):
                                   owner=self)
 
 
-# ============================================================
-# PUBLIC ENTRY POINT
-# ============================================================
+# ── PUBLIC ENTRY POINT ──
 
 def show_schedule_manager(script_dir, revit_obj):
     """Open the Schedule Manager window modally."""

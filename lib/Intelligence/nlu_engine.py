@@ -53,13 +53,11 @@ _ABBREVS = [
     ("sync param",      "parasync"),
     ("parameter sync",  "parasync"),
     (" ps ",            " parasync "),
-    # Load Family Cloud
     ("load family cloud","loadfamilycloud"),
     ("load fam cloud",  "loadfamilycloud"),
     ("tai family cloud","loadfamilycloud"),
     ("load cloud",      "loadfamilycloud"),
     (" lfc ",           " loadfamilycloud "),
-    # Load Family
     ("load family",     "loadfamily"),
     (" load fam ",      " loadfamily "),  # padded: prefixes "load family"
                                            # (unpadded -> "loadfamilyily")
@@ -68,22 +66,18 @@ _ABBREVS = [
     ("keo family",      "loadfamily"),
     ("import family",   "loadfamily"),
     (" lf ",            " loadfamily "),
-    # Project Name
     ("project name",    "projectname"),
     ("ten project",     "projectname"),
     ("ten du an",       "projectname"),
     ("dat ten project", "projectname"),
     ("thay ten",        "projectname"),
     (" pn ",            " projectname "),
-    # Workset
     ("quan ly workset", "workset"),
     ("manage workset",  "workset"),
     (" ws ",            " workset "),
-    # Upper Dim Text
     ("upper dim text",  "upperdimtext"),
     ("upper dim",       "upperdimtext"),
     (" udt ",           " upperdimtext "),
-    # Dim Text
     ("dim text",        "dimtext"),
     ("dimension text",  "dimtext"),
     ("kich thuoc",      "dimtext"),
@@ -92,14 +86,12 @@ _ABBREVS = [
     ("edit dim",        "dimtext"),
     ("edit dimension",  "dimtext"),
     (" dt ",            " dimtext "),
-    # Reset Overrides
     ("reset graphic override","resetoverrides"),
     ("reset graphic",   "resetoverrides"),
     ("reset override",  "resetoverrides"),
     ("xoa override",    "resetoverrides"),
     ("bo override",     "resetoverrides"),
     ("xoa do ghi de",   "resetoverrides"),
-    # Grids
     ("luoi truc",       "grids"),
     ("quan ly luoi",    "grids"),
     ("manage grid",     "grids"),

@@ -108,9 +108,7 @@ except Exception:
     doc = None
 
 
-# ══════════════════════════════════════════════════════════════════════════════
-# PDF HELPERS
-# ══════════════════════════════════════════════════════════════════════════════
+# ── PDF HELPERS ──
 
 def find_ghostscript():
     """
@@ -172,9 +170,7 @@ def pdf_to_bmp(pdf_path, page_num, dpi=150, gs_path=None):
     return out_path, None
 
 
-# ══════════════════════════════════════════════════════════════════════════════
-# SVG PATH PARSER  (cursor-based — no double-counting)
-# ══════════════════════════════════════════════════════════════════════════════
+# ── SVG PATH PARSER  (cursor-based — no double-counting) ──
 
 _TOK_RE = re.compile(
     r'([MmLlHhVvCcSsQqTtZz])'
@@ -350,9 +346,7 @@ def parse_svg_path(d):
     return polylines
 
 
-# ══════════════════════════════════════════════════════════════════════════════
-# SVG FILE → REVIT SEGMENTS
-# ══════════════════════════════════════════════════════════════════════════════
+# ── SVG FILE → REVIT SEGMENTS ──
 
 _TRANSFORM_RE = re.compile(r'(translate|scale)\s*\(([^)]*)\)')
 
@@ -438,9 +432,7 @@ def svg_to_revit_segments(svg_path, target_width_mm, line_thickness_px, tol):
 
     return result, None
 
-# ══════════════════════════════════════════════════════════════════════════════
-# BITMAP HELPERS
-# ══════════════════════════════════════════════════════════════════════════════
+# ── BITMAP HELPERS ──
 
 def get_bitmap_bytes(bmp_path):
     from System.Drawing import Bitmap, Rectangle
@@ -464,9 +456,7 @@ def get_bitmap_bytes(bmp_path):
     return raw_array, w, h, stride
 
 
-# ══════════════════════════════════════════════════════════════════════════════
-# WPF WINDOW
-# ══════════════════════════════════════════════════════════════════════════════
+# ── WPF WINDOW ──
 
 class ImageToDraftingWindow(T3WPFWindow):
 
@@ -605,7 +595,6 @@ class ImageToDraftingWindow(T3WPFWindow):
                          owner=self)
             return
 
-        # Page count
         self._pdf_pages = pdf_page_count(filepath)
         self.lbl_pdf_pages.Text = "of {} page{}".format(
             self._pdf_pages or "?", '' if self._pdf_pages == 1 else 's')
@@ -692,7 +681,6 @@ class ImageToDraftingWindow(T3WPFWindow):
             show_warning("Revit does not allow {} in a view name. Change the name and try again."
                          .format("  ".join(bad)), owner=self); return
 
-        # Read settings
         tracing_mode = self.TracingModeInput.SelectedIndex  # 0: Centerline, 1: Outline
         
         auto_threshold = True
@@ -893,9 +881,7 @@ class ImageToDraftingWindow(T3WPFWindow):
                 pass
 
 
-# ══════════════════════════════════════════════════════════════════════════════
-# ENTRY POINT
-# ══════════════════════════════════════════════════════════════════════════════
+# ── ENTRY POINT ──
 
 def show_image_to_drafting_dialog(doc=None):
     d = doc or revit.doc

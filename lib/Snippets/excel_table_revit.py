@@ -84,9 +84,7 @@ def _hex(rgb):
     return "#{:02X}{:02X}{:02X}".format(*rgb)
 
 
-# ════════════════════════════════════════════════════════════════════
-# LINK STORAGE
-# ════════════════════════════════════════════════════════════════════
+# ── LINK STORAGE ──
 
 _ES_BROKEN = False
 
@@ -327,9 +325,7 @@ def check_status(doc, info):
     return ("Sheet changed" if google else "Excel changed"), "Warning", info.get('gsheet') or path
 
 
-# ════════════════════════════════════════════════════════════════════
-# SHARED REVIT STYLE CACHE
-# ════════════════════════════════════════════════════════════════════
+# ── SHARED REVIT STYLE CACHE ──
 
 class _Styles(object):
     """Finds or creates the line styles, text types and fill types a table needs."""
@@ -473,9 +469,7 @@ class _Styles(object):
         return found.Id
 
 
-# ════════════════════════════════════════════════════════════════════
-# NAMES
-# ════════════════════════════════════════════════════════════════════
+# ── NAMES ──
 
 def unique_view_name(doc, wanted, ignore_id=None):
     taken = set()
@@ -497,9 +491,7 @@ def unique_view_name(doc, wanted, ignore_id=None):
     return "{} ({})".format(name, i)
 
 
-# ════════════════════════════════════════════════════════════════════
-# DRAFTING / LEGEND RENDERER
-# ════════════════════════════════════════════════════════════════════
+# ── DRAFTING / LEGEND RENDERER ──
 
 def _clear_drawing(doc, view):
     """Delete the T3Lab Table elements of a view; keep everything else."""
@@ -642,9 +634,7 @@ def _new_legend(doc, name):
     return view
 
 
-# ════════════════════════════════════════════════════════════════════
-# SCHEDULE RENDERER (header section)
-# ════════════════════════════════════════════════════════════════════
+# ── SCHEDULE RENDERER (header section) ──
 
 def _mark_field(definition):
     want = eid_value(DB.ElementId(DB.BuiltInParameter.ALL_MODEL_MARK))
@@ -848,9 +838,7 @@ def _sheet_placements(doc, schedule_id):
     return out
 
 
-# ════════════════════════════════════════════════════════════════════
-# PUBLIC: CREATE / UPDATE / UNLINK
-# ════════════════════════════════════════════════════════════════════
+# ── PUBLIC: CREATE / UPDATE / UNLINK ──
 
 def _commit(t):
     """Commit and fail loudly when Revit rolled the transaction back."""

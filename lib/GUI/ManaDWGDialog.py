@@ -6,6 +6,7 @@ import sys
 
 from pyrevit import revit, forms, script
 from GUI.WPF_Base import T3WPFWindow, to_items_source
+from Services.workset_naming import natural_sort_key
 from GUI.T3Dialog import confirm, show_error, show_warning
 
 try:
@@ -87,7 +88,9 @@ class DWGManagementWindow(T3WPFWindow):
 
     def _load_data(self):
         try:
-            self._all_items = collect_dwg_items(self._doc)
+            self._all_items = sorted(
+                collect_dwg_items(self._doc),
+                key=lambda i: (natural_sort_key(i.Name), natural_sort_key(i.ViewNames)))
         except Exception as ex:
             show_error("Error collecting CAD data:\n{}".format(ex), title="ManaDWG", owner=self)
             self._all_items = []

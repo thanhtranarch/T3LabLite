@@ -96,9 +96,7 @@ class ProgressPauseMixin(object):
     PP_PAUSE_PLAIN  = u"Pause"
     PP_RESUME_PLAIN = u"Resume"
 
-    # --------------------------------------------------
-    # Internals
-    # --------------------------------------------------
+    # ── Internals ──
 
     def _pp_el(self, name):
         """XAML element lookup by x:Name; None when the window lacks it."""
@@ -218,9 +216,7 @@ class ProgressPauseMixin(object):
         except Exception:
             pass
 
-    # --------------------------------------------------
-    # Low-level API (back-compat with pre-mixin call sites)
-    # --------------------------------------------------
+    # ── Low-level API (back-compat with pre-mixin call sites) ──
 
     def _update_progress(self, value, maximum=None):
         """Set bar value (and Maximum), show the panel, pump events.
@@ -265,9 +261,7 @@ class ProgressPauseMixin(object):
         except Exception:
             pass
 
-    # --------------------------------------------------
-    # High-level API
-    # --------------------------------------------------
+    # ── High-level API ──
 
     @property
     def is_cancelled(self):
@@ -320,9 +314,7 @@ class ProgressPauseMixin(object):
         self._pp_disabled = []
         self._hide_progress()
 
-    # --------------------------------------------------
-    # XAML event handlers
-    # --------------------------------------------------
+    # ── XAML event handlers ──
 
     def stop_clicked(self, sender, e):
         """Click handler for btn_stop — cooperative cancel."""

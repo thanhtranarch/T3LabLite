@@ -46,7 +46,6 @@ def main():
     print(f"  {pyrevit_path}")
     print()
 
-    # Create backup
     timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
     backup_path = f"{asmmaker_path}.backup_{timestamp}"
 
@@ -58,7 +57,6 @@ def main():
         print(f"[WHATIF] Would create backup: {backup_path}")
     print()
 
-    # Read the current file
     with open(asmmaker_path, 'r') as f:
         content = f.read()
 
@@ -68,7 +66,6 @@ def main():
         print("No changes needed.")
         return 0
 
-    # Define the patch
     old_code = """        asm_builder.Save(
             asm_file_path,
             peke,
@@ -110,7 +107,6 @@ def main():
                         # If all retries fail, raise the original error
                         raise e"""
 
-    # Apply the patch
     if old_code in content:
         print("Applying patch...")
         patched_content = content.replace(old_code, new_code)

@@ -291,7 +291,7 @@ BRIDGE_TOOLS = [
          'tasks': {'type': 'array', 'items': {'type': 'object'}}},
          'required': ['action']}},
     {'name': GARDEN_TOOL,
-     'description': ('Objects in the 3D garden of Agent Studio, not the Revit model. list '
+     'description': ('Objects in the 3D office of Agent Studio, not the Revit model. list '
                      'first: it gives the object format. make: object = {name, parts}. add: '
                      'kind. move, remove: item.'),
      'inputSchema': {'type': 'object', 'properties': {

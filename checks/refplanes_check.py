@@ -25,7 +25,6 @@ from pyrevit.compat import safe_strtype
 def checkModel(doc, output):
 
     output.print_md("### Reference planes<br />")
-    # reference plane without name
     refPlaneCollector = (
         DB.FilteredElementCollector(doc)
         .OfClass(DB.ReferencePlane)

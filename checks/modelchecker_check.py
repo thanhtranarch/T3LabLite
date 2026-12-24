@@ -202,7 +202,6 @@ CRITICAL_WARNINGS = [
 def dashboardRectMaker(value, description, treshold):
     """dashboard HTMl maker - rectangle with large number"""
     content = str(value)
-    # normal button
     if value <= treshold:
         html_code = (
             "<a class='dashboardLink' title='OK - maximum value "
@@ -215,7 +214,6 @@ def dashboardRectMaker(value, description, treshold):
             "</p></a>"
         )
         return coreutils.prepare_html_str(html_code)
-    # mediocre button
     elif value < treshold * 2:
         html_code = (
             "<a class='dashboardLink' href='"
@@ -230,7 +228,6 @@ def dashboardRectMaker(value, description, treshold):
             "</p></a>"
         )
         return coreutils.prepare_html_str(html_code)
-    # critical button
     else:
         html_code = (
             "<a class='dashboardLink' href='"
@@ -263,7 +260,6 @@ def path2fileName(file_path, divider):
     """returns file name - everything in path from "\\" or "/" to the end"""
     lastDivider = file_path.rindex(divider) + 1
     file_name = file_path[lastDivider:]
-    # print file_name
     return file_name
 
 
@@ -277,7 +273,6 @@ def checkModel(doc, output):
     projectName = project_info_collector.Name
     projectClient = project_info_collector.ClientName
     if len(name) == 0:
-        # name = "Not saved file"
         printedName = "Not saved file"
     else:
         try:
@@ -294,7 +289,6 @@ def checkModel(doc, output):
             try:
                 printedName = path2fileName(file_path, "\\")
             except:
-                # detached file
                 printedName = file_path
     output.print_md("# **MODEL CHECKER**")
     output.print_md("---")
@@ -331,7 +325,6 @@ def checkModel(doc, output):
             rvtlink_instance_name.append(revit.query.get_name(i).split(' : ')[1])
 
         rvtlinksCount = len(rvtlinks_id_collector)
-        # output.print_md(str(rvtlinksCount) +" Revit Links")
 
         # RVTLinks pinned
 
@@ -344,13 +337,11 @@ def checkModel(doc, output):
             else:
                 rvtlink_instance_pinned.append('UnPinned')
         rvtlinkspinnedCountTrue = sum(rvtlinkspinnedCount)
-        # print(str(rvtlinkspinnedCountTrue) +" Revit Links pinned")
     else:
         pass
 
     ### View collectors
     
-    # views
     views_id_collector = (
         DB.FilteredElementCollector(doc)
         .OfCategory(DB.BuiltInCategory.OST_Views)
@@ -377,7 +368,6 @@ def checkModel(doc, output):
         except:
             pass
 
-    # sheets
     sheets_id_collector = (
         DB.FilteredElementCollector(doc)
         .OfCategory(DB.BuiltInCategory.OST_Sheets)
@@ -385,7 +375,6 @@ def checkModel(doc, output):
         .ToElementIds()
     )
     sheetCount = len(sheets_id_collector)
-    # print(str(sheetCount)+" Sheets")
 
     sheets_collector = (
         DB.FilteredElementCollector(doc)
@@ -396,10 +385,8 @@ def checkModel(doc, output):
 
     # views not on sheets
     viewsOnSheet = []
-    # schedulesOnSheet = []
     for sheet in sheets_collector:
         try:
-            # scheduleslist = list()
             for item in sheet.GetAllPlacedViews():
                 if item not in viewsOnSheet:
                     viewsOnSheet.append(item)
@@ -407,7 +394,6 @@ def checkModel(doc, output):
             pass
     viewsNotOnSheet = viewCount - len(viewsOnSheet)
 
-    # view Templates
     views = DB.FilteredElementCollector(doc).OfClass(DB.View)
     appliedTemplates = [v.ViewTemplateId for v in views]
     viewTemplates = [v for v in views if v.IsTemplate == True]
@@ -418,7 +404,6 @@ def checkModel(doc, output):
     unusedViewTemplatesCount = (len(unusedViewTemplates))
 
 
-    # schedules
     schedules_id_collector = (
         DB.FilteredElementCollector(doc)
         .OfCategory(DB.BuiltInCategory.OST_Schedules)
@@ -426,12 +411,9 @@ def checkModel(doc, output):
         .ToElements()
     )
     scheduleCount = 0
-    ### scheduleNames = []
     for schedule in schedules_id_collector:
         if not(schedule.IsTitleblockRevisionSchedule):
             scheduleCount += 1
-    ###        scheduleNames.append((schedule.Name))
-    ### output.print_md("<br />".join(scheduleNames))
 
     # schedules not on sheets
     schedulesOnSheet = []
@@ -471,16 +453,13 @@ def checkModel(doc, output):
                     schedulesOnSheet.append(schedName)
     scheduleNotOnSheet = scheduleCount - len(schedulesOnSheet)
 
-    # warnings
     allWarnings_collector = doc.GetWarnings()
     allWarningsCount = len(allWarnings_collector)
-    # critical warnings
     criticalWarningCount = 0
     warnDescription, warnDescriptionHeadings = [], []
     for warning in allWarnings_collector:
         warningGuid = warning.GetFailureDefinitionId().Guid
         warnDescription.append(warning.GetDescriptionText())
-        # if warning Guid is in the list
         if str(warningGuid) in CRITICAL_WARNINGS:
             criticalWarningCount += 1
     for i in warnDescription:
@@ -492,23 +471,18 @@ def checkModel(doc, output):
         count = warnDescription.count(i)
         warnSet.append(count)
 
-    # materials
     materialCount = (
         DB.FilteredElementCollector(doc)
         .OfCategory(DB.BuiltInCategory.OST_Materials)
         .GetElementCount()
     )
-    # print(str(materialCount)+" Materials")
 
-    # line patterns
     linePatternCount = (
         DB.FilteredElementCollector(doc)
         .OfClass(DB.LinePatternElement)
         .GetElementCount()
     )
-    # print(str(linePatternCount)+" Line Patterns")
 
-    # DWGs
     dwg_collector = (
         DB.FilteredElementCollector(doc)
         .OfClass(DB.ImportInstance)
@@ -524,12 +498,10 @@ def checkModel(doc, output):
         if not dwg.ViewSpecific:
             dwgNotCurrentView += 1
 
-    # dwgCount = dwg_collector.GetElementCount()
     dwgCount = len(dwg_collector)
     linkedDwg = dwgCount - importedDwg
 
 
-    # families
     graphFCatHeadings = []
     graphFCatData = []
     families = DB.FilteredElementCollector(doc).OfClass(DB.Family)
@@ -538,7 +510,6 @@ def checkModel(doc, output):
     for family in families:
         if family.IsInPlace:
             inPlaceFamilyCount += 1
-            # for graph
             inPlaceFCategory = family.FamilyCategory.Name
             if inPlaceFCategory not in graphFCatHeadings:
                 graphFCatHeadings.append(inPlaceFCategory)
@@ -561,7 +532,6 @@ def checkModel(doc, output):
         if widthFactor != 1:
             textnoteWFcount += 1
 
-    # Text notes with allCaps applied in Revit
     textNote_collector = (
         DB.FilteredElementCollector(doc).OfClass(DB.TextNote).ToElements()
     )
@@ -571,7 +541,6 @@ def checkModel(doc, output):
         if str(capsStatus) != "None":
             capsCount += 1
 
-    # Ramps
     ramp_collector = (
         DB.FilteredElementCollector(doc)
         .OfCategory(DB.BuiltInCategory.OST_Ramps)
@@ -579,7 +548,6 @@ def checkModel(doc, output):
         .GetElementCount()
     )
 
-    # Architecural columns
     archColumn_collector = (
         DB.FilteredElementCollector(doc)
         .OfCategory(DB.BuiltInCategory.OST_Columns)
@@ -587,7 +555,6 @@ def checkModel(doc, output):
         .GetElementCount()
     )
 
-    # Analytical model activated elements
     activated_analytical_model_elements_count = 0
 
     param = DB.BuiltInParameter.STRUCTURAL_ANALYTICAL_MODEL
@@ -600,7 +567,6 @@ def checkModel(doc, output):
 
     activated_analytical_model_elements_count = str(len(analyticalCollector))
 
-    # detail groups
     detailGroupCount = (
         DB.FilteredElementCollector(doc)
         .OfCategory(DB.BuiltInCategory.OST_IOSDetailGroups)
@@ -614,7 +580,6 @@ def checkModel(doc, output):
         - detailGroupCount
     )
 
-    # model groups
     modelGroup = (
         DB.FilteredElementCollector(doc)
         .OfCategory(DB.BuiltInCategory.OST_IOSModelGroups)
@@ -632,7 +597,6 @@ def checkModel(doc, output):
         .GetElementCount()
     )
 
-    # reference plane without name
     refPlaneCollector = (
         DB.FilteredElementCollector(doc)
         .OfClass(DB.ReferencePlane)
@@ -644,7 +608,6 @@ def checkModel(doc, output):
         if (refPlane.Name == "Reference Plane" or refPlane.Name == "Plan de référence"): # for french compatibility
             noNameRefPCount += 1
 
-    # Element Count
     elementCount = (
         DB.FilteredElementCollector(doc)
         .WhereElementIsNotElementType()
@@ -661,13 +624,10 @@ def checkModel(doc, output):
     linkdocPhasesName = []
 
     def DocPhases(doc, links = []):
-        #Get document phases
         docPhases = doc.Phases
-        #Get document phases names
         docPhasesName = []
         for i in docPhases:
             docPhasesName.append(i.Name)
-        #Get links phases
         for x in links:
             linkdocPhases = []
             try:
@@ -678,7 +638,6 @@ def checkModel(doc, output):
                 linkdocPhasesName.append(['Link Unloaded'])
         return docPhasesName, linkdocPhasesName
 
-    #Call for phases definition
     phase = inner_lists(DocPhases(doc,rvtlinkdocs))
 
     ### tresholds ###
@@ -693,30 +652,21 @@ def checkModel(doc, output):
             rvtlinksPinnedTres = rvtlinksCount
         else :
             pass
-    # Views
     viewTres = 500
     viewNotOnSheetTres = viewCount * 0.2
     copiedViewTres = viewCount * 0.2
-    # View Templates
     viewTemplatesTres = 500
     unusedViewTemplateTres = len(viewTemplates) * 0.2
-    # Sheets
     sheetsTres = 500
-    # Schedules
     scheduleTres = 500
     schedulesNotOnSheetTres = scheduleCount * 0.3
-    # Warnings
     warningsTres = 500
     criticalWarningsTres = 0
-    # Materials
     materialsTres = 150
-    # Line patterns
     linePatternsTres = 100
-    # DWGs
     importedDwgTres = 0
     linkedDwgTres = viewCount / 2
     dwgNotCurrentViewTres = 0
-    # Families
     familiesTres = 500
     if familyCount < 500:
         inPlaceFamilyTres = familyCount * 0.2
@@ -725,30 +675,22 @@ def checkModel(doc, output):
         inPlaceFamilyTres = familiesTres * 0.2
         genericModelTres = familiesTres * 0.2
     notParamFamiliesTres = familyCount * 0.3 
-    #TextNotes
     textnoteWFtres = 0
     textnoteCaps = 0
-     # Ramps
     rampTres = 0
-    # Architectural columns
     archTres = 0
-    # Analytical model activated elements
     activated_analytical_model_elements_count_tres = 0
-    # Groups
     detailGroupTypeTres = 30
     detailGroupTres = 500
     modelGroupTypeTres = 30
     modelGroupTres = 200
-    # Reference planes
     noNameRefPTres = 0
     RefPTres = 20
-    # Elements count
     elementsTres = 1000000
 
 
     ### Dashaboard starts here ###
 
-    ## RVT file dashboard section
     output.print_md("# RVT File<br />")
     projectInfo = "Current file name: "+ printedName + "<br />Project Name: " + projectName + "<br />Project Number: " + str(projectNumber) + "<br />Client Name: " + projectClient
     output.print_md(projectInfo)
@@ -767,7 +709,6 @@ def checkModel(doc, output):
         rvtlinks_data = zip(*[rvtlinkdocsNameFormated, rvtlink_instance_name_formated, rvtlink_instance_pinned])
 
         output.print_table(rvtlinks_data, columns=['Instance File Name', 'Instance Name', 'Pinned status'], formats=None, title='', last_line_style='')
-        # Make row
         htmlRowRVTlinks = (
             dashboardRectMaker(rvtlinksCount, "RVTLinks", rvtlinksTres) + 
             dashboardRectMaker(rvtlinkspinnedCountTrue, "RVTLinks<br>pinned", rvtlinksPinnedTres)
@@ -779,7 +720,6 @@ def checkModel(doc, output):
     # print Views section header
     output.print_md("# Views")
 
-    # Make row
     htmlRowViews = (
         dashboardRectMaker(viewCount, "Views", viewTres)
         + dashboardRectMaker(
@@ -797,7 +737,6 @@ def checkModel(doc, output):
     # print ViewTemplates section header
     output.print_md("# View Templates")
 
-    # Make row
     htmlRowViews = (
         dashboardRectMaker(len(viewTemplates), "View Templates", viewTemplatesTres)
         + dashboardRectMaker(unusedViewTemplatesCount, "Unused View Templates", unusedViewTemplateTres)
@@ -809,7 +748,6 @@ def checkModel(doc, output):
     # print Schedules section header
     output.print_md("# Schedules")
 
-    # Make row
     htmlRowSchedules = (
         dashboardRectMaker(
             scheduleCount, "Schedules", scheduleTres
@@ -826,7 +764,6 @@ def checkModel(doc, output):
     # print Sheets section header
     output.print_md("# Sheets")
 
-    # Make row
     htmlRowSheets = (
         dashboardRectMaker(sheetCount, "Sheets", sheetsTres)
     )
@@ -835,7 +772,6 @@ def checkModel(doc, output):
     ## Warnings dashboard section
     # print Warnings section header
     output.print_md("# Warnings")
-    # Make row
     if allWarningsCount != 0:
         htmlRowWarnings = (
             dashboardRectMaker(
@@ -848,7 +784,6 @@ def checkModel(doc, output):
             )
         )
         dashboardLeftMaker(htmlRowWarnings)
-        # warnings count per type doughnut
         chartWarnings = output.make_doughnut_chart()
         chartWarnings.options.title = {
             "display": True,
@@ -871,7 +806,6 @@ def checkModel(doc, output):
     # print Materials section header
     output.print_md("# Materials")
 
-    # Make row
     htmlRowMaterials = (
         dashboardRectMaker(
             materialCount, "Materials", materialsTres
@@ -883,7 +817,6 @@ def checkModel(doc, output):
     # print Line patterns section header
     output.print_md("# Line patterns")
 
-    # Make row
     htmlRowLinePatterns = (dashboardRectMaker(
             linePatternCount, "Line Patterns", linePatternsTres
         )
@@ -894,7 +827,6 @@ def checkModel(doc, output):
     # print DWGs section header
     output.print_md("# DWGs")
 
-    # Make row
     htmlRowDWGs = (dashboardRectMaker(
             importedDwg, "Imported DWGs", importedDwgTres
         )
@@ -911,7 +843,6 @@ def checkModel(doc, output):
     # print Loadable Families section header
     output.print_md("# Loadable Families")
 
-    # data for category graph
     graphCatHeadings = []
     graphCatData = []
     elements = (
@@ -957,7 +888,6 @@ def checkModel(doc, output):
                 generic_model_elements.append(category)
         except:
             pass
-    # Generic model count
     generic_model_elements_count = len(generic_model_elements)
     catSet = []
     # sorting results in chart legend
@@ -969,7 +899,6 @@ def checkModel(doc, output):
 
     graphCatHeadings = [x.encode("UTF8") for x in graphCatHeadings]
 
-    # Make row
     htmlRowLoadableFamilies = (
         dashboardRectMaker(familyCount, "Families", familiesTres)
         + dashboardRectMaker(
@@ -992,7 +921,6 @@ def checkModel(doc, output):
 
 
     if inPlaceFamilyCount != 0:
-            # INPLACE CATEGORY GRAPH
         fCatSet = []
         # sorting results in chart legend
         graphFCatHeadings.sort()
@@ -1003,7 +931,6 @@ def checkModel(doc, output):
         graphFCatData = [x.encode("utf8") for x in graphFCatData]
         graphFCatHeadings = [x.encode("utf8") for x in graphFCatHeadings]
 
-        # categories OUTPUT
         chartFCategories = output.make_doughnut_chart()
         chartFCategories.options.title = {
             "display": True,
@@ -1018,7 +945,6 @@ def checkModel(doc, output):
         set_a.data = fCatSet
 
         set_a.backgroundColor = COLORS
-        # chartFCategories.randomize_colors()
         # scaling graph according to categories count - size of graph is
         # measured with legend which can be quite complex
         catFCount = len(graphFCatHeadings)
@@ -1037,7 +963,6 @@ def checkModel(doc, output):
     # print Text Notes section header
     output.print_md("# Text Notes")
 
-    # Make row
     htmlRowTextNotes = (dashboardRectMaker(
             textnoteWFcount,
             "Text - Width <br>Factor changed",
@@ -1053,7 +978,6 @@ def checkModel(doc, output):
     # print System families section header
     output.print_md("# System Families")
 
-    # Make row
     htmlRowTextNotes = (dashboardRectMaker(
             ramp_collector, "Ramps", rampTres)
         + dashboardRectMaker(
@@ -1073,7 +997,6 @@ def checkModel(doc, output):
     ## Groups dashboard section
     # print Groups section header
     output.print_md("# Groups")
-    # Make row
     htmlRowGroupsTypes = (
         dashboardRectMaker(
             detailGroupTypeCount,
@@ -1100,7 +1023,6 @@ def checkModel(doc, output):
     ## Reference Planes dashboard section
     # print Reference Planes section header
     output.print_md("# Reference Planes")
-    # Make row
     htmlRowRefPlanes = (
         dashboardRectMaker(
             noNameRefPCount,
@@ -1126,17 +1048,14 @@ def checkModel(doc, output):
     # print Elements count section header
     output.print_md("# Elements count")
 
-    # Make row
     htmlRowElementsCount = (dashboardRectMaker(
             elementCount, "Elements", elementsTres
         )
     )
     dashboardLeftMaker(htmlRowElementsCount)
 
-    # divider
     print("\n\n\n\n")
 
-    # categories OUTPUT
     chartCategories = output.make_doughnut_chart()
     chartCategories.options.title = {
         "display": True,
@@ -1150,7 +1069,6 @@ def checkModel(doc, output):
     set_a.data = catSet
 
     set_a.backgroundColor = COLORS
-    # chartCategories.randomize_colors()
     # scaling graph according to categories count - size of graph is measured
     # with legend which can be quite complex
     catCount = len(graphCatHeadings)
@@ -1165,10 +1083,8 @@ def checkModel(doc, output):
 
     chartCategories.draw()
 
-    # divider
     print("\n\n\n\n")
 
-    # elements by workset graph
     worksetIds = []
     worksetNames = []
     graphWorksetsData = []

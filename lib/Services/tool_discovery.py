@@ -71,9 +71,7 @@ _SKIP_BUTTONS = {
 }
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Scanning helpers
-# ─────────────────────────────────────────────────────────────────────────────
+# ── Scanning helpers ──
 
 def scan_all_buttons():
     """
@@ -243,9 +241,7 @@ def _read_meta(script_path):
     return title, doc, xamls
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Registry helpers
-# ─────────────────────────────────────────────────────────────────────────────
+# ── Registry helpers ──
 
 def load_registry():
     """Return the on-disk registry dict, or a blank one if absent/corrupt."""
@@ -281,9 +277,7 @@ def save_registry(reg):
         pass
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Name / keyword generation
-# ─────────────────────────────────────────────────────────────────────────────
+# ── Name / keyword generation ──
 
 def _button_to_intent(btn_name):
     """
@@ -323,9 +317,7 @@ def _gen_keywords(title, btn_name, xamls=None, aliases=None):
     return sorted(all_kw, key=len, reverse=True)
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Public API
-# ─────────────────────────────────────────────────────────────────────────────
+# ── Public API ──
 
 def discover_new_tools():
     """

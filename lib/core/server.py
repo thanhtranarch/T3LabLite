@@ -5977,30 +5977,12 @@ class T3LabAIServer(object):
                 return self._teach_sandbox_reject(tool_name)
 
         # ── Agent request TransactionGroup (B4) — WITHDRAWN, DO NOT REINSTATE ──
-        # These pseudo-tools used to open a TransactionGroup here and leave it
-        # open so a whole assistant request would collapse into ONE undo entry.
-        # That is not possible from an ExternalEvent: Revit force-closes every
-        # transaction phase an event handler leaves open when Execute returns.
-        # It says so in the journal, once per write:
-        #
-        #   "An API event handler left some transaction phases open for the
-        #    active document. In effect of that, all uncommitted changes made
-        #    by this event handler will be discarded."
-        #
-        # So the group never survived the very Execute that started it (5/5
-        # writes in the 2026-08-11 crash journal, and NO other journal in that
-        # folder carries the warning at all) — B4 delivered nothing. What it
-        # DID deliver was a stale managed TransactionGroup handle pointing at a
-        # group Revit had already terminated, which `__end_action_group` then
-        # Assimilate()d, and which the next request's `__begin_action_group`
-        # Assimilate()d a second time. Operating a dead native group is the
-        # unhandled managed exception (0xe0434352) that took Revit down right
-        # after the second request of a multi-step task.
-        #
-        # Kept as inert no-ops rather than deleted: an AppDomain-anchored
-        # server instance from before a reload can still be called with these
-        # names. Each tool keeps its own Transaction, so a multi-step request
-        # is now N undo entries instead of the 1 it never actually produced.
+        # A TransactionGroup cannot outlive the ExternalEvent.Execute that opened it: Revit
+        # closes it on return and discards the changes (journal: "An API event handler left
+        # some transaction phases open for the active document"). The stale handle was then
+        # Assimilate()d by the next call and crashed Revit (0xe0434352, 2026-08-11).
+        # Kept as inert no-ops: a server instance from before a reload can still be called
+        # with these names. A multi-step request is N undo entries.
         if tool_name in ('__begin_action_group', '__end_action_group'):
             self._release_stale_action_group()
             return {'success': False,
@@ -6370,15 +6352,8 @@ class T3LabAIServer(object):
                         'tool': tool_name}
             element_ids = _clean_ids
 
-            # Parse color.
-            #
-            # An UNRECOGNISED colour must not fall through to the default.
-            # It used to: anything that was neither a CSS name nor #rrggbb
-            # silently became red, so a caller passing an RGB triple got
-            # "success" with red paint while the reply said blue. Wrong
-            # geometry colour is invisible in the transcript and only shows up
-            # in the model. RGB triples are now accepted, and anything still
-            # unparseable is an error that names what IS supported.
+            # An unrecognised colour is an error that names what IS supported, never the default:
+            # it used to paint red and report success. CSS name, #rrggbb and RGB triple accepted.
             r, g, b = 255, 0, 0  # default when no colour is given at all
             if color_str is not None and color_str != u'':
                 rgb = self._parse_color(color_str)
@@ -6517,7 +6492,6 @@ class T3LabAIServer(object):
             level_name_arg = arguments.get('level_name')
             wall_type_name_arg = arguments.get('wall_type_name')
 
-            # Find level
             levels = list(FilteredElementCollector(doc).OfClass(Level).ToElements())
             target_level = None
             if level_name_arg:
@@ -6561,7 +6535,6 @@ class T3LabAIServer(object):
             if target_wall_type is None:
                 return {'error': 'No wall types found in the document'}
 
-            # Build geometry
             p1 = XYZ(start_x, start_y, 0.0)
             p2 = XYZ(end_x, end_y, 0.0)
             try:
@@ -6638,7 +6611,6 @@ class T3LabAIServer(object):
             level_name_arg = arguments.get('level_name', '')
             category_arg = arguments.get('category')
 
-            # Find level by name
             levels = list(FilteredElementCollector(doc).OfClass(Level).ToElements())
             target_level = None
             for lv in levels:
@@ -8959,7 +8931,6 @@ class T3LabAIServer(object):
                         'hint': 'To assign one, pass its id to bulk_set_parameter '
                                 'on the element material parameter.'}
 
-            # get_element_materials
             ids = arguments.get('element_ids') or []
             cat_arg = arguments.get('category')
             if ids:
@@ -9043,7 +9014,6 @@ class T3LabAIServer(object):
                 return {'success': True, 'operation': op,
                         'element_id': eid_value(curve.Id), 'view': view.Name}
 
-            # filled_region
             pts = arguments.get('boundary_points') or []
             if len(pts) < 3:
                 return {'error': 'filled_region needs at least 3 boundary_points '
@@ -9232,7 +9202,6 @@ class T3LabAIServer(object):
 
             solid_id = self._solid_fill_id(doc)
 
-            # Group elements by param value
             groups = {}
             for elem in collector:
                 try:
@@ -9252,7 +9221,6 @@ class T3LabAIServer(object):
                                  "of them, call revit_override_color "
                                  "instead.".format(param_arg, cat_arg)}
 
-            # Assign distinct colors
             COLORS = [
                 (52, 152, 219), (46, 204, 113), (231, 76, 60),
                 (155, 89, 182), (241, 196, 15), (26, 188, 156),
@@ -9882,7 +9850,6 @@ class T3LabAIServer(object):
                 sheet_name   = arguments.get('sheet_name', 'New Sheet')
                 tb_name      = arguments.get('title_block')
 
-                # Find title block type
                 tb_id = ElementId.InvalidElementId
                 tb_types = (FilteredElementCollector(doc)
                             .OfCategory(BuiltInCategory.OST_TitleBlocks)
@@ -10196,7 +10163,6 @@ class T3LabAIServer(object):
                     if not ids_raw:
                         return {'error': 'No {} elements found in the '
                                          'model.'.format(cat_arg)}
-                # Find target workset
                 worksets = get_host_worksets(doc)
                 target = next((ws for ws in worksets if ws.name == ws_name), None)
                 if target is None:
@@ -10878,7 +10844,6 @@ class T3LabAIServer(object):
                     except Exception:
                         return {'error': 'Cannot create output folder: {}'.format(output_folder)}
 
-                # Collect sheets
                 all_sheets = FilteredElementCollector(doc).OfClass(ViewSheet).ToElements()
                 if sheet_ids_raw:
                     export_ids = [int(i) for i in sheet_ids_raw]
@@ -12015,7 +11980,6 @@ class T3LabAIServer(object):
             from Autodesk.Revit.DB import (View, FamilyInstance, FamilySymbol,
                                            ImportInstance, Group, BuiltInCategory as _BIC)
             try:
-                # Warnings grouped by description.
                 warn_groups = {}
                 try:
                     for w in doc.GetWarnings():

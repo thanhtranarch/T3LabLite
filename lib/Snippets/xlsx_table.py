@@ -79,9 +79,7 @@ class XlsxError(Exception):
     """A readable message for the user: what is wrong with the workbook."""
 
 
-# ════════════════════════════════════════════════════════════════════
-# CELL REFERENCES
-# ════════════════════════════════════════════════════════════════════
+# ── CELL REFERENCES ──
 
 _REF_RE = re.compile(r'^\$?([A-Za-z]{1,3})\$?(\d+)$')
 
@@ -131,9 +129,7 @@ def range_text(r1, c1, r2, c2):
     return "{}{}:{}{}".format(col_letter(c1), r1, col_letter(c2), r2)
 
 
-# ════════════════════════════════════════════════════════════════════
-# COLOURS
-# ════════════════════════════════════════════════════════════════════
+# ── COLOURS ──
 
 def _hex_rgb(hex6):
     hex6 = hex6[-6:]
@@ -217,9 +213,7 @@ def _read_theme(zf, path):
     return out
 
 
-# ════════════════════════════════════════════════════════════════════
-# NUMBER FORMATS
-# ════════════════════════════════════════════════════════════════════
+# ── NUMBER FORMATS ──
 
 def _split_sections(code):
     out, cur, quote = [], '', False
@@ -501,9 +495,7 @@ def format_text(text, fmt_code):
     return _literal_text(section, text)
 
 
-# ════════════════════════════════════════════════════════════════════
-# WORKBOOK
-# ════════════════════════════════════════════════════════════════════
+# ── WORKBOOK ──
 
 class Workbook(object):
     """An opened .xlsx: sheets, names and styles. Use as a context manager."""
@@ -833,9 +825,7 @@ def _rich_text(node):
     return ''.join(parts)
 
 
-# ════════════════════════════════════════════════════════════════════
-# TABLE
-# ════════════════════════════════════════════════════════════════════
+# ── TABLE ──
 
 class Cell(object):
     __slots__ = ('text', 'value', 'kind', 'font', 'fill', 'borders',
@@ -1119,9 +1109,7 @@ def read_table(path, sheet_name=None, cell_range=None, include_hidden=False):
         return wb.read_table(sheet_name, cell_range, include_hidden)
 
 
-# ════════════════════════════════════════════════════════════════════
-# LAYOUT  (paper space, inches, origin = top-left, y grows DOWN)
-# ════════════════════════════════════════════════════════════════════
+# ── LAYOUT  (paper space, inches, origin = top-left, y grows DOWN) ──
 
 class Layout(object):
     """Geometry shared by the Revit renderers.

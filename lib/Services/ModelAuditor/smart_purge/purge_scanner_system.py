@@ -118,7 +118,6 @@ class DesignOptionsScanner(BasePurgeScanner):
         """Scan for design options with no elements"""
         unused_items = []
         
-        # Get all design options
         collector = FilteredElementCollector(self.doc)
         design_options = collector.OfClass(DesignOption).ToElements()
         
@@ -128,11 +127,9 @@ class DesignOptionsScanner(BasePurgeScanner):
                 if not option or not option.IsValidObject:
                     continue
                 
-                # Skip primary option
                 if option.IsPrimary:
                     continue
                 
-                # Get elements in this design option
                 opt_filter = DB.ElementDesignOptionFilter(option.Id)
                 elements_in_option = FilteredElementCollector(self.doc)\
                     .WherePasses(opt_filter)\
@@ -146,7 +143,6 @@ class DesignOptionsScanner(BasePurgeScanner):
                 
                 # If no elements, option is unused
                 if element_count == 0:
-                    # Get option set name
                     opt_set_name = "Unknown Set"
                     try:
                         opt_set = self.doc.GetElement(option.get_Parameter(
@@ -205,7 +201,6 @@ class OrphanedRoomsScanner(BasePurgeScanner):
         """Scan for rooms and areas that are not enclosed or placed"""
         unused_items = []
         
-        # Scan rooms
         rooms = FilteredElementCollector(self.doc)\
             .OfCategory(BuiltInCategory.OST_Rooms)\
             .WhereElementIsNotElementType()\
@@ -239,7 +234,6 @@ class OrphanedRoomsScanner(BasePurgeScanner):
                     except Exception:
                         pass                # unreadable is not unplaced
                 
-                # Check unbounded height
                 if not is_orphaned:
                     try:
                         height = room.UnboundedHeight
@@ -262,7 +256,6 @@ class OrphanedRoomsScanner(BasePurgeScanner):
                 # Skip problematic rooms
                 continue
         
-        # Scan areas
         areas = FilteredElementCollector(self.doc)\
             .OfCategory(BuiltInCategory.OST_Areas)\
             .WhereElementIsNotElementType()\

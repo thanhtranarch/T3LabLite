@@ -79,15 +79,10 @@ _EXTRACT_MAX_TOKENS = 4000
 _MERGE_MAX_TOKENS = 4000
 _SUMMARY_MAX_TOKENS = 3000
 
-# Input budget of the per-document merge. At 12000 chars, joining the 23 parts
-# of the 176-page BIM Manual (~46k chars of already-extracted rules) discarded
-# three quarters of them BEFORE the merge ran. When the parts still do not fit,
-# the merge is skipped entirely rather than allowed to lose content.
-#
-# Ceiling comes from OllamaProvider.NUM_CTX_MAX (32768 tokens): its _num_ctx_for
-# estimates prompt tokens as chars/3, so prompt+output must stay under
-# ~32768 tokens or Ollama silently truncates the input. 60000 chars ≈ 20k
-# tokens + 4k output leaves comfortable headroom.
+# Input budget of the per-document merge; when the parts do not fit, the merge is
+# skipped rather than losing content (12000 dropped 3/4 of a 176-page manual).
+# Ceiling: OllamaProvider.NUM_CTX_MAX (32768 tokens, _num_ctx_for counts chars/3);
+# above it Ollama silently truncates. 60000 chars ≈ 20k tokens + 4k output.
 _MERGE_INPUT_CHARS = 60000
 _SUMMARY_INPUT_CHARS = 60000
 

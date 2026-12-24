@@ -84,7 +84,6 @@ except Exception:
     Bitmap = Graphics = DrawPoint = DrawSize = None
     HAS_DRAWING = False
 
-# Absolute path to XAML
 _XAML = os.path.join(os.path.dirname(__file__), 'Tools', 'BGTheme.xaml')
 
 MAX_RECENTS = 10
@@ -231,7 +230,6 @@ class BackgroundThemeWindow(T3WPFWindow):
         self._h, self._s, self._v = 0.0, 0.0, 0.0
         self._r, self._g, self._b = 0, 0, 0
 
-        # Live-apply debounce timer
         self._live_timer = DispatcherTimer()
         self._live_timer.Interval = TimeSpan.FromMilliseconds(180)
         self._live_timer.Tick += self._on_live_tick
@@ -242,7 +240,6 @@ class BackgroundThemeWindow(T3WPFWindow):
         self.TabTheme.Checked += self._on_tab_theme
         self.TabSnow.Checked += self._on_tab_snow
         self.SnowOn.Click += self._on_snow
-        self.BtnPlaySnow.Click += self._on_play_snow
 
         self.SliderR.ValueChanged += self._on_slider
         self.SliderG.ValueChanged += self._on_slider
@@ -365,7 +362,7 @@ class BackgroundThemeWindow(T3WPFWindow):
 
     def _on_tab_snow(self, sender, args):
         self.MainTabs.SelectedIndex = 3
-        self.SnowOn.IsChecked = Snow.is_on()    # Agent Studio may have changed it
+        self.SnowOn.IsChecked = Snow.is_on()
 
     def _on_snow(self, sender, args):
         on = bool(self.SnowOn.IsChecked)
@@ -375,16 +372,6 @@ class BackgroundThemeWindow(T3WPFWindow):
             return
         Snow.attach(self, on)
         self._status("Snow is on" if on else "Snow is off")
-
-    def _on_play_snow(self, sender, args):
-        try:
-            from Services.mcp_agent_settings import open_studio
-            Snow.show_garden()
-            open_studio()
-            self._status("The garden opens in your browser")
-        except Exception as ex:
-            self._status("The garden did not open: {}. Try MCP Control > Agents > "
-                         "Open Agent Studio".format(ex))
 
     # ------------------------------------------------------------ colour core
 

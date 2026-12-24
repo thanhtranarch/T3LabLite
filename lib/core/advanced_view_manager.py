@@ -18,9 +18,7 @@ from Autodesk.Revit.DB import (
     BoundingBoxXYZ, Transform, XYZ, ElevationMarker
 )
 
-# =====================================================
-# REVIT VERSION COMPATIBILITY (2024-2027)
-# =====================================================
+# ── REVIT VERSION COMPATIBILITY (2024-2027) ──
 
 def _eid_int(eid):
     """Get integer value from ElementId - compatible with Revit 2024-2027.
@@ -65,9 +63,7 @@ def build_viewport_map(doc):
     return vp_map
 
 
-# =====================================================
-# ENHANCED VIEW ITEM
-# =====================================================
+# ── ENHANCED VIEW ITEM ──
 
 class EnhancedViewItem(object):
     """Enhanced view item with all properties"""
@@ -91,7 +87,6 @@ class EnhancedViewItem(object):
         self.sheet_name = self._get_sheet_name(view)
         self.level_name = self._get_level_name(view)
         
-        # Crop Box data
         crop_data = self._get_crop_data(view)
         self.crop_active = crop_data[0]
         self.crop_visible = crop_data[1]
@@ -233,9 +228,7 @@ class EnhancedViewItem(object):
             return "N/A"
 
 
-# =====================================================
-# REVIT DB MODIFICATIONS
-# =====================================================
+# ── REVIT DB MODIFICATIONS ──
 
 def update_view_name(doc, item, new_name):
     """Update view name"""
@@ -444,9 +437,7 @@ def _apply_crop_box(view, vd):
         pass
 
 
-# =====================================================
-# SINGLE VIEW CREATION (shared with the MCP `create_view` tool)
-# =====================================================
+# ── SINGLE VIEW CREATION (shared with the MCP `create_view` tool) ──
 # The branch table below is the single source of truth for "what view types can
 # this extension create". It used to live inline inside create_views_from_defs,
 # so the assistant's create_view tool had its own two-case version that fell
@@ -869,7 +860,6 @@ def create_views_from_defs(doc, view_defs):
                         except:
                             pass
                     
-                    # Apply Crop Box
                     _apply_crop_box(new_view, vd)
                     
                     created += 1
@@ -920,14 +910,12 @@ def apply_excel_updates(doc, updates, all_view_items):
                 skipped += 1
                 continue
             
-            # Update name
             if update.get('view_name') and update['view_name'] != view.Name:
                 try:
                     view.Name = update['view_name']
                 except:
                     pass
             
-            # Update template
             if update.get('template') and update['template'] != "None":
                 templates = FilteredElementCollector(doc)\
                     .OfClass(View)\
@@ -940,14 +928,12 @@ def apply_excel_updates(doc, updates, all_view_items):
                             pass
                         break
             
-            # Update scale
             if update.get('scale'):
                 try:
                     view.Scale = int(update['scale'])
                 except:
                     pass
             
-            # Update detail level
             if update.get('detail_level'):
                 detail_map = {
                     'Coarse': ViewDetailLevel.Coarse,
@@ -960,7 +946,6 @@ def apply_excel_updates(doc, updates, all_view_items):
                     except:
                         pass
             
-            # Update custom parameters
             if update.get('custom_params'):
                 for param_name, param_value in update['custom_params'].items():
                     try:
@@ -997,7 +982,6 @@ def apply_excel_updates(doc, updates, all_view_items):
                         if param_name not in [err[0] for err in custom_param_errors]:
                             custom_param_errors.append((param_name, str(e)))
             
-            # Update crop box
             _apply_crop_box(view, update)
             
             count += 1
@@ -1010,9 +994,7 @@ def apply_excel_updates(doc, updates, all_view_items):
     return count, skipped, custom_param_updates, custom_param_errors
 
 
-# =====================================================
-# XLSX WRITER & READER - Pure Python
-# =====================================================
+# ── XLSX WRITER & READER - Pure Python ──
 
 def write_xlsx(filepath, headers, rows, hidden_cols=None, header_colors=None):
     """Write data to .xlsx file using pure Python XML + zipfile."""
@@ -1094,7 +1076,6 @@ def write_xlsx(filepath, headers, rows, hidden_cols=None, header_colors=None):
     
     sheet_rows = []
     
-    # Header row
     header_cells = []
     for ci, h in enumerate(headers):
         col = _col_letter(ci)
@@ -1107,7 +1088,6 @@ def write_xlsx(filepath, headers, rows, hidden_cols=None, header_colors=None):
         header_cells.append('<c r="{}1" t="s" s="{}"><v>{}</v></c>'.format(col, style_id, si))
     sheet_rows.append('<row r="1">{}</row>'.format("".join(header_cells)))
     
-    # Data rows
     for ri, row_data in enumerate(rows):
         row_num = ri + 2
         cells = []

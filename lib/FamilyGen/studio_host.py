@@ -226,7 +226,6 @@ class _RevitAdapter(object):
         else:
             win.WindowState = WindowState.Maximized
 
-    # Revit API
     def create_family(self, schema, folder, load, callback):
         def _work(uiapp):
             from FamilyGen import builder

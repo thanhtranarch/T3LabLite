@@ -20,7 +20,6 @@ try:
 except ImportError:
     from urllib2 import urlopen, Request, URLError, HTTPError
 
-# .NET Imports
 clr.AddReference("System")
 clr.AddReference("System.Windows.Forms")
 clr.AddReference("PresentationFramework")
@@ -37,10 +36,10 @@ from System.Windows.Controls import TreeViewItem
 from System.Windows.Forms import FolderBrowserDialog, DialogResult
 from System.Windows.Threading import Dispatcher
 
-# pyRevit Imports
 from pyrevit import revit, DB, forms, script
 from GUI.T3Dialog import confirm, show_error, show_info, show_warning
 from GUI.WPF_Base import T3WPFWindow, to_items_source
+from Services.workset_naming import natural_sort_key
 from Snippets.rename_rules import (CASE_LOWER, CASE_SENTENCE, CASE_TITLE, CASE_UPPER,
                                    build_new_name)
 from Snippets._compat import committed, disposing, eid_value, elem_name, short_error
@@ -53,7 +52,6 @@ from Autodesk.Revit.DB import (
     BuiltInCategory, ElementId, Transaction, TransactionGroup
 )
 
-# Global logging variables
 logger = script.get_logger()
 _XAML = os.path.join(os.path.dirname(__file__), 'Tools', 'ManaFami.xaml')
 
@@ -210,7 +208,6 @@ def _extract_rfa_preview(rfa_path):
         with open(rfa_path, 'rb') as f:
             data = f.read()
         candidates = []
-        # JPEG scan
         pos = 0
         while True:
             idx = data.find('\xff\xd8\xff', pos)
@@ -222,7 +219,6 @@ def _extract_rfa_preview(rfa_path):
                 if len(chunk) > 1024:
                     candidates.append(chunk)
             pos = idx + 3
-        # PNG scan
         PNG_SIG = '\x89PNG\r\n\x1a\n'
         PNG_IEND = 'IEND\xae\x42\x60\x82'
         pos = 0
@@ -394,7 +390,6 @@ class ManaFamiWindow(T3WPFWindow):
         self._script_dir = script_dir
         self._revit = revit
         
-        # Loader initialization
         self.config = load_config()
         self.current_folder = None
         self.all_families = []
@@ -409,18 +404,14 @@ class ManaFamiWindow(T3WPFWindow):
         # only words the Loader empty states, see _update_loader_empty_states.
         self._loader_phase = 'idle'
 
-        # Management initialization
         self._all_rows = []
         self._visible_rows = []
 
-        # Find Controls
         self._find_named_controls()
         
-        # ItemsSource Bindings
         if getattr(self, 'items_families', None) is not None:
             self.items_families.ItemsSource = to_items_source(self.filtered_families)
         
-        # Event Wireup
         self._wire_events()
 
         # Rule S7: the default mode's grid is filled here, not in Loaded,
@@ -465,14 +456,12 @@ class ManaFamiWindow(T3WPFWindow):
         def _get(name):
             return self.FindName(name) or getattr(self, name, None)
 
-        # Navigation
         self.nav_loader = _get('nav_loader')
         self.nav_management = _get('nav_management')
         self.main_tab_control = _get('main_tab_control')
         self.lbl_title = _get('lbl_title')
         self.lbl_subtitle = _get('lbl_subtitle')
 
-        # Loader
         self.btn_select_folder = _get('btn_select_folder')
         self.txt_current_folder = _get('txt_current_folder')
         self.txt_search = _get('txt_search')
@@ -484,7 +473,6 @@ class ManaFamiWindow(T3WPFWindow):
         self.btn_select_none_loader = _get('btn_select_none_loader')
         self.btn_load = _get('btn_load')
         self.btn_cancel_loader = _get('btn_cancel_loader')
-        # Loader pane header count + empty states
         self.txt_category_count = _get('txt_category_count')
         self.txt_categories_empty_title = _get('txt_categories_empty_title')
         self.txt_categories_empty_hint = _get('txt_categories_empty_hint')
@@ -493,7 +481,6 @@ class ManaFamiWindow(T3WPFWindow):
         self.txt_families_empty_hint = _get('txt_families_empty_hint')
         self.btn_empty_select_folder = _get('btn_empty_select_folder')
 
-        # Management settings sidebar
         self.rb_scope_all = _get('rb_scope_all')
         self.rb_scope_view = _get('rb_scope_view')
         self.rb_scope_selection = _get('rb_scope_selection')
@@ -518,7 +505,6 @@ class ManaFamiWindow(T3WPFWindow):
         self.btn_case_sentence = _get('btn_case_sentence')
         self.btn_clear_settings = _get('btn_clear_settings')
 
-        # Management workspace area
         self.tb_search = _get('tb_search')
         self.btn_export_list = _get('btn_export_list')
         self.dg_families = _get('dg_families')
@@ -527,17 +513,14 @@ class ManaFamiWindow(T3WPFWindow):
         self.status_text = _get('status_text')
         self.count_text = _get('count_text')
 
-        # Chrome buttons
         self.btn_minimize = _get('btn_minimize')
         self.btn_maximize = _get('btn_maximize')
         self.btn_close_chrome = _get('btn_close_chrome')
 
     def _wire_events(self):
-        # Sidebar Navigation
         self.nav_loader.Click += self.nav_toggle_clicked
         self.nav_management.Click += self.nav_toggle_clicked
 
-        # Loader Event Handlers
         self.btn_select_folder.Click += self.select_folder_clicked
         self.txt_search.TextChanged += self.search_text_changed
         self.tree_categories.SelectedItemChanged += self.category_selected
@@ -550,7 +533,6 @@ class ManaFamiWindow(T3WPFWindow):
             self.btn_empty_select_folder.Click += self.select_folder_clicked
 
 
-        # Management Event Handlers
         self.rb_scope_all.Checked += self.scope_changed
         self.rb_scope_view.Checked += self.scope_changed
         self.rb_scope_selection.Checked += self.scope_changed
@@ -573,7 +555,6 @@ class ManaFamiWindow(T3WPFWindow):
         self.btn_undo.Click += self.undo_click
         self.btn_apply.Click += self.apply_click
 
-        # Chrome Event Handlers
         self.btn_minimize.Click += self._minimize
         self.btn_maximize.Click += self._maximize
         self.btn_close_chrome.Click += self._close_chrome
@@ -818,6 +799,7 @@ class ManaFamiWindow(T3WPFWindow):
 
             self.btn_select_folder.IsEnabled = True
             self.txt_current_folder.Text = self.current_folder
+            self.update_family_display()        # batches came in folder order: sort them
 
             if error:
                 self.txt_result_count.Text = "{} families found".format(len(self.all_families))
@@ -826,10 +808,7 @@ class ManaFamiWindow(T3WPFWindow):
                 self.txt_result_count.Text = "{} families found (cancelled)".format(len(self.all_families))
             else:
                 self.update_category_tree()
-                if families is not None:
-                    self.update_family_display()
-                else:
-                    self.txt_result_count.Text = "{} families found".format(len(self.all_families))
+                self.txt_result_count.Text = "{} families found".format(len(self.all_families))
                 
                 self._thumb_cancel = False
                 self._start_thumbnail_worker()
@@ -924,7 +903,7 @@ class ManaFamiWindow(T3WPFWindow):
                 except Exception:
                     pass
             self.filtered_families.Clear()
-            for family in families:
+            for family in sorted(families, key=lambda f: natural_sort_key(f.Name)):
                 family.PropertyChanged += self.on_family_property_changed
                 self.filtered_families.Add(family)
             self.update_result_count()
@@ -1286,7 +1265,6 @@ class ManaFamiWindow(T3WPFWindow):
 
         rows = []
         
-        # Loadable Families
         if category_idx == 0:
             if scope_selection or scope_view:
                 instances = collector.WhereElementIsNotElementType().ToElements()
@@ -1325,7 +1303,6 @@ class ManaFamiWindow(T3WPFWindow):
                     except Exception:
                         pass
 
-        # System Families
         elif category_idx == 1:
             types_collector = FilteredElementCollector(cur_doc).OfClass(ElementType).ToElements()
             for t in types_collector:
@@ -1350,7 +1327,6 @@ class ManaFamiWindow(T3WPFWindow):
                 except Exception:
                     pass
 
-        # Model Groups
         elif category_idx == 2:
             group_types = FilteredElementCollector(cur_doc).OfClass(GroupType).ToElements()
             for gt in group_types:
@@ -1365,7 +1341,6 @@ class ManaFamiWindow(T3WPFWindow):
                 except Exception:
                     pass
 
-        # Assemblies
         elif category_idx == 3:
             assembly_types = FilteredElementCollector(cur_doc).OfClass(AssemblyType).ToElements()
             for at in assembly_types:
@@ -1380,7 +1355,8 @@ class ManaFamiWindow(T3WPFWindow):
                 except Exception:
                     pass
 
-        self._all_rows = rows
+        self._all_rows = sorted(rows, key=lambda r: (
+            natural_sort_key(r.FamilyName), natural_sort_key(r.TypeName)))
         self._apply_filter()
         if getattr(self, 'status_text', None) is not None:
             self.status_text.Text = "Loaded {} rows.".format(len(self._all_rows))

@@ -46,7 +46,6 @@ def get_view_crop_data(view):
     is_active = view.CropBoxActive
     is_visible = view.CropBoxVisible
     
-    # Check annotation crop parameter
     anno_param = view.get_Parameter(DB.BuiltInParameter.VIEWER_ANNOTATION_CROP_ACTIVE)
     annotation_active = bool(anno_param.AsInteger()) if anno_param else False
 
@@ -60,7 +59,6 @@ def get_view_crop_data(view):
         boundary_list = shape_mgr.GetCropShape()
         if boundary_list and len(boundary_list) > 0:
             crop_shapes = list(boundary_list)
-            # Check bounding box size from view.CropBox
             box = view.CropBox
             if box:
                 width = abs(box.Max.X - box.Min.X) * 304.8  # mm

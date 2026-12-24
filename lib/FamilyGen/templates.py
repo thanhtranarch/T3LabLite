@@ -11,7 +11,6 @@ from FamilyGen.param_profiles import template_note
 
 # (group, title, category, brief)
 _ROWS = (
-    # Architecture
     ('Architecture', 'Single flush door', 'Door',
      'Single flush door 900 × 2100 mm in a 50 mm hardwood frame, 44 mm leaf, white laminate '
      'leaf, brushed steel lever handle. Types: 800, 900 and 1000 mm wide.'),
@@ -24,7 +23,6 @@ _ROWS = (
     ('Architecture', 'Round column with capital', 'Columns',
      'Round concrete column Ø400 mm, 3000 mm high, square 600 × 600 × 300 mm capital and '
      'matching 600 × 600 × 200 mm base.'),
-    # Furniture & casework
     ('Furniture & casework', 'Dining table', 'Furniture',
      'Dining table 2400 × 1200 × 750 mm, 40 mm oak top, four round black steel legs Ø60 mm '
      'set 100 mm in. Types: Oak and Walnut tops.'),
@@ -42,7 +40,6 @@ _ROWS = (
     ('Furniture & casework', 'Reception counter', 'Casework',
      'Reception counter 2400 × 700 × 1100 mm with a 750 mm high writing shelf on the inside, '
      'white solid surface top, oak front panels.'),
-    # Plumbing
     ('Plumbing', 'Wall-hung washbasin', 'Plumbing Fixture',
      'Wall-hung washbasin 600 × 450 × 160 mm, white ceramic, single tap hole, chrome mixer '
      'tap 160 mm high.'),
@@ -55,7 +52,6 @@ _ROWS = (
     ('Plumbing', 'Electric water heater', 'Mechanical Equipment',
      'Vertical electric storage water heater Ø560 mm, 1250 mm high, white casing, top inlet '
      'and outlet stubs Ø22 mm, control box on the front.'),
-    # MEP: HVAC
     ('MEP: HVAC', 'Rooftop air handling unit', 'Mechanical Equipment',
      'Rooftop AHU 3200 L × 1400 W × 1600 H mm, galvanised casing, two Ø630 mm fan outlets on '
      'top, 100 mm base frame, access doors on one side.'),
@@ -71,7 +67,6 @@ _ROWS = (
     ('MEP: HVAC', 'Split AC outdoor unit', 'Mechanical Equipment',
      'Split AC outdoor unit 900 W × 350 D × 700 H mm, white casing, Ø500 mm fan grille on the '
      'front, mounting feet 50 mm.'),
-    # MEP: Fire protection
     ('MEP: Fire protection', 'Pendent sprinkler head', 'Sprinkler',
      'Pendent fire sprinkler head, 15 mm thread, 57 mm high, Ø55 mm deflector, red frangible '
      'glass bulb, chrome body, Ø80 mm escutcheon.'),
@@ -81,7 +76,6 @@ _ROWS = (
     ('MEP: Fire protection', 'Fire hose reel', 'Specialty Equipment',
      'Fire hose reel cabinet 800 × 300 × 800 mm, red steel, Ø600 mm reel, 30 m hose, '
      'glazed door.'),
-    # MEP: Piping & supports
     ('MEP: Piping & supports', 'Flanged gate valve', 'Pipe Accessory',
      'Flanged gate valve DN100, 229 mm face to face, Ø220 mm flanges 24 mm thick, blue epoxy '
      'body, rising stem with Ø250 mm handwheel 420 mm above the pipe axis.'),
@@ -99,7 +93,6 @@ _ROWS = (
     ('MEP: Piping & supports', 'Strut trapeze hanger', 'Generic Model',
      'Trapeze pipe hanger: 41 × 41 mm galvanised strut 900 mm long, hung on two M10 threaded '
      'rods 600 mm long.'),
-    # MEP: Electrical
     ('MEP: Electrical', 'Distribution board', 'Electrical Equipment',
      'Surface-mounted distribution board 600 W × 200 D × 900 H mm, grey steel enclosure, '
      'hinged door with a handle, cable gland plate on top.'),
@@ -113,7 +106,6 @@ _ROWS = (
      'Double socket outlet 146 × 86 × 40 mm, white plastic face plate, two switched sockets.'),
     ('MEP: Electrical', 'Junction box', 'Electrical Fixture',
      'Surface junction box 150 × 150 × 100 mm, grey, four knockouts Ø25 mm.'),
-    # Lighting
     ('Lighting', 'Pendant light', 'Lighting Fixture',
      'Pendant light: Ø450 mm aluminium dome shade, matt black, 1500 mm cable, Ø120 mm ceiling '
      'canopy.'),
@@ -122,7 +114,6 @@ _ROWS = (
     ('Lighting', 'Linear LED fixture', 'Lighting Fixture',
      'Suspended linear LED luminaire 1500 × 70 × 80 mm, anodised aluminium, opal diffuser, '
      'two suspension cables 1000 mm.'),
-    # Site & entourage
     ('Site & entourage', 'Bike rack', 'Site',
      'Outdoor bike rack, galvanised steel, five inverted-U hoops Ø48 mm, 800 mm high, 600 mm '
      'apart, on a 3000 mm base rail.'),

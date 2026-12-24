@@ -57,6 +57,7 @@ from GUI import T3Dialog
 from GUI import DimTextDialog
 from GUI.GridPendingEdits import column_key, editor_text, revert_editor
 from GUI.WPF_Base import T3WPFWindow
+from Services.workset_naming import natural_sort_key
 from Snippets._compat import disposing
 from Snippets._units import MM_PER_FT, paper_unit, project_length_unit
 
@@ -99,9 +100,7 @@ except Exception:
 # paper_unit(unit): mm in a metric project, inches in an imperial one.
 unit = project_length_unit(doc)
 
-# ============================================================
-# NAMING STRUCTURE CONFIGURATION — ISO 19650 COMPLIANT
-# ============================================================
+# ── NAMING STRUCTURE CONFIGURATION — ISO 19650 COMPLIANT ──
 # Format: {Discipline}_{TypeIndicator}_{Size}_{Font}_{WidthScale}_{Background}_[optional fields]
 # Separator: '_' per ISO 19650-2:2018 Annex A field delimiter convention.
 # Unused tokens (value is None or empty/"N/A") are omitted automatically.
@@ -138,9 +137,7 @@ NAMING_TEMPLATES = {
     }
 }
 
-# ============================================================
-# SHARED COLOR TABLE
-# ============================================================
+# ── SHARED COLOR TABLE ──
 _DIM_COLORS = {
     (255,128,128):"Light Coral", (255,255,128):"Light Yellow", (128,255,128):"Pale Green",
     (128,255,255):"Pale Cyan", (128,128,255):"Light Slate Blue", (255,128,255):"Orchid",
@@ -165,9 +162,7 @@ def _sanitize(v):
     value = re.sub(r'[\\/:{}\[\]|;<>?`~=\r\n\t"]', '', str(v)).strip()
     return value[:240] or "N/A"
 
-# ============================================================
-# TEXT SIZE IN THE PROJECT'S PAPER UNIT
-# ============================================================
+# ── TEXT SIZE IN THE PROJECT'S PAPER UNIT ──
 # A text size is measured on the sheet, so it never switches to m or ft: mm in
 # a metric project, inches in an imperial one (Snippets._units.paper_unit).
 # paper_unit().text() rounds to 1 mm / 1/8", too coarse for 2.5 mm or 3/32"
@@ -305,9 +300,7 @@ def _run_transaction(label, action):
         if transaction.GetStatus() != DB.TransactionStatus.Pending:
             transaction.Dispose()
 
-# ============================================================
-# DIMENSION RENAME HELPERS
-# ============================================================
+# ── DIMENSION RENAME HELPERS ──
 def _discipline(origin):
     """STR for a name with the word STR or Struct..., not for Strip / District."""
     return "STR" if re.search(r"(?<![A-Z])(STR(?![A-Z])|STRUCT)", origin.upper()) else "ARC"
@@ -355,7 +348,6 @@ def _dim_name(dt, origin, paper=None):
     except Exception:
         pass
 
-    # Map variable values to structure configuration fields
     field_values = {
         "Discipline": discipline,
         "TypeIndicator": "DIM",
@@ -379,9 +371,7 @@ def _dim_name(dt, origin, paper=None):
 
     return NAMING_TEMPLATES["Dimension"]["Separator"].join(parts)
 
-# ============================================================
-# TEXTNOTE RENAME HELPERS
-# ============================================================
+# ── TEXTNOTE RENAME HELPERS ──
 def _ai_fix_text(text, original, suggestion):
     """The AI's fix for the note `text`, or None when it is not usable. Revit ends
     a line (and the note) with CR; a model answers with LF and drops the last one."""
@@ -432,7 +422,6 @@ def _txt_name(tt, origin, paper=None):
     if italic: styles_list.append("I")
     styles_str = "".join(styles_list) if styles_list else "N/A"
 
-    # Map variable values to structure configuration fields
     field_values = {
         "Discipline": discipline,
         "TypeIndicator": "TXT",
@@ -487,9 +476,7 @@ _TXT_HINTS = {
 
 _PAGE_NAMES = {PAGE_DIM: "Dimensions", PAGE_TXT: "Text Notes", PAGE_DIMTEXT: "Dim Text"}
 
-# ============================================================
-# STAGED INLINE EDITS  (T3 standard: yellow cell, written on Apply)
-# ============================================================
+# ── STAGED INLINE EDITS  (T3 standard: yellow cell, written on Apply) ──
 # Editing a NAME / TEXT cell never writes to Revit. The edit is staged: the
 # cell turns yellow, and only the page's Apply Changes writes every staged edit
 # in ONE transaction (one Undo). Typed back to the model value = unstaged.
@@ -610,15 +597,11 @@ def _discard_prompt(count, action):
     return (u"Discard {} unapplied change(s) and {}?".format(count, action),
             u"Discard {} change(s)".format(count))
 
-# ============================================================
-# XAML PATH
-# ============================================================
+# ── XAML PATH ──
 _GUI_DIR = os.path.dirname(__file__)
 _XAML_PATH = os.path.join(_GUI_DIR, 'Tools', 'ManaAnno.xaml')
 
-# ============================================================
-# WINDOW CLASS
-# ============================================================
+# ── WINDOW CLASS ──
 class AnnotationManagerWindow(T3WPFWindow):
     AI_TOOL = "ManaAnno"
 
@@ -687,7 +670,6 @@ class AnnotationManagerWindow(T3WPFWindow):
             self._txt_search_timer.Interval = TimeSpan.FromMilliseconds(250)
             self._txt_search_timer.Tick += self._run_queued_txt_search
 
-            # Sidebar list event bindings
             self.lb_dim_types.SelectionChanged += self.dim_sidebar_select_changed
             self.lb_txt_types.SelectionChanged += self.txt_sidebar_select_changed
             self.dim_sidebar_search.TextChanged += self.dim_sidebar_search_changed
@@ -1325,6 +1307,10 @@ class AnnotationManagerWindow(T3WPFWindow):
             }
             self._dim_records.append(record)
             self._dim_record_by_id[elem_id] = record
+        self._dim_types.sort(
+            key=lambda t: natural_sort_key(self._dim_type_names.get(str(t.Id))))
+        self._dim_records.sort(key=lambda r: (natural_sort_key(r["type_name"]),
+                                              natural_sort_key(r["view_name"])))
         self._prune_staged(PAGE_DIM)
 
     def _refresh_txt_cache(self):
@@ -1361,6 +1347,10 @@ class AnnotationManagerWindow(T3WPFWindow):
             }
             self._txt_records.append(record)
             self._txt_record_by_id[elem_id] = record
+        self._txt_types.sort(
+            key=lambda t: natural_sort_key(self._txt_type_names.get(str(t.Id))))
+        self._txt_records.sort(key=lambda r: (natural_sort_key(r["text"]),
+                                              natural_sort_key(r["view_name"])))
         self._prune_staged(PAGE_TXT)
 
     def _record_is_visible(self, record):

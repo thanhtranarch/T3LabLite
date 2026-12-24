@@ -19,6 +19,16 @@ Releasing a new version:
 
 ## [Unreleased]
 
+### Added
+- **Agent Studio:** the characters read a book or a tablet, drink coffee, nap, point at the board, look through a folder, cheer when a task is done and shake their head when one failed.
+
+### Changed
+- **The Agent Cursors bar** has the look of the other T3Lab tools, light and dark: same colours, buttons and icons, no colour strips.
+
+### Fixed
+- **The Agent Studio button on the Agent Cursors bar** opens Agent Studio again (it said "Bad file descriptor").
+- **Agent Studio:** characters no longer walk or sit through furniture.
+
 ## [2.17.0] - 2026-12-24
 
 ### Changed

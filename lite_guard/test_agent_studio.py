@@ -297,6 +297,26 @@ class ServeTests(Case):
         with open(os.path.join(LIB, 'GUI', 'MCPControlDialog.py'), encoding='utf-8') as f:
             self.assertIn('agent_settings.open_studio()', f.read())
 
+    def test_started_from_the_agent_cursors_bar(self):
+        # The bar runs in IronPython: its subprocess has no file as stdout ([Errno 9]).
+        from Services import mcp_agent_settings as M
+
+        class Vars(dict):
+            def Remove(self, name):
+                self.pop(name, None)
+
+        info, started = mock.Mock(EnvironmentVariables=Vars(PYTHONHOME='revit')), []
+        real = M._net_start
+        with mock.patch.object(M, '_ironpython', return_value=True), mock.patch.object(
+                M, '_net_start', lambda argv, env: real(argv, env, info, started.append)):
+            M.open_studio('C:/Program Files/py.exe', 'C:/my data/bridge.py')
+        self.assertEqual(started, [info])
+        self.assertEqual(info.FileName, 'C:/Program Files/py.exe')
+        self.assertEqual(info.Arguments, '"C:/my data/bridge.py" studio --idle-exit=10')
+        self.assertFalse(info.UseShellExecute)
+        self.assertNotIn('PYTHONHOME', info.EnvironmentVariables)
+        self.assertEqual(info.EnvironmentVariables['PYTHONIOENCODING'], 'utf-8')
+
 
 class LookTests(unittest.TestCase):
     """The page follows T3Lab Design System v2 (owner, 2026-12-23)."""
@@ -343,6 +363,17 @@ class LookTests(unittest.TestCase):
         self.assertIn("const dark=sky==='Night'", self.html)       # dark only with the office
         self.assertNotIn('prefers-color-scheme', self.html)
         self.assertIn('class="sub"', self.html)
+
+    def test_every_place_has_a_job_the_character_knows(self):
+        room = self.html[self.html.index('ROOM='):]
+        jobs = set(re.findall(r"'(\w+)'\]", room[:room.index('};')]))
+        self.assertTrue({'book', 'tablet', 'sip', 'nap'} <= jobs, jobs)
+        for job in jobs:
+            self.assertIn("job==='%s'" % job, self.html)
+
+    def test_book_and_tablet_face_the_reader(self):
+        # A positive turn shows the pages to the viewer (owner, 2026-12-24).
+        self.assertIn('h.rotation.x=-.95', self.html)
 
     def test_no_line_on_the_floor(self):
         self.assertNotIn('THREE.Line(', self.html)

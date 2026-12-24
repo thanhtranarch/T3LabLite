@@ -1215,16 +1215,19 @@ STATES = {
     'idle': ('Idle', 'ok'),
 }
 
-# Bar colours per Revit theme. One orange accent (T3Lab / t3lab.space).
+# Bar colours per Revit theme: T3 v2 (T3Lab.Styles.xaml; dark = GUI/RevitTheme._DARK).
+# accent = the T3 primary: ink, not a colour; toggle = T3.Accent, for a switch that is on.
 HUD_PALETTES = {
-    'dark': {'bg': '#1E2430', 'card': '#273042', 'line': '#334155', 'chip': '#334155',
-             'chip_hot': '#475569', 'text': '#F8FAFC', 'text2': '#CBD5E1', 'muted': '#94A3B8',
-             'faint': '#64748B', 'accent': '#F27522', 'on_accent': '#FFFFFF', 'ok': '#4ADE80',
-             'bad': '#F87171', 'warn': '#FBBF24', 'info': '#93C5FD', 'track': '#475569'},
-    'light': {'bg': '#FFFFFF', 'card': '#F3F4F6', 'line': '#E5E7EB', 'chip': '#E5E7EB',
-              'chip_hot': '#D1D5DB', 'text': '#111827', 'text2': '#374151', 'muted': '#6B7280',
-              'faint': '#9CA3AF', 'accent': '#EA680C', 'on_accent': '#FFFFFF', 'ok': '#16A34A',
-              'bad': '#DC2626', 'warn': '#B45309', 'info': '#2563EB', 'track': '#D1D5DB'},
+    'dark': {'bg': '#141416', 'card': '#1B1B1E', 'line': '#34343A', 'edge': '#45454C',
+             'chip': '#242428', 'chip_hot': '#2E2E33', 'text': '#ECECEF', 'text2': '#A1A1AA',
+             'muted': '#A1A1AA', 'faint': '#8B8B95', 'accent': '#ECECEF', 'on_accent': '#0A0A0A',
+             'toggle': '#3FD0E8', 'ok': '#5ACB6A', 'bad': '#F0503F', 'warn': '#EFD443',
+             'info': '#3FD0E8', 'track': '#34343A'},
+    'light': {'bg': '#FFFFFF', 'card': '#F5F5F5', 'line': '#EBEBEB', 'edge': '#D6D6D6',
+              'chip': '#EDEDED', 'chip_hot': '#E3E3E3', 'text': '#0A0A0A', 'text2': '#52525B',
+              'muted': '#5F5F69', 'faint': '#5F5F69', 'accent': '#0A0A0A', 'on_accent': '#FFFFFF',
+              'toggle': '#0B9DB8', 'ok': '#24722F', 'bad': '#D93A2B', 'warn': '#816A03',
+              'info': '#52525B', 'track': '#E3E3E3'},
 }
 
 def hud_palette(theme):
@@ -1232,16 +1235,15 @@ def hud_palette(theme):
 
 
 # ─── Action bands (the bar's colour blocks) ──────────────────────────────────
-# A step shows as a block of its action's colour: a solid stripe, a wash of the
-# same colour and a glyph. Text on it stays the bar's own text colour: green
-# on white is 3.3:1, enough for a stripe, too weak for 12.5 px text.
+# A step shows as a block of its action's colour: a wash of it and a glyph in it, never
+# a stripe on the edge (owner, 2026-12-24). Text on it stays the bar's own text colour:
+# green on white is 3.3:1, enough for a glyph, too weak for text.
 
 BAR_W = 420.0           # width of the bar's content; fills are measured on it
-BAND_STRIPE = 5.0       # px of solid colour on a band's left edge
+BAND_PAD = 10.0         # px left and right inside a band; the feed lines up with it
 BAND_WASH = {'dark': 56, 'light': 36}   # alpha of the colour behind a band
 BAND_MAX = 3            # bands at once (agents working together), then "+n more"
 SWEEP_W = 96.0          # block that crosses a band while its call runs
-COUNT_BAR_W = 72.0      # an agent's counts as one stacked bar
 _FAILED_GLYPH = ''
 _WAITING_GLYPH = ''
 _tones = {}
@@ -1366,28 +1368,6 @@ def fill_width(done, total, width=BAR_W, minimum=0.0):
     except (TypeError, ValueError, ZeroDivisionError):
         part = 0.0
     return min(float(width), max(float(minimum), width * min(1.0, max(0.0, part))))
-
-
-def count_bar(counts, width=COUNT_BAR_W, gap=1.0, minimum=3.0):
-    """[(action, px)] in ACTIONS order: an agent's counts as one stacked bar.
-    Widths follow the counts, none under `minimum` (1 call in 30 still
-    shows), and with the gaps between them they add up to `width`."""
-    items = count_items(counts or {})
-    if not items:
-        return []
-    room = width - gap * (len(items) - 1)
-    if room <= minimum * len(items):
-        return [(action, room / len(items)) for action, _n in items]
-    pinned = set()
-    while True:
-        rest = float(sum(n for action, n in items if action not in pinned))
-        free = room - minimum * len(pinned)
-        widths = [(action, minimum if action in pinned else free * n / rest)
-                  for action, n in items]
-        small = [action for action, w in widths if w < minimum]
-        if not small:
-            return widths
-        pinned.update(small)
 
 
 def hud_state(working, waiting, asks, paused, thinking=False):
@@ -2715,7 +2695,7 @@ def _main_window():
     return Process.GetCurrentProcess().MainWindowHandle
 
 
-# ─── Select touched (HUD button -> ExternalEvent -> main thread) ──────────────
+# ─── Select (HUD button -> ExternalEvent -> main thread) ──────────────────────
 
 def touched_ids():
     return sorted(_session['touched'])
@@ -2723,7 +2703,7 @@ def touched_ids():
 
 from Snippets._compat import clr_namespace   # per-load .NET type name (CLAUDE.md rule 5)
 def _ensure_select_event():
-    """ExternalEvent the HUD's "Select touched" raises. Created here, in an
+    """ExternalEvent the HUD's "Select" raises. Created here, in an
     API context (notify runs inside Execute); one per Revit session."""
     if _session['select_event'] is not None:
         return _session['select_event']

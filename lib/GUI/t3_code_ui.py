@@ -197,6 +197,14 @@ def glyph_key(glyph):
     return 'T3.Glyph.' + name if name else None
 
 
+def glyph_data(glyph):
+    """Path data (24 x 24) of a T3 icon, by name or MDL2 character, or ''. No .NET needed."""
+    if 'data' not in _CACHE:
+        _CACHE['data'] = dict(re.findall(r'<StreamGeometry x:Key="(T3\.Glyph\.[\w-]+)"[^>]*>([^<]+)<',
+                                         stylesheet_text()))
+    return _CACHE['data'].get(glyph_key(glyph), '').strip()
+
+
 def _is_path(element):
     try:
         from System.Windows.Shapes import Path

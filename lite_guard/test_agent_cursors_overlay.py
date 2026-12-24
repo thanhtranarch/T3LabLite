@@ -186,8 +186,13 @@ def walk(node):
     return seen
 
 
+def word(node):
+    """Its text, or the character a T3 icon stands for (_Overlay._icon)."""
+    return node.__dict__.get('Text', node.__dict__.get('Tag'))
+
+
 def texts(node):
-    return [n.__dict__['Text'] for n in walk(node) if isinstance(n.__dict__.get('Text'), str)]
+    return [word(n) for n in walk(node) if isinstance(word(n), str)]
 
 
 def brush(value):
@@ -207,10 +212,6 @@ def layers(band):
     return band.Child.Children._items
 
 
-def stripe_of(band):
-    return [n for n in layers(band) if n.__dict__.get('Width') == AC.BAND_STRIPE][0]
-
-
 def sweeps_of(band):
     return [n for n in layers(band) if 'RenderTransform' in n.__dict__]
 
@@ -226,7 +227,7 @@ def moves(node, prop=None):
 
 
 def glyph_of(band, action):
-    return [n for n in walk(band) if n.__dict__.get('Text') == AC.action_style(action)[1]][0]
+    return [n for n in walk(band) if word(n) == AC.action_style(action)[1]][0]
 
 
 def frames(anim):
@@ -241,7 +242,7 @@ SCALE_X = 'ScaleTransform.ScaleXProperty'
 
 def fills_of(band):
     return [n for n in layers(band) if kind(n) == 'Border' and 'Width' in n.__dict__
-            and n.__dict__['Width'] != AC.BAND_STRIPE and 'RenderTransform' not in n.__dict__]
+            and 'RenderTransform' not in n.__dict__]
 
 
 RECT = (100.0, 50.0, 1100.0, 850.0)
@@ -284,7 +285,8 @@ def test_running_band():
     tone = AC.bar_tone(AC.action_style('create')[2], 'dark')
     check('band = the action colour as a wash',
           brush(band.Background) == (tone, AC.BAND_WASH['dark']), brush(band.Background))
-    check('solid stripe on the left', brush(stripe_of(band).Background) == (tone, 255))
+    check('no colour strip on its edge (owner, 2026-12-24)',
+          not any(kind(n) == 'Border' and n.__dict__.get('Width', 99) < 8 for n in walk(ov._full)))
     words = texts(band)
     check('glyph, caption and the action name on it',
           AC.action_style('create')[1] in words and 'Creating wall' in words and 'Create' in words,
@@ -297,11 +299,11 @@ def test_running_band():
     anim = moves(sweep, MOVE_X)
     check('sweep repeats for ever', anim is not None
           and repr(anim.__dict__.get('RepeatBehavior')) == 'RepeatBehavior.Forever')
-    check('running: the stripe breathes',
-          repr(moves(stripe_of(band), OPACITY).__dict__.get('RepeatBehavior'))
+    check('running: the glyph breathes',
+          repr(moves(glyph_of(band, 'create'), OPACITY).__dict__.get('RepeatBehavior'))
           == 'RepeatBehavior.Forever')
     check('one agent: no agent mark on its band',
-          not any(kind(n) == 'Path' for n in walk(band)))
+          not any(kind(n) == 'Path' and 'Tag' not in n.__dict__ for n in walk(band)))
     cur = ov._cursors['claude-desktop']
     fill, edge, ink = AC.tag_style(AC.agent_style('claude-desktop')[1], 'working', ov._theme)
     check('cursor tag: the action icon only, in the tag\'s ink (no block, no colour)',
@@ -383,23 +385,6 @@ def test_motion_on_change_only():
     check('a second agent: only its band slides in',
           len(live) == 1 and frames(moves(live[0], MOVE_Y)) == [6.0, 0.0])
     finish(ov, 'codex', 'create', 'create_wall')
-
-    def segments():
-        return [n for n in walk(ov._full) if kind(n) == 'Border' and n.__dict__.get('Height') == 6]
-    parts = segments()      # claude: read, delete (drawn before) · codex: create (new)
-    check('counts bar: a new part grows from nothing, the others stay still',
-          [bool(moves(n, WIDTH)) for n in parts] == [False, False, True]
-          and frames(moves(parts[2], WIDTH)) == [0.0, AC.COUNT_BAR_W],
-          [moves(n, WIDTH) for n in parts])
-    half = parts[0].Width
-    ov.working('claude-desktop', 'read', 'Listing views', 'list_views', RECT, canvas=RECT)
-    finish(ov, 'claude-desktop', 'read', 'list_views')
-    parts = segments()
-    check('counts changed: each part grows or shrinks from the width it had',
-          frames(moves(parts[0], WIDTH)) == [half, parts[0].Width] and parts[0].Width > half
-          and frames(moves(parts[1], WIDTH)) == [half, parts[1].Width] and parts[1].Width < half)
-    ov._refresh_hud()
-    check('and stays still on a plain redraw', not any(moves(n, WIDTH) for n in segments()))
 
     ov.replay()
     n = len(ov._history)
@@ -495,13 +480,6 @@ def test_last_step_and_feed():
     check('the feed does not repeat the step on the band',
           feed.count('Setting parameter') == 1 and 'Creating wall' in feed and 'Listing views' in feed,
           feed)
-    stripes = [n for n in walk(ov._full) if kind(n) == 'Border' and n.__dict__.get('Width') == 3
-               and n.__dict__.get('Height') == 12]
-    check('feed rows carry a stripe in their action colour',
-          [brush(n.Background)[0] for n in stripes]
-          == [AC.bar_tone(AC.action_style(a)[2], 'dark') for a in ('create', 'read')],
-          [brush(n.Background)[0] for n in stripes])
-
     ov.working('claude-desktop', 'delete', 'Deleting element', 'delete_element', RECT, canvas=RECT)
     finish(ov, 'claude-desktop', 'delete', 'delete_element', failed=True)
     band = bands(ov)[0]
@@ -681,17 +659,10 @@ def test_counts_drawer_and_folded():
         action = AC.classify_action(tool)
         ov.working(agent, action, AC.describe_call(tool), tool, RECT, canvas=RECT)
         finish(ov, agent, action, tool)
-    segments = [n for n in walk(ov._full) if kind(n) == 'Border' and n.__dict__.get('Height') == 6]
-    check('each agent: its counts as one stacked bar (2 actions + 1 action)',
-          len(segments) == 3, len(segments))
-    claude = segments[:2]
-    check('segments in the action colours, read twice as wide as create',
-          [brush(n.Background)[0] for n in claude]
-          == [AC.bar_tone(AC.action_style(a)[2], 'dark') for a in ('read', 'create')]
-          and abs(claude[0].Width - 2 * claude[1].Width) < 1e-6,
-          [n.__dict__.get('Width') for n in claude])
-    check('bar width = COUNT_BAR_W, gap included',
-          abs(sum(n.Width for n in claude) + 1.0 - AC.COUNT_BAR_W) < 1e-6)
+    ticks = [n.__dict__['ToolTip'] for n in walk(ov._full)
+             if word(n) in [a[2] for a in AC.ACTIONS] and 'ToolTip' in n.__dict__]
+    check('each agent: its counts, glyph + number per action', all(t in ticks for t in (
+        'Read 2', 'Create 1', 'Delete 1')), ticks)
 
     ov._toggle_drawer()                 # ⚙: the options float above the bar
     ov._refresh_hud()
@@ -709,7 +680,7 @@ def test_counts_drawer_and_folded():
 
     def switches():
         return [n for n in walk(ov._options_holder) if kind(n) == 'Border'
-                and n.__dict__.get('Width') == 28]
+                and n.__dict__.get('Width') == 32]
 
     def flip(name):
         k = [n for n, _k, _d in AC.OPTIONS].index(name)
@@ -743,8 +714,8 @@ def test_counts_drawer_and_folded():
                                      for _k, label, glyph, _c in AC.ACTIONS)
           and not any(kind(n) == 'Border' for n in walk(legend)), texts(legend))
     check('legend icons carry the action colour as drawn on this bar',
-          [brush(n.Foreground)[0] for n in walk(legend)
-           if n.__dict__.get('Text') in [a[2] for a in AC.ACTIONS]]
+          [brush(n.Fill)[0] for n in walk(legend)
+           if word(n) in [a[2] for a in AC.ACTIONS]]
           == [AC.bar_tone(a[3], 'dark') for a in AC.ACTIONS])
 
     def fade_out():
@@ -882,6 +853,10 @@ def test_studio_button():
     button = [n for n in walk(ov._full) if kind(n) == 'Border' and 'Agent Studio' in texts(n)
               and n.__dict__.get('ToolTip') == AC.OPTION_LABELS['studio'][1]]
     check('there, with its name', len(button) == 1)
+    check('T3 secondary button: 30 px pill, an outline, the T3 icon',
+          button[0].Height == 30 and brush(button[0].BorderBrush)[0] == ov._c('edge')
+          and brush(button[0].Background)[0] == ov._c('bg')
+          and any(kind(n) == 'Path' for n in walk(button[0])))
     button[0].MouseLeftButtonUp._handlers[-1](None, Fake())
     check('a click asks agent_cursors to open it', called == [1])
     AC.set_option('studio', False)

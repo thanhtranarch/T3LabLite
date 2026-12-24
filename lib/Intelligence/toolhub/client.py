@@ -1,9 +1,7 @@
 # -*- coding: utf-8 -*-
 """ToolHubClient.rpc(name, params) — POST /rest/v1/rpc/<name> as the signed-in user.
 
-Every Tool Hub call goes through a public.toolhub_* RPC (PostgREST exposes
-only `public`; the tables in `toolhub` have no grants). Errors come back as
-ToolHubError with a message the Assistant can show as is.
+Errors come back as ToolHubError with a message the Assistant can show as is.
 """
 from __future__ import unicode_literals
 
@@ -45,7 +43,8 @@ class ToolHubClient(object):
             raise NotSignedIn(_FRIENDLY['28000'])
         url, key = config.endpoint()
         headers = {'apikey': key, 'Authorization': 'Bearer ' + token,
-                   'Content-Type': 'application/json', 'Accept': 'application/json'}
+                   'Content-Type': 'application/json', 'Accept': 'application/json',
+                   'User-Agent': config.USER_AGENT}
         try:
             status, text = self._http('POST', '{}/rest/v1/rpc/{}'.format(url, name),
                                       jsonsafe.dumps(params or {}), headers, config.HTTP_TIMEOUT)
@@ -62,6 +61,6 @@ class ToolHubClient(object):
             if status == 401 or code == '28000':
                 raise NotSignedIn(msg)
             if status == 404 and not err.get('message'):
-                msg = 'The Tool Hub has no function {} (is the database up to date?).'.format(name)
+                msg = 'The Tool Hub has no function {} (is the server up to date?).'.format(name)
             raise ToolHubError(msg)
         return data

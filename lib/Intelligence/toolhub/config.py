@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
 """Tool Hub connection settings and local folder.
 
-The publishable key is public by design (it ships in every Supabase web
-client): what protects the data is RLS on schema `toolhub` (no grants at all)
-and the role checks inside each public.toolhub_* RPC. A machine can point at
-another project with %APPDATA%\\T3LabAI\\toolhub\\settings.json:
+The server is t3lab.space (Cloudflare Workers + D1). It keeps the paths and
+answers of the Supabase API it replaced (2026-12-24) and ignores `key`: the
+session token and the role checks inside each RPC protect the data. A machine
+can point at another server with %APPDATA%\\T3LabAI\\toolhub\\settings.json:
 
-    {"url": "https://<ref>.supabase.co", "key": "sb_publishable_..."}
+    {"url": "https://...", "key": "..."}
 """
 from __future__ import unicode_literals
 
@@ -14,8 +14,10 @@ import io
 import json
 import os
 
-DEFAULT_URL = 'https://irbfdprcoopoatiusows.supabase.co'
-DEFAULT_KEY = 'sb_publishable_mXNYQq-g0xoGURMakUYeeQ_ChxU_eiz'
+DEFAULT_URL = 'https://t3lab.space'
+DEFAULT_KEY = 't3lab'
+# Cloudflare answers 403 (error 1010) to Python's default User-Agent.
+USER_AGENT = 'T3Lab-ToolHub/1.0'
 
 HTTP_TIMEOUT = 8.0
 

@@ -3187,14 +3187,14 @@ class LLMSettingWindow(T3WPFWindow):
         def _done(sent_to):
             self._toolhub_email = sent_to
             self._toolhub_hint_set(
-                u"Sign-in e-mail sent to {}. Check the inbox (and spam), then "
-                u"paste the code or link in step 2.".format(sent_to), 'ok')
+                u"Request sent for {}. No e-mail is sent: ask the T3Lab owner "
+                u"for the code, then type it in step 2.".format(sent_to), 'ok')
             try:
                 self.toolhub_code_box.Focus()
             except Exception:
                 pass
         self._toolhub_run(lambda: panel.send_code(email),
-                          u"Sending the sign-in e-mail…", _done)
+                          u"Sending the request…", _done)
 
     def toolhub_verify_clicked(self, sender, e):
         from Intelligence.toolhub import panel
@@ -3203,7 +3203,7 @@ class LLMSettingWindow(T3WPFWindow):
         code = (self.toolhub_code_box.Text or u"").strip()
         if u"@" not in email:
             self._toolhub_hint_set(u"Step 1 first: type your e-mail and press "
-                                   u"Send code.", 'error')
+                                   u"Request code.", 'error')
             return
 
         def _done(state):

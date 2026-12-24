@@ -2,8 +2,8 @@
 """`/toolhub …` commands of the T3Lab Assistant — deterministic, no LLM.
 
     /toolhub                      status + help
-    /toolhub login <email>        e-mail a 6-digit sign-in code
-    /toolhub code <123456|link>   finish signing in (the digits, or the e-mail's link)
+    /toolhub login <email>        ask the owner for an 8-digit sign-in code
+    /toolhub code <12345678>      finish signing in
     /toolhub sync                 refresh the catalog cache, upload usage
     /toolhub search <words>       try the tool search
     /toolhub claim-admin          first member only: become admin
@@ -26,7 +26,7 @@ from Intelligence.toolhub.client import ToolHubClient, ToolHubError
 
 HELP = (u'Easiest: type `/toolhub` (or pick Tool Hub in the `/` list) to open the Tool Hub '
         u'tab — sign in, sync, your tools and search in one window.\n'
-        u'Commands: `/toolhub status` · `/toolhub login you@company.com` · `/toolhub code 123456` · '
+        u'Commands: `/toolhub status` · `/toolhub login you@company.com` · `/toolhub code 12345678` · '
         u'`/toolhub sync` · `/toolhub search <words>` · `/toolhub submit <slug>` · '
         u'`/toolhub mine` · '
         u'`/toolhub logout` · `/toolhub claim-admin` (first member only) · '
@@ -34,7 +34,7 @@ HELP = (u'Easiest: type `/toolhub` (or pick Tool Hub in the `/` list) to open th
 
 _pending_email = [None]
 # What the last /toolhub reply asked the user to type next: 'email' (after a
-# bare `/toolhub login`), 'code' (after the sign-in e-mail went out) or None.
+# bare `/toolhub login`), 'code' (after the request went out) or None.
 # Users answer that prompt with the bare value ("tran@wohhup.com.vn") rather
 # than retyping the command — see handle_followup().
 _awaiting = [None]
@@ -87,7 +87,7 @@ def handle_followup(text, client=None):
     t = (text or u'').strip()
     if want == u'email' and _BARE_EMAIL.match(t):
         return handle(u'/toolhub login ' + t, client)
-    if want == u'code' and (_BARE_CODE.match(t) or auth.link_token(t)):
+    if want == u'code' and _BARE_CODE.match(t):
         return handle(u'/toolhub code ' + t, client)
     _awaiting[0] = None
     return None
@@ -107,14 +107,13 @@ def handle(text, client=None):
         if action == u'login':
             if not arg.strip():
                 _awaiting[0] = u'email'
-                return (u'Tool Hub: type the e-mail address the sign-in code should go to '
+                return (u'Tool Hub: type your e-mail address '
                         u'(e.g. you@company.com).')
             email = auth.send_code(arg, client._http)
             _pending_email[0] = email
             _awaiting[0] = u'code'
-            return (u'A sign-in e-mail was sent to {}. Type the 6-digit code from it — '
-                    u'or, if it only has a link, right-click the link, Copy link (do not '
-                    u'open it), and paste it here.'.format(email))
+            return (u'Sign-in request sent for {}. No e-mail is sent: ask the T3Lab owner '
+                    u'for the 8-digit code and type it here within 24 hours.'.format(email))
 
         if action == u'code':
             email = _pending_email[0] or (auth.status() or {}).get('email')

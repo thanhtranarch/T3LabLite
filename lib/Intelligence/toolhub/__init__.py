@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
 """T3Lab Tool Hub client — the team catalog of tools, scripts and recipes.
 
-Server: Supabase project t3lab-space, schema `toolhub`, reached only through
-the public.toolhub_* RPCs (dev/sql/toolhub_v1.sql). Modules:
+Server: t3lab.space (repo t3lab-space, lib/toolhub/; data in Cloudflare D1),
+reached only through /rest/v1/rpc/toolhub_*. Modules:
 
-  config    project URL / publishable key, local folder
-  auth      e-mail OTP sign-in, refresh, session stored with DPAPI
-  client    ToolHubClient.rpc() over the shared Supabase HTTP helper
+  config    server URL, local folder
+  auth      sign-in with a code from the owner, refresh, session stored with DPAPI
+  client    ToolHubClient.rpc() over the shared HTTP helper
   catalog   local cache of the catalog (delta sync by updated_at)
   search    offline BM25 search over the cache; online RPC when signed in
   events    uploads audit-log summaries (no args, no code, no file names)

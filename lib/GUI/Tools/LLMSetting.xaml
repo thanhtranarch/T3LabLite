@@ -3120,9 +3120,9 @@
                                                      PreviewKeyDown="toolhub_email_keydown"/>
                                             <Button x:Name="toolhub_send_btn" Grid.Column="2"
                                                     Style="{StaticResource T3.Button.Secondary}"
-                                                    Content="Send code" Click="toolhub_send_clicked"/>
+                                                    Content="Request code" Click="toolhub_send_clicked"/>
                                         </Grid>
-                                        <TextBlock Text="2. The 6-digit code from that e-mail. If it only has a link: right-click the link, Copy link (do not open it), and paste it here."
+                                        <TextBlock Text="2. The 8-digit code from the T3Lab owner. No e-mail is sent; the code works once, for 24 hours."
                                                    Style="{StaticResource T3.Caption}" TextWrapping="Wrap" Margin="0,0,0,4"/>
                                         <Grid>
                                             <Grid.ColumnDefinitions>

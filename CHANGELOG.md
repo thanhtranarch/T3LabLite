@@ -19,6 +19,8 @@ Releasing a new version:
 
 ## [Unreleased]
 
+## [2.17.1] - 2026-12-24
+
 ### Added
 - **Agent Studio:** the characters read a book or a tablet, drink coffee, nap, point at the board, look through a folder, cheer when a task is done and shake their head when one failed.
 

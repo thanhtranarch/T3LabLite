@@ -199,6 +199,34 @@ def start_bridge(args, python=None, bridge=None):
 STUDIO_IDLE_EXIT_MIN = 10       # started from Revit it has no terminal to stop it
 
 
+def _ironpython():
+    return sys.platform == 'cli'
+
+
+def _net_start(argv, env, info=None, start=None):
+    """subprocess.Popen(argv, env=env) without a window, for the Agent Cursors bar: IronPython's
+    subprocess refuses a file as stdout, '[Errno 9] Bad file descriptor' (2026-12-24)."""
+    import subprocess
+    if info is None:
+        try:
+            import clr
+            clr.AddReference('System.Diagnostics.Process')      # .NET 8+; part of System before
+        except Exception:
+            pass
+        from System.Diagnostics import Process, ProcessStartInfo
+        info, start = ProcessStartInfo(), Process.Start
+    info.FileName = argv[0]
+    info.Arguments = subprocess.list2cmdline(argv[1:])
+    info.UseShellExecute = False
+    info.CreateNoWindow = True
+    variables = info.EnvironmentVariables
+    for name in _CHILD_ENV_DROP:
+        variables.Remove(name)
+    for name, value in env.items():
+        variables[name] = value
+    return start(info)
+
+
 def open_studio(python=None, bridge=None, popen=None):
     """Start Agent Studio (docs/agent-studio.md) detached. It opens its
     window itself, on the Studio already running if there is one."""
@@ -212,11 +240,12 @@ def open_studio(python=None, bridge=None, popen=None):
     here = getattr(sys.modules.get('pyrevit'), '__file__', None)     # <home>/pyrevitlib/pyrevit/__init__.py
     if here:                    # its WebView2 files draw the window
         env['T3LAB_PYREVIT_HOME'] = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(here))))
+    argv = [python, bridge, 'studio', '--idle-exit={}'.format(STUDIO_IDLE_EXIT_MIN)]
+    if popen is None and _ironpython():
+        return _net_start(argv, env)
     kwargs = {'creationflags': _CREATE_NO_WINDOW} if os.name == 'nt' else {}
     with io.open(os.devnull, 'wb') as sink:
-        return (popen or subprocess.Popen)(
-            [python, bridge, 'studio', '--idle-exit={}'.format(STUDIO_IDLE_EXIT_MIN)],
-            stdout=sink, stderr=sink, env=env, **kwargs)
+        return (popen or subprocess.Popen)(argv, stdout=sink, stderr=sink, env=env, **kwargs)
 
 
 # ─── Windows Copilot (core/ms_copilot.py, `bridge.py copilot windows`) ───

@@ -130,6 +130,19 @@ Test: `lite_guard/test_task_board.py`, `test_agent_studio.py`, `test_agent_runne
 
   Tường Tasks và tường Model vẽ theo task và số lần sửa thật. Đồ cố định gộp theo vật liệu (`still3d`) để nhẹ card
   đồ họa. Thêm đồ to thì thêm ô vào `SOLID` (đường đi vòng) và `TAKEN` của `garden.py`.
+  Mỗi chỗ trong `ROOM` là `[x, z, hướng, cao mặt ghế, việc]`. Agent đi tới khoảng sàn trống cạnh ghế (`floorBy`)
+  rồi nhảy lên, không đi xuyên lưng ghế; mỗi chỗ chỉ một agent (`pick`), đang đi thì né nhau.
+
+  | Việc | Động tác (`stroll`) |
+  |---|---|
+  | `book` / `shelf` | đọc sách, lật trang |
+  | `tablet` | xem và chạm máy tính bảng |
+  | `sip` | uống cà phê, thỉnh thoảng vẫy tay |
+  | `nap` | ngủ, Zzz |
+  | `point` / `files` / `wait` | chỉ lên bảng / xem hồ sơ / nhìn quanh, nhịp chân |
+  | mọi chỗ | gõ máy khi làm, vươn vai, ăn mừng khi xong task, lắc đầu khi lỗi, ôm hồ sơ từ phòng dữ liệu về |
+
+  Sách và máy tính bảng quay mặt trong về phía nhân vật, người xem thấy bìa và mặt lưng (`held`).
   Chiều tối và ban đêm đèn từng khu tự bật và hắt sáng thật (`LIGHTS`, `roomLights`; không đổ bóng để nhẹ máy).
 - Agent chỉ có một kiểu (chủ extension chọn 2026-12-23; không còn trang Look): thú bông trơn, không lông (2026-12-24), mang màu
   agent, mắt miệng nằm thẳng trên da, logo app ở bụng và lưng (`plush`, `stroll`; tay nhỏ, gốc loe liền vào thân, uốn theo một đường cong nên không gãy: `bend`; thiết kế riêng, không chép nhân vật

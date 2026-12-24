@@ -507,7 +507,7 @@ def test_setting():
     osrc = open(os.path.join(LIB, 'core', 'agent_cursors_overlay.py'), encoding='utf-8').read()
     check('icon font falls back (no tofu on the bar)',
           "ICON_FONTS = 'Segoe Fluent Icons, Segoe MDL2 Assets'" in osrc
-          and "FontFamily(ICON_FONTS if glyph else 'Segoe UI')" in osrc
+          and "FontFamily(ICON_FONTS if glyph else TEXT_FONTS)" in osrc
           and "FontFamily('Segoe MDL2 Assets'" not in osrc)
     import re as _re
     tsv = os.path.join(REPO, 'dev', 'icons', 'mdl2_codepoints.tsv')    # t3lab_dev only
@@ -871,7 +871,7 @@ def test_settings_dialog():
 
 
 def test_action_band():
-    print('[action bands: colour rule, rows, fills, counts bar]')
+    print('[action bands: colour rule, rows, fills]')
     acts = [a[0] for a in AC.ACTIONS]
     for theme in ('dark', 'light'):
         pal = AC.hud_palette(theme)
@@ -960,22 +960,6 @@ def test_action_band():
           and fw(0, 5) == 0.0 and fw(0, 5, minimum=4.0) == 4.0)
     check('fill width never leaves the bar', fw(9, 5) == AC.BAR_W and fw(-1, 5) == 0.0
           and fw(1, 0) == 0.0 and fw(None, 3) == 0.0)
-
-    cb = AC.count_bar
-    check('no counts: no bar', cb({}) == [] and cb(None) == [] and cb({'read': 0}) == [])
-    check('one action fills the bar', cb({'code': 9}) == [('code', AC.COUNT_BAR_W)])
-    bar = cb({'create': 1, 'read': 3}, 41.0, 1.0)
-    check('widths follow the counts, ACTIONS order, gap included',
-          bar == [('read', 30.0), ('create', 10.0)], bar)
-    bar = cb({'read': 1, 'code': 27}, 56.0, 1.0, 3.0)
-    check('1 call in 28 still shows (minimum width)',
-          bar[0] == ('read', 3.0) and abs(sum(w for _a, w in bar) + 1.0 - 56.0) < 1e-9, bar)
-    full = cb(dict((a, 1 + k * 40) for k, a in enumerate(acts)), 56.0, 1.0, 3.0)
-    check('every action at once: all shown, still the same width',
-          len(full) == len(acts) and min(w for _a, w in full) >= 3.0
-          and abs(sum(w for _a, w in full) + (len(acts) - 1) - 56.0) < 1e-9, full)
-    tight = cb({'read': 1, 'create': 1, 'modify': 1}, 8.0, 1.0, 3.0)
-    check('no room for the minimum: an equal split', [w for _a, w in tight] == [2.0, 2.0, 2.0], tight)
 
     osrc = open(os.path.join(LIB, 'core', 'agent_cursors_overlay.py'), encoding='utf-8').read()
     check('the bar is built from these helpers (no second colour rule in the overlay)',

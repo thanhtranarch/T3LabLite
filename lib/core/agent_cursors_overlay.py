@@ -12,12 +12,12 @@ import sys
 import time
 
 from core.agent_cursors import (
-    ACTIONS, BAND_STRIPE, BAR_W, BEND, BOX_HOLD_S, COUNT_BAR_W, DWELL_MS, FEED_SHOWN, FEED_SIZE,
+    ACTIONS, BAND_PAD, BAR_W, BEND, BOX_HOLD_S, DWELL_MS, FEED_SHOWN, FEED_SIZE,
     FILES_SHOWN,
     FRESH_HOLD_S, IDLE_HIDE_S, MAX_STOPS, MOVE_MS, NEEDS, OPTIONS, OPTION_LABELS, REPLAY_SIZE,
     STATES, SUMMARY_S, SWEEP_W, TAG_MAX, action_style, agent_style, agent_title, ago_text,
     band_motion, band_rows, band_style, band_wash, bar_tone, classify_action,
-    cluster_stops, compact_line, count_bar, count_items, describe_call, fill_width,
+    cluster_stops, compact_line, count_items, describe_call, fill_width,
     footer_text, front_hides, glide_path, hop_ms, hud_offset, hud_palette, hud_place, hud_state,
     motion_off, motion_keyframes, offscreen_markers, on_model, options, place_tags, plan_progress,
     scan_points,
@@ -131,6 +131,9 @@ BUSY_GAP_S = 4              # a gap this short between calls still reads "Workin
 # a codepoint missing in the first font is taken from the next, never tofu
 # (owner, 2026-11-17: a broken icon on the bar).
 ICON_FONTS = 'Segoe Fluent Icons, Segoe MDL2 Assets'
+# characters t3_code_ui.MDL2_GLYPHS does not map
+T3_ICONS = {u'\uE8B3': 'element', u'\uE890': 'eye', u'\uE8A5': 'project'}
+TEXT_FONTS = 'Inter, Segoe UI Variable Text, Segoe UI'      # = T3.Font
 # The agent's pointer: a bare tip, no tail (owner, 2026-11-17: minimal cursor,
 # the caption stays). The bar draws it small as the agent's avatar.
 CURSOR_PATH = 'M1,1 L1,14 L5,10.2 L12,9.8 Z'
@@ -371,7 +374,7 @@ class _Overlay(object):
         from System.Windows.Media import FontFamily
         tb = TextBlock()
         tb.Text = text
-        tb.FontFamily = FontFamily(ICON_FONTS if glyph else 'Segoe UI')
+        tb.FontFamily = FontFamily(ICON_FONTS if glyph else TEXT_FONTS)
         tb.FontSize = size
         tb.FontWeight = FontWeights.SemiBold if bold and not glyph else FontWeights.Normal
         tb.Foreground = _Overlay._brush(color)
@@ -528,9 +531,9 @@ class _Overlay(object):
     #   goal     goal + "Step k/n" + progress bar per agent with a plan
     #   bands    what runs now, one colour block per agent (band_rows), else the
     #            last step + before→after chips; a replay fills its block to k / n
-    #   feed     last FEED_SIZE steps, FEED_SHOWN visible, the rest scroll: action stripe, ✓ / ✕, how long ago
-    #   agents   one row per agent with its counts as a stacked bar (2+ agents, or idle)
-    #   footer   "12 actions · 1 failed · 2 views" · Select touched · Replay
+    #   feed     last FEED_SIZE steps, FEED_SHOWN visible, the rest scroll: ✓ / ✕, how long ago
+    #   agents   one row per agent with its counts, glyph + number (2+ agents, or idle)
+    #   footer   "12 actions · 1 failed · 2 views" · Select · Replay · Agent Studio
     # Folded (— or idle COLLAPSE_S): one line, mouse over opens it again.
 
     def _c(self, key):
@@ -540,7 +543,7 @@ class _Overlay(object):
         from System.Windows import Thickness, CornerRadius
         from System.Windows.Controls import Border, StackPanel
         self._bar = Border()
-        self._bar.CornerRadius = CornerRadius(8)
+        self._bar.CornerRadius = CornerRadius(14)
         self._bar.Padding = Thickness(12, 10, 12, 10)
         col = StackPanel()
         self._bar.Child = col
@@ -567,7 +570,7 @@ class _Overlay(object):
         from System.Windows.Controls.Primitives import Popup, PlacementMode
         from System.Windows.Threading import DispatcherTimer
         self._options_holder = Border()
-        self._options_holder.CornerRadius = CornerRadius(8)
+        self._options_holder.CornerRadius = CornerRadius(14)
         self._options_holder.Padding = Thickness(12, 4, 12, 10)
         self._options_pop = Popup()
         self._options_pop.AllowsTransparency = True
@@ -583,12 +586,12 @@ class _Overlay(object):
         self._hook(self._options_timer, 'Tick', self._options_due)
 
     def _apply_theme(self):
-        self._bar.Background = self._brush(self._c('bg'), 246)
+        self._bar.Background = self._brush(self._c('bg'))
         self._bar.BorderBrush = self._brush(self._c('line'))
         self._bar.BorderThickness = _thickness(1)
         holder = getattr(self, '_options_holder', None)
         if holder is not None:
-            holder.Background = self._brush(self._c('bg'), 246)
+            holder.Background = self._brush(self._c('bg'))
             holder.BorderBrush = self._brush(self._c('line'))
             holder.BorderThickness = _thickness(1)
 
@@ -635,16 +638,42 @@ class _Overlay(object):
         arrow.Stroke = self._brush(edge) if edge else None
         arrow.StrokeThickness = 1.0 if edge else 0.0
 
+    def _icon(self, glyph, size, color):
+        """The T3 Space Solid icon of an MDL2 character; the character itself when T3 has none.
+        Its own geometry: the bar's thread cannot use one another thread made."""
+        try:
+            from GUI import t3_code_ui
+            from System.Windows.Media import Geometry, ScaleTransform
+            from System.Windows.Shapes import Path
+            data = t3_code_ui.glyph_data(T3_ICONS.get(glyph, glyph))
+            if data:
+                icon = Path()
+                icon.Data = Geometry.Parse(data)
+                icon.Fill = self._brush(color)
+                icon.Width = icon.Height = 24
+                icon.LayoutTransform = ScaleTransform(size / 24.0, size / 24.0)
+                icon.Tag = glyph
+                return icon
+        except Exception:
+            pass
+        return self._text(glyph, size - 2, color=color, glyph=True)
+
+    def _icon_label(self, glyph, label, color):
+        from System.Windows import Thickness
+        icon = self._icon(glyph, 14, color)
+        icon.Margin = Thickness(0, 0, 6, 0)
+        return self._row(icon, self._text(label, 12, color=color))
+
     def _icon_button(self, glyph, tip, action, active=False):
         from System.Windows import Thickness, CornerRadius, HorizontalAlignment, VerticalAlignment
         from System.Windows.Controls import Border
         from System.Windows.Input import Cursors
-        icon = self._text(glyph, 11, color=self._c('text2'), glyph=True)
+        icon = self._icon(glyph, 14, self._c('text2'))
         icon.HorizontalAlignment = HorizontalAlignment.Center
         icon.VerticalAlignment = VerticalAlignment.Center
         btn = Border()
         btn.Width = btn.Height = 24
-        btn.CornerRadius = CornerRadius(4)
+        btn.CornerRadius = CornerRadius(12)
         btn.Background = self._brush(self._c('chip') if active else self._c('bg'), 255 if active else 1)
         btn.Child = icon
         btn.Margin = Thickness(2, 0, 0, 0)
@@ -668,18 +697,28 @@ class _Overlay(object):
 
     def _button(self, glyph, label, tip, action, primary=False):
         """A text button on the bar; refreshes the bar after `action`."""
-        from System.Windows import Thickness, CornerRadius
+        from System.Windows import Thickness, CornerRadius, VerticalAlignment
         from System.Windows.Controls import Border
         from System.Windows.Input import Cursors
         fg = self._c('on_accent') if primary else self._c('text')
         btn = Border()
-        btn.CornerRadius = CornerRadius(4)
-        btn.Padding = Thickness(8, 3, 10, 3)
-        btn.Background = self._brush(self._c('accent') if primary else self._c('chip'))
-        btn.Child = self._glyph_label(glyph, label, fg, 11.5)
+        # T3.Button.Primary / Secondary: a 30 px pill, ink or an outline
+        btn.Height = 30
+        btn.CornerRadius = CornerRadius(15)
+        btn.Padding = Thickness(10, 0, 12, 0)
+        btn.BorderThickness = Thickness(1)
+        btn.BorderBrush = self._brush(self._c('accent' if primary else 'edge'))
+        btn.Background = self._brush(self._c('accent' if primary else 'bg'))
+        btn.Child = self._icon_label(glyph, label, fg)
+        btn.Child.VerticalAlignment = VerticalAlignment.Center
         btn.Margin = Thickness(6, 0, 0, 0)
         btn.Cursor = Cursors.Hand
         btn.ToolTip = tip
+        if not primary:
+            self._hook(btn, 'MouseEnter', lambda s, e: setattr(btn, 'Background', self._brush(self._c('chip'))),
+                       transient=True)
+            self._hook(btn, 'MouseLeave', lambda s, e: setattr(btn, 'Background', self._brush(self._c('bg'))),
+                       transient=True)
 
         def click(s, e):
             try:
@@ -705,7 +744,7 @@ class _Overlay(object):
         pill.CornerRadius = CornerRadius(10)
         pill.Padding = Thickness(7, 1, 9, 2)
         pill.Background = self._brush(color, 40)
-        label = self._text(status_text(state, seconds), 11.5, bold=False, color=color)
+        label = self._text(status_text(state, seconds), 12, bold=False, color=color)
         self._status_label = label if state == 'working' else None
         if state in ('working', 'waiting'):
             self._motion(self._breathe, dot, 0.3, 1100)
@@ -719,14 +758,14 @@ class _Overlay(object):
         from System.Windows.Input import Cursors
         from System.Windows.Shapes import Ellipse
         knob = Ellipse()
-        knob.Width = knob.Height = 12
+        knob.Width = knob.Height = 14
         knob.Fill = self._brush('#FFFFFF')
         knob.HorizontalAlignment = HorizontalAlignment.Right if on else HorizontalAlignment.Left
         track = Border()
-        track.Width, track.Height = 28, 16
-        track.CornerRadius = CornerRadius(8)
+        track.Width, track.Height = 32, 18
+        track.CornerRadius = CornerRadius(9)
         track.Padding = Thickness(2)
-        track.Background = self._brush(self._c('accent') if on else self._c('track'))
+        track.Background = self._brush(self._c('toggle') if on else self._c('track'))
         track.Child = knob
         if flip is not None:
             track.Cursor = Cursors.Hand
@@ -775,26 +814,13 @@ class _Overlay(object):
         """The action's colour as this bar draws it (agent_cursors.bar_tone)."""
         return bar_tone(action_style(action)[2], self._theme)
 
-    def _counts_row(self, agent, counts):
-        """An agent's counts: one stacked bar in the actions' colours (each
-        part grows from the width it had), then glyph + number per action."""
-        from System.Windows import Thickness, CornerRadius
-        from System.Windows.Controls import Border
+    def _counts_row(self, counts):
+        """An agent's counts: glyph + number per action."""
+        from System.Windows import Thickness
         parts = []
-        was, now = self._drawn.get('counts') or {}, self._drawn.setdefault('counts_now', {})
-        for k, (action, width) in enumerate(count_bar(counts, COUNT_BAR_W, 1.0)):
-            seg = Border()
-            seg.Width, seg.Height = width, 6
-            seg.CornerRadius = CornerRadius(1)
-            seg.Background = self._brush(self._tone(action))
-            seg.Margin = Thickness(1 if k else 0, 0, 0, 0)
-            seg.ToolTip = u'{} {}'.format(action_style(action)[0], counts.get(action, 0))
-            self._motion(self._grow, seg, was.get((agent, action), 0.0), width)
-            now[(agent, action)] = width
-            parts.append(seg)
         for action, n in count_items(counts):
             label, glyph, _color = action_style(action)
-            icon = self._text(glyph, 11, color=self._tone(action), glyph=True)
+            icon = self._icon(glyph, 14, self._tone(action))
             icon.Margin = Thickness(6, 0, 3, 0)
             icon.ToolTip = u'{} {}'.format(label, n)
             parts.append(icon)
@@ -866,7 +892,7 @@ class _Overlay(object):
         if self._asks:
             item = self._asks[0]
             caption = u'{} waits for your OK'.format(agent_style(item['agent'])[0])
-        text = self._text(compact_line(caption or status_text(state), progress), 12.5, bold=False,
+        text = self._text(compact_line(caption or status_text(state), progress), 13, bold=False,
                           color=self._c('text'))
         parts.append(text)
         if self._asks:
@@ -940,7 +966,7 @@ class _Overlay(object):
         full.Width = BAR_W
         agents = self._agents()
         drawn = self._drawn
-        drawn['counts_now'], drawn['plan_now'] = {}, {}
+        drawn['plan_now'] = {}
 
         # header
         left = []
@@ -951,7 +977,7 @@ class _Overlay(object):
             left.append(mark)
         title = (agent_title(agents[0]) if len(agents) == 1 else
                  '{} agents'.format(len(agents)) if agents else 'Agent Cursors')
-        name = self._text(title, 13, color=self._c('text'))
+        name = self._text(title, 15, color=self._c('text'))
         name.Margin = Thickness(4, 0, 0, 0)
         left.append(name)
         left.append(self._status_pill(state, self._seconds()))
@@ -989,9 +1015,9 @@ class _Overlay(object):
             if ago:
                 parts.append(ago)               # P7: "last step 7 s ago"
             if parts:
-                right = self._text(u' \u00b7 '.join(parts), 11.5, bold=False,
+                right = self._text(u' \u00b7 '.join(parts), 12, bold=False,
                                    color=self._c('text2'))
-            line = self._text(u'Goal · ' + short_text(label, 52), 11.5, bold=False,
+            line = self._text(u'Goal · ' + short_text(label, 52), 12, bold=False,
                               color=self._c('text2'))
             full.Children.Add(self._line_row(line, right, 10))
             if progress:
@@ -1007,7 +1033,7 @@ class _Overlay(object):
                 band = self._action_band(row, len(agents) > 1, 4 if k else 10, motions[k],
                                          fill_from)
             except Exception:       # one block must never cost the feed and the footer
-                band = self._text(row['caption'], 12.5, color=self._c('text'))
+                band = self._text(row['caption'], 13, color=self._c('text'))
                 band.Margin = Thickness(0, 10, 0, 0)
             if row['state'] == 'done' and on_band:
                 self._goes_to(band, on_band.get('goto'))
@@ -1015,15 +1041,15 @@ class _Overlay(object):
         if more:
             extra = self._text(u'+{} more'.format(more), 11, bold=False,
                                color=self._c('muted'))
-            extra.Margin = Thickness(BAND_STRIPE + 9, 3, 0, 0)
+            extra.Margin = Thickness(BAND_PAD, 3, 0, 0)
             full.Children.Add(extra)
 
         # calls that wait for Revit's one slot (core/conductor.py)
         drawn['queue'] = self._queue()
         self._queue_label = None
         if drawn['queue']:
-            self._queue_label = self._text(drawn['queue'], 11.5, bold=False, color=self._c('text2'))
-            self._queue_label.Margin = Thickness(BAND_STRIPE + 9, 4, 0, 0)
+            self._queue_label = self._text(drawn['queue'], 12, bold=False, color=self._c('text2'))
+            self._queue_label.Margin = Thickness(BAND_PAD, 4, 0, 0)
             self._queue_label.ToolTip = 'Revit runs one call at a time; these start next'
             full.Children.Add(self._queue_label)
 
@@ -1053,7 +1079,7 @@ class _Overlay(object):
                 tag, color = agent_style(agent)
                 mark = self._mark(color, 14)
                 mark.Margin = Thickness(0, 0, 8, 0)
-                name = self._row(mark, self._text(tag, 12.5, bold=False, color=self._c('text')))
+                name = self._row(mark, self._text(tag, 13, bold=False, color=self._c('text')))
                 self._goes_to(name, next((st['goto'] for st in self._feed if st.get('goto')
                                           and st['agent'] == agent), None))
                 if len(agents) > 1 and self._model():
@@ -1065,16 +1091,17 @@ class _Overlay(object):
                     eye.Opacity = 0.45 if off else 1.0
                     name = self._row(name, eye)
                 row = self._line_row(name,
-                                     self._counts_row(agent, self._counts.get(agent, {})), 6)
+                                     self._counts_row(self._counts.get(agent, {})), 6)
                 full.Children.Add(row)
 
-        drawn['counts'], drawn['plan'] = drawn.pop('counts_now'), drawn.pop('plan_now')
+        drawn['plan'] = drawn.pop('plan_now')
 
         # files (2+ files / shared / background)
         self._refresh_files()
         full.Children.Add(self._files_panel)
 
         # footer
+        from System.Windows import TextTrimming
         from System.Windows.Controls import Border
         rule = Border()
         rule.Height = 1
@@ -1088,11 +1115,12 @@ class _Overlay(object):
             note_tip = u'Views: ' + u' · '.join(names)
         else:
             note_tip = None
-        foot_text = self._text(note, 11.5, bold=False, color=self._c('muted'))
+        foot_text = self._text(note, 12, bold=False, color=self._c('muted'))
+        foot_text.TextTrimming = TextTrimming.CharacterEllipsis      # never under the buttons
         if note_tip:
             foot_text.ToolTip = note_tip
         parts = [
-            self._button(u'', 'Select touched',
+            self._button(u'', 'Select',
                          'Select every element the agents changed (no model change)',
                          self._select_touched),
             self._button(u'', 'Replay', 'Replay the last {} steps'.format(REPLAY_SIZE),
@@ -1125,9 +1153,9 @@ class _Overlay(object):
 
     def _action_band(self, row, with_agent, margin_top=10, motion=None, fill_from=0.0):
         """One band_rows row as a block of its action's colour (band_style):
-        solid stripe, a wash of the same colour, glyph + caption in the bar's
+        a wash of the colour with its glyph, caption in the bar's
         own text colour, the action's name on the right. Running: a soft
-        block crosses it and the stripe breathes; replay: it fills to k / n
+        block crosses it and the glyph breathes; replay: it fills to k / n
         from `fill_from`. motion (band_motion): the band slides in, its glyph
         pops, or it shakes."""
         from System.Windows import (Thickness, CornerRadius, TextWrapping, GridLength,
@@ -1136,7 +1164,7 @@ class _Overlay(object):
         label, glyph, color = band_style(row['action'], self._theme, row['state'], row['failed'])
         wash = band_wash(self._theme)
         band = Border()
-        band.CornerRadius = CornerRadius(4)
+        band.CornerRadius = CornerRadius(10)
         band.Background = self._brush(color, wash)
         band.ClipToBounds = True
         band.Margin = Thickness(0, margin_top, 0, 0)
@@ -1147,24 +1175,15 @@ class _Overlay(object):
             fill = Border()
             fill.HorizontalAlignment = HorizontalAlignment.Left
             fill.Width = fill_width(done, total, BAR_W)
-            fill.CornerRadius = CornerRadius(4) if done >= total else CornerRadius(4, 0, 0, 4)
+            fill.CornerRadius = CornerRadius(10) if done >= total else CornerRadius(10, 0, 0, 10)
             fill.Background = self._brush(color, wash)
             self._motion(self._grow, fill, fill_from, fill.Width)
             self._drawn['fill'] = fill.Width
             layers.Children.Add(fill)
         elif row['state'] == 'running':
             self._motion(self._sweep, layers, color, wash)
-        stripe = Border()
-        stripe.Width = BAND_STRIPE
-        stripe.HorizontalAlignment = HorizontalAlignment.Left
-        stripe.CornerRadius = CornerRadius(4, 0, 0, 4)
-        stripe.Background = self._brush(color)
-        if row['state'] in ('running', 'waiting'):
-            self._motion(self._breathe, stripe)
-        layers.Children.Add(stripe)
-
         body = StackPanel()
-        body.Margin = Thickness(BAND_STRIPE + 9, 6, 10, 7)
+        body.Margin = Thickness(BAND_PAD, 8, BAND_PAD, 8)
         layers.Children.Add(body)
         head = Grid()
         for width in (GridLength.Auto, GridLength(1, GridUnitType.Star), GridLength.Auto):
@@ -1177,14 +1196,16 @@ class _Overlay(object):
             mark.Margin = Thickness(0, 0, 6, 0)
             mark.ToolTip = agent_style(row['agent'])[0]
             lead.append(mark)
-        icon = self._text(glyph, 12, color=color, glyph=True)
+        icon = self._icon(glyph, 16, color)
+        if row['state'] in ('running', 'waiting'):
+            self._motion(self._breathe, icon)
         icon.Margin = Thickness(0, 0, 8, 0)
         lead.append(icon)
         left = self._row(*lead)
         left.VerticalAlignment = VerticalAlignment.Top
         left.Margin = Thickness(0, 2, 0, 0)
         head.Children.Add(left)
-        text = self._text(row['caption'], 12.5, color=self._c('text'))
+        text = self._text(row['caption'], 13, color=self._c('text'))
         text.TextWrapping = TextWrapping.Wrap
         Grid.SetColumn(text, 1)
         head.Children.Add(text)
@@ -1201,7 +1222,7 @@ class _Overlay(object):
             chips.Margin = Thickness(0, 4, 0, 0)
             for change in self._last_changes[:3]:
                 chip = self._pill(self._text(short_text(change, 40), 11, bold=False,
-                                             color=self._c('text')), self._c('chip'), radius=2)
+                                             color=self._c('text')), self._c('chip'))
                 chip.Child.FontFamily = FontFamily('Consolas')
                 chip.Margin = Thickness(0, 0, 6, 2)
                 chips.Children.Add(chip)
@@ -1242,27 +1263,19 @@ class _Overlay(object):
         self._loop(tt, _translate_x(), ((-SWEEP_W, 0), (BAR_W, int(1400 * speed_factor()))))
 
     def _feed_row(self, step, with_agent):
-        """Stripe in the action's colour · ✓ / ✕ / ⚠ · [agent] caption · how
-        long ago. The stripes line up under the band's: one colour column."""
-        from System.Windows import Thickness, CornerRadius
-        from System.Windows.Controls import Border
+        """✓ / ✕ / ⚠ · [agent] caption · how long ago; lines up under the band's glyph."""
+        from System.Windows import Thickness
         if step.get('kind') in ('warn', 'note'):
             glyph, tint = u'', self._c('warn')
         elif step['failed']:
             glyph, tint = u'', self._c('bad')
         else:
             glyph, tint = u'', self._c('ok')
-        stripe = Border()
-        stripe.Width, stripe.Height = 3, 12
-        stripe.CornerRadius = CornerRadius(1.5)
-        stripe.Background = self._brush(tint if step.get('kind') else
-                                        self._tone(step.get('action')))
-        stripe.Margin = Thickness(1, 0, BAND_STRIPE + 5, 0)
+        icon = self._icon(glyph, 14, tint)
+        icon.Margin = Thickness(BAND_PAD, 0, 8, 0)
         if not step.get('kind'):
-            stripe.ToolTip = action_style(step.get('action'))[0]
-        icon = self._text(glyph, 10, color=tint, glyph=True)
-        icon.Margin = Thickness(0, 0, 8, 0)
-        parts = [stripe, icon]
+            icon.ToolTip = action_style(step.get('action'))[0]
+        parts = [icon]
         if with_agent:
             mark = self._mark(agent_style(step['agent'])[1], 12)
             mark.Margin = Thickness(0, 0, 6, 0)
@@ -1294,7 +1307,7 @@ class _Overlay(object):
         from System.Windows.Controls import Border, StackPanel
         box = Border()
         box.Background = self._brush(self._c('card'))
-        box.CornerRadius = CornerRadius(4)
+        box.CornerRadius = CornerRadius(10)
         box.Padding = Thickness(10, 4, 10, 8)
         box.Margin = Thickness(0, 6, 0, 0)
         col = StackPanel()
@@ -1311,7 +1324,7 @@ class _Overlay(object):
                     self._sync_bar()
                 except Exception:
                     pass
-            text = self._text(label, 12.5, bold=False, color=self._c('text'))
+            text = self._text(label, 13, bold=False, color=self._c('text'))
             text.ToolTip = tip
             live = usable(name, opts)
             line = self._line_row(text, self._switch(opts[name], flip if live else None), 3)
@@ -1319,7 +1332,7 @@ class _Overlay(object):
             if name in NEEDS:
                 text.Margin = Thickness(16, 0, 0, 0)
             col.Children.Add(line)
-        head = self._text('ACTIONS', 10.5, bold=False, color=self._c('faint'))
+        head = self._text('ACTIONS', 11, bold=False, color=self._c('faint'))
         head.Margin = Thickness(0, 6, 0, 2)
         col.Children.Add(head)
         col.Children.Add(self._legend())
@@ -1332,9 +1345,9 @@ class _Overlay(object):
         from System.Windows.Controls import WrapPanel
         wrap = WrapPanel()
         for key, label, glyph, _color in ACTIONS:
-            icon = self._text(glyph, 11.5, color=self._tone(key), glyph=True)
+            icon = self._icon(glyph, 14, self._tone(key))
             icon.Margin = Thickness(0, 0, 4, 0)
-            item = self._row(icon, self._text(label, 11.5, bold=False, color=self._c('text2')))
+            item = self._row(icon, self._text(label, 12, bold=False, color=self._c('text2')))
             item.Margin = Thickness(0, 2, 12, 0)
             wrap.Children.Add(item)
         return wrap
@@ -1469,21 +1482,21 @@ class _Overlay(object):
                 f['shared'] or f['background'] or len(f['agents']) > 1 for f in self._files):
             return
         for item in self._files:
-            parts = [self._glyph_label('\uE8A5', item['document'], self._c('text'), 11)]
+            parts = [self._icon_label(u'\uE8A5', item['document'], self._c('text'))]
             if item['background']:
-                note = self._text(u'  background', 10.5, bold=False, color=self._c('muted'))
+                note = self._text(u'  background', 11, bold=False, color=self._c('muted'))
                 note.ToolTip = 'Open in Revit but not the active document'
                 parts.append(note)
             for agent, calls, active in item['agents']:
                 tag, color = agent_style(agent)
-                chip = self._pill(self._text(u'{} {}'.format(tag, calls), 10), color, radius=2,
+                chip = self._pill(self._text(u'{} {}'.format(tag, calls), 11), color, radius=4,
                                   alpha=255 if active else 110)
                 chip.Margin = Thickness(6, 0, 0, 0)
                 chip.ToolTip = u'{}: {} call{} in this file{}'.format(
                     tag, calls, '' if calls == 1 else 's', '' if active else ' (quiet now)')
                 parts.append(chip)
             if item['shared']:
-                shared = self._pill(self._text('shared', 10), '#B45309', radius=2)
+                shared = self._pill(self._text('shared', 11, color=self._c('warn')), self._c('warn'), alpha=40)
                 shared.Margin = Thickness(6, 0, 0, 0)
                 shared.ToolTip = 'Two or more agents are working in this file right now'
                 parts.append(shared)
@@ -1494,7 +1507,7 @@ class _Overlay(object):
             for row in rows:
                 self._files_panel.Children.Add(row)
             return
-        head = self._text(u'{} files · scroll for more'.format(len(rows)), 10.5, bold=False,
+        head = self._text(u'{} files · scroll for more'.format(len(rows)), 11, bold=False,
                           color=self._c('muted'))
         head.Margin = Thickness(0, 0, 0, 2)
         self._files_panel.Children.Add(head)
@@ -2661,35 +2674,33 @@ class _Overlay(object):
         for item in self._asks:
             tag, color = agent_style(item['agent'])
             card = Border()
-            card.Background = self._brush(self._c('card'))
-            card.BorderBrush = self._brush(self._c('warn'))
-            card.BorderThickness = Thickness(1)
-            card.CornerRadius = CornerRadius(6)
-            card.Padding = Thickness(10, 8, 10, 8)
+            card.Background = self._brush(self._c('warn'), 36)
+            card.CornerRadius = CornerRadius(10)
+            card.Padding = Thickness(12, 10, 12, 12)
             card.Margin = Thickness(0, 0, 0, 8)
             card.Width = BAR_W
             body = StackPanel()
             card.Child = body
-            head = self._glyph_label('\uE7BA', u'{} asks for your OK'.format(tag), self._c('warn'), 11)
+            head = self._icon_label('\uE7BA', u'{} asks for your OK'.format(tag), self._c('warn'))
             body.Children.Add(head)
-            title = self._text(item['main'] or item['caption'], 12, color=self._c('text'))
+            title = self._text(item['main'] or item['caption'], 13, color=self._c('text'))
             title.TextWrapping = TextWrapping.Wrap
             title.Margin = Thickness(0, 4, 0, 0)
             body.Children.Add(title)
             if item['content']:
-                text = self._text(item['content'][:900], 11, bold=False, color=self._c('text2'))
+                text = self._text(item['content'][:900], 12, bold=False, color=self._c('text2'))
                 text.TextWrapping = TextWrapping.Wrap
                 text.Margin = Thickness(0, 4, 0, 0)
                 body.Children.Add(text)
             if item['expanded']:
-                code = self._text(item['expanded'][:6000], 10.5, bold=False, color=self._c('text2'))
+                code = self._text(item['expanded'][:6000], 11, bold=False, color=self._c('text2'))
                 code.FontFamily = FontFamily('Consolas')
                 scroll = ScrollViewer()
                 scroll.MaxHeight = 180
                 scroll.Content = code
                 scroll.Visibility = Visibility.Collapsed
                 scroll.Margin = Thickness(0, 4, 0, 0)
-                toggle = self._pill(self._glyph_label('\uE70D', 'Details', self._c('text2')), self._c('chip'))
+                toggle = self._pill(self._icon_label('\uE70D', 'Details', self._c('text2')), self._c('chip'))
                 toggle.Cursor = Cursors.Hand
                 toggle.ToolTip = 'Show what will run'
 
@@ -2704,14 +2715,14 @@ class _Overlay(object):
             always = None
             if item['always_text']:
                 always = CheckBox()
-                always.Content = self._text(item['always_text'], 11, bold=False, color=self._c('text2'))
+                always.Content = self._text(item['always_text'], 12, bold=False, color=self._c('text2'))
                 always.Margin = Thickness(0, 6, 0, 0)
                 body.Children.Add(always)
-            allow = self._pill(self._glyph_label('\uE73E', 'Allow', self._c('on_accent'), 11), self._c('accent'))
-            deny = self._pill(self._glyph_label('\uE711', 'Deny', self._c('text'), 11), self._c('chip'))
+            allow = self._pill(self._icon_label('\uE73E', 'Allow', self._c('on_accent')), self._c('accent'), radius=15)
+            deny = self._pill(self._icon_label('\uE711', 'Deny', self._c('text')), self._c('bg'), radius=15)
             for chip, ok in ((allow, True), (deny, False)):
                 chip.Cursor = Cursors.Hand
-                chip.Padding = Thickness(10, 3, 10, 3)
+                chip.Padding = Thickness(12, 6, 12, 6)
                 chip.Margin = Thickness(0, 0, 8, 0)
 
                 def click(s, e, rid=item['rid'], ok=ok, always=always):

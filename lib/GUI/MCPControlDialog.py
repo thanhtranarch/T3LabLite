@@ -14,7 +14,8 @@ Layout — tabs, ordered by who needs them:
                 Windows Copilot (`bridge.py copilot windows`); manual config
                 for any other app.
   Settings      what AI apps may do (read-only, confirmations, code execution,
-                toolset), auto-start, port, file task watcher, teaching capture.
+                toolset), auto-start, port, the Python the bridge uses (status
+                only), file task watcher, teaching capture.
   Tokens        per app, CLI and MCP apart (core/token_log.py).
   Agents        turbo per document (Services/mcp_agent_settings.py).
 Every status refreshes on a timer while the window is open (LIVE_MS), so the
@@ -420,6 +421,10 @@ class MCPControlWindow(T3WPFWindow):
         if self._manual_btn:
             self._manual_btn.Click += self._on_manual_toggle
 
+        # Settings tab · Python for the bridge
+        self._py_dot   = self.FindName('python_indicator')
+        self._py_label = self.FindName('python_status_label')
+
         # Advanced tab · server
         self._auto_start_toggle = self.FindName('auto_start_toggle')
         self.port_tb            = self.FindName('port_tb')
@@ -547,6 +552,7 @@ class MCPControlWindow(T3WPFWindow):
             self.turbo_grid.SelectionChanged += self._on_turbo_selection
 
         self._init_port()
+        self._refresh_python()
         self._refresh_all()
 
         # Live refresh while the window is open (stopped in _on_window_closed).
@@ -884,6 +890,7 @@ class MCPControlWindow(T3WPFWindow):
         ok, msg = MCPService.configure_client(key, port=self._current_port(),
                                               server=self._app, fresh_addin=True)
         self._refresh_addin()
+        self._refresh_python()      # Connect may have unpacked one
         # Worded from the file as it is now, not from configure_client's ok alone.
         result = MCPService.connect_result(key, ok, msg, server=self._app)
         text = MCPService.connect_message([result], app_label, server_name)
@@ -906,6 +913,7 @@ class MCPControlWindow(T3WPFWindow):
                                                    server=self._app,
                                                    keys=sorted(self._installed - shell_apps))
         self._refresh_addin()
+        self._refresh_python()
         for r in results:
             if not r['ready']:
                 logger.error('{} configure: {}'.format(
@@ -1294,6 +1302,44 @@ class MCPControlWindow(T3WPFWindow):
         self._show(self._manual_body, show)
         if self._manual_btn is not None:
             self._manual_btn.Content = 'Hide' if show else 'Show'
+
+    # ── Settings · Python for the bridge ─────────────────────────────────────
+
+    def _refresh_python(self):
+        """Dot + words of the Python row."""
+        info = {}
+        if HAS_SERVICE:
+            try:
+                info = MCPService.python_status()
+            except Exception as ex:
+                logger.debug('Python status: {}'.format(ex))
+        state = info.get('state')
+        tone = 'T3.Danger.Accent'
+        if state in ('ok', 'private'):
+            text = 'Python {}'.format(info['version'])
+            if state == 'private':
+                text = u"{} · T3Lab's own copy".format(text)
+            tone = 'T3.Success.Accent'
+            if info['version'].startswith('2.'):
+                text, tone = '{} found. AI apps need Python 3.'.format(text), 'T3.Danger.Accent'
+        elif state == 'missing' and info['download']:
+            text = 'Not found. T3Lab downloads its own copy when you click Connect or Connect all'
+            text += (', or at Revit start for an AI app not connected yet.'
+                     if info['at_start'] else '.')
+            tone = 'T3.Warning.Accent'
+        elif state == 'missing':
+            text = ('Not found. The download is turned off (auto_install_python in mcp_paths.json): '
+                    'install Python 3 by hand.')
+        elif state == 'placeholder':
+            text = 'Only the Microsoft Store placeholder was found: install Python 3 by hand.'
+        elif state == 'broken':
+            text = 'Python was found but did not run. Hover for its path.'
+        else:
+            text, tone = 'Python check unavailable', 'T3.TextDisabled'
+        self._set_dot(self._py_dot, tone)
+        if self._py_label is not None:
+            self._py_label.Text = text
+            self._py_label.ToolTip = info.get('path') or None
 
     # ── Live refresh ──────────────────────────────────────────────────────────
 

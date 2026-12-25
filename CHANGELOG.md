@@ -19,6 +19,9 @@ Releasing a new version:
 
 ## [Unreleased]
 
+### Added
+- **MCP Control — Python row (Settings tab):** shows which Python AI apps use, whether it is T3Lab's own copy, and what to do when there is none.
+
 ## [2.17.1] - 2026-12-24
 
 ### Added

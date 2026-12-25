@@ -293,7 +293,9 @@ def load_dialog():
               '_STATUS_ATTENTION', '_STATUS_SEVERITY', '_GRADE_TOKENS',
               '_DETAIL_ROW_CAP', '_NOT_MEASURED', 'SCORING', 'SCORING_KEY',
               '_CAP_ONE', '_CAP_MANY', '_DUPLICATE_FAILURE_GUID',
-              'CRITICAL_KEY', 'CRITICAL_WARNINGS', '_FAILURE_NAMES', '_WARNING_KINDS'}
+              'CRITICAL_KEY', 'CRITICAL_WARNINGS', '_FAILURE_NAMES', '_WARNING_KINDS',
+              'WORKSET_LINK_WORDS', 'WORKSET_DATUM_WORDS', 'WORKSET_CATEGORIES', 'WORKSET_KEY', 'WORKSET_RULES',
+              'REVIEW_VIEW_NAME'}
     consts = ast.parse(SOURCE, filename=str(DIALOG))
     consts.body = [n for n in consts.body
                    if isinstance(n, ast.Assign)
@@ -733,7 +735,7 @@ class ScoreTests(unittest.TestCase):
                              info[key]['thresholds'], key)
         scaled = sorted(k for k, v in info.items() if v.get('scales'))
         self.assertEqual(scaled, ['critical_warnings', 'detail_lines', 'filled_regions', 'groups',
-                                  'reference_planes', 'sheets', 'views', 'warnings'])
+                                  'reference_planes', 'sheets', 'views', 'warnings', 'worksets'])
 
     def test_a_big_model_is_not_marked_down_for_its_size(self):
         results = {'views': 900, 'warnings': 900}
@@ -1013,13 +1015,45 @@ class CountingTests(unittest.TestCase):
         m = MOD.ModelHealthAnalyzer(FakeDoc(elements={'CurveElement': lines})).analyze()
         self.assertEqual(m['detail_lines'], 3)
 
-    def test_only_empty_worksets_are_counted(self):
+    def test_wrong_workset_rules(self):
+        names = ['01_Shared Levels and Grids', '02_Link Architecture', 'ARC_Walls', 'ARC_Stairs']
+        fault = lambda kind, words, ws: MOD._workset_fault(kind, words, ws, names)
+        self.assertIsNone(fault('link', (), '02_Link Architecture'))
+        self.assertIn('link workset', fault('link', (), 'ARC_Walls'))
+        self.assertIsNone(fault('datum', (), '01_Shared Levels and Grids'))
+        self.assertIn('levels and grids', fault('datum', (), 'ARC_Walls'))
+        self.assertIn('link workset', fault('model', ('wall',), '02_Link Architecture'))
+        self.assertIn('levels and grids', fault('model', (), '01_Shared Levels and Grids'))
+        self.assertIsNone(fault('model', ('wall',), 'ARC_Walls'))
+        # off by default: a stair-core model keeps its walls on the stairs workset
+        self.assertIsNone(fault('model', ('wall',), 'ARC_Stairs'))
+        MOD.WORKSET_RULES['by_category_name'] = True
+        try:
+            self.assertIn('named for its category', fault('model', ('wall',), 'ARC_Stairs'))
+        finally:
+            MOD.WORKSET_RULES['by_category_name'] = False
+        # no workset is named for roofs: a roof is fine anywhere that is not link / grid
+        self.assertIsNone(fault('model', ('roof',), 'ARC_Stairs'))
+        # a project with no link workset cannot have a link on the wrong one
+        self.assertIsNone(MOD._workset_fault('link', (), 'Workset1', ['Workset1']))
+
+    def test_elements_on_the_wrong_workset_are_counted(self):
         doc = FakeDoc()
         doc.IsWorkshared = True
         analyzer = MOD.ModelHealthAnalyzer(doc)
-        analyzer._user_worksets = lambda: ['A', 'B', 'C']
-        analyzer._workset_element_count = lambda w: {'A': 120, 'B': 0, 'C': 4}[w]
-        self.assertEqual(analyzer.analyze()['worksets'], 1)
+        analyzer._user_worksets = lambda: {1: 'ARC_Walls', 2: 'ARC_Stairs', 3: '02_Link Models'}
+        def el(i, ws):
+            return SimpleNamespace(Id=FakeElementId(i), WorksetId=FakeElementId(ws))
+        analyzer._workset_candidates = lambda: [
+            (el(1, 1), 'model', ('wall',)), (el(2, 3), 'model', ('wall',)),
+            (el(3, 3), 'link', ()), (el(4, 1), 'link', ()), (el(5, 99), 'model', ())]
+        self.assertEqual(analyzer.analyze()['worksets'], 2)     # wall on a link workset + link off it
+        self.assertEqual(len(analyzer.element_ids['worksets']), 2)
+
+    def test_3d_box_goes_around_every_element_that_has_geometry(self):
+        box = MOD._box_around([((0, 0, 0), (1, 1, 1)), None, ((5, -2, 0), (6, 0, 4))], pad=1.0)
+        self.assertEqual(box, ((-1.0, -3.0, -1.0), (7.0, 2.0, 5.0)))
+        self.assertIsNone(MOD._box_around([None, None]))
 
     def test_placed_groups_cost_nothing(self):
         placed = [SimpleNamespace(Id=FakeElementId(i), GroupId=FakeElementId(-1)) for i in (1, 2, 3)]

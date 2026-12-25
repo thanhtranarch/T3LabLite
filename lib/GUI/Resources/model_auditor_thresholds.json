@@ -34,6 +34,9 @@
       100
     ]
   }, 
+  "_workset_rules": {
+    "by_category_name": false
+  }, 
   "_critical_warnings": {
     "include": [
       "OverlapFailures.*", 
@@ -78,13 +81,13 @@
     ]
   }, 
   "worksets": {
-    "weight": 1, 
+    "weight": 2, 
     "thresholds": [
-      10, 
-      20, 
-      30, 
-      40, 
-      50
+      0, 
+      25, 
+      100, 
+      500, 
+      2000
     ]
   }, 
   "cad_links": {

@@ -1047,6 +1047,9 @@
                không DataTrigger bind thẳng field. Mặc định vẫn trong suốt, không đổi. -->
           <Style x:Key="T3.DataGridCell" TargetType="DataGridCell">
             <Setter Property="Background" Value="Transparent"/>
+            <!-- Without it the theme's IsSelected trigger turns plain text columns white
+                 on the light selected row (Model Auditor > Warnings, 2026-12-25). -->
+            <Setter Property="Foreground" Value="{StaticResource T3.Text}"/>
             <Setter Property="BorderBrush" Value="Transparent"/>
             <Setter Property="BorderThickness" Value="0"/>
             <Setter Property="Padding" Value="8,0"/>
@@ -2972,7 +2975,7 @@
                                         BorderBrush="{StaticResource T3.Border}" BorderThickness="0,0,0,1"
                                         Padding="16,8">
                                     <TextBlock x:Name="txt_warning_summary" Style="{StaticResource T3.Caption}"
-                                               Text="Reload the list to see the warnings by type." TextTrimming="CharacterEllipsis"/>
+                                               Text="Warnings by type. Double-click a warning to see it in 3D." TextTrimming="CharacterEllipsis"/>
                                 </Border>
                                 <DataGrid x:Name="dg_warning_groups" Grid.Row="1"
                                           Style="{StaticResource T3.DataGrid}"
@@ -3045,9 +3048,14 @@
                                 <Border Grid.Row="2" Background="{StaticResource T3.SurfaceSunken}"
                                         BorderBrush="{StaticResource T3.Border}" BorderThickness="0,1,0,0"
                                         Padding="16,8">
-                                    <Button x:Name="btn_warning_select_elements" Style="{StaticResource T3.Button.Secondary}"
-                                            Content="Select in Model" HorizontalAlignment="Right"
-                                            ToolTip="Select the highlighted elements in the Revit view"/>
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                        <Button x:Name="btn_warning_show_3d" Style="{StaticResource T3.Button.Secondary}"
+                                                Content="Show in 3D" Margin="0,0,8,0"
+                                                ToolTip="Open a 3D view cropped to this warning's elements (or double-click the warning)"/>
+                                        <Button x:Name="btn_warning_select_elements" Style="{StaticResource T3.Button.Secondary}"
+                                                Content="Select in Model"
+                                                ToolTip="Select the highlighted elements in the Revit view"/>
+                                    </StackPanel>
                                 </Border>
                             </Grid>
                         </Grid>

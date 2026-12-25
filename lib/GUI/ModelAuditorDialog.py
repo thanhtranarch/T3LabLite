@@ -143,13 +143,16 @@ METRIC_THRESHOLDS = OrderedDict([
         "recommendation": "Review if all RVT links are necessary. Unload unused."
     }),
     ("worksets", {
-        "label": "Empty Worksets",
-        "thresholds": [10, 20, 30, 40, 50],
-        "tooltip": "User worksets with no element on them. Worksets in use are not counted.",
+        "label": "Wrong Workset",
+        "thresholds": [0, 25, 100, 500, 2000],
+        "scales": True,
+        "tooltip": "Elements on a workset that is not theirs: links off the link worksets, "
+                   "grids and levels off the shared workset, model elements on a link or "
+                   "grid workset.",
         "unit": "",
-        "selectable": False,
-        "weight": 1,
-        "recommendation": "Delete the empty worksets nobody plans to use."
+        "selectable": True,
+        "weight": 2,
+        "recommendation": "Open Detail, select the elements and move them to their workset."
     }),
     ("cad_links", {
         "label": "CAD Links",
@@ -315,6 +318,11 @@ def _load_metric_config():
                 except (TypeError, ValueError):
                     pass
             continue
+        if key == WORKSET_KEY and isinstance(cfg, dict):
+            for name in WORKSET_RULES:
+                if name in cfg:
+                    WORKSET_RULES[name] = bool(cfg[name])
+            continue
         if key == CRITICAL_KEY and isinstance(cfg, dict):
             for name in CRITICAL_WARNINGS:
                 names = cfg.get(name)
@@ -341,6 +349,11 @@ def _load_metric_config():
 SCORING_KEY = "_scoring"
 SCORING = {"size_reference_elements": 100000.0, "size_factor_max": 4.0,
            "cap_weight": 4.0}
+# Wrong Workset rules, overridable under "_workset_rules". by_category_name
+# (walls off the workset named for walls) is off: a stair-core model keeps its
+# walls on the stairs workset on purpose (2026-12-25: 813 false hits).
+WORKSET_KEY = "_workset_rules"
+WORKSET_RULES = {"by_category_name": False}
 # Which warnings count as critical, by Revit's own failure name
 # ("<BuiltInFailures class>.<property>", the same in every language; "Class.*" = all
 # of a class). Revit gives every warning one severity, so the list is curated:
@@ -796,6 +809,71 @@ def _append_history(doc, record):
 
 
 # ── MODEL HEALTH ANALYZER ──
+# Workset rules read the workset NAMES: a project names them its own way.
+WORKSET_LINK_WORDS = ("link",)
+WORKSET_DATUM_WORDS = ("grid", "level")
+# (BuiltInCategory, kind, words a workset for that category has in its name)
+WORKSET_CATEGORIES = (
+    ("OST_Grids", "datum", ()), ("OST_Levels", "datum", ()),
+    ("OST_Walls", "model", ("wall",)), ("OST_Floors", "model", ("floor", "slab")),
+    ("OST_Roofs", "model", ("roof",)), ("OST_Ceilings", "model", ("ceiling",)),
+    ("OST_Doors", "model", ("door",)), ("OST_Windows", "model", ("window",)),
+    ("OST_Stairs", "model", ("stair",)), ("OST_StairsRailing", "model", ("railing",)),
+    ("OST_Ramps", "model", ("ramp",)), ("OST_Rooms", "model", ("room",)),
+    ("OST_Furniture", "model", ("furni",)), ("OST_Columns", "model", ("column",)),
+    ("OST_StructuralColumns", "model", ("column", "structur")),
+    ("OST_StructuralFraming", "model", ("framing", "beam", "structur")),
+    ("OST_StructuralFoundation", "model", ("foundation", "structur")),
+    ("OST_GenericModel", "model", ()), ("OST_Casework", "model", ()),
+    ("OST_PlumbingFixtures", "model", ()), ("OST_SpecialityEquipment", "model", ()),
+)
+
+
+def _has_word(name, words):
+    name = (name or "").lower()
+    return any(word in name for word in words)
+
+
+def _workset_fault(kind, words, workset, all_worksets):
+    """Why an element is on the wrong workset, or None.
+
+    A rule only applies when the project has the workset it points to: with no
+    "link" workset at all, a link cannot be on the wrong one.
+    """
+    on_link = _has_word(workset, WORKSET_LINK_WORDS)
+    on_datum = _has_word(workset, WORKSET_DATUM_WORDS)
+    if kind == "link":
+        if not on_link and any(_has_word(n, WORKSET_LINK_WORDS) for n in all_worksets):
+            return "Link is not on a link workset"
+        return None
+    if kind == "datum":
+        if not on_datum and any(_has_word(n, WORKSET_DATUM_WORDS) for n in all_worksets):
+            return "Grid or level is not on the levels and grids workset"
+        return None
+    if on_link:
+        return "Model element is on a link workset"
+    if on_datum:
+        return "Model element is on the levels and grids workset"
+    if WORKSET_RULES["by_category_name"] and words and not _has_word(workset, words) and any(
+            _has_word(n, words) and not _has_word(n, WORKSET_LINK_WORDS)
+            for n in all_worksets):
+        return "Is on another workset than the one named for its category"
+    return None
+
+
+REVIEW_VIEW_NAME = "T3Lab Warning Review"
+
+
+def _box_around(boxes, pad=3.0):
+    """One (min, max) around every box, padded (feet); None when none has geometry."""
+    boxes = [b for b in boxes if b]
+    if not boxes:
+        return None
+    low = tuple(min(b[0][i] for b in boxes) - pad for i in range(3))
+    high = tuple(max(b[1][i] for b in boxes) + pad for i in range(3))
+    return low, high
+
+
 _WARNING_KINDS = {"critical": ("Critical", "Danger", 0),
                   "duplicate": ("Duplicate", "Warning", 1)}
 
@@ -1121,19 +1199,45 @@ class ModelHealthAnalyzer(object):
             self.metrics["worksets"] = None
             self.not_applicable["worksets"] = "This model is not workshared."
             return
-        # Empty ones only (2026-12-25: 46 worksets, all named and 32 in use,
-        # scored Critical on the plain count).
-        self.metrics["worksets"] = len(
-            [w for w in self._user_worksets() if self._workset_element_count(w) == 0])
+        # Elements on the wrong workset, not how many worksets there are
+        # (owner, 2026-12-25: 46 well-named worksets scored Critical).
+        names = self._user_worksets()
+        all_names = list(names.values())
+        wrong = []
+        for element, kind, words in self._workset_candidates():
+            try:
+                name = names.get(_eid_int(element.WorksetId))
+            except Exception:
+                continue
+            if name and _workset_fault(kind, words, name, all_names):
+                wrong.append(element)
+        self._record("worksets", wrong)
 
     def _user_worksets(self):
+        """{workset id: name} of the user worksets."""
         from Autodesk.Revit.DB import FilteredWorksetCollector, WorksetKind
-        return list(FilteredWorksetCollector(self.doc).OfKind(WorksetKind.UserWorkset).ToWorksets())
+        # WorksetId has no .Value: _eid_int falls back to the int it does have.
+        return dict((_eid_int(w.Id), w.Name) for w in
+                    FilteredWorksetCollector(self.doc).OfKind(WorksetKind.UserWorkset).ToWorksets())
 
-    def _workset_element_count(self, workset):
-        from Autodesk.Revit.DB import ElementWorksetFilter
-        return FilteredElementCollector(self.doc).WherePasses(
-            ElementWorksetFilter(workset.Id)).GetElementCount()
+    def _workset_candidates(self):
+        """(element, kind, category words) for every element the rules look at."""
+        for inst in self._of_class(RevitLinkInstance):
+            yield inst, "link", ()
+        for inst in self._of_class(ImportInstance):
+            try:
+                linked = inst.IsLinked and not getattr(inst, 'ViewSpecific', False)
+            except Exception:
+                linked = False
+            if linked:
+                yield inst, "link", ()
+        for bic_name, kind, words in WORKSET_CATEGORIES:
+            bic = getattr(BuiltInCategory, bic_name, None)   # some are missing in old Revit
+            if bic is None:
+                continue
+            for element in (FilteredElementCollector(self.doc).OfCategory(bic)
+                            .WhereElementIsNotElementType()):
+                yield element, kind, words
 
     # ViewType names that are not views a user makes and can delete: schedules
     # (a title block's revision schedule is one), legends, browsers.
@@ -1464,6 +1568,8 @@ class ModelAuditorWindow(T3WPFWindow):
         self.btn_warning_autofix.Click += self.on_warning_autofix
         self.btn_warning_export.Click += self.on_warning_export
         self.btn_warning_select_elements.Click += self.on_warning_select_elements
+        self.btn_warning_show_3d.Click += self.on_warning_show_3d
+        self.dg_warning_groups.MouseDoubleClick += self.on_warning_show_3d
         self.dg_warning_groups.SelectionChanged += self.on_warning_group_changed
 
         # 3. Smart Purge tab
@@ -2002,6 +2108,84 @@ class ModelAuditorWindow(T3WPFWindow):
         self.uidoc.ShowElements(_eid_list(elem_ids))
         self.status_text.Text = "Selected {} elements in model {}".format(
             len(elem_ids), scope)
+
+    def on_warning_show_3d(self, sender, e):
+        """Open a 3D view cropped to the elements of the selected warning."""
+        group = self.dg_warning_groups.SelectedItem
+        elem_ids = []
+        for item in (self.lst_warning_elements.SelectedItems or []):
+            found = re.findall(r'\[(\d+)\]', item)
+            if found:
+                elem_ids.append(_make_eid(int(found[-1])))
+        if not elem_ids and group:
+            elem_ids = [_make_eid(eid) for eid in group.get("element_ids", [])]
+        if not elem_ids:
+            show_warning("Select a warning first.", title="Warning Manager", owner=self)
+            return
+        box = _box_around([self._element_box(eid) for eid in elem_ids])
+        if box is None:
+            show_warning("These elements have no 3D geometry (they belong to a view or a "
+                         "sketch).\n\nUse 'Select in Model' to find them.",
+                         title="Warning Manager", owner=self)
+            return
+        try:
+            view = self._review_view(box)
+            try:
+                self.uidoc.ActiveView = view
+            except Exception:
+                self.uidoc.RequestViewChange(view)   # applied when the window closes
+            self.uidoc.Selection.SetElementIds(_eid_list(elem_ids))
+            self.status_text.Text = "3D view '{}' shows {} element{} of this warning.".format(
+                REVIEW_VIEW_NAME, len(elem_ids), "" if len(elem_ids) == 1 else "s")
+        except Exception as ex:
+            self.status_text.Text = "Could not open the 3D view."
+            show_error("Could not open a 3D view for this warning:\n\n{}".format(ex),
+                       title="Warning Manager", owner=self)
+            logger.debug(traceback.format_exc())
+
+    def _element_box(self, eid):
+        """(min xyz, max xyz) of a model element, None when it has no 3D box."""
+        try:
+            element = self.doc.GetElement(eid)
+            box = element.get_BoundingBox(None) if element is not None else None
+            if box is None:
+                return None
+            return ((box.Min.X, box.Min.Y, box.Min.Z), (box.Max.X, box.Max.Y, box.Max.Z))
+        except Exception:
+            return None
+
+    def _review_view(self, box):
+        """The one 'T3Lab Warning Review' 3D view, its section box set to `box`."""
+        from Autodesk.Revit.DB import View3D, ViewFamilyType, ViewFamily, BoundingBoxXYZ, XYZ
+        view = None
+        for candidate in FilteredElementCollector(self.doc).OfClass(View3D):
+            if not candidate.IsTemplate and candidate.Name == REVIEW_VIEW_NAME:
+                view = candidate
+                break
+        t = Transaction(self.doc, "T3Lab: 3D view of a warning")
+        t.Start()
+        try:
+            if view is None:
+                type_id = None
+                for vft in FilteredElementCollector(self.doc).OfClass(ViewFamilyType):
+                    if vft.ViewFamily == ViewFamily.ThreeDimensional:
+                        type_id = vft.Id
+                        break
+                if type_id is None:
+                    raise RuntimeError("This model has no 3D view type.")
+                view = View3D.CreateIsometric(self.doc, type_id)
+                view.Name = REVIEW_VIEW_NAME
+            section = BoundingBoxXYZ()
+            section.Min = XYZ(*box[0])
+            section.Max = XYZ(*box[1])
+            view.SetSectionBox(section)
+            if not committed(t):
+                raise RuntimeError("Revit rolled the view back; the model is unchanged.")
+        except Exception:
+            if t.HasStarted() and not t.HasEnded():
+                t.RollBack()
+            raise
+        return view
 
     def on_warning_autofix(self, sender, e):
         self.status_text.Text = "Resolving identical instances in same place warnings..."

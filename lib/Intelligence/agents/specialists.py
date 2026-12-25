@@ -152,6 +152,12 @@ class SpecialistSpec(object):
         never be cut at 1,500 tokens)."""
         return self.max_tokens if local else self.cloud_max_tokens
 
+    def effort(self):
+        """Thinking effort for the cloud turn; None = provider default.
+        Code-writing specialists keep "high"."""
+        return ("high" if self.cloud_max_tokens == CLOUD_MAX_TOKENS_CODE
+                else None)
+
     def tools_for(self, local):
         """The tool-name subset to apply, or None for provider default."""
         if self.tool_names is None:

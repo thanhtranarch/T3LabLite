@@ -103,10 +103,11 @@ def _int(value):
 
 def _assistant(days, now):
     row = {'agent': ASSISTANT, 'via': '', 'calls': 0, 'list': 0, 'sent': 0, 'got': 0,
-           'exact': True, 'usd': 0.0}
+           'exact': True, 'usd': 0.0, 'cached': 0}
     for rec in _records(os.path.join(data_dir(), 'telemetry'), days, now):
         row['calls'] += 1
         row['sent'] += sum(_int(rec.get(k)) for k in ('in_tok', 'cache_read', 'cache_write'))
+        row['cached'] += _int(rec.get('cache_read'))
         row['got'] += _int(rec.get('out_tok'))
         row['usd'] += rec['usd'] if isinstance(rec.get('usd'), (int, float)) else 0
     return row
@@ -115,7 +116,8 @@ def _assistant(days, now):
 def summary(days=1, now=None):
     """{'days', 'rows': [per app and way, biggest first], 'tools': [biggest results],
     'total'}. A row: agent, via, calls, list, sent, got, total, exact. For the Assistant
-    `sent` is the whole prompt, `got` its answer and `calls` its turns; `total` of the
+    `sent` is the whole prompt (`cached` = the part read from the prompt cache, about a
+    tenth of the price), `got` its answer and `calls` its turns; `total` of the
     summary leaves it out: billed tokens and an estimate do not add up."""
     now = time.time() if now is None else now
     days = max(1, min(int(days), KEEP_DAYS))

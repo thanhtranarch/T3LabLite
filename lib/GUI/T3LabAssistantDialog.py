@@ -51,6 +51,10 @@ from Autodesk.Revit import DB
 
 # DEFINE VARIABLES
 logger = script.get_logger()
+
+# Per tool result, in characters; the rest is paged with t3lab_result.
+_RESULT_CHARS_LOCAL = 4000
+_RESULT_CHARS_CLOUD = 12000
 # NO script.get_output(): it materialises an output window; from this persistent
 # engine's worker threads, pyRevit Reload closing it throws
 # InvalidOperationException (cross-thread WPF window) and aborts Reload.
@@ -5300,6 +5304,33 @@ class T3LabAssistantWindow(T3WPFWindow):
             _extras.extend(_hub_recipes.recipe_tools(_hub_catalog.load()['rows'].values()))
         except Exception:
             pass
+        # Claude: defer_loading + server-side tool search (only CLOUD_ESSENTIAL
+        # + extras in the prompt); off once the API rejected it for the model.
+        _defer = False
+        if provider.NAME == "claude" and not _is_local:
+            try:
+                from config.settings import get_settings as _gs
+                _defer = bool(_gs().is_tool_search_enabled())
+            except Exception:
+                _defer = True
+            if _defer:
+                try:
+                    _defer = provider.tool_search_available()
+                except Exception:
+                    pass
+        # No deferral and no specialist subset: short list + find_tools.
+        _lean = False
+        if not _spec_tools and not _defer:
+            try:
+                from config.settings import get_settings as _gs3
+                _lean = (_gs3().is_lean_tools_local_enabled() if _is_local
+                         else _gs3().is_lean_tools_enabled())
+            except Exception:
+                _lean = not _is_local
+        if _lean:
+            _spec_tools = tool_schema.lean_tool_names()
+            if _is_local:     # never send_code_to_revit up front to a small model
+                _spec_tools = _spec_tools - tool_schema.LOCAL_HIDDEN_TOOLS
         # Matched skills may declare extra tools — union into the subset.
         if _spec_tools and skill_ids:
             try:
@@ -5311,15 +5342,6 @@ class T3LabAssistantWindow(T3WPFWindow):
                     _spec_tools = frozenset(_spec_tools) | _sk_tools
             except Exception:
                 pass
-        # Claude: defer_loading + server-side tool search (only CLOUD_ESSENTIAL
-        # + extras in the prompt); the provider strips it if the API rejects it.
-        _defer = False
-        if provider.NAME == "claude" and not _is_local:
-            try:
-                from config.settings import get_settings as _gs
-                _defer = bool(_gs().is_tool_search_enabled())
-            except Exception:
-                _defer = True
         if _spec_tools:
             tools = tool_schema.get_tools_by_names(
                 provider.NAME, _spec_tools, _extras, defer=_defer)
@@ -5376,6 +5398,8 @@ class T3LabAssistantWindow(T3WPFWindow):
         if _deferred_on:
             # A constant — the system block stays cacheable.
             system_prompt += u"\n\n" + tool_schema.TOOL_CATEGORIES_LINE
+        elif _lean:
+            system_prompt += u"\n\n" + tool_schema.LEAN_TOOLS_LINE
         if _proj_instructions:
             system_prompt += u"\n\n" + _proj_instructions
         if _skills_block:
@@ -5516,8 +5540,16 @@ class T3LabAssistantWindow(T3WPFWindow):
                 _client = ToolHubClient()
                 if not _client.signed_in():
                     _client = None
+                # The API may have rejected deferral mid-turn: tool_reference
+                # would then be a 400.
+                _refs = _deferred_on
+                if _refs:
+                    try:
+                        _refs = provider.tool_search_available()
+                    except Exception:
+                        pass
                 res, add = _hub_find.run(args.get('query'), args.get('limit'),
-                                         _names, _reg, deferred=_deferred_on,
+                                         _names, _reg, deferred=_refs,
                                          client=_client)
                 if add and _lp is not None:
                     _lp.add_tools(tool_schema.tools_named(provider.NAME, add))
@@ -5810,7 +5842,9 @@ class T3LabAssistantWindow(T3WPFWindow):
             # Confirm-card waits are excluded by pause()/resume().
             time_budget_sec=(240 if _is_local else 600),
             # Bigger results are shrunk; result_store keeps them in full.
-            result_chars=(4000 if _is_local else 32000),
+            result_chars=(_RESULT_CHARS_LOCAL if _is_local
+                          else _RESULT_CHARS_CLOUD),
+            effort=(spec.effort() if spec is not None else None),
             spill_result=_spill_result,
             # Client-side folding; Claude does context editing in the API.
             compact_results=(provider.NAME != "claude" and _compact_on),

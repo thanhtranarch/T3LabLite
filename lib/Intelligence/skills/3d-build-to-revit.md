@@ -70,7 +70,8 @@ of these is in `unconverted[]` with its reason.
   parameter per material (added by the builder), Description / Model / Manufacturer / Type
   Comments / URL. If `parameters.all` misses something the user asked for, add it with
   `famigen_patch_family`.
-- An answer with `still_running` means Revit is still building (many parts take minutes): do
-  NOT call again. Wait, then check the saved file or the family in the project.
+- An answer with `still_running` + `job_id` means Revit is still building (many parts take
+  minutes): do NOT call again. Read the answer with
+  `t3lab_job(action="result", job_id=...)` every 30-60 s until it is there.
 - `skipped` in the build answer = forms Revit refused (often a rim fillet): tell the user.
 - Never say the family was created until `famigen_create_family` returned success.

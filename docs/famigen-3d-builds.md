@@ -213,12 +213,16 @@ Found and fixed: **every Blend failed** (`internal error code 1`) because both l
 the sketch plane, and the offsets were set as `BaseOffset` (the property is `BottomOffset`).
 The top loop is now built at its real height.
 
+Long builds: at first the server answered `still_running` after 120 s and the report was
+lost while Revit went on. Now `famigen_create_family` and `famigen_build_3d_design` are
+`server._LONG_WRITE_TOOLS` (the server waits up to 30 min) and `bridge.LONG_TOOLS`: the bridge
+answers within 90 s, with the result or with a `job_id` that `t3lab_job` reads; the command
+line waits for the answer. Test: `python lite_guard/test_long_builds.py`.
+
 Still open:
 - A rim fillet / chamfer (void Sweep along an end outline) is refused by `NewSweep`:
   "One of the conditions for the inputs was not satisfied". The family is built without it
   (sharp rim) and the form is listed in `skipped`.
-- The server answers `still_running` after 120 s while Revit goes on and finishes. A nested
-  family of 5 or more parts takes longer than that: do not call again, look at the saved file.
-  A nested build is slow because each part is its own family document (15-40 s each).
+- A nested build is slow: each part is its own family document (15-40 s each).
 - Not looked at in a project yet: which `Size` plane moves when Width or Depth changes, how a
   locked outline with rounded corners stretches, the helix Blends of the screw.

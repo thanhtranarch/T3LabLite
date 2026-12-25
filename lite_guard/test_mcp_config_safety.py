@@ -514,6 +514,7 @@ class ConnectFeedbackTests(_TempHome):
         stub = os.path.join(self.dir, 'Microsoft', 'WindowsApps', 'python.exe')
         _write(stub, b'')
         M._find_python_executable = lambda: stub
+        paths.set_setting('auto_install_python', False)      # no download here
         self.assertIn('placeholder', self.connect()['problem'])
         os.makedirs(os.path.join(os.path.dirname(stub),
                                  'PythonSoftwareFoundation.Python.3.12_qbz5n2kfra8p0'))

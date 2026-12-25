@@ -1330,8 +1330,6 @@ class MCPControlWindow(T3WPFWindow):
         elif state == 'missing':
             text = ('Not found. The download is turned off (auto_install_python in mcp_paths.json): '
                     'install Python 3 by hand.')
-        elif state == 'placeholder':
-            text = 'Only the Microsoft Store placeholder was found: install Python 3 by hand.'
         elif state == 'broken':
             text = 'Python was found but did not run. Hover for its path.'
         else:

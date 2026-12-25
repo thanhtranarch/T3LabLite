@@ -1195,6 +1195,11 @@ def _store_python_installed(exe):
     return bool(glob.glob(os.path.join(os.path.dirname(exe), 'PythonSoftwareFoundation.Python.3*')))
 
 
+def _is_python(path):
+    """False when T3Lab should get its own: nothing there, or only the Store alias."""
+    return os.path.isfile(path) and (not _is_store_stub(path) or _store_python_installed(path))
+
+
 _NO_PYTHON_FIX = 'install Python 3 from python.org, then click Connect again'
 
 
@@ -1996,7 +2001,7 @@ class MCPService(object):
 
         try:
             python = _find_python_executable()
-            if fresh_addin is not None and not os.path.isfile(python):
+            if fresh_addin is not None and not _is_python(python):
                 # A click on Connect: fetch a Python now (startup does it in
                 # the background, see auto_connect_clients).
                 python = MCPService.install_python()[0] or python
@@ -2295,7 +2300,7 @@ class MCPService(object):
         if not pending:
             return out
         try:
-            has_python = os.path.isfile(_find_python_executable())
+            has_python = _is_python(_find_python_executable())
         except Exception:
             has_python = False
         if not has_python:
@@ -2345,9 +2350,8 @@ class MCPService(object):
         The Python the bridge would use, for MCP Control. Installs nothing.
 
         Returns:
-            dict: state 'ok' | 'private' (T3Lab's own copy) | 'missing' |
-            'placeholder' (Store alias only: no download starts for it) |
-            'broken' (does not run); path; version; download (bool);
+            dict: state 'ok' | 'private' (T3Lab's own copy) | 'missing' (also
+            a lone Store alias) | 'broken' (does not run); path; version; download (bool);
             at_start (bool: Revit start may download too).
         """
         path = _find_python_executable()
@@ -2357,13 +2361,9 @@ class MCPService(object):
             download = True
         out = {'state': 'missing', 'path': '', 'version': '', 'download': download,
                'at_start': MCPService.auto_connect_enabled()}
-        if not (os.path.isabs(path) and os.path.isfile(path)):
-            return out
+        if not (os.path.isabs(path) and _is_python(path)):
+            return out                    # never run the alias: it opens the Store
         out['path'] = path
-        # Running the alias would open the Microsoft Store.
-        if _is_store_stub(path) and not _store_python_installed(path):
-            out['state'] = 'placeholder'
-            return out
         version = _interpreter_version(path)
         if not version:
             out['state'] = 'broken'

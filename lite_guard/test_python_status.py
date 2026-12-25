@@ -76,7 +76,8 @@ class StatusTests(unittest.TestCase):
         was, M._is_store_stub = M._is_store_stub, lambda p: True
         M._interpreter_version = lambda p: self.fail('ran the placeholder')
         try:
-            self.assertEqual(self.status(stub)['state'], 'placeholder')
+            s = self.status(stub)
+            self.assertEqual((s['state'], s['path']), ('missing', ''))
         finally:
             M._is_store_stub = was
 
@@ -120,7 +121,6 @@ class RowTests(unittest.TestCase):
         self.assertIn('at Revit start', self.row(dict(info, state='missing'))[0])
         self.assertTrue(self.row(dict(info, state='missing', at_start=False))[0].endswith('Connect all.'))
         self.assertIn('turned off', self.row(dict(info, state='missing', download=False))[0])
-        self.assertNotIn('downloads', self.row(dict(info, state='placeholder'))[0])
         self.assertEqual(self.row(dict(info, state='ok', version='2.7.18'))[1], 'T3.Danger.Accent')
 
     def test_wired(self):

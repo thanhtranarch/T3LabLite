@@ -4,6 +4,8 @@ dev/test_tools_standards_domain.py) and famigen_import_3d_build (a Claude 3D Bui
 design -> FamiGen proposal; docs/famigen-3d-builds.md, test dev/test_famigen_3d_build.py)."""
 from __future__ import unicode_literals
 
+import os
+
 from core.tool_specs import ToolSpec
 from core.tools._common import MAX_ROWS, names as _names, norm as _norm
 from core.tools.views import match_documents
@@ -139,6 +141,36 @@ def transfer_families(doc, args):
 
 
 MAX_REPORT_ROWS = 25
+MAX_DESIGN_CHARS = 400000       # a design larger than this is not kept with its proposal
+# Arguments that decide the conversion: kept with the proposal, reused on a re-import.
+DESIGN_ARGS = ('main', 'category', 'family_name', 'min_feature_mm', 'nested', 'identity',
+               'complete_parameters', 'values')
+_PROBLEM_KEYS = ('unconverted', 'simplified', 'void_conflicts', 'warnings', 'size_check')
+
+
+def _stored_design(args):
+    """(args with the stored files and options under the new ones, was_patched) or an error dict."""
+    from FamilyGen.proposals import ProposalStore
+    record = ProposalStore().load(args.get('proposal_id'))
+    design = record.get('design') if isinstance(record, dict) else None
+    if not isinstance(design, dict) or not isinstance(design.get('files'), dict):
+        return {'success': False, 'error': (
+            'This proposal_id has no stored 3D Builds design (unknown, older than this '
+            'feature, or not an import). Pass files.')}
+    merged = dict(design.get('args') or {})
+    values = dict(merged.get('values') or {})
+    values.update(args.get('values') if isinstance(args.get('values'), dict) else {})
+    merged.update(dict((k, v) for k, v in args.items() if k != 'values'))
+    merged['values'] = values
+    merged['files'] = design['files']
+    return merged, bool(design.get('patched'))
+
+
+def _is_clean(out):
+    """Nothing left for the AI to fix or the user to decide before building."""
+    check = out.get('size_check')
+    return bool(out.get('success') and not out.get('unconverted')
+                and not out.get('void_conflicts') and (check is None or check.get('match')))
 
 
 def import_3d_build(doc, args):
@@ -148,10 +180,18 @@ def import_3d_build(doc, args):
     from FamilyGen.proposals import ProposalStore
     from Intelligence.family_schema import schema_summary, validate_family_schema
     files = args.get('files')
+    again = patched = False
+    if (not isinstance(files, dict) or not files) and args.get('proposal_id'):
+        stored = _stored_design(args)
+        if isinstance(stored, dict):
+            return stored
+        (args, patched), again = stored, True
+        files = args['files']
     if not isinstance(files, dict) or not files:
         return {'success': False, 'error': (
             'files must be an object {file name: text} with the design\'s main.asm / '
-            '*.part files (the text files under project/ of the 3D Builds artifact).')}
+            '*.part files (the text files under project/ of the 3D Builds artifact), or '
+            'pass the proposal_id of an earlier import to convert that design again.')}
     min_feature = args.get('min_feature_mm')
     min_feature = partdown_import.DEFAULT_MIN_FEATURE if min_feature is None else float(min_feature)
     values = args.get('values') if isinstance(args.get('values'), dict) else {}
@@ -225,18 +265,84 @@ def import_3d_build(doc, args):
             'identity': completed['identity'], 'fit': completed['fit'],
             'origin_shift_mm': completed['origin_shift_mm'],
             'all': [p['name'] for p in schema.get('parameters') or []]}
+    design = None
+    if sum(len(u'{}'.format(v)) for v in files.values()) <= MAX_DESIGN_CHARS:
+        design = {'files': files,
+                  'args': dict((k, args[k]) for k in DESIGN_ARGS if args.get(k) is not None)}
     out['proposal_id'] = ProposalStore().save(
-        schema, source='mcp', note='Imported from a 3D Builds design ({})'.format(report['main']))
+        schema, source='mcp', design=design,
+        note='Imported from a 3D Builds design ({})'.format(report['main']))
+    out['ready'] = _is_clean(out)
+    if again:
+        # A re-import answers "what changed": the full report was given the first time.
+        brief = dict((k, out[k]) for k in ('success', 'proposal_id', 'ready', 'size_mm',
+                                           'converted') if k in out)
+        brief.update(dict((k, out[k]) for k in _PROBLEM_KEYS if out.get(k)))
+        brief['values'] = args.get('values') or {}
+        if patched:
+            brief['patches_dropped'] = (
+                'Converted again from the design: famigen_patch_family edits of the '
+                'earlier proposal are not in this one.')
+        out = brief
     if args.get('include_schema'):
         out['schema'] = schema
     out['next'] = (
-        'Stored, not shown and not built. 1) Fix void_conflicts, then add each unconverted item that matters with '
-        'famigen_patch_family (proposal_id; it shows in FamiGen Studio) - never resend the '
-        'whole family. 2) Set the concept. 3) The category sizes in parameters.sizes are '
-        'already driven; to make a design parameter resize its part too, add '
-        'reference_planes / dimensions / locks for it (parameter_effects says what it '
-        'moves). 4) After the user approves, famigen_create_family with the last proposal_id.')
+        'Stored, not built. ready=true: famigen_create_family(proposal_id, '
+        'load_into_project=true). Else fix void_conflicts and the unconverted items that '
+        'matter with famigen_patch_family (proposal_id), then create. Another size later: '
+        'this tool with proposal_id + values, no files; the same family_name loads over '
+        'the old family.')
     return out
+
+
+def _family_in(doc, name):
+    from Autodesk.Revit.DB import Family, FilteredElementCollector
+    return any(f.Name == name for f in FilteredElementCollector(doc).OfClass(Family))
+
+
+def build_3d_design(doc, args):
+    """Import a 3D Builds design and, when nothing needs a decision, build its family."""
+    from FamilyGen import builder
+    from FamilyGen.proposals import ProposalStore
+    load = args.get('load_into_project', True) is not False
+    out = import_3d_build(doc, dict((k, v) for k, v in args.items()
+                                    if k not in ('load_into_project', 'output_folder', 'dry_run')))
+    if args.get('dry_run') or not out.get('ready'):
+        out.update(built=False, model_changed=False)
+        if args.get('dry_run'):
+            out['dry_run'] = True
+        elif out.get('success'):
+            out['next'] = ('Not built: the items listed need a decision first. Fix them with '
+                           'famigen_patch_family (proposal_id), then famigen_create_family.')
+        return out
+    schema = ProposalStore().load(out['proposal_id'])['schema']
+    try:
+        report = builder.create_family(
+            doc.Application, schema, args.get('output_folder') or builder.default_output_folder(),
+            project_doc=doc, load_into_project=load and not doc.IsFamilyDocument)
+    except builder.FamilyBuildError as ex:
+        return {'success': False, 'built': False, 'model_changed': False,
+                'proposal_id': out['proposal_id'], 'error': '{}'.format(ex)}
+    done = {'success': True, 'built': True, 'proposal_id': out['proposal_id'],
+            'family_name': schema.get('family_name'), 'size_mm': out.get('size_mm'),
+            'saved_path': report['saved_path'],
+            'forms': '{} of {}'.format(report['built'], report['total']),
+            'loaded_into_project': bool(report.get('loaded')),
+            'replaced_existing_file': bool(report.get('replaced')),
+            'model_changed': bool(report.get('loaded'))}
+    for key in ('skipped', 'warnings'):
+        if report.get(key):
+            done[key] = report[key][:MAX_REPORT_ROWS]
+    # verify='self': the file is on disk, and a loaded family is in the project.
+    missing = [] if os.path.isfile(report['saved_path'] or '') else ['file ' + report['saved_path']]
+    if done['loaded_into_project'] and not _family_in(doc, done['family_name']):
+        missing.append('family ' + u'{}'.format(done['family_name']))
+    if missing:
+        done.update(success=False, not_in_model_after=missing)
+    for key in ('simplified', 'nested_families'):
+        if out.get(key):
+            done[key] = out[key]
+    return done
 
 
 SPECS = [
@@ -270,17 +376,18 @@ SPECS = [
     ToolSpec(
         'famigen_import_3d_build',
         ('Convert a Claude 3D Builds design (its Partdown text: main.asm + *.part files) into '
-         'a FamiGen family made of native Revit forms - Extrusion, Revolution, Blend, '
-         'Cylinder, Tube and voids - with exact sizes, materials, parameters and part '
-         'placement from the joints; no mesh import. Adds the sizes its category needs '
-         '(Width / Depth / Height ...) as driven parameters and the identity parameters. '
-         'Returns a proposal_id and every feature NOT converted, with advice. Pass the '
-         'real category. Stores a proposal only: nothing is built or changed in Revit.'),
+         'a FamiGen family of native Revit forms with exact sizes, materials, parameters '
+         'and part placement; no mesh import. Returns a proposal_id and every feature NOT '
+         'converted, with advice. Pass the real category. Stores a proposal only: nothing '
+         'is built. To build in the same call: famigen_build_3d_design.'),
         import_3d_build,
         properties={
             'files': {'type': 'object', 'additionalProperties': {'type': 'string'},
                       'description': ('{file name: text} of the design, e.g. "main.asm", '
                                       '"top.part" (a "project/" prefix and ".txt" are fine).')},
+            'proposal_id': {'type': 'string', 'description': (
+                'Instead of files: convert the design of that earlier import again '
+                '(with values for another size). Options not given stay as they were.')},
             'main': {'type': 'string',
                      'description': 'File to convert. Default: main.asm, else main.part.'},
             'category': {'type': 'string',
@@ -304,11 +411,38 @@ SPECS = [
             'include_schema': {'type': 'boolean',
                                'description': 'Also return the family JSON (large).'},
         },
-        required=['files'], effect='read', placement=('modeling',), needs_doc=False,
+        effect='read', placement=('modeling',), needs_doc=False,
         title_vi='Chuyển thiết kế 3D Builds thành family',
         keywords=['3d builds', '3d builder', 'partdown', 'artifact', 'cad to family',
                   'chuyển 3d sang family', 'famigen'],
         requires=('FamilyGen/partdown_import.py', 'FamilyGen/param_complete.py',
                   'FamilyGen/nested.py'),
+        ribbon='FamiGen.pushbutton'),
+    ToolSpec(
+        'famigen_build_3d_design',
+        ('A Claude 3D Builds design -> an editable Revit family in ONE call: converts as '
+         'famigen_import_3d_build does, then builds the .rfa and loads it into the project '
+         '(over a family of the same name, so placed instances update). Builds only when '
+         'nothing needs a decision; otherwise returns the report and a proposal_id, and '
+         'nothing is built.'),
+        build_3d_design,
+        properties={
+            'files': {'type': 'object', 'additionalProperties': {'type': 'string'},
+                      'description': '{file name: text} of the design.'},
+            'proposal_id': {'type': 'string', 'description': (
+                'Instead of files: the design of an earlier import (update / another size).')},
+            'values': {'type': 'object', 'additionalProperties': {'type': 'number'},
+                       'description': 'Design parameters to change, {label: value}.'},
+            'category': {'type': 'string', 'description': 'Revit family category.'},
+            'family_name': {'type': 'string'},
+            'expect_size_mm': {'type': 'array', 'items': {'type': 'number'}},
+            'load_into_project': {'type': 'boolean', 'description': 'Default true.'},
+            'dry_run': {'type': 'boolean', 'description': 'Convert and report only; build nothing.'},
+        },
+        effect='write', placement=('modeling',), verify=('self',),
+        title_vi='Dựng family từ thiết kế 3D Builds',
+        keywords=['3d builds', 'build it to revit', 'partdown', 'dựng family từ 3d', 'famigen'],
+        requires=('FamilyGen/partdown_import.py', 'FamilyGen/param_complete.py',
+                  'FamilyGen/nested.py', 'FamilyGen/builder.py'),
         ribbon='FamiGen.pushbutton'),
 ]

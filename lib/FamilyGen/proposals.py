@@ -44,13 +44,19 @@ class ProposalStore(object):
         stamp = time.strftime('%Y%m%d-%H%M%S', time.localtime(self._clock()))
         return 'FG-{}-{}'.format(stamp, uuid.uuid4().hex[:6])
 
-    def save(self, schema, source='mcp', note=''):
-        """Persist `schema`; returns the new proposal id."""
+    def save(self, schema, source='mcp', note='', design=None):
+        """Persist `schema`; returns the new proposal id.
+
+        `design` = the 3D Builds source ({files, args, patched}) the schema came from,
+        so famigen_import_3d_build can convert it again without the text being resent.
+        """
         if not os.path.isdir(self.folder):
             os.makedirs(self.folder)
         proposal_id = self.new_id()
         record = {'id': proposal_id, 'created': self._clock(), 'source': source,
                   'note': note or '', 'schema': schema}
+        if isinstance(design, dict):
+            record['design'] = design
         with io.open(self._path(proposal_id), 'w', encoding='utf-8') as handle:
             handle.write(json.dumps(record, ensure_ascii=False, indent=2))
         self.prune()

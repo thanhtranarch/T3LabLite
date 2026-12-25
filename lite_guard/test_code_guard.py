@@ -34,7 +34,7 @@ class StaticGeometryTests(unittest.TestCase):
         self.assertEqual(r['error_code'], 'static_geometry')
         self.assertTrue(r['nothing_ran'])
         self.assertIn('DirectShape.CreateElement', r['error'])
-        self.assertIn('famigen_import_3d_build', r['hint'])
+        self.assertIn('famigen_build_3d_design', r['hint'])
         self.assertIn('static_geometry=true', r['hint'])
 
     def test_other_uneditable_geometry(self):
@@ -74,7 +74,7 @@ class WiringTests(unittest.TestCase):
         from core import bridge as B
         # T3Lab Lite's bridge names the same text SERVER_INSTRUCTIONS.
         text = getattr(B, 'INSTRUCTIONS', None) or B.SERVER_INSTRUCTIONS
-        self.assertIn('famigen_import_3d_build', text)
+        self.assertIn('famigen_build_3d_design', text)
         self.assertIn('DirectShape', text)
         self.assertLess(len(text), 4096)
 

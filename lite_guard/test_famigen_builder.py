@@ -152,7 +152,7 @@ for _name in ('Arc', 'CurveArrArray', 'CurveArray', 'Ellipse', 'FailureProcessin
               'SketchPlane', 'XYZ', 'FamilySource'):
     setattr(DB, _name, _Any())
 for _name in ('FamilyElementVisibility', 'FamilyElementVisibilityType', 'Options',
-              'ReferenceArray', 'ViewType'):
+              'ReferenceArray', 'Transform', 'ViewType'):
     setattr(DB, _name, _Any())
 for _name in ('Level', 'PlanarFace', 'ReferencePlane', 'Solid', 'View'):
     setattr(DB, _name, type(_name, (object,), {}))    # classes: OfClass / isinstance

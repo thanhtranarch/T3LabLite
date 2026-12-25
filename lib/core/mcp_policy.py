@@ -190,10 +190,10 @@ SERVER_INSTRUCTIONS = (
     'on the family it returns, then call it again until the user says stop.\n'
     '8. Several models open: pass revit_document="<title>" on every call, so a '
     'call reaches that model or is refused, never another one.\n'
-    '9. A Claude 3D Builds design goes to Revit through famigen_import_3d_build '
+    '9. A Claude 3D Builds design goes to Revit through famigen_build_3d_design '
     'only (skill 3d-build-to-revit): native forms with parameters that stay '
-    'editable, updated later with famigen_patch_family + famigen_create_family. '
-    'Never write a DirectShape or import STL / SAT for it.')
+    'editable. Update it later with the same tool: proposal_id + values, no '
+    'files. Never write a DirectShape or import STL / SAT for it.')
 
 
 def negotiate_protocol(requested):

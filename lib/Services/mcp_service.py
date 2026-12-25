@@ -256,12 +256,41 @@ def _local_servers():
         mypid = os.getpid()
     except Exception:
         return []
-    found = []
-    for port in range(SERVER_PORT_MIN, SERVER_PORT_MAX + 1):
-        info = _probe_health(port)
-        if info and info.get('status') == 'ok' and info.get('pid') == mypid:
-            found.append((port, info))
-    return found
+    ports = list(range(SERVER_PORT_MIN, SERVER_PORT_MAX + 1))
+    infos = _probe_ports(ports)
+    return [(port, infos[port]) for port in ports
+            if infos.get(port) and infos[port].get('status') == 'ok'
+            and infos[port].get('pid') == mypid]
+
+
+def _probe_ports(ports, probe=None):
+    """{port: /health payload or None}, all ports probed at once.
+
+    A closed port costs the whole probe timeout on Windows, so one after the
+    other the 9 ports took ~3 s per status read (2026-12-25: MCP Control opened
+    in 5.4 s and stalled on every live refresh). The caller waits in join(),
+    which releases the GIL, so the threads also run in pyRevit's CPython engine.
+    """
+    probe = probe or _probe_health
+    infos = {}
+
+    def _one(port):
+        infos[port] = probe(port)
+
+    try:
+        import threading
+        probe(0)        # imports urllib here, not under the import lock in 9 threads
+        threads = [threading.Thread(target=_one, args=(port,)) for port in ports]
+        for thread in threads:
+            thread.daemon = True
+            thread.start()
+        for thread in threads:
+            thread.join(2.0)
+    except Exception:
+        for port in ports:
+            if port not in infos:
+                _one(port)
+    return dict(infos)
 
 
 def _local_server_ports():

@@ -31,6 +31,9 @@ APPDATA = tempfile.mkdtemp(prefix='t3lab_lite_toolcli_')
 os.environ['APPDATA'] = APPDATA
 os.environ.pop('T3LAB_AGENT', None)
 os.environ.pop('CLAUDECODE', None)
+# An empty home too: with the t3lab-cli skill installed on the PC the bridge serves
+# claude-code the short CLI-first list and 'full lists t3lab_verify' fails (2026-12-25).
+os.environ.update(HOME=APPDATA, USERPROFILE=APPDATA)
 # Ports no Revit listens on: these tests need "Revit down" also while it is open.
 os.environ['T3LAB_PORT_RANGE'] = '49894-49896'
 

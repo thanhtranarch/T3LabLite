@@ -93,17 +93,34 @@ def format_line(when, tool, xaml, total_ms, steps, opens, engine, xaml_lines):
 
 # ─── Run (one ribbon click) ────────────────────────────────────────────────────
 
-def _caller_script():
+_RUN_MARK = '__t3_open_timing_run__'
+
+
+def _is_script(path):
+    return os.path.basename(str(path or '').replace('\\', '/')).lower() == 'script.py'
+
+
+def _caller_frame():
+    """(script path, its globals) of the script.py on the stack, else (None, None).
+
+    pyRevit's CPython engine compiles the script without its file name
+    (2026-12-25: all 610 log lines said tool '?'), so `__file__` is read too."""
     try:
         frame = sys._getframe(1)
     except Exception:
-        return None
+        return None, None
     while frame is not None:
-        name = frame.f_code.co_filename or ''
-        if os.path.basename(name).lower() == 'script.py':
-            return name
+        if _is_script(frame.f_code.co_filename):
+            return frame.f_code.co_filename, frame.f_globals
+        named = frame.f_globals.get('__file__')
+        if _is_script(named):
+            return named, frame.f_globals
         frame = frame.f_back
-    return None
+    return None, None
+
+
+def _caller_script():
+    return _caller_frame()[0]
 
 
 def run_started():
@@ -113,13 +130,22 @@ def run_started():
         _state['run'] = None
         return
     now = _clock()
-    script = _caller_script()
+    script, scope = _caller_frame()
     run = _state['run']
-    if (run is not None and run['script'] == script and not run['windows']
-            and now - run['t0'] < RUN_REUSE_S):
+    # Same click = same script globals. Matching on the path alone joined two
+    # clicks when the first opened no window: "imports" then held the wait
+    # between them (14-37 s lines, 2026-12-25).
+    if (run is not None and scope is not None and scope.get(_RUN_MARK) is run
+            and not run['windows'] and now - run['t0'] < RUN_REUSE_S):
         return
-    _state['run'] = {'script': script, 'tool': bundle_name(script), 't0': now,
-                     'bootstrap_end': None, 'windows': 0}
+    run = {'script': script, 'tool': bundle_name(script), 't0': now,
+           'bootstrap_end': None, 'windows': 0}
+    _state['run'] = run
+    if scope is not None:
+        try:
+            scope[_RUN_MARK] = run
+        except Exception:
+            pass
 
 
 def bootstrap_done():

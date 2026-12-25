@@ -53,7 +53,8 @@ BIC = dict(OST_Walls=-2000011, OST_Floors=-2000032, OST_Doors=-2000023, OST_Room
            OST_StructuralFraming=-2001320, OST_StructuralFoundation=-2001300,
            OST_Roofs=-2000035, OST_Ceilings=-2000038, OST_GenericModel=-2000151,
            OST_Windows=-2000014, OST_DuctCurves=-2008000, OST_PipeCurves=-2008044,
-           OST_CableTray=-2008130)
+           OST_CableTray=-2008130, OST_Stairs=-2000120, OST_Ramps=-2000180,
+           OST_EdgeSlab=-2001392)
 
 
 class AnyName(object):

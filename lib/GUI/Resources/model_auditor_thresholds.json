@@ -1,4 +1,9 @@
 {
+  "_scoring": {
+    "size_reference_elements": 100000, 
+    "size_factor_max": 4, 
+    "cap_weight": 4
+  }, 
   "file_size_mb": {
     "weight": 4, 
     "thresholds": [
@@ -17,6 +22,29 @@
       1000, 
       2000, 
       5000
+    ]
+  }, 
+  "critical_warnings": {
+    "weight": 4, 
+    "thresholds": [
+      0, 
+      10, 
+      25, 
+      50, 
+      100
+    ]
+  }, 
+  "_critical_warnings": {
+    "include": [
+      "OverlapFailures.*", 
+      "RoomFailures.*", 
+      "JoinElementsFailures.JoiningDisjointWarn", 
+      "OpeningFailures.OpeningRectDoesnotCutHost"
+    ], 
+    "exclude": [
+      "OverlapFailures.DuplicateInstances", 
+      "OverlapFailures.CurvesOverlap", 
+      "OverlapFailures.WallRoomSeparationOverlap"
     ]
   }, 
   "cad_imports": {
@@ -90,13 +118,13 @@
     ]
   }, 
   "groups": {
-    "weight": 3, 
+    "weight": 2, 
     "thresholds": [
-      20, 
+      5, 
+      10, 
+      25, 
       50, 
-      100, 
-      200, 
-      500
+      100
     ]
   }, 
   "design_options": {

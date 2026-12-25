@@ -185,8 +185,12 @@ def tokens_line(data):
             top['tool'], token_log.short(top['tokens']), top['calls']))
     billed = [r for r in data['rows'] if r['exact']]
     if billed:
-        parts.append('T3Lab Assistant shows billed tokens{}.'.format(
-            ', about ${:.2f}'.format(billed[0]['usd']) if billed[0]['usd'] else ''))
+        row = billed[0]
+        cached = row.get('cached') or 0
+        parts.append('T3Lab Assistant shows billed tokens{}{}.'.format(
+            ', {} of SENT read from cache at about 10% of the price'.format(
+                token_log.short(cached)) if cached else '',
+            ', about ${:.2f}'.format(row['usd']) if row['usd'] else ''))
     parts.append("The other apps' own prompts and answers are not included.")
     return ' '.join(parts)
 
@@ -613,14 +617,10 @@ class MCPControlWindow(T3WPFWindow):
     # ── Init helpers ───────────────────────────────────────────────────────────
 
     def _init_port(self):
-        port = DEFAULT_PORT
-        if HAS_SERVICE:
-            try:
-                port = MCPService.server_status().get('port', DEFAULT_PORT)
-            except Exception:
-                pass
+        # No server_status() here: it probes the ports, and _refresh_server()
+        # (next, in _refresh_all) writes the real port of a running server.
         if self.port_tb:
-            self.port_tb.Text = str(port)
+            self.port_tb.Text = str(DEFAULT_PORT)
 
     # ── Refresh ────────────────────────────────────────────────────────────────
 

@@ -1195,8 +1195,11 @@ class T3WPFWindow(Window):
             # Giữ tham chiếu tới delegate, nếu không GC thu mất và nút chết lại.
             self._templated_click_handler = RoutedEventHandler(_dispatch)
             self.AddHandler(ButtonBase.ClickEvent, self._templated_click_handler, True)
-            # Hyperlink.ClickEvent là routed event RIÊNG, không phải ButtonBase.ClickEvent.
-            if Hyperlink is not None:
+            # Hyperlink.ClickEvent IS ButtonBase.ClickEvent (AddOwner, same object):
+            # a second AddHandler ran every row button twice (2026-12-25: Model
+            # Auditor's Detail window opened again after its X). Only a WPF where
+            # they differ gets the second one.
+            if Hyperlink is not None and Hyperlink.ClickEvent is not ButtonBase.ClickEvent:
                 self.AddHandler(Hyperlink.ClickEvent, self._templated_click_handler, True)
         except BaseException:
             pass

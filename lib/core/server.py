@@ -4405,6 +4405,10 @@ class T3LabAIServer(object):
     # not hang behind that. Pure reads off the UI thread are the same path
     # already used when no ExternalEvent exists at all.
     _READ_FALLBACK_WAIT = 2.0
+    # Family builds take minutes (one family document per part; 6 min for 7 parts,
+    # 2026-12-25): wait for them, or the answer is lost at 120 s.
+    _LONG_WRITE_TOOLS = frozenset(['famigen_create_family', 'famigen_build_3d_design'])
+    _LONG_WRITE_WAIT = 1800
 
     # ...but only while the model is NOT being rewritten underneath us. Reading
     # the API off the main thread is safe only when the main thread is idle;
@@ -4757,7 +4761,9 @@ class T3LabAIServer(object):
             # (framing systems, PDF export, bulk deletes) legitimately take
             # far longer than 10s, so allow up to 120s before giving up.
             # Reads only wait the short grace period, then run directly.
-            finished = task.done.wait(120 if is_write else self._READ_FALLBACK_WAIT)
+            write_wait = (self._LONG_WRITE_WAIT if tool_name in self._LONG_WRITE_TOOLS
+                          else 120)
+            finished = task.done.wait(write_wait if is_write else self._READ_FALLBACK_WAIT)
             if not finished and not is_write:
                 # Never read concurrently with a write mutating the model on
                 # the UI thread, nor while Revit is still regenerating after

@@ -93,6 +93,9 @@ TARGET_PROBE_TIMEOUT = 4.0  # explicit single-port checks get a fairer wait —
                             # a busy instance (single-threaded server mid-tool)
                             # can miss the fast range scan yet still be alive
 CALL_TIMEOUT = 130     # matches the server's 120s ExternalEvent wait + margin
+# Family builds the server waits 1800 s for (server._LONG_WRITE_TOOLS).
+LONG_TOOLS = ('famigen_create_family', 'famigen_build_3d_design')
+LONG_CALL_TIMEOUT = 1900
 LIST_TIMEOUT = 15      # tools/list must answer fast or fall back to cache
 
 # ─── Result-size guard ──────────────────────────────────────────────────────
@@ -420,6 +423,8 @@ def _post_once(port, request, token, timeout):
 def _post_mcp(port, request, token, timeout=CALL_TIMEOUT):
     """Forward one JSON-RPC request dict to an instance; returns parsed reply."""
     token = _LATEST_TOKEN[0] or token
+    if timeout == CALL_TIMEOUT and (request.get('params') or {}).get('name') in LONG_TOOLS:
+        timeout = LONG_CALL_TIMEOUT
     try:
         return _post_once(port, request, token, timeout)
     except urllib.error.HTTPError as e:

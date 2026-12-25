@@ -1,0 +1,14 @@
+partdown 3
+part "Cup" {
+  material "PETG"
+  color "#e8e2d4"
+  made by print
+
+  param h = 90 mm in 60..120 mm "Height"
+
+  sketch plan on xy { outline = circle(d: 66 mm) }
+  body = extrude(plan, h)
+  hollow = shell(open: body.end, wall: 3 mm)
+
+  frame foot = place(body.start, at: [0, 0])
+}

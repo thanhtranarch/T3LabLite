@@ -122,6 +122,7 @@ and the MCP server — one Transaction per family, rolled back on error:
 | `famigen_validate_family` | read, no document needed | `{schema}` → `{valid, errors[], warnings[], summary, size_mm}`; nothing stored or shown. |
 | `famigen_patch_family` | no document needed; stores a proposal | `{proposal_id?, set?, parts?, note?}` — edit by part id / top-level fields on a proposal or the family in Studio → `{success, proposal_id, changes[], warnings[]}`. |
 | `famigen_list_templates` | read | `{query?, limit?}` → `{templates[{title, category, brief}], total}`. |
+| `famigen_import_3d_build` | read | `{files{name: Partdown text}, main?, category?, family_name?, values?, identity?, nested?, complete_parameters?, min_feature_mm?, expect_size_mm?, include_schema?}` → `{proposal_id, size_mm, converted, unconverted[], simplified[], void_conflicts[], nested_families[], parameters{sizes, renamed, identity, fit, all}, parameter_effects[], next}`. A Claude 3D Builds design becomes a stored proposal of native forms with its category's parameters; see [famigen-3d-builds.md](famigen-3d-builds.md). |
 | `famigen_create_family` | Revit UI thread; writes `.rfa`, may load | `{proposal_id? \| schema?, output_folder?, load_into_project?=false}` → `{success, saved_path, category, template, built, total, skipped[], warnings[], materials_created[], materials_reused[], material_parameters[], parameters_created[], parameters_set[], subcategories[], loaded_into_project, summary}`; errors `{success:false, error}`. Default folder `Documents\T3Lab\FamiGen`. |
 
 Proposals are stored in `%APPDATA%\T3LabAI\famigen_proposals` (last 50).
@@ -141,6 +142,7 @@ call times out after 120 s) until that window is closed.
 ```bash
 python3 lite_guard/test_famigen_claude.py   # Claude session, types
 python3 lite_guard/test_famigen_studio.py   # Studio protocol, page, MCP link
+python3 lite_guard/test_famigen_3d_build.py # 3D Builds (Partdown) import, sizes checked against the 3D Builds kernel
 python3 lite_guard/test_family_schema.py        # contract v1 + v2
 python3 lite_guard/test_famigen_ai_workflow.py  # dialog callbacks: AI, create, proposal
 python3 lite_guard/test_famigen_preview.py      # tessellation + proposal store

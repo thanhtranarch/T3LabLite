@@ -1,0 +1,15 @@
+partdown 3
+part "Leg" {
+  material "Oak" (density: 700 kg/m3)
+  color "#9a6c40"
+  made by turn
+
+  param length = 450 mm in 300..700 mm "Leg length"
+  param d = 40 mm in 30..60 mm "Leg diameter"
+
+  // A tapered turned leg, drawn as half a section.
+  sketch half on xz { section = polygon([[0, 0], [d / 2 - 6 mm, 0], [d / 2, length], [0, length]]) }
+  leg = revolve(half, axis: y)
+
+  frame head = place(origin: [0, 0, length], z: [0, 0, 1], x: [1, 0, 0])
+}

@@ -1,0 +1,22 @@
+partdown 3
+part "Swing tray" {
+  material "Oak" (density: 700 kg/m3)
+  color "#c89860"
+  made by cnc_router
+
+  param reach = 180 mm in 120..260 mm "Reach"
+
+  sketch plan on xy { outline = slot(from: [0, 0], to: [reach, 0], width: 90 mm) }
+  tray = extrude(plan, 12 mm)
+
+  // Cup recess at the far end.
+  sketch well_plan on tray.top { well = circle(d: 70 mm, center: [reach, 0]) }
+  well = cut(well_plan, depth: 5 mm)
+
+  // Brass pivot cap, turned.
+  sketch cap_half on xz { cap = polygon([[0, 12 mm], [14 mm, 12 mm], [10 mm, 20 mm], [0, 20 mm]]) }
+  cap = revolve(cap_half, axis: y)
+
+  frame pivot = place(tray.bottom, at: [0, 0])
+  frame cup_seat = place(origin: [reach, 0, 7 mm], z: [0, 0, 1], x: [1, 0, 0])
+}

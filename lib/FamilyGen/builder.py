@@ -49,7 +49,7 @@ from Intelligence.family_schema import (
     SUPPORTED_CATEGORIES,
 )
 from Snippets._compat import add_family_parameter, committed, disposing, family_parameter_kind
-from FamilyGen.builder_report import family_file_path
+from FamilyGen.builder_report import family_file_path, safe_file_name
 from FamilyGen.form_frames import local_to_world, path_ends, profile_at
 
 logger = logging.getLogger('T3Lab.FamilyGen')
@@ -1168,6 +1168,27 @@ class JsonFamilyBuilder(object):
                 self.report['warnings'].append(
                     "{}: no face lies on plane '{}' for {}; not locked".format(label, plane_name, key))
 
+    def place_nested(self, family, points):
+        """One instance of the loaded nested `family` at each point (mm); returns the count.
+
+        NEEDS VERIFICATION in Revit: Z of the point in a level-based nested family."""
+        from Autodesk.Revit.DB.Structure import StructuralType
+        symbol = None
+        for symbol_id in family.GetFamilySymbolIds():
+            symbol = self.doc.GetElement(symbol_id)
+            break
+        if symbol is None:
+            raise ValueError('the nested family has no type')
+        if not symbol.IsActive:
+            symbol.Activate()
+            self.doc.Regenerate()
+        count = 0
+        for p in points:
+            self.doc.FamilyCreate.NewFamilyInstance(
+                XYZ(p[0] * SCL, p[1] * SCL, p[2] * SCL), symbol, StructuralType.NonStructural)
+            count += 1
+        return count
+
     def build(self, schema):
         """Materials, parameters, geometry, then constraints. Returns the report."""
         schema = expand_schema(schema)
@@ -1209,7 +1230,8 @@ class JsonFamilyBuilder(object):
                 logger.warning("JSON geometry skip %s: %s", label, ex)
         try:
             from FamilyGen.preview_mesh import build_preview
-            model = build_preview(schema)
+            # extent_schema: the whole family when some parts were built as nested families.
+            model = build_preview(getattr(self, 'extent_schema', None) or schema)
             bbox = (model.bbox_min, model.bbox_max) if model.bbox_min is not None else None
         except Exception:
             bbox = None
@@ -1253,13 +1275,41 @@ def build_into_document(fam_doc, schema):
     return report
 
 
-def create_family(app, schema, output_folder, project_doc=None, load_into_project=False):
+def _nested_families(app, host_doc, components, output_folder, host_name, warnings):
+    """Build, save and load each component into `host_doc` (no transaction may be open
+    on it). Returns [(family, component)]; a component that fails is left out."""
+    folder = os.path.join(output_folder, safe_file_name(host_name + ' parts'))
+    out = []
+    for comp in components:
+        try:
+            report = create_family(app, comp['schema'], folder, _into=host_doc)
+            family = report.pop('family_element', None)
+            if family is None:
+                raise FamilyBuildError('it could not be loaded into the host family')
+            comp['saved_path'] = report.get('saved_path')
+            out.append((family, comp))
+        except Exception as ex:
+            warnings.append("Nested family '{}' was not made ({}); its parts were built "
+                            "in the host family instead.".format(comp['name'], ex))
+    return out
+
+
+def create_family(app, schema, output_folder, project_doc=None, load_into_project=False,
+                  _into=None):
     """New family from the category template -> build -> save .rfa -> optional load.
+
+    ``nested: true`` with ``geometry[].component``: one nested family per component
+    (FamilyGen/nested.py), saved under "<name> parts", loaded and placed; any that fails
+    is built flat in the host. ``_into``: a family document to load the result into.
 
     Returns the build report with 'saved_path', 'template', 'category' and
     'loaded'. Raises FamilyBuildError with a user-facing message.
     """
     warnings = _checked(schema)
+    from FamilyGen import nested as _nested
+    flat_schema = schema
+    schema, components, nested_notes = _nested.plan(schema)
+    warnings = list(warnings) + list(nested_notes)
     category = schema['family_category']
     template, recategorize = resolve_template(app, category)
     if not output_folder:
@@ -1275,8 +1325,35 @@ def create_family(app, schema, output_folder, project_doc=None, load_into_projec
     fam_doc = app.NewFamilyDocument(template)
     try:
         builder = JsonFamilyBuilder(fam_doc)
+        loaded = _nested_families(app, fam_doc, components, output_folder,
+                                  schema.get('family_name') or 'Family', warnings) \
+            if components else []
+        done = set(id(c) for _f, c in loaded)
+        for comp in components:
+            if id(comp) not in done:
+                schema['geometry'].extend(comp['flat'])
+        if components:
+            builder.extent_schema = flat_schema
+        nested_report = []
         with disposing(Transaction(fam_doc, "T3Lab - FamiGen")) as t:
             _start(t)
+            if schema.get('shared_family'):
+                try:
+                    fam_doc.OwnerFamily.get_Parameter(BuiltInParameter.FAMILY_SHARED).Set(1)
+                except Exception as ex:
+                    builder.report['warnings'].append(
+                        "The family was not marked Shared: {}".format(ex))
+            for family, comp in loaded:
+                try:
+                    builder._ensure_current_type(schema.get('family_name'))
+                    count = builder.place_nested(family, comp['at'])
+                    nested_report.append({'family': comp['schema']['family_name'],
+                                          'instances': count, 'path': comp.get('saved_path')})
+                except Exception as ex:
+                    schema['geometry'].extend(comp['flat'])
+                    builder.report['warnings'].append(
+                        "Nested family '{}' could not be placed ({}); its parts were built "
+                        "in the host family instead.".format(comp['name'], ex))
             if recategorize:
                 bic = getattr(BuiltInCategory, category_bic_name(category), None)
                 if bic is None:
@@ -1287,7 +1364,8 @@ def create_family(app, schema, output_folder, project_doc=None, load_into_projec
                     "No '{}' template was found; the family was built from the Generic "
                     "Model template and its category changed to {}.".format(category, category))
             report = builder.build(schema)
-            if report['built'] == 0:
+            report['nested'] = nested_report
+            if report['built'] == 0 and not nested_report:
                 raise FamilyBuildError(
                     "No part could be built, so the family was not saved:\n- "
                     + "\n- ".join(report['skipped'][:8]))
@@ -1302,7 +1380,11 @@ def create_family(app, schema, output_folder, project_doc=None, load_into_projec
                 "The family was built but could not be saved to '{}': {}. Close that file "
                 "if it is open in Revit, or choose another folder.".format(save_path, ex))
         report['loaded'] = False
-        if load_into_project and project_doc is not None and not project_doc.IsFamilyDocument:
+        if _into is not None:
+            family = fam_doc.LoadFamily(_into, overwrite_load_options(True))
+            report['loaded'] = family is not None
+            report['family_element'] = family
+        elif load_into_project and project_doc is not None and not project_doc.IsFamilyDocument:
             try:
                 family = fam_doc.LoadFamily(project_doc, overwrite_load_options(True))
                 report['loaded'] = family is not None

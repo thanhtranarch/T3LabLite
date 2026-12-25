@@ -1,0 +1,7 @@
+partdown 3
+part "Arc block" {
+  material "Oak"
+  sketch half on xy { side = polygon([[0, 20 mm], [40 mm, 20 mm], [40 mm, 35 mm], [0, 45 mm]]) }
+  body = revolve(half, axis: x, angle: 60 deg)
+  frame foot = place(origin: [200 mm, 200 mm, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

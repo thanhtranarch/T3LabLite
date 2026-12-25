@@ -469,5 +469,109 @@ class BuilderTests(unittest.TestCase):
         self.assertTrue(doc.closed)
 
 
+# ── nested families (FamilyGen/nested.py) ────────────────────────────────────
+
+structure = types.ModuleType('Autodesk.Revit.DB.Structure')
+structure.StructuralType = _Ns()
+structure.StructuralType.NonStructural = 'NonStructural'
+sys.modules['Autodesk.Revit.DB.Structure'] = structure
+
+
+class _Symbol(object):
+    IsActive = False
+
+    def Activate(self):
+        self.IsActive = True
+
+
+class _Family(object):
+    def GetFamilySymbolIds(self):
+        return [ElementId('symbol')]
+
+
+class NestDoc(FamilyDoc):
+    """A family document that takes nested families and instances."""
+
+    def __init__(self, loadable=True):
+        FamilyDoc.__init__(self)
+        self.loadable, self.loaded_families, self.instances = loadable, [], []
+        self.FamilyCreate = _Ns()
+        self.FamilyCreate.NewFamilyInstance = lambda point, symbol, kind: self.instances.append(symbol)
+        self.Regenerate = lambda: None
+
+    def LoadFamily(self, target, options):
+        if not target.loadable:
+            return None
+        target.elements['symbol'] = _Symbol()
+        target.loaded_families.append(self)
+        return _Family()
+
+
+class NestApp(App):
+    def __init__(self, template_dir, docs):
+        App.__init__(self, template_dir, None)
+        self.docs = list(docs)
+
+    def NewFamilyDocument(self, template):
+        self.opened.append(template)
+        return self.docs.pop(0)
+
+
+def _leg(instance, x):
+    return {'id': instance + '_leg', 'type': 'Cylinder', 'start': [x, 0, 0], 'end': [x, 0, 400],
+            'radius': 20, 'component': {'name': 'Leg', 'instance': instance, 'origin': [x, 0, 400]}}
+
+
+NESTED_SCHEMA = {
+    'schema_version': 2, 'family_name': 'Bench', 'family_category': 'Furniture', 'nested': True,
+    'components': [{'name': 'Leg', 'parameters': [{'name': 'Leg length', 'type': 'length',
+                                                   'value': 400}]}],
+    'geometry': [{'id': 'Seat', 'type': 'Extrusion', 'extrusion_start': 400, 'extrusion_end': 430,
+                  'profile': [{'type': 'Circle', 'center': [0, 0, 0], 'radius': 300}]},
+                 _leg('leg_a', -200), _leg('leg_b', 200)],
+}
+
+
+class NestedTests(BuilderTests):
+    def test_plan_one_family_per_component_placed_by_translation(self):
+        from FamilyGen import nested
+        host, comps, notes = nested.plan(NESTED_SCHEMA)
+        self.assertEqual([g['id'] for g in host['geometry']], ['Seat'])
+        self.assertEqual((len(comps), notes), (1, []))
+        comp = comps[0]
+        self.assertEqual(comp['at'], [[-200.0, 0.0, 400.0], [200.0, 0.0, 400.0]])
+        inner = comp['schema']
+        self.assertEqual((inner['family_name'], inner['family_category']), ('Bench - Leg', 'Furniture'))
+        self.assertEqual(inner['geometry'][0]['start'], [0, 0, -400])     # part coordinates
+        self.assertNotIn('component', inner['geometry'][0])
+        names = [p['name'] for p in inner['parameters']]
+        self.assertTrue(set(['Leg length', 'Width', 'Depth', 'Height', 'Description']) <= set(names))
+        self.assertEqual(builder.validate_family_schema(inner)[0], [])
+        self.assertIn('component', NESTED_SCHEMA['geometry'][1])           # input untouched
+        self.assertEqual(nested.plan(dict(NESTED_SCHEMA, nested=False))[1], [])
+
+    def test_nested_families_are_built_loaded_and_placed(self):
+        self._template('Furniture.rft')
+        host, part = NestDoc(), NestDoc()
+        report = builder.create_family(NestApp(self.templates, [host, part]), NESTED_SCHEMA, self.out)
+        self.assertEqual(part.saved[0], os.path.join(self.out, 'Bench parts', 'Bench - Leg.rfa'))
+        self.assertEqual(host.loaded_families, [part])
+        self.assertEqual(len(host.instances), 2)
+        self.assertTrue(host.elements['symbol'].IsActive)
+        self.assertEqual(report['nested'], [{'family': 'Bench - Leg', 'instances': 2,
+                                             'path': part.saved[0]}])
+        self.assertEqual((report['built'], report['total']), (1, 1))       # the seat only
+        self.assertNotIn('family_element', report)
+        self.assertTrue(part.closed and host.closed)
+        self.assertIn('Nested families: Bench - Leg x2', '\n'.join(builder.report_lines(report)))
+
+    def test_a_nested_family_that_fails_is_built_flat_in_the_host(self):
+        self._template('Furniture.rft')
+        host, part = NestDoc(loadable=False), NestDoc()
+        report = builder.create_family(NestApp(self.templates, [host, part]), NESTED_SCHEMA, self.out)
+        self.assertEqual((report['nested'], report['built'], host.instances), ([], 3, []))
+        self.assertIn("Nested family 'Leg' was not made", ' '.join(report['warnings']))
+
+
 if __name__ == '__main__':
     unittest.main()

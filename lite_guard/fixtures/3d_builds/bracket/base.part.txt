@@ -1,0 +1,16 @@
+partdown 3
+part "Base plate" {
+  material "6061 aluminum"
+  made by machine
+  param len = 160 mm in 100..300 mm "Plate length"
+  sketch plan on xy { outline = rect(len, 100 mm) }
+  plate = extrude(plan, 24 mm)
+  corners = fillet(edges(plate, vertical), 15 mm)
+  top_rim = chamfer(edges(plate.top, plate.sides), 6 mm)
+  foot_rim = fillet(edges(plate.bottom, plate.sides), 8 mm)
+  bore = hole(plate.top, at: [0, 0], d: 30 mm)
+  frame seat = place(origin: [50 mm, 0, 24 mm], z: [0, 0, 1])
+  frame post = place(origin: [-50 mm, 0, 24 mm], z: [0, 0, 1])
+  frame side = place(origin: [0, 50 mm, 12 mm], z: [0, 1, 0])
+  frame front = place(origin: [0, -50 mm, 12 mm], z: [0, -1, 0])
+}

@@ -139,6 +139,7 @@ python lite_guard/test_bvbs_writer.py
 python lite_guard/test_cad_revit_create.py
 python lite_guard/test_clone_drawing_v2.py
 python lite_guard/test_famigen_builder.py
+python lite_guard/test_famigen_3d_build.py
 python lite_guard/test_file_watcher.py
 python lite_guard/test_group_manager.py
 python lite_guard/test_group_transactions.py

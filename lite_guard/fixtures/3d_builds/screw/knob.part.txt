@@ -1,0 +1,10 @@
+partdown 3
+part "Turned knob" {
+  material "Brass"
+  made by turn
+  sketch half on xz { side = polygon([[0, 0], [30 mm, 0], [30 mm, 24 mm], [14 mm, 24 mm], [14 mm, 50 mm], [0, 50 mm]]) }
+  body = revolve(half, axis: y)
+  crown = fillet(edges(body.top, body.sides), 6 mm)
+  base = chamfer(edges(body.bottom, body.sides), 5 mm)
+  frame foot = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

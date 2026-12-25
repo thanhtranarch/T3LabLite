@@ -206,7 +206,7 @@ ROUTE_ONLY_TOOLS = frozenset([
     'open_document', 'close_document', 'list_recent_documents',
     'show_assistant_pane', 'file_watcher_status', 'famigen_get_schema',
     'famigen_get_studio_state', 'famigen_validate_family', 'famigen_patch_family',
-    'famigen_list_templates', 'famigen_wait_for_message',
+    'famigen_list_templates', 'famigen_wait_for_message', 'famigen_import_3d_build',
 ])
 HUB_TOOL, HUB_PUBLISH_TOOL = 't3lab_hub', 'hub_publish'     # docs/data-hub.md
 

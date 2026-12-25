@@ -1,0 +1,8 @@
+partdown 3
+part "Peg" {
+  material "Brass"
+  sketch plan on xy { outline = rect(30 mm, 12 mm, center: [15 mm, 0]) }
+  body = extrude(plan, 50 mm)
+  frame foot = place(origin: [0, 0, 0], z: [0, 0, 1])
+  frame base = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

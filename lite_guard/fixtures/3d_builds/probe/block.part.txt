@@ -1,0 +1,26 @@
+partdown 3
+part "Block" {
+  material "6061 aluminum"
+  param w = 120 mm in 80..200 mm "Block width"
+  sketch plan on xy { outline = rect(w, 80 mm, center: [10 mm, 5 mm]) }
+  base = extrude(plan, 30 mm)
+  sketch side on xz { web = polygon([[-40 mm, 30 mm], [40 mm, 30 mm], [20 mm, 90 mm], [-40 mm, 90 mm]]) }
+  wall = extrude(side, 10 mm, from: 20 mm)
+  sketch prof on yz { tab = rect(20 mm, 16 mm, center: [0, 60 mm]) }
+  tab = extrude(prof, 14 mm, both: true)
+  sketch boss_plan on base.right { boss = circle(d: 24 mm, center: [10 mm, 15 mm]) }
+  boss = extrude(boss_plan, 18 mm)
+  sketch nose_plan on base.front { nose = rect(30 mm, 10 mm, center: [-25 mm, 20 mm]) }
+  nose = extrude(nose_plan, 12 mm)
+  side_hole = hole(base.left, at: [20 mm, 15 mm], d: 12 mm, depth: 25 mm)
+  pins = hole(base.top, at: grid(center: [10 mm, -20 mm], count: [3, 1], step: [40 mm, 0 mm]), d: 8 mm)
+  sketch foot_plan on xy(-6 mm) { foot = circle(d: 20 mm, center: [50 mm, 30 mm]) }
+  foot = extrude(foot_plan, 6 mm)
+  feet = mirror(foot, across: yz)
+  sketch a on xy(90 mm) { ra = rect(40 mm, 30 mm, center: [-20 mm, 0]) }
+  sketch b on xy(130 mm) { rb = rect(20 mm, 14 mm, center: [-20 mm, 0]) }
+  cap = loft([a, b])
+  frame up = place(origin: [10 mm, 5 mm, 30 mm], z: [0, 0, 1])
+  frame out = place(origin: [70 mm, 5 mm, 15 mm], z: [1, 0, 0])
+  frame slide = place(base.back, at: [0, 15 mm])
+}

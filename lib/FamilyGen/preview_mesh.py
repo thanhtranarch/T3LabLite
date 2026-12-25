@@ -480,6 +480,59 @@ def _centroid(uv):
     return (sum(p[0] for p in uv) / len(uv), sum(p[1] for p in uv) / len(uv))
 
 
+def _along(points, count):
+    """`count` points evenly spaced along an open 2D polyline, both ends kept."""
+    lengths = [math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(points[:-1], points[1:])]
+    total = sum(lengths)
+    out, seg, acc = [], 0, 0.0
+    for k in range(count):
+        target = total * k / float(count - 1)
+        while seg < len(lengths) - 1 and acc + lengths[seg] < target:
+            acc += lengths[seg]
+            seg += 1
+        t = 0.0 if lengths[seg] <= 1e-12 else min(1.0, (target - acc) / lengths[seg])
+        a, b = points[seg], points[seg + 1]
+        out.append((a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t))
+    return out
+
+
+def _paired_rings(base_segs, top_segs, plane):
+    """(base ring, top ring) sampled edge by edge with paired vertices, as the builder
+    pairs them (builder._align_loop_start: vertex angle about the centroid), or None when
+    the loops do not pair one edge to one edge. Keeps the corners and the twist of a
+    Blend where Revit puts them; other Blends keep the even resampling below."""
+    n = len(base_segs)
+    if n != len(top_segs) or n < 3:
+        return None
+    try:
+        bs = [_to_uv(sample_segment(seg, plane), plane) for seg in base_segs]
+        ts = [_to_uv(sample_segment(seg, plane), plane) for seg in top_segs]
+    except (KeyError, TypeError, ValueError, IndexError):
+        return None
+    if any(len(e) < 2 for e in bs + ts):
+        return None
+    bv, tv = [e[0] for e in bs], [e[0] for e in ts]
+    if (signed_area(bv) < 0) != (signed_area(tv) < 0):
+        return None
+    cb, ct = _centroid(bv), _centroid(tv)
+    ref = math.atan2(bv[0][1] - cb[1], bv[0][0] - cb[0])
+
+    def gap(k):
+        a = math.atan2(tv[k][1] - ct[1], tv[k][0] - ct[0])
+        return abs(math.atan2(math.sin(a - ref), math.cos(a - ref)))
+
+    k = min(range(n), key=gap)
+    ts = ts[k:] + ts[:k]
+    rb, rt = [], []
+    for eb, et in zip(bs, ts):
+        m = max(len(eb), len(et))
+        rb.extend(_along(eb, m)[:-1])
+        rt.extend(_along(et, m)[:-1])
+    if signed_area(rb) < 0:
+        rb, rt = rb[::-1], rt[::-1]
+    return rb, rt
+
+
 def _blend(mesh, geom, plane):
     base_segs, top_segs = geom.get('profile', []), geom.get('top_profile', [])
     base = _to_uv(sample_loop(base_segs, plane), plane)
@@ -495,24 +548,30 @@ def _blend(mesh, geom, plane):
     if t - b < MIN_LEN_MM:
         t = b + MIN_LEN_MM
     w0, w1 = plane[1] + b, plane[1] + t
+    paired = _paired_rings(base_segs, top_segs, plane)
+    if paired:
+        base, top = paired
     for loop, w, flip in ((base, w0, True), (top, w1, False)):
         pts, tris = triangulate(loop)
         mesh.add_cap([_from_uvw(u, v, w, plane) for u, v in pts], tris, flip=flip)
-    if signed_area(base) < 0:
-        base = base[::-1]
-    if signed_area(top) < 0:
-        top = top[::-1]
-    n = max(16, min(96, max(len(base), len(top))))
-    rb, rt = _resample(base, n), _resample(top, n)
-    cb, ct = _centroid(rb), _centroid(rt)
-    ref = math.atan2(rb[0][1] - cb[1], rb[0][0] - cb[0])
+    if paired:
+        rb, rt = paired
+    else:
+        if signed_area(base) < 0:
+            base = base[::-1]
+        if signed_area(top) < 0:
+            top = top[::-1]
+        n = max(16, min(96, max(len(base), len(top))))
+        rb, rt = _resample(base, n), _resample(top, n)
+        cb, ct = _centroid(rb), _centroid(rt)
+        ref = math.atan2(rb[0][1] - cb[1], rb[0][0] - cb[0])
 
-    def gap(p):
-        a = math.atan2(p[1] - ct[1], p[0] - ct[0])
-        return abs(math.atan2(math.sin(a - ref), math.cos(a - ref)))
+        def gap(p):
+            a = math.atan2(p[1] - ct[1], p[0] - ct[0])
+            return abs(math.atan2(math.sin(a - ref), math.cos(a - ref)))
 
-    k = min(range(n), key=lambda i: gap(rt[i]))
-    rt = rt[k:] + rt[:k]
+        k = min(range(n), key=lambda i: gap(rt[i]))
+        rt = rt[k:] + rt[:k]
     mesh.add_strip([_from_uvw(u, v, w0, plane) for u, v in rb],
                    [_from_uvw(u, v, w1, plane) for u, v in rt], closed=True)
 
@@ -615,10 +674,13 @@ def _resample_loop3(loop, count):
 def _local_sweep(mesh, geom, plane, top_key=None):
     """Sweep with profile_local / SweptBlend: local sections carried along the path.
 
-    Same frame rule as the builder (FamilyGen.form_frames): u = Z x t, v = t x u.
-    A SweptBlend morphs `profile` into `top_profile` along the path.
+    The section is placed at the path START by the builder's rule (FamilyGen.form_frames:
+    u = Z x t, v = t x u) and then carried along without twisting, as Revit carries a
+    sketched profile - so a path that passes through vertical keeps its section. At a
+    corner the ring lies in the mitre plane. A SweptBlend morphs `profile` into
+    `top_profile` along the path.
     """
-    from FamilyGen.form_frames import frame
+    from FamilyGen.form_frames import frame, path_ends
     path = sample_loop(geom.get('path', []), plane, closed=False)
     if len(path) < 2:
         raise ValueError('the path needs two points')
@@ -626,21 +688,41 @@ def _local_sweep(mesh, geom, plane, top_key=None):
     top = sample_loop(geom.get(top_key) or geom.get('profile', []), None) if top_key else bottom
     if len(bottom) < 3 or len(top) < 3:
         raise ValueError('the profile needs a closed outline')
-    count = 64
-    bottom, top = _resample_loop3(bottom, count), _resample_loop3(top, count)
-    shift = min(range(count), key=lambda k: _length(_sub(top[k], bottom[0])))
-    top = top[shift:] + top[:shift]
-    sections = []
+    if top_key:                             # a plain sweep keeps its own corners
+        count = 64
+        bottom, top = _resample_loop3(bottom, count), _resample_loop3(top, count)
+        shift = min(range(count), key=lambda k: _length(_sub(top[k], bottom[0])))
+        top = top[shift:] + top[:shift]
     last = len(path) - 1
+    try:
+        (_start, first), _end = path_ends(geom.get('path', []))
+        prev = _unit(tuple(first))
+    except (ValueError, KeyError, TypeError, IndexError):
+        prev = _unit(_sub(path[1], path[0]))
+    u, v = frame(prev)
+    u, v = tuple(u), tuple(v)
+    sections = []
     for i, station in enumerate(path):
-        tangent = _unit(_sub(path[min(i + 1, last)], path[max(i - 1, 0)]))
-        u, v = frame(tangent)
+        d_in = _unit(_sub(station, path[i - 1])) if i else None
+        d_out = _unit(_sub(path[i + 1], station)) if i < last else None
+        tangent = _unit(_add(d_in or d_out, d_out or d_in))
+        turn = _rotation_between(prev, tangent)
+        u, v, prev = turn(u), turn(v), tangent
+        mitre, stretch = None, 0.0
+        if d_in and d_out:
+            half = _length(_add(d_in, d_out)) / 2.0         # cos of half the corner angle
+            bend = _sub(d_out, d_in)
+            if 0.2 < half < 1.0 - 1e-9 and _length(bend) > 1e-9:
+                mitre, stretch = _unit(bend), 1.0 / half - 1.0
         w = i / float(last)
         ring = []
         for b, t in zip(bottom, top):
             a_ = b[0] + (t[0] - b[0]) * w
             b_ = b[1] + (t[1] - b[1]) * w
-            ring.append(_add(station, _add(_mul(tuple(u), a_), _mul(tuple(v), b_))))
+            off = _add(_mul(u, a_), _mul(v, b_))
+            if mitre is not None:
+                off = _add(off, _mul(mitre, stretch * _dot(off, mitre)))
+            ring.append(_add(station, off))
         sections.append(ring)
     for i in range(last):
         mesh.add_strip(sections[i], sections[i + 1], closed=True)

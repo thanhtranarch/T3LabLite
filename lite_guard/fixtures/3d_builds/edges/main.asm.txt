@@ -1,0 +1,7 @@
+partdown 3
+assembly "Edges" {
+  use b = part("b.part")
+  use c = part("c.part")
+  joint j2 = fixed(world, b.foot, same_way: true)
+  joint j3 = fixed(world, c.foot, same_way: true)
+}

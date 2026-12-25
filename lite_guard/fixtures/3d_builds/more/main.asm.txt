@@ -1,0 +1,17 @@
+partdown 3
+assembly "More" {
+  use wedge = part("wedge.part")
+  use elbow = part("elbow.part")
+  use plate = part("plate.part")
+  use cap = part("cap.part")
+  use stud = part("stud.part")
+  use spring = part("spring.part")
+  use arc = part("arc.part")
+  joint j1 = fixed(world, wedge.foot, same_way: true)
+  joint j2 = fixed(world, elbow.foot, same_way: true)
+  joint j3 = fixed(world, plate.foot, same_way: true)
+  joint j4 = fixed(world, cap.foot, same_way: true)
+  joint j5 = fixed(world, stud.foot, same_way: true)
+  joint j7 = fixed(world, arc.foot, same_way: true)
+  joint j6 = fixed(world, spring.foot, same_way: true)
+}

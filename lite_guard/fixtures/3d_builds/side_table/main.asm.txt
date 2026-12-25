@@ -1,0 +1,19 @@
+partdown 3
+assembly "FamiGen sample side table" {
+  use top = part("top.part")
+  use leg_a = part("leg.part")
+  use leg_b = part("leg.part")
+  use leg_c = part("leg.part")
+  use leg_d = part("leg.part")
+  use rail = part("rail.part")
+  use tray = part("tray.part")
+  use cup = part("cup.part")
+
+  joint fix_a = fixed(top.seat_a, leg_a.head)
+  joint fix_b = fixed(top.seat_b, leg_b.head)
+  joint fix_c = fixed(top.seat_c, leg_c.head)
+  joint fix_d = fixed(top.seat_d, leg_d.head)
+  joint hang = fixed(top.rail_seat, rail.mount)
+  joint swing = revolute(top.pivot_seat, tray.pivot, limit: -90..120 deg, at: 30 deg)
+  joint stand = fixed(tray.cup_seat, cup.foot)
+}

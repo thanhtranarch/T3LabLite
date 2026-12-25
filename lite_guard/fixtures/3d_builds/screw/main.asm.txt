@@ -1,0 +1,13 @@
+partdown 3
+assembly "Screw" {
+  use knob = part("knob.part")
+  use pin = part("pin.part")
+  use auger = part("auger.part")
+  use worm = part("worm.part")
+  use coil = part("coil.part")
+  joint j1 = fixed(world, knob.foot, same_way: true)
+  joint j2 = fixed(world, pin.foot, same_way: true)
+  joint j3 = fixed(world, auger.foot, same_way: true)
+  joint j4 = fixed(world, worm.foot, same_way: true)
+  joint j5 = fixed(world, coil.foot, same_way: true)
+}

@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
-"""Family tools as specs: transfer_families (Family Transfer window, headless).
-Test: dev/test_tools_standards_domain.py."""
+"""Family tools as specs: transfer_families (Family Transfer window, headless; test
+dev/test_tools_standards_domain.py) and famigen_import_3d_build (a Claude 3D Builds
+design -> FamiGen proposal; docs/famigen-3d-builds.md, test dev/test_famigen_3d_build.py)."""
 from __future__ import unicode_literals
 
 from core.tool_specs import ToolSpec
@@ -137,6 +138,107 @@ def transfer_families(doc, args):
     return out
 
 
+MAX_REPORT_ROWS = 25
+
+
+def import_3d_build(doc, args):
+    """A 3D Builds design (Partdown files) -> validated FamiGen proposal + conversion report."""
+    from FamilyGen import partdown_import
+    from FamilyGen.preview_mesh import build_preview
+    from FamilyGen.proposals import ProposalStore
+    from Intelligence.family_schema import schema_summary, validate_family_schema
+    files = args.get('files')
+    if not isinstance(files, dict) or not files:
+        return {'success': False, 'error': (
+            'files must be an object {file name: text} with the design\'s main.asm / '
+            '*.part files (the text files under project/ of the 3D Builds artifact).')}
+    min_feature = args.get('min_feature_mm')
+    min_feature = partdown_import.DEFAULT_MIN_FEATURE if min_feature is None else float(min_feature)
+    values = args.get('values') if isinstance(args.get('values'), dict) else {}
+    try:
+        result, unknown, overrides = partdown_import.with_values(
+            files, values, main=args.get('main'), category=args.get('category'),
+            family_name=args.get('family_name'), min_feature_mm=min_feature)
+    except ValueError as ex:
+        return {'success': False, 'error': '{}'.format(ex)}
+    if unknown:
+        return {'success': False, 'error': 'values: no such design parameter: {}'.format(
+            ', '.join('{}'.format(u) for u in unknown)),
+            'design_parameters': [h['parameter'] for h in result['report']['parameters']]}
+    schema, report = result['schema'], result['report']
+    try:
+        effects = partdown_import.parameter_effects(
+            files, result, main=args.get('main'), min_feature_mm=min_feature,
+            overrides=overrides)
+    except Exception:                   # a hint only: never fail the import for it
+        effects = []
+    completed = None
+    if args.get('complete_parameters', True):
+        from FamilyGen import param_complete
+        schema, completed = param_complete.complete(
+            schema, title=schema.get('family_name'), identity=args.get('identity'),
+            owners=dict((h['parameter'], h['title']) for h in report['parameters']))
+        renamed = dict((r['from'], r['to']) for r in completed['renamed'])
+        for row in effects:
+            row['parameter'] = renamed.get(row['parameter'], row['parameter'])
+    nest = bool(schema.get('components')) and args.get('nested', True) is not False
+    if nest:
+        schema['nested'] = True
+    else:
+        schema.pop('components', None)
+        for geom in schema['geometry']:
+            geom.pop('component', None)
+    errors, warnings = validate_family_schema(schema)
+    out = {'success': not errors, 'valid': not errors, 'model_changed': False,
+           'summary': schema_summary(schema),
+           'converted': '{} of {} features, {} part(s)'.format(
+               report['converted'], report['features'], report['parts']),
+           'unconverted': report['unconverted'][:MAX_REPORT_ROWS],
+           'simplified': report['simplified'][:MAX_REPORT_ROWS],
+           'notes': report['notes'][:MAX_REPORT_ROWS],
+           # A void inside a nested family cuts its own part only.
+           'void_conflicts': [] if nest else report['void_conflicts'][:MAX_REPORT_ROWS]}
+    if nest:
+        out['nested_families'] = [
+            dict((k, c[k]) for k in ('name', 'count', 'material', 'process', 'bought',
+                                     'designation') if k in c)
+            for c in schema['components']][:MAX_REPORT_ROWS]
+    if errors:
+        out.update(errors=errors[:MAX_REPORT_ROWS], schema=schema, hint=(
+            'The converted family did not pass the schema check; nothing was stored. '
+            'Fix the listed paths in the returned schema and call famigen_propose_family.'))
+        return out
+    preview = build_preview(schema)
+    size = [round(v, 1) for v in preview.size_mm()]
+    out['size_mm'] = size
+    out['warnings'] = (list(warnings) + list(preview.warnings))[:MAX_REPORT_ROWS]
+    expect = args.get('expect_size_mm')
+    if isinstance(expect, list) and len(expect) == 3:
+        diff = [round(size[i] - float(expect[i]), 1) for i in range(3)]
+        out['size_check'] = {'expected': expect, 'difference_mm': diff,
+                             'match': all(abs(d) <= max(1.0, 0.01 * float(e))
+                                          for d, e in zip(diff, expect))}
+    out['parameter_effects'] = effects
+    if completed is not None:
+        out['parameters'] = {
+            'sizes': completed['sizes'], 'renamed': completed['renamed'],
+            'identity': completed['identity'], 'fit': completed['fit'],
+            'origin_shift_mm': completed['origin_shift_mm'],
+            'all': [p['name'] for p in schema.get('parameters') or []]}
+    out['proposal_id'] = ProposalStore().save(
+        schema, source='mcp', note='Imported from a 3D Builds design ({})'.format(report['main']))
+    if args.get('include_schema'):
+        out['schema'] = schema
+    out['next'] = (
+        'Stored, not shown and not built. 1) Fix void_conflicts, then add each unconverted item that matters with '
+        'famigen_patch_family (proposal_id; it shows in FamiGen Studio) - never resend the '
+        'whole family. 2) Set the concept. 3) The category sizes in parameters.sizes are '
+        'already driven; to make a design parameter resize its part too, add '
+        'reference_planes / dimensions / locks for it (parameter_effects says what it '
+        'moves). 4) After the user approves, famigen_create_family with the last proposal_id.')
+    return out
+
+
 SPECS = [
     ToolSpec(
         'transfer_families',
@@ -165,4 +267,48 @@ SPECS = [
         title_vi='Chuyển family sang dự án khác',
         keywords=['chuyển family', 'copy family', 'family transfer', 'nạp family'],
         ribbon='FamiTransfer.pushbutton'),
+    ToolSpec(
+        'famigen_import_3d_build',
+        ('Convert a Claude 3D Builds design (its Partdown text: main.asm + *.part files) into '
+         'a FamiGen family made of native Revit forms - Extrusion, Revolution, Blend, '
+         'Cylinder, Tube and voids - with exact sizes, materials, parameters and part '
+         'placement from the joints; no mesh import. Adds the sizes its category needs '
+         '(Width / Depth / Height ...) as driven parameters and the identity parameters. '
+         'Returns a proposal_id and every feature NOT converted, with advice. Pass the '
+         'real category. Stores a proposal only: nothing is built or changed in Revit.'),
+        import_3d_build,
+        properties={
+            'files': {'type': 'object', 'additionalProperties': {'type': 'string'},
+                      'description': ('{file name: text} of the design, e.g. "main.asm", '
+                                      '"top.part" (a "project/" prefix and ".txt" are fine).')},
+            'main': {'type': 'string',
+                     'description': 'File to convert. Default: main.asm, else main.part.'},
+            'category': {'type': 'string',
+                         'description': 'Revit family category. Default: Generic Model.'},
+            'family_name': {'type': 'string', 'description': 'Default: the design title.'},
+            'min_feature_mm': {'type': 'number', 'description': (
+                'Holes and pockets smaller than this are left out (default 5; 0 keeps all).')},
+            'expect_size_mm': {'type': 'array', 'items': {'type': 'number'}, 'description': (
+                'Overall [x, y, z] size the 3D Builds check reported; compared with the result.')},
+            'values': {'type': 'object', 'additionalProperties': {'type': 'number'},
+                       'description': ('Design parameters to change before converting, '
+                                       '{label or name: mm / degrees / count}: a size variant.')},
+            'nested': {'type': 'boolean', 'description': (
+                'Default true for an assembly: each part becomes its own nested family '
+                '(own sizes, material, process), placed once per copy. false = one flat family.')},
+            'identity': {'type': 'object', 'description': (
+                'Text for Description, Model, Manufacturer, Type Comments, URL.')},
+            'complete_parameters': {'type': 'boolean', 'description': (
+                'Default true: origin at the footprint centre on Ref. Level, the '
+                "category's sizes as driven parameters, identity parameters.")},
+            'include_schema': {'type': 'boolean',
+                               'description': 'Also return the family JSON (large).'},
+        },
+        required=['files'], effect='read', placement=('modeling',), needs_doc=False,
+        title_vi='Chuyển thiết kế 3D Builds thành family',
+        keywords=['3d builds', '3d builder', 'partdown', 'artifact', 'cad to family',
+                  'chuyển 3d sang family', 'famigen'],
+        requires=('FamilyGen/partdown_import.py', 'FamilyGen/param_complete.py',
+                  'FamilyGen/nested.py'),
+        ribbon='FamiGen.pushbutton'),
 ]

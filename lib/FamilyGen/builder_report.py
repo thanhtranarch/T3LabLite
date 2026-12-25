@@ -25,6 +25,9 @@ def report_lines(report, limit=12):
         lines.append("Saved to: {}{}".format(
             report['saved_path'],
             " (replaced the file with that name)" if report.get('replaced') else ""))
+    if report.get('nested'):
+        lines.append("Nested families: " + ", ".join(
+            "{} x{}".format(n.get('family'), n.get('instances')) for n in report['nested'][:limit]))
     if report.get('loaded'):
         lines.append("Loaded into the active project.")
     mats = report.get('materials_created', []) + report.get('materials_reused', [])

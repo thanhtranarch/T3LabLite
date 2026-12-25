@@ -1,0 +1,10 @@
+partdown 3
+part "Auger" {
+  material "Stainless steel 304"
+  made by weld
+  sketch core on xy { shaft = circle(d: 16 mm) }
+  shaft = extrude(core, 120 mm)
+  sketch flight on xz { blade = rect(26 mm, 4 mm, center: [20 mm, 10 mm]) }
+  screw = sweep(flight, along: helix(pitch: 30 mm, turns: 3))
+  frame foot = place(origin: [0, 150 mm, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

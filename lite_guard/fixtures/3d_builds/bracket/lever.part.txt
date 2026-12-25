@@ -1,0 +1,7 @@
+partdown 3
+part "Lever" {
+  material "Steel"
+  sketch plan on xz { outline = slot(from: [0, 0], to: [60 mm, 0], width: 16 mm) }
+  lever = extrude(plan, 6 mm)
+  frame hub = place(origin: [0, 0, 0], z: [0, -1, 0])
+}

@@ -1,0 +1,8 @@
+partdown 3
+part "Stud" {
+  material "Steel"
+  sketch c on xy { o = circle(d: 12 mm) }
+  stud = extrude(c, 40 mm)
+  turns = thread(stud.sides, pitch: 1.75 mm, length: 14 mm, from: stud.top)
+  frame foot = place(origin: [-200 mm, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

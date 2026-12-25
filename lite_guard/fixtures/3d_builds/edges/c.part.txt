@@ -1,0 +1,8 @@
+partdown 3
+part "C" {
+  sketch plan on xz { outline = polygon([[0, 0], [100 mm, 0], [100 mm, 40 mm], [40 mm, 40 mm], [40 mm, 80 mm], [0, 80 mm]]) }
+  plate = extrude(plan, 30 mm)
+  v = chamfer(edges(plate, vertical), 6 mm)
+  e = fillet(edges(plate.end, plate.sides), 7 mm)
+  frame foot = place(origin: [0, 400 mm, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

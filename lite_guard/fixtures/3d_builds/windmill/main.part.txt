@@ -1,0 +1,29 @@
+partdown 3
+part "Dutch windmill" {
+  material "Oak"
+  color "#a06a3c"
+  param base_w = 200 mm in 120..300 mm "Base width"
+  param base_h = 40 mm in 20..80 mm "Base height"
+  param tower_h = 220 mm in 150..400 mm "Tower height"
+  param sail = 300 mm in 200..400 mm "Sail length"
+
+  sketch base_plan on xy { deck = ngon(8, across: base_w) }
+  base = extrude(base_plan, base_h)
+
+  sketch foot on xy(base_h) { c1 = circle(d: 150 mm) }
+  sketch neck on xy(base_h + tower_h) { c2 = circle(d: 90 mm) }
+  tower = loft([foot, neck])
+
+  sketch cap_half on xz { cap = polygon([[0, base_h + tower_h], [50 mm, base_h + tower_h], [40 mm, base_h + tower_h + 30 mm], [0, base_h + tower_h + 30 mm]]) }
+  cap = revolve(cap_half, axis: y)
+
+  let hub = base_h + tower_h - 20 mm
+  let reach = sail / 2 * cos(45 deg)
+  blade_a = tube(along: [[-reach, -70 mm, hub - reach], [reach, -70 mm, hub + reach]], d: 8 mm)
+  blade_b = tube(along: [[-reach, -70 mm, hub + reach], [reach, -70 mm, hub - reach]], d: 8 mm)
+
+  rail = tube(along: [[110 mm, -110 mm, 60 mm], [110 mm, 110 mm, 60 mm], [-110 mm, 110 mm, 60 mm], [-110 mm, -110 mm, 60 mm], [110 mm, -110 mm, 60 mm]], d: 6 mm, bend: 40 mm)
+
+  sketch door_plan on xz { door = rect(30 mm, 44 mm, center: [0, base_h + 22 mm]) }
+  door = cut(door_plan, depth: 30 mm, from: 50 mm)
+}

@@ -1,0 +1,9 @@
+partdown 3
+part "Post" {
+  material "6061 aluminum"
+  sketch plan on xy { outline = rect(30 mm, 20 mm) }
+  post = extrude(plan, 70 mm)
+  bevel = chamfer(edges(post.top, post.sides), 5 mm)
+  frame foot = place(origin: [0, 0, 0], z: [0, 0, 1])
+  frame pivot = place(origin: [0, -10 mm, 50 mm], z: [0, -1, 0])
+}

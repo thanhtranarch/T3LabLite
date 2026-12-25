@@ -1,0 +1,8 @@
+partdown 3
+part "Handle rail" {
+  material "Stainless steel 304"
+  made by bend
+  sketch section on xy { bar = rect(12 mm, 8 mm) }
+  rail = sweep(section, along: [[0, 0, 0], [0, 0, 60 mm], [80 mm, 0, 60 mm], [80 mm, 0, 0]], bend: 15 mm)
+  frame foot = place(origin: [40 mm, 0, 0], z: [0, 0, 1])
+}

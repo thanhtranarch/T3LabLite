@@ -1,0 +1,9 @@
+partdown 3
+part "Knob" {
+  material "ABS"
+  made by print
+  sketch disc on xy { body = circle(d: 50 mm) }
+  knob = extrude(disc, 30 mm)
+  soft = fillet(edges(knob.top, knob.sides), 10 mm)
+  frame foot = place(origin: [0, 0, 0], z: [0, 0, 1])
+}

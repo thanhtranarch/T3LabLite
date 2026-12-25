@@ -1,0 +1,10 @@
+partdown 3
+assembly "Probe" {
+  use block = part("block.part")
+  use p1 = part("peg.part")
+  use p2 = part("peg.part")
+  use p3 = part("peg.part")
+  joint j1 = fixed(block.up, p1.foot, same_way: true)
+  joint j2 = revolute(block.out, p2.foot, at: 20 deg)
+  joint j3 = prismatic(block.slide, p3.base, at: 25 mm)
+}

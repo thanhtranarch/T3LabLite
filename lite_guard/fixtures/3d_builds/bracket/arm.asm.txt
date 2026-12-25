@@ -1,0 +1,6 @@
+partdown 3
+assembly "Arm" {
+  use post = part("post.part")
+  use lever = part("lever.part")
+  joint swing = revolute(post.pivot, lever.hub, at: 30 deg, same_way: true)
+}

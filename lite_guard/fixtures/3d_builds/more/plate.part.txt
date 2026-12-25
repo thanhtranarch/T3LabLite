@@ -1,0 +1,9 @@
+partdown 3
+part "Window plate" {
+  material "6061 aluminum"
+  sketch top on xy { frame_shape = rect(120 mm, 80 mm) - rect(60 mm, 30 mm) }
+  plate = extrude(top, 16 mm)
+  soft = fillet(edges(plate, vertical), 8 mm)
+  rim = chamfer(edges(plate.top, plate.sides), [3 mm, 7 mm], along: plate.top)
+  frame foot = place(origin: [0, -200 mm, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

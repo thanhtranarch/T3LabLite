@@ -1,0 +1,9 @@
+partdown 3
+part "Bushing" {
+  material "Steel"
+  made by turn
+  sketch half on xz { side = polygon([[10 mm, 0], [30 mm, 0], [30 mm, 16 mm], [20 mm, 16 mm], [20 mm, 40 mm], [10 mm, 40 mm]]) }
+  body = revolve(half, axis: y)
+  soft = fillet(edges(body), 3 mm)
+  frame foot = place(origin: [100 mm, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

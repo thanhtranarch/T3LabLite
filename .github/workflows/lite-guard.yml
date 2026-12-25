@@ -215,6 +215,7 @@ jobs:
           python3 lite_guard/test_cad_revit_create.py
           python3 lite_guard/test_clone_drawing_v2.py
           python3 lite_guard/test_famigen_builder.py
+          python3 lite_guard/test_famigen_3d_build.py
           python3 lite_guard/test_file_watcher.py
           python3 lite_guard/test_group_manager.py
           python3 lite_guard/test_group_transactions.py

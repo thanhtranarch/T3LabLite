@@ -1,0 +1,11 @@
+partdown 3
+part "Cap" {
+  material "ABS"
+  sketch a on xy { o = rect(60 mm, 60 mm) }
+  base = extrude(a, 10 mm)
+  sketch b on xy(40 mm) { o = rect(80 mm, 20 mm) }
+  lid = extrude(b, 8 mm)
+  sketch c on xy { o = circle(d: 16 mm) }
+  post = extrude(c, to: lid.bottom)
+  frame foot = place(origin: [200 mm, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

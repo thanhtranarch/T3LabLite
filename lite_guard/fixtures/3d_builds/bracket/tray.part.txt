@@ -1,0 +1,8 @@
+partdown 3
+part "Tray frame" {
+  material "Oak"
+  made by saw then glue
+  sketch section on xz { bar = polygon([[0, 0], [10 mm, 0], [10 mm, 4 mm], [4 mm, 4 mm], [4 mm, 14 mm], [0, 14 mm]]) }
+  ring = sweep(section, along: [[0, 0, 0], [0, 60 mm, 0], [90 mm, 60 mm, 0], [90 mm, 0, 0], [0, 0, 0]], bend: 0)
+  frame foot = place(origin: [45 mm, 30 mm, 0], z: [0, 0, 1])
+}

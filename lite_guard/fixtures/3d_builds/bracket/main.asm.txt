@@ -1,0 +1,12 @@
+partdown 3
+assembly "Bracket" {
+  use base = part("base.part")
+  use knob = part("knob.part")
+  use rail = part("rail.part")
+  use tray = part("tray.part")
+  use arm = assembly("arm.asm")
+  joint j1 = fixed(base.seat, knob.foot, same_way: true)
+  joint j2 = fixed(base.post, arm.post.foot, same_way: true)
+  joint j3 = fixed(base.side, rail.foot, same_way: true)
+  joint j4 = fixed(base.front, tray.foot, same_way: true)
+}

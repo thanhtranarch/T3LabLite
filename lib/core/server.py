@@ -4116,6 +4116,7 @@ class T3LabAIServer(object):
         'show_assistant_pane', 'file_watcher_status',
         'famigen_get_schema', 'famigen_get_studio_state', 'famigen_validate_family',
         'famigen_patch_family', 'famigen_list_templates', 'famigen_wait_for_message',
+        'famigen_import_3d_build',
     ])
 
     # Need only `doc` (no uidoc, active view, selection or UI), so a pinned

@@ -1,0 +1,9 @@
+partdown 3
+part "Worm" {
+  material "Bronze"
+  sketch core on yz { shaft = circle(d: 20 mm) }
+  shaft = extrude(core, 90 mm)
+  sketch tooth on xy { t = rect(8 mm, 10 mm, center: [14 mm, 15 mm]) }
+  thread = sweep(tooth, along: helix(pitch: 20 mm, turns: 2.5, about: x, hand: left))
+  frame foot = place(origin: [0, -150 mm, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

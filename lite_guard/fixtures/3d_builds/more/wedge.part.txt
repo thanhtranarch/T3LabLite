@@ -1,0 +1,7 @@
+partdown 3
+part "Quarter ring" {
+  material "Steel"
+  sketch half on xz { side = rect(20 mm, 30 mm, center: [40 mm, 15 mm]) }
+  body = revolve(half, axis: y, angle: 90 deg)
+  frame foot = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

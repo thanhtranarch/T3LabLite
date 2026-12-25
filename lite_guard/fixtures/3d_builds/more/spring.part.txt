@@ -1,0 +1,6 @@
+partdown 3
+part "Spring" {
+  material "Spring steel"
+  coil = tube(along: helix(d: 30 mm, turns: [1, 0.5, 4, 0.5, 1], pitch: [3.2 mm, 3.2 mm, 9 mm, 9 mm, 3.2 mm, 3.2 mm]), d: 3 mm)
+  frame foot = place(origin: [-200 mm, 200 mm, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

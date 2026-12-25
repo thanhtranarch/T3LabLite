@@ -1,0 +1,18 @@
+partdown 3
+part "Stretcher" {
+  material "304 stainless"
+  color "#9aa0a6"
+  made by saw then bend
+
+  param span = 400 mm in 300..700 mm "Span"
+  param drop = 300 mm in 100..500 mm "Drop below the top"
+
+  // One bent rod tying the front legs together.
+  bar = tube(along: [[-span / 2, -150 mm, 0], [-span / 2, -150 mm, -drop], [span / 2, -150 mm, -drop], [span / 2, -150 mm, 0]], d: 12 mm, bend: 30 mm)
+
+  // A flat hook plate, drawn in elevation.
+  sketch plate_plan on xz { plate = rect(80 mm, 40 mm, center: [0, -drop]) }
+  plate = extrude(plate_plan, 4 mm, from: 156 mm)
+
+  frame mount = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

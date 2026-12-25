@@ -1,0 +1,7 @@
+partdown 3
+part "Coil" {
+  material "Spring steel"
+  sketch wire on xz { w = circle(d: 5 mm, center: [18 mm, 4 mm]) }
+  coil = sweep(wire, along: helix(pitch: 12 mm, turns: 4))
+  frame foot = place(origin: [-100 mm, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

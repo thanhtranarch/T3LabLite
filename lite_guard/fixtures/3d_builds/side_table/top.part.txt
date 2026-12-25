@@ -1,0 +1,35 @@
+partdown 3
+part "Table top" {
+  material "Oak" (density: 700 kg/m3)
+  color "#b08050"
+  made by cnc_router then coat
+  or made by saw then router
+
+  param width = 500 mm in 400..800 mm "Width"
+  param depth = 400 mm in 300..600 mm "Depth"
+  param thick = 25 mm in 18..40 mm "Top thickness"
+  param inset = 50 mm in 30..80 mm "Leg inset"
+  let lx = width / 2 - inset
+  let ly = depth / 2 - inset
+
+  // The slab everything hangs from.
+  sketch plan on xy { outline = rect(width, depth, corner: 30 mm) }
+  slab = extrude(plan, thick)
+
+  // Cable pass-through near the back.
+  cable = hole(slab.top, at: [0, depth / 2 - 60 mm], d: 60 mm)
+
+  // Shallow tray for keys.
+  sketch dish_plan on slab.top { dish = rect(160 mm, 90 mm, center: [-120 mm, -80 mm], corner: 12 mm) }
+  dish = cut(dish_plan, depth: 8 mm)
+
+  // Soft edge for hands.
+  soft = fillet(edges(slab.top, slab.sides), 4 mm)
+
+  frame seat_a = place(slab.bottom, at: [lx, ly])
+  frame seat_b = place(slab.bottom, at: [-lx, ly])
+  frame seat_c = place(slab.bottom, at: [-lx, -ly])
+  frame seat_d = place(slab.bottom, at: [lx, -ly])
+  frame pivot_seat = place(slab.top, at: [width / 2 - 60 mm, -depth / 2 + 60 mm])
+  frame rail_seat = place(origin: [0, 0, 0], z: [0, 0, -1], x: [1, 0, 0])
+}

@@ -1,0 +1,7 @@
+partdown 3
+part "Elbow" {
+  material "Copper"
+  sketch ring on yz { pipe = circle(d: 30 mm, center: [50 mm, 0]) - circle(d: 22 mm, center: [50 mm, 0]) }
+  body = revolve(ring, axis: y, angle: 120 deg)
+  frame foot = place(origin: [0, 200 mm, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

@@ -10407,7 +10407,12 @@ class T3LabAIServer(object):
                             'warnings': warnings, 'changes': notes,
                             'hint': 'Nothing was stored. Fix the listed paths and patch again.'}
                 note = u'{}'.format(arguments.get('note') or u'; '.join(notes))[:200]
-                new_id = store.save(patched, source='mcp', note=note)
+                # Keep the 3D Builds source; `patched` tells a later re-import that
+                # converting again starts from the design, without these edits.
+                design = record.get('design') if proposal_id else None
+                if isinstance(design, dict):
+                    design = dict(design, patched=True)
+                new_id = store.save(patched, source='mcp', note=note, design=design)
                 return {'success': True, 'proposal_id': new_id, 'changes': notes,
                         'warnings': warnings, 'summary': schema_summary(patched),
                         'studio': 'shown' if studio_link.studio_open() else 'closed',

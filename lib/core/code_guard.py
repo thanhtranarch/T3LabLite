@@ -35,9 +35,9 @@ def static_geometry_refusal(code, allowed=False):
         'error': (u'This code creates geometry nobody can edit in Revit ({}): no sketch, '
                   u'no parameters, no type. Nothing ran.').format(', '.join(refs)),
         'error_code': STATIC_ERROR, 'nothing_ran': True,
-        'hint': (u'A Claude 3D Builds design: famigen_import_3d_build (via t3lab_call; skill '
-                 u'3d-build-to-revit) builds native forms with parameters, and '
-                 u'famigen_patch_family + famigen_create_family update it later. Building '
+        'hint': (u'A Claude 3D Builds design: famigen_build_3d_design (via t3lab_call; skill '
+                 u'3d-build-to-revit) builds native forms with parameters; the same tool '
+                 u'with proposal_id + values updates it later. Building '
                  u'elements: walls, floors, families (find_tools). Only when the user asked '
                  u'for a DirectShape or an imported solid: call again with {}=true.'
                  ).format(STATIC_ARG)}

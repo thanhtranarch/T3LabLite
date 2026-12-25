@@ -39,7 +39,7 @@ from Autodesk.Revit.DB import (
     FilteredElementCollector, HermiteSpline,
     Level, Line, Material, Options, Plane,
     PlanarFace, ProfilePlaneLocation, ReferenceArray, ReferencePlane, SaveAsOptions,
-    SketchPlane, Solid, Transaction, View, ViewType, XYZ,
+    SketchPlane, Solid, Transaction, Transform, View, ViewType, XYZ,
 )
 from System.Collections.Generic import List as _NetList
 
@@ -770,22 +770,23 @@ class JsonFamilyBuilder(object):
             if top_aligned is not top_loop:
                 attempts.append((top_loop, base_loop))
             attempts.append((self._reversed_loop(top_aligned), self._reversed_loop(base_loop)))
+            # The top loop goes at its real height: with both loops on the sketch plane
+            # NewBlend fails ("internal error code 1"; Revit 2026.5, 2026-12-25).
+            normal = {'x': XYZ.BasisX, 'y': XYZ.BasisY}.get(plane[0], XYZ.BasisZ)
+            lift = Transform.CreateTranslation(normal.Multiply(top_ft - base_ft))
             blend, last_err = None, None
             for t_loop, b_loop in attempts:
                 try:
+                    raised = [c.CreateTransformed(lift) for c in t_loop]
                     blend = doc.FamilyCreate.NewBlend(
-                        is_solid, self._curve_arr(t_loop), self._curve_arr(b_loop), sketch_plane)
+                        is_solid, self._curve_arr(raised), self._curve_arr(b_loop), sketch_plane)
                     break
                 except Exception as blend_err:
                     last_err = blend_err
             if blend is None:
                 raise last_err
-            if base_ft < 0:
-                blend.BaseOffset = base_ft
-                blend.TopOffset = top_ft
-            else:
-                blend.TopOffset = top_ft
-                blend.BaseOffset = base_ft
+            if abs(base_ft) > 1e-9:         # NewBlend left bottom 0, top = the rise
+                self._set_offsets(blend, base_ft, top_ft, 'BottomOffset', 'TopOffset')
             return [blend], None
 
         if geom_type == "Revolution":

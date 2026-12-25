@@ -6,6 +6,25 @@ FamiGen family (`docs/famigen-ai.md`). It reads the design's own text, not a mes
 Code: `lib/FamilyGen/partdown_import.py` (pure Python, IronPython-safe) ·
 tool spec: `lib/core/tools/families.py` · test: `python lite_guard/test_famigen_3d_build.py`.
 
+## One call, and updates without the text
+
+`famigen_build_3d_design` (write tool, `dry_run`) = the conversion below + the build + the load
+into the project, when nothing needs a decision (`ready`: no `unconverted`, no
+`void_conflicts`, sizes match). Otherwise it builds nothing and returns the report.
+
+Every import keeps the design text with its proposal (`design` in the proposal file, up to
+400,000 characters). Both tools take `proposal_id` in place of `files`: the design is
+converted again with the options of that import, `values` laid over the earlier ones, and the
+answer is the short one (size, `ready`, problems only). A changed size costs about 30 tokens
+of arguments, not the whole design again. The family name stays, so the build is loaded over
+the family in the project and placed instances update. `famigen_patch_family` carries the
+design to its new proposal; a re-conversion starts from the design, so those edits are not
+in it (`patches_dropped`).
+
+`send_code_to_revit` refuses code that creates a DirectShape or imports a solid
+(`core/code_guard.py`, test `lite_guard/test_code_guard.py`): an AI app built designs that way and
+nobody could edit them (2026-12-25).
+
 ## Why text, not STL / STEP
 
 A 3D Builds design is a set of text files in the *Partdown* language
@@ -175,10 +194,31 @@ the kernel was asked whether 280 points per part are inside or outside the part
 converted family the same (solid forms minus void forms, from the shared preview meshes).
 All of them agree (about 5,400 points); with the rim voids taken out the check fails, as it should.
 
-**Not verified in Revit yet**: the forms are the same kinds FamiGen already builds, but no
-converted family has been created in Revit. In particular: a void Sweep whose section lies
-on the faces it trims (and one that turns a corner as tight as its own radius, where a
-rounded outline meets a rim fillet of the same size), a Sweep with mitred corners, a stack of twisted Blends (does Revit pair the vertices as
-the builder expects, do the pieces join into one clean screw), the nested path (load into the
-host family document, `NewFamilyInstance` at a point with Z, the Shared flag), which of the two `Size` planes Revit
-moves when Width or Depth changes, and how a locked outline with rounded corners stretches.
+## Built in Revit (2026.5, 2026-12-25)
+
+The designs in `dev/fixtures/3d_builds/` were converted and built with `famigen_create_family`
+into a scratch folder (nothing loaded into a project).
+
+| Design | Flat family | Nested |
+|---|---|---|
+| windmill | 34 of 34 forms, 27 s | (one part) |
+| probe | 12 of 12, 24 s | built, 4 part families, 77 s |
+| side_table | 31 of 31, 3 locked faces, 25 s | not run |
+| edges | built; the rim void Sweeps refused | built, 95 s |
+| bracket | built; the rim void Sweeps refused | built, over 120 s |
+| more | built, over 120 s (report lost) | built, about 6 min |
+| screw (105 forms) | not run | not run |
+
+Found and fixed: **every Blend failed** (`internal error code 1`) because both loops were on
+the sketch plane, and the offsets were set as `BaseOffset` (the property is `BottomOffset`).
+The top loop is now built at its real height.
+
+Still open:
+- A rim fillet / chamfer (void Sweep along an end outline) is refused by `NewSweep`:
+  "One of the conditions for the inputs was not satisfied". The family is built without it
+  (sharp rim) and the form is listed in `skipped`.
+- The server answers `still_running` after 120 s while Revit goes on and finishes. A nested
+  family of 5 or more parts takes longer than that: do not call again, look at the saved file.
+  A nested build is slow because each part is its own family document (15-40 s each).
+- Not looked at in a project yet: which `Size` plane moves when Width or Depth changes, how a
+  locked outline with rounded corners stretches, the helix Blends of the screw.

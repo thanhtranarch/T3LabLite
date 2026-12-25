@@ -3,12 +3,20 @@ name: 3d-build-to-revit
 description: Chuyển một thiết kế Claude 3D Builds (artifact 3D) thành Revit family bằng form gốc, đủ parameter, qua FamiGen
 triggers: 3d build, 3d builds, 3d builder, build it to revit, build to revit, import to revit, chuyen sang revit, dua vao revit, tao family tu 3d, artifact to family, partdown, 3d model to family, convert 3d to family
 agents: modeling, revit_action, general
-tools: famigen_import_3d_build, famigen_patch_family, famigen_validate_family, famigen_create_family, famigen_get_studio_state
+tools: famigen_build_3d_design, famigen_import_3d_build, famigen_patch_family, famigen_validate_family, famigen_create_family, famigen_get_studio_state
 ---
 # 3D Builds → Revit family (T3Lab FamiGen)
 
 Use this when the user has a design in Claude's **3D Builds** artifact and says "build it to Revit",
 "import to Revit", "make a family from this".
+
+## Fast path (use it first)
+`famigen_build_3d_design` with `files`, `category`, `expect_size_mm`: converts, builds the
+family and loads it into the project in ONE call when nothing needs a decision. If it
+answers `built: false`, continue from step 3 below with its `proposal_id`.
+Later change or another size: the same tool with `proposal_id` + `values` — never resend
+`files`. The family name stays, so the family in the project is replaced and every placed
+instance updates.
 
 ## Steps
 1. Take the design's own text files: `project/main.asm.txt` (or `main.part.txt`) and every
@@ -49,15 +57,20 @@ of these is in `unconverted[]` with its reason.
 ## Rules
 - Native forms only. Never build the design with `send_code_to_revit`, a DirectShape, or an
   STL / SAT / STEP import: that is a hard lump the user cannot edit (the server refuses it).
-- Changing a family that is already in the project: `famigen_patch_family` on its last
-  `proposal_id` (or import again with `values`), then `famigen_create_family` with the SAME
+- A shape edit of a family already in the project: `famigen_patch_family` on its last
+  `proposal_id`, then `famigen_create_family` (`load_into_project: true`) with the SAME
   family name. It is loaded over the old one, so every placed instance updates.
 - Never resend the family JSON: every edit is a `famigen_patch_family` on the `proposal_id`.
-- Another size (e.g. "make it 700 wide") = call `famigen_import_3d_build` again with
-  `values: {"<design parameter>": 700}`. The design text is the parametric model, so the new
-  family is exact. Do not stretch the old one by hand.
+- Another size (e.g. "make it 700 wide") = `proposal_id` + `values: {"<design parameter>": 700}`
+  on `famigen_build_3d_design` (or `famigen_import_3d_build`), without `files`. The design
+  text is the parametric model, so the new family is exact. Do not stretch the old one by
+  hand. Edits made with `famigen_patch_family` are not carried into a re-conversion
+  (`patches_dropped`): apply them again.
 - Parameters must be complete: the category sizes, the design's own parameters, one material
   parameter per material (added by the builder), Description / Model / Manufacturer / Type
   Comments / URL. If `parameters.all` misses something the user asked for, add it with
   `famigen_patch_family`.
+- An answer with `still_running` means Revit is still building (many parts take minutes): do
+  NOT call again. Wait, then check the saved file or the family in the project.
+- `skipped` in the build answer = forms Revit refused (often a rim fillet): tell the user.
 - Never say the family was created until `famigen_create_family` returned success.

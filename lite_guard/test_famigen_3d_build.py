@@ -28,7 +28,7 @@ from FamilyGen import partdown_import as pi                      # noqa: E402
 from FamilyGen.preview_mesh import build_preview                 # noqa: E402
 from FamilyGen.proposals import ProposalStore                    # noqa: E402
 from Intelligence.family_schema import validate_family_schema    # noqa: E402
-from core import tool_specs                                      # noqa: E402
+from core import jsonsafe, tool_specs                            # noqa: E402
 
 FAILURES = []
 
@@ -214,6 +214,84 @@ check('model untouched', out.get('model_changed') is False)
 off = tool_specs.run('famigen_import_3d_build', None,
                      {'files': TABLE, 'expect_size_mm': [500, 400, 572]})
 check('a wrong size is flagged', off['size_check']['match'] is False)
+
+print('[again from the stored design: no text resent]')
+check('the proposal keeps the design text', record['design']['files'] == TABLE
+      and 'values' not in record['design']['args'])
+check('ready: nothing to decide', out.get('ready') is True and off.get('ready') is False)
+names = tool_specs.run('famigen_import_3d_build', None,
+                       {'files': TABLE, 'values': {'no such': 1}})['design_parameters']
+first = out['size_mm']
+again = tool_specs.run('famigen_import_3d_build', None,
+                       {'proposal_id': out['proposal_id'], 'values': {names[0]: 1234}})
+check('converted again by proposal_id + values', again.get('success')
+      and again['proposal_id'] != out['proposal_id']
+      and again['values'] == {names[0]: 1234}, again)
+check('the short answer: no summary, no parameters, no empty lists',
+      not [k for k in ('summary', 'parameters', 'parameter_effects', 'unconverted',
+                       'void_conflicts', 'notes') if k in again]
+      and len(jsonsafe.dumps(again)) < len(jsonsafe.dumps(out)) // 2, sorted(again))
+third = tool_specs.run('famigen_import_3d_build', None, {'proposal_id': again['proposal_id']})
+check('values stay for the next re-import', third.get('values') == {names[0]: 1234}
+      and third.get('size_mm') == again.get('size_mm'), third)
+check('files win over proposal_id', 'summary' in tool_specs.run(
+    'famigen_import_3d_build', None, {'files': TABLE, 'proposal_id': out['proposal_id']}))
+bare = ProposalStore().save(record['schema'])
+check('a proposal without a design asks for files',
+      'Pass files' in tool_specs.run('famigen_import_3d_build', None,
+                                     {'proposal_id': bare}).get('error', ''))
+carried = ProposalStore().save(record['schema'], design=dict(record['design'], patched=True))
+check('a patched proposal says its edits are not carried', 'patches_dropped' in tool_specs.run(
+    'famigen_import_3d_build', None, {'proposal_id': carried}))
+
+print('[famigen_build_3d_design: one call]')
+import types                                                     # noqa: E402
+import FamilyGen                                                 # noqa: E402
+from core.tools import families as F                             # noqa: E402
+BUILT = []
+
+
+class _BuildError(Exception):
+    pass
+
+
+def _create_family(app, family, folder, project_doc=None, load_into_project=False):
+    BUILT.append((family['family_name'], load_into_project))
+    path = os.path.join(tempfile.gettempdir(), 't3lab_build_test.rfa')
+    io.open(path, 'w').close()
+    return {'saved_path': path, 'built': 3, 'total': 3, 'loaded': load_into_project,
+            'replaced': False, 'skipped': [], 'warnings': []}
+
+
+fake = types.ModuleType('FamilyGen.builder')
+fake.create_family, fake.FamilyBuildError = _create_family, _BuildError
+fake.default_output_folder = tempfile.gettempdir
+sys.modules['FamilyGen.builder'] = FamilyGen.builder = fake
+F._family_in = lambda doc, name: True
+DOC = types.SimpleNamespace(Application=None, IsFamilyDocument=False)
+spec = tool_specs.get('famigen_build_3d_design')
+check('a write tool with a dry run that checks itself',
+      spec.effect == 'write' and spec.needs_doc and 'dry_run' in spec.properties
+      and spec.verify == ('self',) and not spec.problems(), spec.problems())
+dry = tool_specs.run('famigen_build_3d_design', DOC, {'files': TABLE, 'dry_run': True})
+check('dry run builds nothing', dry.get('built') is False and not BUILT and dry.get('proposal_id'))
+done = tool_specs.run('famigen_build_3d_design', DOC, {'files': TABLE})
+check('a clean design is built and loaded', done.get('success') and done.get('built')
+      and done.get('loaded_into_project') and BUILT == [(record['schema']['family_name'], True)],
+      done)
+check('the answer is short', len(jsonsafe.dumps(done)) < 1200, len(jsonsafe.dumps(done)))
+del BUILT[:]
+held = tool_specs.run('famigen_build_3d_design', DOC,
+                      {'files': TABLE, 'expect_size_mm': [500, 400, 572]})
+check('a design that needs a decision is not built', held.get('built') is False and not BUILT
+      and held.get('proposal_id') and 'famigen_patch_family' in held['next'], held.get('next'))
+update = tool_specs.run('famigen_build_3d_design', DOC,
+                        {'proposal_id': done['proposal_id'], 'values': {names[0]: 1234}})
+check('an update needs no text and keeps the family name', update.get('built')
+      and BUILT == [(record['schema']['family_name'], True)], update)
+F._family_in = lambda doc, name: False
+check('a family that did not reach the project is reported',
+      tool_specs.run('famigen_build_3d_design', DOC, {'files': TABLE}).get('not_in_model_after'))
 check('bad input -> friendly error',
       'error' in tool_specs.run('famigen_import_3d_build', None, {'files': 'x'})
       and 'error' in tool_specs.run('famigen_import_3d_build', None, {'files': {'a.txt': 'x'}}))

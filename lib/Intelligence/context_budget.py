@@ -36,16 +36,15 @@ left almost nothing free on a general turn and overflowed it, while 15% of a
 History is never thrown away: whatever no longer fits the budget is folded
 into the rolling summary (Intelligence.conversation), the same idea as
 Claude's own auto-compaction. The verbatim part is capped at
-COMPACT_AT_TOKENS (150k, the default trigger of Anthropic's server-side
-compaction) because re-sending a 400k-token transcript every turn costs real
-money for no gain — older turns survive in the summary and through
-search_past_chats. Overrides per machine:
+COMPACT_AT_TOKENS (40k) because the whole verbatim part is re-sent on every
+model call and costs real money — older turns survive in the summary and
+through search_past_chats. Overrides per machine:
 
     T3LAB_CONTEXT_WINDOW   force the window (tokens), e.g. for a local model
                            loaded with a larger context than the default
     T3LAB_HISTORY_BUDGET   force the verbatim-history budget (tokens);
                            0 or "none" = everything the window has left
-                           (no 150k compaction ceiling)
+                           (no 40k compaction ceiling)
 
 Pure Python — no Revit, no WPF, no network. CPython 3 / IronPython 2.7.
 
@@ -115,7 +114,7 @@ MEMORY_SHARE         = 0.03
 PAST_CHATS_SHARE     = 0.03
 
 # Verbatim history above this folds into the summary (see module doc).
-COMPACT_AT_TOKENS    = 150000
+COMPACT_AT_TOKENS    = 40000
 # Always offered, even when the window is "full": fit_messages keeps the
 # newest message regardless, and the summary carries the rest.
 MIN_HISTORY_TOKENS   = 1500

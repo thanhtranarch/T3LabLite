@@ -46,7 +46,7 @@ _PREF_QUALITY = ("opus", "fable", "sonnet", "haiku")   # Opus-parity mode
 # live from /v1/models, so try adaptive first, fall back when the API rejects it, and
 # cache the outcome per model.
 _THINK_BUDGET = 3000
-_THINK_EFFORT = "high"
+_THINK_EFFORT = "medium"   # default; chat_agent(effort=) raises it for code-writing turns
 _THINK_BETA   = "interleaved-thinking-2025-05-14"   # legacy-mode only; GA (no header needed) on 4.6+ adaptive thinking
 
 # Floor for every agent turn: a cloud answer (multi-step summary, table,
@@ -299,6 +299,15 @@ class ClaudeProvider(BaseLLMProvider):
 
     def _turn_or_user_model(self):
         return self.get_turn_model() or self._user_model()
+
+    def tool_search_available(self):
+        """False once the API rejected deferred loading for the model an agent
+        turn would use now."""
+        if not self._tool_search_mode:
+            return True
+        model = (self._turn_or_user_model()
+                 or self._default_model(prefer_vision=True))
+        return self._tool_search_mode.get(model) != "off"
 
     @staticmethod
     def _quality_mode():
@@ -577,7 +586,8 @@ class ClaudeProvider(BaseLLMProvider):
         return "mcp" in u"{}".format(ex).lower()
 
     def _agent_payload(self, model, system_prompt, messages, tools, max_tokens,
-                       stream, thinking_mode=None, context_edit=False):
+                       stream, thinking_mode=None, context_edit=False,
+                       effort=None):
         """Build a Messages API payload with prompt caching on system + tools
         AND on the conversation prefix.
 
@@ -615,7 +625,7 @@ class ClaudeProvider(BaseLLMProvider):
                 payload["tools"] = list(payload.get("tools") or []) + toolsets
         if thinking_mode == "adaptive":
             payload["thinking"]      = {"type": "adaptive"}
-            payload["output_config"] = {"effort": _THINK_EFFORT}
+            payload["output_config"] = {"effort": effort or _THINK_EFFORT}
         elif thinking_mode == "legacy":
             # budget must stay below max_tokens — raise the cap so the final
             # answer never gets squeezed out by the reasoning budget.
@@ -716,6 +726,7 @@ class ClaudeProvider(BaseLLMProvider):
         if not HAS_HTTP:
             return self._fail_no_http("chat_agent()")
         cancel = kwargs.get("cancel")
+        effort = kwargs.get("effort")
         api_key = self._get_api_key()
         if not api_key:
             return self._fail_no_key("chat_agent()")
@@ -874,7 +885,8 @@ class ClaudeProvider(BaseLLMProvider):
             payload = self._agent_payload(model, system_prompt, messages, tools,
                                           max_tokens, stream=True,
                                           thinking_mode=thinking_mode,
-                                          context_edit=self._context_edit_on(model))
+                                          context_edit=self._context_edit_on(model),
+                                          effort=effort)
             http_post_stream(CLAUDE_API_URL, payload, _headers(thinking_mode),
                              _on_line, timeout_ms=_AGENT_TIMEOUT_MS, cancel=cancel)
             return bool(state["blocks"]) or state["stop_reason"] is not None
@@ -918,7 +930,8 @@ class ClaudeProvider(BaseLLMProvider):
                 try:
                     payload = self._agent_payload(model, system_prompt, messages,
                                                   tools, max_tokens, stream=True,
-                                                  thinking_mode=thinking_mode)
+                                                  thinking_mode=thinking_mode,
+                                                  effort=effort)
                     http_post_stream(CLAUDE_API_URL, payload, _headers(thinking_mode),
                                      _on_line, timeout_ms=_AGENT_TIMEOUT_MS, cancel=cancel)
                     streamed_ok = (bool(state["blocks"])
@@ -937,7 +950,8 @@ class ClaudeProvider(BaseLLMProvider):
                 try:
                     payload = self._agent_payload(model, system_prompt, messages,
                                                   tools, max_tokens, stream=True,
-                                                  thinking_mode=thinking_mode)
+                                                  thinking_mode=thinking_mode,
+                                                  effort=effort)
                     http_post_stream(CLAUDE_API_URL, payload, _headers(thinking_mode),
                                      _on_line, timeout_ms=_AGENT_TIMEOUT_MS, cancel=cancel)
                     streamed_ok = (bool(state["blocks"])
@@ -974,7 +988,8 @@ class ClaudeProvider(BaseLLMProvider):
             payload    = self._agent_payload(model, system_prompt, messages, tools,
                                              max_tokens, stream=False,
                                              thinking_mode=mode,
-                                             context_edit=self._context_edit_on(model))
+                                             context_edit=self._context_edit_on(model),
+                                             effort=effort)
             resp_text  = http_post(CLAUDE_API_URL, payload, _headers(mode),
                                    timeout_ms=_AGENT_TIMEOUT_MS, cancel=cancel)
             api_result = json.loads(resp_text)

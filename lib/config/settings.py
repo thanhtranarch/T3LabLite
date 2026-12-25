@@ -578,6 +578,16 @@ class T3LabAISettings(object):
     def set_tool_search_enabled(self, enabled):
         return self.set_agent_option('tool_search', bool(enabled))
 
+    def is_lean_tools_enabled(self):
+        """Cloud without deferred loading: send the short tool list, the rest
+        through find_tools. Default on."""
+        return bool(self._settings.get('agents', {}).get('lean_tools', True))
+
+    def is_lean_tools_local_enabled(self):
+        """Same for Ollama / LM Studio. Default off: small models may pick
+        worse through search (check with dev/eval_tool_choice.py first)."""
+        return bool(self._settings.get('agents', {}).get('lean_tools_local', False))
+
     def is_compact_tool_results_enabled(self):
         """Within one agent turn, old tool results are folded away so a
         20-iteration turn does not carry twenty element dumps. Claude does

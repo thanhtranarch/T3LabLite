@@ -651,13 +651,14 @@ class AgentLoop(object):
                  max_iterations=10, max_tokens=1500, time_budget_sec=240,
                  turn_timer=None, execute_tools_batch=None,
                  is_write_tool=None, result_chars=None, spill_result=None,
-                 compact_results=False):
+                 compact_results=False, effort=None):
+        self._effort         = effort      # thinking effort; Claude only
         self._provider       = provider
         self._execute_tool   = execute_tool
         self._tools          = tools
         # Client-side folding (_fold_old_tool_results); off for Claude.
         self._compact        = bool(compact_results)
-        # Per-result cap (cloud 32k, local 4k) + full-copy seam (_result_to_json).
+        # Per-result cap (cloud 12k, local 4k) + full-copy seam (_result_to_json).
         self._result_chars   = int(result_chars or _MAX_RESULT_CHARS)
         self._spill          = spill_result
         # Optional read-batching seam; engages only when both are supplied.
@@ -711,6 +712,8 @@ class AgentLoop(object):
         the run's CancelToken; a watchdog cancels it when the time budget runs
         out mid-request (the request timeout alone is 600 s)."""
         kwargs = {"on_delta": on_delta, "max_tokens": self._max_tokens}
+        if self._effort:
+            kwargs["effort"] = self._effort
         watchdog = None
         if getattr(self._provider, "SUPPORTS_CANCEL", False):
             kwargs["cancel"] = self._cancel_token

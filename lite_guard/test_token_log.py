@@ -129,6 +129,8 @@ class TokenLogTests(unittest.TestCase):
         env = dialog()
         self.assertEqual(env['TokenRow'](row).total, '1.1k')
         self.assertIn('about $0.12', env['tokens_line'](data))
+        self.assertEqual(row['cached'], 900)
+        self.assertIn('900 of SENT read from cache', env['tokens_line'](data))
 
     def test_rows_in_mcp_control(self):
         T.note('claude-code', 'CLI', 'call', 'x', sent=500, got=12000)

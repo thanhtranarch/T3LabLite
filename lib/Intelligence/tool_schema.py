@@ -288,18 +288,43 @@ CLOUD_ESSENTIAL_TOOL_NAMES = frozenset([
 TOOL_SEARCH_BLOCK = {"type": "tool_search_tool_bm25_20251119",
                      "name": "tool_search_tool_bm25"}
 
-# One STATIC sentence appended to the system prompt when deferral is on, so
-# the model knows what the catalog covers and searches instead of guessing.
-TOOL_CATEGORIES_LINE = (
-    u"## Finding tools\n"
-    u"Only a few tools are loaded up front. Search with tool_search_tool_bm25 "
-    u"(natural-language query) for the rest: views, sheets, schedules and view "
+_TOOL_CATEGORIES = (
+    u"views, sheets, schedules and view "
     u"templates; parameters and project parameters; families, materials and "
     u"styles; links, worksets and documents; grids, levels, rooms, walls, "
     u"framing and other geometry; tags, dimensions and annotations; exports "
     u"(PDF, DWG, IFC/NWC, images); QA checks, warnings and point clouds; "
     u"running IronPython code in Revit. Search once per task, then call the "
     u"tools it returns.")
+
+# One STATIC sentence appended to the system prompt when deferral is on, so
+# the model knows what the catalog covers and searches instead of guessing.
+TOOL_CATEGORIES_LINE = (
+    u"## Finding tools\n"
+    u"Only a few tools are loaded up front. Search with tool_search_tool_bm25 "
+    u"(natural-language query) for the rest: " + _TOOL_CATEGORIES)
+
+# Same for the lean list (no server-side tool search): static, so the system
+# prompt still caches.
+LEAN_TOOLS_LINE = (
+    u"## Finding tools\n"
+    u"Only the most used tools are loaded. For anything not loaded, call "
+    u"find_tools with a natural-language query: " + _TOOL_CATEGORIES)
+
+
+def lean_tool_names():
+    """Loaded up front for providers without deferred loading; the rest
+    comes through find_tools."""
+    try:
+        # By name on purpose: the bridge is CPython-only and only the Assistant
+        # calls this; a static import would pull it into audit_ipy_compat.
+        import importlib
+        CORE_TOOLS = importlib.import_module('core.bridge').CORE_TOOLS
+    except Exception:
+        return CLOUD_ESSENTIAL_TOOL_NAMES
+    # send_code_to_revit stays a search away, as in the deferred list.
+    return (frozenset(CORE_TOOLS) | CLOUD_ESSENTIAL_TOOL_NAMES) - frozenset(
+        ["send_code_to_revit"])
 
 # Fewer tools than this (a restricted specialist) are sent plain: searching
 # a dozen schemas costs more turns than it saves.

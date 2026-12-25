@@ -160,6 +160,9 @@ class AuditTail(object):
             'task': rec.get('task'), 'document': rec.get('doc_title') or '',
             'port': rec.get('revit_port'), 'pid': rec.get('revit_pid'),
             'purpose': _purpose(rec.get('args_preview')),
+            # No agent, no session: the bridge looking at a window, nobody's work.
+            'own': not (rec.get('agent') or rec.get('session')
+                        or rec.get('source') == 'assistant'),
             'added': numbers[0], 'modified': numbers[1], 'deleted': numbers[2],
             'exec_ms': rec.get('exec_ms') or 0,
             'error': '{}'.format(rec.get('error') or '')[:200]})
@@ -244,6 +247,7 @@ def model_board(revit, calls, tasks, approvals):
             key = (port, (windows.get(port) or {}).get('active_document') or '')
         return agent(model(*key), name)
 
+    calls = [c for c in calls if not c.get('own')]
     with_model = [c for c in calls if c['document']]
     seen = set((window_of(c), faces.agent_key(c['agent']) or 'mcp-client') for c in with_model)
     for call in calls:
@@ -319,8 +323,9 @@ def model_board(revit, calls, tasks, approvals):
         entry['agents'] = rows
         entry['state'] = min([r['state'] for r in rows] or ['idle'], key=RANK.get)
         out.append(entry)
-    out.sort(key=lambda e: (not e['window'], RANK[e['state']], -e['at'], e['port'] or 0,
-                            e['model']))
+    # Who works or waits first; then the latest call (an old failure is not news).
+    out.sort(key=lambda e: (not e['window'], min(RANK[e['state']], RANK['failed']), -e['at'],
+                            e['port'] or 0, e['model']))
     return out
 
 

@@ -59,6 +59,10 @@ trong Revit**: mới chạy với dữ liệu mẫu trong trình duyệt và v�
 - `/health` không nói lời gọi đang chạy hay kế hoạch thuộc model nào: cả hai được xếp vào model của lời gọi
   cuối của agent đó trong cửa sổ, chưa có thì vào model đang active.
 - Lời gọi không thuộc model nào (liệt kê cửa sổ…) chỉ được tính khi agent chưa có model nào trong cửa sổ đó.
+- Chạy thật 2026-12-25 trên 4 cửa sổ Revit 2026.5 (server bản cũ, chưa có `plans` / `documents`): lời gọi ở hai
+  file hiện đúng cửa sổ trong vài giây. Sửa sau lần chạy đó: lời gọi không có agent lẫn session (bridge tự dò
+  `list_open_documents`) không tính là việc của ai; lỗi cũ không còn đứng trên việc mới; model không có lời gọi
+  nào hơn một giờ gập vào một mục. Kế hoạch từng bước và model đang mở **chưa** thử với server mới.
 - Server T3Lab bản cũ chưa gửi `plans` / `documents`: thẻ vẫn hiện từ audit log, không có các bước.
 
 ## Bảng task: `t3lab_tasks` (`lib/core/task_board.py`)

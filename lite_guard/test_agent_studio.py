@@ -129,6 +129,9 @@ class StateTests(Case):
                         doc_title='STR', error='Read-only'))
         self.log(record('codex', 'x', revit_port=2, revit_pid=22, doc_title='TWR'))
         self.log(record('codex', 'x', revit_port=1, revit_pid=99, doc_title='GONE'))  # port reused
+        self.log(json.dumps({'event': 'call', 'ts': '2026-12-23T06:00:00.000Z', 'status': 'ok',
+                             'tool': 'list_open_documents', 'source': 'external',
+                             'revit_port': 1, 'revit_pid': 11, 'doc_title': 'PROBED'}) + '\n')
         self.studio.probe()
         board = self.studio.state()['board']
         rows = dict(((e['port'], e['model']), e) for e in board)

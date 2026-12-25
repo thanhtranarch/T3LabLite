@@ -520,9 +520,10 @@ function agentRow(a,k){const d=el('div','task'),m=el('div','m'),l=a.last;d.style
 function modelCard(e){const k=(e.port||'gone')+'|'+e.model+'|',d=el('div','mdl');
  d.append(put1(el('div','mh'),el('b','',e.model||'No model open'),bst(e.state)),el('p','ms',[e.window?'Revit '+(e.revit||'')+' · window '+e.port:'Revit window closed',e.active?'active':e.open===false?'model closed':'',e.at?'last call '+ago(st.now-e.at):''].filter(Boolean).join(' · ')));
  d.lastChild.previousSibling.firstChild.title=e.model;d.append(...(e.agents.length?e.agents.map(a=>agentRow(a,k)):[el('p','ms','No agent has worked here.')]));return d}
-function boardRows(){const b=st.board||[],live=b.filter(e=>e.window),gone=b.filter(e=>!e.window);
+function boardRows(){const b=st.board||[],busy=e=>e.state!=='idle'&&e.state!=='failed'||st.now-e.at<3600,live=b.filter(e=>e.window&&(busy(e)||!e.at)),quiet=b.filter(e=>e.window&&e.at&&!busy(e)),gone=b.filter(e=>!e.window);
  if(!b.length)return[none('agent','No Revit window found','Open a model in Revit with T3Lab MCP running. Every window and model shows here.')];
- const out=live.map(modelCard);if(!live.length)out.push(none('agent','No Revit window open','What agents did in closed windows is below.'));
+ const out=live.map(modelCard);if(!live.length&&!quiet.length)out.push(none('agent','No Revit window open','What agents did in closed windows is below.'));
+ if(quiet.length){const x=el('details');x.dataset.k='quiet';x.append(el('summary','','No call for over an hour ('+many(quiet.length,'model')+')'),...quiet.map(modelCard));out.push(x)}
  if(gone.length){const x=el('details');x.dataset.k='gone';x.append(el('summary','','Closed Revit windows ('+many(gone.length,'model')+')'),...gone.map(modelCard));out.push(x)}return out}
 /* ── agents: click one, and its card lets you change the colour ── */
 let colT;const saveColors=()=>{clearTimeout(colT);colT=setTimeout(async()=>{const sent={...mine};await act('colors',{colors:sent});await poll();for(const k in sent)if(mine[k]===sent[k])delete mine[k];paint();draw()},400)};

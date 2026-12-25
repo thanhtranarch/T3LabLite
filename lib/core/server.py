@@ -56,6 +56,27 @@ ENGINE_LABEL = '{} {}.{}'.format('IronPython' if _IS_IRONPYTHON else 'CPython',
                                  sys.version_info[0], sys.version_info[1])
 
 
+def _open_documents(uiapp):
+    """{'documents': [titles of the open models], 'active_document': title} or {}.
+
+    Revit main thread only. For the one board of Agent Studio (/health)."""
+    out = {}
+    try:
+        titles = []
+        for doc in uiapp.Application.Documents:
+            try:
+                if not doc.IsLinked:
+                    titles.append(u'{}'.format(doc.Title))
+            except Exception:
+                pass
+        out['documents'] = titles[:40]
+        active = uiapp.ActiveUIDocument
+        out['active_document'] = u'{}'.format(active.Document.Title) if active is not None else u''
+    except Exception:
+        pass
+    return out
+
+
 def _anchor_key():
     """AppDomain key for THIS Python runtime's singleton.
 
@@ -406,6 +427,7 @@ try:
             # it too.
             try:
                 self.server._cached_uiapp = app
+                self.server._open_docs = _open_documents(app)
             except Exception:
                 pass
             # Usage rows are built on the HTTP threads, which may not touch
@@ -673,15 +695,19 @@ class MCPRequestHandler(BaseHTTPRequestHandler):
             # Control, running in another engine, report what actually
             # serves the port.
             owner = getattr(self.server, 'mcp_server', None)
-            self._send_json({'status': 'ok', 'pid': os.getpid(),
-                             'port': self.server.server_port,
-                             'engine': ENGINE_LABEL,
-                             'tools': len(getattr(owner, '_tools', None) or {}),
-                             # tools/call honours a revit_document pin; the
-                             # _BACKGROUND_DOC_TOOLS also run on a pinned model
-                             # that is open but not active.
-                             'features': ['expect_document', 'background_document'],
-                             'queue': _CONDUCTOR.summary()})
+            health = {'status': 'ok', 'pid': os.getpid(),
+                      'port': self.server.server_port,
+                      'engine': ENGINE_LABEL,
+                      'tools': len(getattr(owner, '_tools', None) or {}),
+                      # tools/call honours a revit_document pin; the
+                      # _BACKGROUND_DOC_TOOLS also run on a pinned model
+                      # that is open but not active.
+                      'features': ['expect_document', 'background_document'],
+                      'queue': _CONDUCTOR.summary()}
+            # The one board of Agent Studio: models as of the last call, each agent's plan.
+            health.update(getattr(owner, '_open_docs', None) or {})
+            health['plans'] = agent_cursors.plans_view()
+            self._send_json(health)
 
         elif path == '/':
             self._send_json({
@@ -12180,6 +12206,13 @@ class T3LabAIServer(object):
         # via ensure_external_event() on the pushbutton UI thread.
         if HAS_REVIT_UI and not self._external_event:
             self.ensure_external_event()
+        # Off the main thread, the first Execute fills this in instead.
+        try:
+            uiapp = self._get_uiapp()
+            if uiapp is not None:
+                self._open_docs = _open_documents(uiapp)
+        except Exception:
+            pass
 
         # NOTE: this server does NOT use pyRevit Routes. Earlier builds
         # activated the Routes server here and wrote its port into the

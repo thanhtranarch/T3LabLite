@@ -34,6 +34,33 @@ tự tắt sau 10 phút không có trang nào mở. Không tải gì từ intern
 Agent đang tự suy nghĩ thì T3Lab không biết: trang ghi "On task 3" hoặc "Free", không đoán.
 Server T3Lab bản cũ chưa gửi `waiting_agents` thì hàng chờ không hiện tên.
 
+## Trang Agents: một bảng cho mọi cửa sổ Revit (`agent_studio.model_board`)
+
+Chủ extension yêu cầu 2026-12-25: thanh Agent Cursors nằm trong từng cửa sổ Revit và chỉ biết việc của
+cửa sổ đó, nên làm trên nhiều file thì khó theo dõi. Trang **Agents** gom tất cả: mỗi model một thẻ
+(tên, Revit nào, cửa sổ nào), trong đó từng agent có trạng thái, lời gọi đang chạy hoặc lời gọi cuối,
+số lời gọi / lỗi / thay đổi, kế hoạch `t3lab_narrate` với từng bước Done / Now / Next, và task của bảng
+task mà nó làm ở model đó. Studio tự mở trang này khi có từ hai model đang có agent. **NEEDS VERIFICATION
+trong Revit**: mới chạy với dữ liệu mẫu trong trình duyệt và với audit log thật.
+
+| Hiện | Nguồn |
+|---|---|
+| Model nào, cửa sổ nào, lời gọi, lỗi, thay đổi, task | audit log: `doc_title`, `revit_port`, `revit_pid`, `task` |
+| Working / Waiting for Revit | `/health.queue` của từng cửa sổ |
+| Kế hoạch và bước hiện tại | `/health.plans` (`agent_cursors.plans_view`) |
+| Model đang mở mà chưa agent nào đụng tới | `/health.documents`, `active_document`: ghi lúc server chạy và ở mỗi lời gọi |
+| Needs you | approval đang chờ |
+
+- Dòng đầu của thẻ agent nói nó đang làm gì bằng chữ: bước hiện tại của kế hoạch (`Step 3 of 4: …`), không có
+  thì task đang `working` của bảng task, không có nữa thì `purpose` của lời gọi `send_code_to_revit` cuối.
+  Agent không gọi `t3lab_narrate` thì chỉ có tên tool: T3Lab không đoán.
+- Một model = (cổng của cửa sổ, tên file). Cổng được dùng lại, nên lời gọi chỉ tính cho cửa sổ đang mở khi
+  cùng `pid`; còn lại nằm trong nhóm **Closed Revit windows**.
+- `/health` không nói lời gọi đang chạy hay kế hoạch thuộc model nào: cả hai được xếp vào model của lời gọi
+  cuối của agent đó trong cửa sổ, chưa có thì vào model đang active.
+- Lời gọi không thuộc model nào (liệt kê cửa sổ…) chỉ được tính khi agent chưa có model nào trong cửa sổ đó.
+- Server T3Lab bản cũ chưa gửi `plans` / `documents`: thẻ vẫn hiện từ audit log, không có các bước.
+
 ## Bảng task: `t3lab_tasks` (`lib/core/task_board.py`)
 
 | action | Việc |

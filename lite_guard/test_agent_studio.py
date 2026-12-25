@@ -112,6 +112,74 @@ class StateTests(Case):
                          ('mcp-client', 'bad'))
         self.assertEqual(state['writes'], 1)
 
+    def test_one_board_for_every_window_and_model(self):
+        self.health = {
+            1: {'revit': '2026', 'pid': 11, 'documents': ['ARC', 'STR', 'SITE'],
+                'active_document': 'ARC',
+                'plans': {'claude-desktop': {'goal': 'Walls', 'tasks': ['Read', 'Place', 'Check'],
+                                             'step': 2}},
+                'queue': {'busy': True, 'agent': 'claude-desktop', 'tool': 'create_walls',
+                          'running_s': 4, 'waiting_agents': ['codex']}},
+            2: {'revit': '2023', 'pid': 22, 'queue': {'busy': False}}}
+        task = self.board.add('you', [{'title': 'Level 8 walls', 'who': 'claude-desktop'}])[0]
+        self.log(record('claude-desktop', 'list_levels', revit_port=1, revit_pid=11,
+                        doc_title='ARC', task=task['id'], changes={'added': 3}))
+        self.log(record('claude-desktop', 'list_revit_instances', revit_port=1, revit_pid=11))
+        self.log(record('codex', 'set_parameter', 'error', revit_port=1, revit_pid=11,
+                        doc_title='STR', error='Read-only'))
+        self.log(record('codex', 'x', revit_port=2, revit_pid=22, doc_title='TWR'))
+        self.log(record('codex', 'x', revit_port=1, revit_pid=99, doc_title='GONE'))  # port reused
+        self.studio.probe()
+        board = self.studio.state()['board']
+        rows = dict(((e['port'], e['model']), e) for e in board)
+        self.assertEqual(set(rows), {(1, 'ARC'), (1, 'STR'), (1, 'SITE'), (2, 'TWR'), (None, 'GONE')})
+        arc = rows[(1, 'ARC')]
+        self.assertEqual((arc['state'], arc['active'], arc['open'], arc['revit']),
+                         ('running', True, True, '2026'))
+        claude = arc['agents'][0]
+        self.assertEqual((claude['id'], claude['state'], claude['tool'], claude['calls'],
+                          claude['changes']), ('claude-desktop', 'running', 'create_walls', 1, 3))
+        self.assertEqual([s['state'] for s in claude['steps']], ['done', 'now', 'next'])
+        self.assertEqual(claude['goal'], 'Walls')
+        self.assertEqual(claude['now'], 'Step 2 of 3: Place')       # in words, first on its card
+        self.assertEqual(claude['tasks'], [{'id': task['id'], 'title': 'Level 8 walls',
+                                            'status': 'todo'}])
+        codex = rows[(1, 'STR')]['agents'][0]
+        self.assertEqual((codex['state'], codex['failed'], codex['last']['error']),
+                         ('waiting', 1, 'Read-only'))
+        self.assertEqual(rows[(1, 'SITE')]['agents'], [])
+        self.assertEqual(rows[(2, 'TWR')]['open'], None)        # an older server names no models
+        self.assertFalse(rows[(None, 'GONE')]['window'])
+        self.assertEqual(board[0], arc)                         # who works comes first
+        self.assertEqual(board[-1]['model'], 'GONE')            # closed windows last
+
+    def test_board_of_a_window_without_a_model(self):
+        self.health = {1: {'revit': '2026', 'queue': {'busy': False}}}
+        self.log(record('codex', 'list_revit_instances', 'error', revit_port=1))
+        self.studio.probe()
+        entry, = self.studio.state()['board']
+        self.assertEqual((entry['model'], entry['state']), ('', 'failed'))
+        self.assertEqual(entry['agents'][0]['now'], '')
+        self.assertEqual(A._purpose('{"code": "x", "purpose": "Tag the \\"A\\" doors on L2", "re'),
+                         'Tag the "A" doors on L2')
+        self.assertEqual(A._purpose('{"code": "purpose"'), '')
+        self.approvals = [{'approval_id': 'a', 'agent': 'codex', 'tool': 'delete_elements'}]
+        self.log(record('codex', 'x', revit_port=1, doc_title='ARC'))
+        board = self.studio.state()['board']
+        self.assertEqual([(e['model'], e['state']) for e in board], [('ARC', 'approval')])
+
+    def test_revit_reports_plans_and_open_models(self):
+        with open(os.path.join(LIB, 'core', 'server.py'), encoding='utf-8') as f:
+            server = f.read()
+        health = server[server.index("if path == '/health':"):][:1600]
+        self.assertIn("health['plans'] = agent_cursors.plans_view()", health)
+        self.assertIn("getattr(owner, '_open_docs', None)", health)
+        self.assertEqual(server.count('_open_docs = _open_documents('), 2)   # start + each call
+        with open(os.path.join(LIB, 'core', 'agent_studio.html'), encoding='utf-8') as f:
+            page = f.read()
+        self.assertIn("block('board',[st.board,", page)
+        self.assertIn('id="s_board"', page)
+
     def test_hub_reads(self):
         A.note_read('codex', self.dir, lambda: self.now)
         self.assertEqual(self.agent('codex')['state'], 'away')      # no Studio: nothing kept

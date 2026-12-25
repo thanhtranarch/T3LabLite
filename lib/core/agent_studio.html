@@ -72,7 +72,10 @@ select:hover,input[type=text]:hover,textarea:hover{background:var(--hover)}
 .task{background:color-mix(in srgb,var(--c) 14%,var(--surface))}
 .need{background:var(--warn-fill)}.need p{margin:0 0 8px}.need>div{display:flex;gap:8px}.need ul{margin:0 0 8px;padding-left:16px;font-size:12px}.need input{margin-bottom:8px;background:var(--surface)}
 .task .t{display:grid;grid-template-columns:24px minmax(0,1fr) auto;gap:8px;align-items:center}.task .t b{font-weight:600}
-.st{font-size:11px;font-weight:600;white-space:nowrap;border-radius:4px;padding:2px 6px;background:var(--surface);color:var(--text2)}.st.working{background:var(--ink);color:var(--on-ink)}.st.done{color:var(--ok);background:var(--ok-fill)}.st.failed{color:var(--bad);background:var(--bad-fill)}
+.st{font-size:11px;font-weight:600;white-space:nowrap;border-radius:4px;padding:2px 6px;background:var(--surface);color:var(--text2)}.st.working{background:var(--ink);color:var(--on-ink)}.st.done{color:var(--ok);background:var(--ok-fill)}.st.failed{color:var(--bad);background:var(--bad-fill)}.st.ask{color:var(--warn);background:var(--warn-fill)}
+.mdl{margin:0 0 16px}.mdl .mh{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;margin:16px 0 0}.mdl .mh b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ms{font-size:12px;color:var(--mute);margin:4px 0 8px}.goal{margin:4px 0 0 32px;font-size:12px;color:var(--text2);overflow-wrap:anywhere}.nowl{margin:8px 0 0 32px;font-weight:600;overflow-wrap:anywhere}
+.steps{list-style:none;margin:8px 0 0 32px;padding:0;font-size:12px;display:grid;gap:4px}.steps li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center}.steps li.done span:first-child{color:var(--mute)}.steps li.now span:first-child{font-weight:600}
 .task .m{display:flex;gap:8px;align-items:center;margin:8px 0 0 32px;font-size:12px;color:var(--text2);flex-wrap:wrap}.task .m select{background:var(--surface);width:auto;flex:0 1 130px}
 .task details{margin-left:32px}
 .text{white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto}
@@ -107,6 +110,7 @@ summary{cursor:pointer;font-size:12px;color:var(--text2);padding:4px 0}#done{mar
 <aside><div class="head"><h2 id="p_t"></h2><p id="p_s"></p></div>
 <section id="s_tasks"><div id="needs"></div><div id="call"></div><div id="tasks"></div><div id="done"></div></section>
 <form class="foot" id="f" data-p="tasks"><input type="text" id="f_t" maxlength="120" placeholder="Add a task" aria-label="New task"><textarea id="f_d" maxlength="2000" rows="2" placeholder="Details (optional)" aria-label="Details"></textarea><div class="two"><select id="f_a" aria-label="Who does it"></select><select id="f_after" aria-label="When it can start"></select></div><div class="end"><label class="sw" style="justify-content:start;gap:8px"><input type="checkbox" role="switch" id="f_r">I review the result</label><button class="b main">Add</button></div><div id="f_sel" hidden></div></form>
+<section id="s_board"><div id="board"></div></section>
 <section id="s_garden"><h3>Ask AI for an object</h3><div class="msgs" id="chat" aria-live="polite"></div><div id="wish"></div><h3>Place an object</h3><div class="kinds" id="kinds"></div><div class="acts" id="g_acts"></div></section>
 </aside>
 <script src="/three.min.js"></script>
@@ -500,6 +504,26 @@ function row(t){const d=el('div','task'),m=el('div','m');d.style.setProperty('--
  const w=st.runs.find(r=>r.task===t.id);if(w&&t.status!=='done'){const go=w.ended==null,l=el('div','m');l.append(el('span','',nameOf(w.agent)+(go?' runs on this PC since '+new Date(w.started*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):RUN[w.state])));if(go)l.append(btn('Stop',()=>act('stop',{who:w.agent}),'link'));d.append(l);
   if(!go&&w.output){const e=el('details');e.dataset.k='run'+t.id;e.append(el('summary','','What it said'),el('p','text',w.output));d.append(e)}}
  const x=t.result||t.detail;if(x){const e=el('details');e.dataset.k=t.id;e.append(el('summary','',t.result?'Result':'Details'),el('p','text',x));d.append(e)}return d}
+/* ── one board: every Revit window, its models, who works there and how far (agent_studio.model_board) ── */
+const BS={running:'Working',approval:'Needs you',waiting:'Waiting for Revit',failed:'Last call failed',idle:'Idle'},BC={running:'working',failed:'failed',approval:'ask',waiting:'ask'},SS={done:'Done',now:'Now',next:'Next'};
+const bst=s=>el('span','st '+(BC[s]||''),BS[s]),many=(n,w)=>n+' '+w+(n===1?'':'s');
+function agentRow(a,k){const d=el('div','task'),m=el('div','m'),l=a.last;d.style.setProperty('--c',colorOf(a.id));
+ d.append(put1(el('div','t'),avatar(a.id,1),el('b','',a.name),bst(a.state)));
+ /* first: what it is on, in words; then the call, then the numbers */
+ const what=a.now||(a.state==='running'?'Running '+a.tool:a.state==='approval'?'Waits for your OK to run '+a.tool:l&&l.purpose?l.purpose:'');if(what)d.append(el('p','nowl',what));
+ if(a.goal)d.append(el('p','goal','Goal: '+a.goal));d.append(m);
+ m.append(el('span','',a.state==='running'?'Running '+a.tool+(a.running_s!=null?' for '+Math.round(a.running_s)+' s':''):a.state==='approval'?'Wants to run '+a.tool:l?'Last call: '+l.tool+' · '+(l.status==='ok'?'ok':'failed')+' · '+ago(st.now-l.at):'No call yet'));
+ if(a.calls)m.append(el('span','',many(a.calls,'call')+(a.failed?' · '+a.failed+' failed':'')+(a.changes?' · '+many(a.changes,'change'):'')));
+ if(a.steps.length)d.append(put1(el('ol','steps'),...a.steps.map(s=>put1(el('li',s.state),el('span','',s.n+'. '+s.text),el('span','st '+(s.state==='done'?'done':s.state==='now'&&a.state==='running'?'working':''),SS[s.state])))));
+ for(const t of a.tasks)d.append(put1(el('div','m'),el('span','','Task '+t.id+'. '+t.title),el('span','st '+t.status,ST[t.status])));
+ if(l&&l.status!=='ok'&&l.error){const e=el('details');e.dataset.k='err'+k+a.id;e.append(el('summary','','What failed'),el('p','text',l.error));d.append(e)}return d}
+function modelCard(e){const k=(e.port||'gone')+'|'+e.model+'|',d=el('div','mdl');
+ d.append(put1(el('div','mh'),el('b','',e.model||'No model open'),bst(e.state)),el('p','ms',[e.window?'Revit '+(e.revit||'')+' · window '+e.port:'Revit window closed',e.active?'active':e.open===false?'model closed':'',e.at?'last call '+ago(st.now-e.at):''].filter(Boolean).join(' · ')));
+ d.lastChild.previousSibling.firstChild.title=e.model;d.append(...(e.agents.length?e.agents.map(a=>agentRow(a,k)):[el('p','ms','No agent has worked here.')]));return d}
+function boardRows(){const b=st.board||[],live=b.filter(e=>e.window),gone=b.filter(e=>!e.window);
+ if(!b.length)return[none('agent','No Revit window found','Open a model in Revit with T3Lab MCP running. Every window and model shows here.')];
+ const out=live.map(modelCard);if(!live.length)out.push(none('agent','No Revit window open','What agents did in closed windows is below.'));
+ if(gone.length){const x=el('details');x.dataset.k='gone';x.append(el('summary','','Closed Revit windows ('+many(gone.length,'model')+')'),...gone.map(modelCard));out.push(x)}return out}
 /* ── agents: click one, and its card lets you change the colour ── */
 let colT;const saveColors=()=>{clearTimeout(colT);colT=setTimeout(async()=>{const sent={...mine};await act('colors',{colors:sent});await poll();for(const k in sent)if(mine[k]===sent[k])delete mine[k];paint();draw()},400)};
 function pen(id,name){const w=el('label','pen'),c=el('input');c.type='color';c.id='col_'+id;c.value=colorOf(id);w.title='Change the colour';c.setAttribute('aria-label',name+' colour');
@@ -540,6 +564,7 @@ function draw(){
  const on=new Set(open.filter(t=>t.status==='working').map(t=>t.who)),call=[...new Set(open.filter(t=>t.ready&&t.who&&!on.has(t.who)).map(t=>t.who))];
  block('call',call,()=>call.map(id=>put1(el('div','call'),el('span','','Tell '+nameOf(id)+': Take your next T3Lab task.'),copyBtn('Copy','Take your next T3Lab task (tool t3lab_tasks, action take).'))));
  block('f_sel',[st.agents.map(a=>a.id),open.map(t=>t.id+t.title)],()=>{const a=$('f_a'),b=$('f_after'),v=b.value;choices(a,a.value);opt(b,[['','Can start now'],...open.map(t=>[t.id,'After '+t.id+'. '+t.title.slice(0,28)])],open.some(t=>''+t.id===v)?v:'');return[]});
+ block('board',[st.board,Math.floor(st.now/60)],boardRows);if(page==='board'){const b=st.board||[],n=b.filter(e=>e.window).length,w=b.reduce((s,e)=>s+e.agents.filter(a=>a.state==='running').length,0);$('p_s').textContent=n?n+(n===1?' model':' models')+' open · '+(w?w+' working':'nobody working'):PAGES.board[2]}
  if(R)walls();
  drawGarden();if(R&&st.garden.rev!==G.rev&&!G.drag&&!G.asking){G.asking=true;api('/api/garden').then(d=>{if(!d.error&&!G.drag)gardenSync(d)}).finally(()=>G.asking=false)}}
 const paint=()=>{for(const a of agents.values())if(a.m){a.m.color.set(colorOf(a.id));tint(a)}};
@@ -549,7 +574,7 @@ let sky=hourLight();
 /* the frame goes dark with the office: page, own window (agent_window.ps1), Edge's title bar */
 const frameTheme=()=>{const dark=sky==='Night';document.documentElement.dataset.theme=dark?'dark':'light';document.querySelector('meta[name=theme-color]').content=dark?'#0a0a0a':'#fafafa';if(self.chrome&&chrome.webview)chrome.webview.postMessage(dark?'dark':'light')};frameTheme();
 setInterval(()=>{const x=hourLight();if(x!==sky){sky=x;frameTheme();if(R){light();lampsOn()}}},30000);
-let page='';const PAGES={tasks:['list','Tasks','Shared by you and your AI apps'],garden:['element','Objects','Furnish it by hand, or ask an AI']};
+let page='';const PAGES={board:['agent','Agents','Every Revit window and model, one board'],tasks:['list','Tasks','Shared by you and your AI apps'],garden:['element','Objects','Furnish it by hand, or ask an AI']};
 /* the stage tells it all; the panel opens for one job and closes again */
 function tab(n){if(n===page)n='';page=n;document.body.classList.toggle('wide',!n);document.querySelectorAll('nav button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.t===n));for(const k in PAGES)$('s_'+k).hidden=k!==n;$('f').hidden=n!=='tasks';if(n){$('p_t').textContent=PAGES[n][1];$('p_s').textContent=PAGES[n][2]}if(n!=='garden'){G.kind='';G.sel=null}drawGarden();drawPlay()}
 $('bar').querySelector('nav').append(...Object.entries(PAGES).map(([k,[i,t]])=>{const b=el('button');b.type='button';b.dataset.t=k;b.title=t;b.append(ic(i),el('span','',t));if(k==='tasks'){const c=el('span','count');c.id='n_tasks';c.hidden=true;b.append(c)}b.onclick=()=>tab(k);return b}));
@@ -601,7 +626,7 @@ const host=self.chrome&&chrome.webview;if(host){const say=m=>host.postMessage(m)
  const bare=e=>!e.button&&!e.target.closest('button,input,select');$('bar').addEventListener('mousedown',e=>{if(bare(e)&&e.detail===1)say('drag')});$('bar').addEventListener('dblclick',e=>{if(bare(e))say('max')});
  host.addEventListener('message',e=>{const m=e.data==='max';W[1].title=m?'Restore':'Maximize';W[1].setAttribute('aria-label',W[1].title)})}
 /* ── start ── */
-let asking=false;async function poll(){if(asking)return;asking=true;try{const s=await api('/api/state');if(s.error){$('line').textContent=s.error}else{st=s;sync();draw()}}catch(e){$('line').textContent='Agent Studio stopped. Open it again from MCP Control.'}asking=false}
+let asking=false;async function poll(){if(asking)return;asking=true;try{const s=await api('/api/state');if(s.error){$('line').textContent=s.error}else{const first=!st;st=s;sync();draw();/* several models at work: the board is what you came for */if(first&&s.board.filter(e=>e.window&&e.agents.length).length>1)tab('board')}}catch(e){$('line').textContent='Agent Studio stopped. Open it again from MCP Control.'}asking=false}
 try{build()}catch(e){R=null;$('tags').append(el('p','note','This browser cannot draw 3D. The task board still works.'))}
 document.body.classList.add('wide');for(const k in PAGES)$('s_'+k).hidden=true;if(!R)tab('tasks');drawPlay();poll();setInterval(poll,1000);requestAnimationFrame(frame);
 self.studio={agents,scene:()=>scene,info:()=>R.info.render,garden:G,tab,zoom:(r,x,z)=>Object.assign(view,{r,tx:x,tz:z}),get holder(){return holder},poll};

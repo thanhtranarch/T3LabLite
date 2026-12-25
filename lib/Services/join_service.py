@@ -62,7 +62,17 @@ JOINABLE_CATEGORIES = {
     "Roofs":                  BuiltInCategory.OST_Roofs,
     "Ceilings":               BuiltInCategory.OST_Ceilings,
     "Generic Models":         BuiltInCategory.OST_GenericModel,
+    # Read in Revit 2026 (2026-12-25): a stair joins with a floor (either can
+    # cut), not with a wall; its runs and landings join with nothing. A pair
+    # Revit refuses is counted as an error, the run goes on.
+    "Stairs":                 BuiltInCategory.OST_Stairs,
+    "Ramps":                  BuiltInCategory.OST_Ramps,
+    "Slab Edges":             BuiltInCategory.OST_EdgeSlab,
 }
+# Revit 2024+ only.
+_TOPOSOLID = getattr(BuiltInCategory, "OST_Toposolid", None)
+if _TOPOSOLID is not None:
+    JOINABLE_CATEGORIES["Toposolid"] = _TOPOSOLID
 
 BIC_INT_TO_NAME = {int(bic): name for name, bic in JOINABLE_CATEGORIES.items()}
 CATEGORY_NAMES = sorted(JOINABLE_CATEGORIES.keys())

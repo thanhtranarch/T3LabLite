@@ -467,7 +467,8 @@ SPECS = [
             'rules': {'type': 'array', 'items': {'type': 'object'}, 'description': (
                 '[{"priority": "Walls", "join_with": "Floors"}]. Categories: Walls, Floors, '
                 'Columns, Structural Columns, Structural Framing, Structural Foundations, '
-                'Roofs, Ceilings, Generic Models.')},
+                'Roofs, Ceilings, Generic Models, Stairs (with Floors), Ramps, Slab Edges, '
+                'Toposolid (Revit 2024+).')},
             'scope': {'type': 'string', 'enum': ['project', 'active_view'], 'default': 'project'},
             'element_ids': dict(_IDS, description='Only these priority elements (ids or "@set").'),
             'switch_order': {'type': 'boolean', 'description': 'Rule order decides who cuts. '

@@ -42,8 +42,12 @@ def fake_click(tool):
     """Run run_started()/bootstrap_done() from a frame named like a script.py."""
     path = os.path.join(_TMP, 'Demo.tab', 'X.panel', tool + '.pushbutton', 'script.py')
     code = compile('import open_timing\nopen_timing.run_started()\n'
-                   'open_timing.run_started()\nopen_timing.bootstrap_done()\n', path, 'exec')
-    exec(code, {})
+                   'first = open_timing._state["run"]\n'
+                   'open_timing.run_started()\nopen_timing.bootstrap_done()\n'
+                   'same_run = open_timing._state["run"] is first\n', path, 'exec')
+    scope = {}
+    exec(code, scope)
+    return scope
 
 
 def test_switch():
@@ -76,9 +80,16 @@ def test_run_and_window():
     fake_click('BatchOut')
     run = OT._state['run']
     check('run named after the bundle', run and run['tool'] == 'BatchOut', run)
-    t0 = run['t0']
+    check('a second bootstrap of the same click keeps the run', fake_click('BatchOut')['same_run'])
+    first = OT._state['run']
     fake_click('BatchOut')
-    check('a second bootstrap of the same click keeps the run', OT._state['run']['t0'] == t0)
+    check('a second click with no window in between is a new run', OT._state['run'] is not first)
+    # pyRevit's CPython engine: no file name on the code, only __file__.
+    path = os.path.join(_TMP, 'Demo.tab', 'X.panel', 'ManaViews.pushbutton', 'script.py')
+    exec(compile('import open_timing\nopen_timing.run_started()\n', '<string>', 'exec'),
+         {'__file__': path})
+    check('script found through __file__', OT._state['run']['tool'] == 'ManaViews', OT._state['run'])
+    fake_click('BatchOut')
     timer = OT.window_started('C:\\x\\ExportManager.xaml')
     check('window timer', timer is not None and timer.xaml == 'ExportManager.xaml')
     check('first window carries bootstrap + imports',

@@ -2964,22 +2964,31 @@
                             <!-- Left: Grouped Warnings -->
                             <Grid Grid.Column="0">
                                 <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
                                     <RowDefinition Height="*"/>
                                     <RowDefinition Height="Auto"/>
                                 </Grid.RowDefinitions>
-                                <DataGrid x:Name="dg_warning_groups" Grid.Row="0"
+                                <Border Grid.Row="0" Background="{StaticResource T3.SurfaceSunken}"
+                                        BorderBrush="{StaticResource T3.Border}" BorderThickness="0,0,0,1"
+                                        Padding="16,8">
+                                    <TextBlock x:Name="txt_warning_summary" Style="{StaticResource T3.Caption}"
+                                               Text="Reload the list to see the warnings by type." TextTrimming="CharacterEllipsis"/>
+                                </Border>
+                                <DataGrid x:Name="dg_warning_groups" Grid.Row="1"
                                           Style="{StaticResource T3.DataGrid}"
                                           BorderThickness="0">
                                     <DataGrid.Columns>
+                                        <DataGridTemplateColumn Header="TYPE" Width="110" IsReadOnly="True"
+                                                                CellTemplate="{StaticResource T3.StatusPill}"/>
                                         <DataGridTextColumn Header="WARNING MESSAGE" Binding="{Binding description}" Width="*"/>
                                         <DataGridTextColumn Header="COUNT" Binding="{Binding count}" Width="70"
                                                             ElementStyle="{StaticResource T3.Cell.Number}"/>
                                     </DataGrid.Columns>
                                 </DataGrid>
-                                <TextBlock x:Name="empty_warning_groups" Grid.Row="0"
+                                <TextBlock x:Name="empty_warning_groups" Grid.Row="1"
                                            Text="No warnings in this model."
                                            Style="{StaticResource T3.Empty}"/>
-                                <Border Grid.Row="1" Background="{StaticResource T3.SurfaceSunken}"
+                                <Border Grid.Row="2" Background="{StaticResource T3.SurfaceSunken}"
                                         BorderBrush="{StaticResource T3.Border}" BorderThickness="0,1,0,0"
                                         Padding="16,8">
                                     <!-- Cùng một ngữ pháp với command bar của tab Health:
@@ -3048,10 +3057,17 @@
                     <TabItem>
                         <Grid x:Name="grid_smart_purge" Margin="0">
                             <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
                                 <RowDefinition Height="*"/>
                                 <RowDefinition Height="Auto"/>
                             </Grid.RowDefinitions>
-                            <DataGrid x:Name="dg_smart_purge" Grid.Row="0"
+                            <Border Grid.Row="0" Background="{StaticResource T3.SurfaceSunken}"
+                                    BorderBrush="{StaticResource T3.Border}" BorderThickness="0,0,0,1"
+                                    Padding="16,8">
+                                <TextBlock x:Name="txt_purge_summary" Style="{StaticResource T3.Caption}"
+                                           Text="Scanning for unused items..." TextTrimming="CharacterEllipsis"/>
+                            </Border>
+                            <DataGrid x:Name="dg_smart_purge" Grid.Row="1"
                                       Style="{StaticResource T3.DataGrid}"
                                       BorderThickness="0">
                                 <DataGrid.Columns>
@@ -3080,10 +3096,10 @@
                                                         ElementStyle="{StaticResource T3.Body.Secondary}"/>
                                 </DataGrid.Columns>
                             </DataGrid>
-                            <TextBlock x:Name="empty_smart_purge" Grid.Row="0"
+                            <TextBlock x:Name="empty_smart_purge" Grid.Row="1"
                             Text="Nothing unused found.&#x0a;The model is already clean."
                             Style="{StaticResource T3.Empty}"/>
-                            <Border Grid.Row="1" Background="{StaticResource T3.SurfaceSunken}"
+                            <Border Grid.Row="2" Background="{StaticResource T3.SurfaceSunken}"
                                     BorderBrush="{StaticResource T3.Border}" BorderThickness="0,1,0,0"
                                     Padding="16,8">
                                 <Grid>

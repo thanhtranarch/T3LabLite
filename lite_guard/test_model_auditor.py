@@ -261,7 +261,6 @@ def load_dialog():
         'eid_value': lambda eid: eid.value if isinstance(eid, FakeElementId) else eid,
         'FilteredElementCollector': FakeCollector,
         'BuiltInCategory': SimpleNamespace(OST_Rooms='OST_Rooms', OST_Lines='OST_Lines'),
-        'DB': SimpleNamespace(ViewType=SimpleNamespace(Internal='Internal')),
         'ViewSheet': _FakeViewSheet,
         'logger': SimpleNamespace(debug=lambda *a, **k: None),
         'traceback': SimpleNamespace(format_exc=lambda: ''),
@@ -276,7 +275,7 @@ def load_dialog():
         'codecs': __import__('codecs'),
     }
     for cls in ('Family', 'FamilyInstance', 'ImportInstance', 'RevitLinkInstance',
-                'View', 'Group', 'DesignOption', 'ReferencePlane', 'CurveElement',
+                'View', 'Group', 'GroupType', 'DesignOption', 'ReferencePlane', 'CurveElement',
                 'FilledRegion'):
         scope[cls] = named(cls)
 
@@ -292,7 +291,9 @@ def load_dialog():
     # those assignments from the shipped source.
     wanted = {'METRIC_THRESHOLDS', '_STATUS_TOKENS', '_STATUS_ORDER',
               '_STATUS_ATTENTION', '_STATUS_SEVERITY', '_GRADE_TOKENS',
-              '_DETAIL_ROW_CAP', '_NOT_MEASURED'}
+              '_DETAIL_ROW_CAP', '_NOT_MEASURED', 'SCORING', 'SCORING_KEY',
+              '_CAP_ONE', '_CAP_MANY', '_DUPLICATE_FAILURE_GUID',
+              'CRITICAL_KEY', 'CRITICAL_WARNINGS', '_FAILURE_NAMES', '_WARNING_KINDS'}
     consts = ast.parse(SOURCE, filename=str(DIALOG))
     consts.body = [n for n in consts.body
                    if isinstance(n, ast.Assign)
@@ -362,8 +363,7 @@ class HealthAnalyzerTests(unittest.TestCase):
         only fair game where a property has to be read off each one.
         """
         MOD.ModelHealthAnalyzer(self._doc()).analyze()
-        must_be_id_only = {'Group', 'DesignOption', 'ReferencePlane',
-                           'FilledRegion', 'CurveElement'}
+        must_be_id_only = {'DesignOption', 'FilledRegion', 'CurveElement'}
         leaked = must_be_id_only.intersection(FakeCollector.materialised)
         self.assertEqual(leaked, set(),
                          'these were pulled in as Elements but only ids are used')
@@ -372,9 +372,10 @@ class HealthAnalyzerTests(unittest.TestCase):
     def test_element_paths_are_only_where_a_property_is_read(self):
         MOD.ModelHealthAnalyzer(self._doc()).analyze()
         # ImportInstance -> IsLinked/Pinned, RevitLinkInstance -> Pinned,
-        # View -> IsTemplate/ViewType, Family -> IsInPlace, Rooms -> Location.
+        # View -> IsTemplate/ViewType, Family -> IsInPlace, Rooms -> Location,
+        # ReferencePlane -> its Name parameter.
         allowed = {'ImportInstance', 'RevitLinkInstance', 'View', 'Family',
-                   'FamilyInstance', 'OST_Rooms'}
+                   'FamilyInstance', 'OST_Rooms', 'ReferencePlane'}
         unexpected = set(FakeCollector.materialised) - allowed
         self.assertEqual(unexpected, set())
 
@@ -423,8 +424,9 @@ class HealthAnalyzerTests(unittest.TestCase):
 
     def test_duplicate_metric_merges_failing_and_additional(self):
         m = MOD.ModelHealthAnalyzer(self._doc()).analyze()
-        self.assertEqual(m['warnings'], 2)
-        self.assertEqual(m['duplicate_elements'], 2)
+        # The duplicate warning is scored once, as 1 copy to remove (a pair).
+        self.assertEqual(m['warnings'], 1)
+        self.assertEqual(m['duplicate_elements'], 1)
 
     def test_every_threshold_metric_gets_a_value(self):
         m = MOD.ModelHealthAnalyzer(self._doc()).analyze()
@@ -443,10 +445,10 @@ class HealthAnalyzerTests(unittest.TestCase):
             def Id(self):
                 raise RuntimeError('element is dead')
 
-        doc.elements['Group'] = [Boom()]
+        doc.elements['DesignOption'] = [Boom()]
         m = MOD.ModelHealthAnalyzer(doc).analyze()
-        self.assertIsNone(m['groups'], 'unreadable is not zero groups')
-        self.assertEqual(m['warnings'], 2, 'later metrics must still run')
+        self.assertIsNone(m['design_options'], 'unreadable is not zero options')
+        self.assertEqual(m['warnings'], 1, 'later metrics must still run')
         self.assertIsNone(m['file_size_mb'], 'an unsaved model has no size, not a perfect 0 MB')
 
     def test_a_metric_that_raises_is_not_a_perfect_zero(self):
@@ -480,7 +482,10 @@ class HealthDashboardTests(unittest.TestCase):
         globs = MOD.ModelAuditorWindow.on_health_run.__globals__
         self.history = []
         globs['_load_history'] = lambda doc: list(self.history)
-        globs['_append_history'] = lambda doc, record: self.history.append(record)
+        def append(doc, record):
+            self.history[:], previous = MOD._record_run(self.history, record)
+            return self.history, previous
+        globs['_append_history'] = append
 
     def _window(self, doc):
         win = make_window(dg_health_metrics=_grid(),
@@ -528,10 +533,18 @@ class HealthDashboardTests(unittest.TestCase):
         row = [r for r in win.dg_health_metrics.ItemsSource if r.key == 'file_size_mb'][0]
         self.assertEqual((row.value_display, row.status), ('n/a', 'Not measured'))
         self.assertIn('left out of the score', win.txt_health_summary_metrics.Text)
-        weights = dict((k, v['weight']) for k, v in MOD.METRIC_THRESHOLDS.items())
-        del weights['file_size_mb']
-        expected = 100.0 * (sum(weights.values()) - weights['warnings']) / sum(weights.values())
-        self.assertEqual(float(win.txt_health_score.Text), round(expected, 1))
+        # Not workshared: Worksets does not apply, and says why.
+        row = [r for r in win.dg_health_metrics.ItemsSource if r.key == 'worksets'][0]
+        self.assertEqual(row.value_display, 'n/a')
+        self.assertIn('not workshared', row.thresholds_tooltip)
+        self.assertIn('15 of 18 metrics scored', win.txt_health_summary_metrics.Text)
+        # 6000 warnings = Severe on a weight-5 metric: the plain average (88.1)
+        # would be a B, so the grade is capped at C and the summary says why.
+        self.assertEqual(win.txt_health_score.Text, '74.9')
+        self.assertEqual(win.txt_health_grade.Text, 'C')
+        self.assertIn('Grade capped: Warnings', win.txt_health_summary.Text)
+        self.assertEqual(self.history[-1]['measured'], 15)
+        self.assertEqual(self.history[-1]['metrics']['warnings'], 6000)
 
     def test_row_fields_match_the_xaml_bindings(self):
         import re
@@ -632,8 +645,14 @@ class HealthDashboardTests(unittest.TestCase):
         win = self._window(FakeDoc())
         win.on_health_run(SimpleNamespace(IsEnabled=True), None)
         self.assertIn('No previous run', win.txt_health_trend.Text)
+        # Same model opened again: not a new point, nothing to compare with yet.
         win.on_health_run(SimpleNamespace(IsEnabled=True), None)
-        self.assertIn('No change', win.txt_health_trend.Text)
+        self.assertIn('No previous run', win.txt_health_trend.Text)
+        self.assertEqual(len(self.history), 1)
+        worse = self._window(FakeDoc(warnings=[FakeWarning('x')] * 6000))
+        worse.on_health_run(SimpleNamespace(IsEnabled=True), None)
+        self.assertIn('Down', worse.txt_health_trend.Text)
+        self.assertEqual(len(self.history), 2)
 
     def test_no_open_document_is_reported_not_crashed(self):
         win = self._window(FakeDoc())
@@ -674,6 +693,378 @@ class HealthDashboardTests(unittest.TestCase):
         for field in set(re.findall(r'\{Binding (\w+)\}', block)):
             self.assertTrue(hasattr(rec, field),
                             'XAML binds {} but the row never sets it'.format(field))
+
+
+class ScoreTests(unittest.TestCase):
+    """The score formula: continuous, size-aware, capped by a Severe heavy metric."""
+
+    LIMITS = [100, 500, 1000, 2000, 5000]
+
+    def test_score_is_continuous_between_limits(self):
+        f = MOD._metric_score
+        self.assertEqual([f(v, self.LIMITS) for v in (0, 100, 500, 1000, 2000, 5000)],
+                         [100, 100, 80, 60, 40, 20])
+        self.assertAlmostEqual(f(101, self.LIMITS), 99.95)      # was a 20-point cliff
+        self.assertAlmostEqual(f(300, self.LIMITS), 90.0)
+        self.assertAlmostEqual(f(6500, self.LIMITS), 10.0)
+        self.assertEqual(f(8000, self.LIMITS), 0.0)
+        self.assertEqual(f(10 ** 9, self.LIMITS), 0.0)
+
+    def test_zero_good_limit_and_repeated_limits(self):
+        f = MOD._metric_score
+        self.assertEqual(f(0, [0, 2, 5, 7, 10]), 100)
+        self.assertAlmostEqual(f(1, [0, 2, 5, 7, 10]), 90.0)
+        self.assertEqual(f(5, [5, 5, 10, 20, 30]), 100)
+        self.assertEqual(f(40, [10, 20, 30, 30, 30]), 0.0)      # no division by zero
+
+    def test_size_factor(self):
+        f = MOD._size_factor
+        self.assertEqual([f(None), f(0), f(50000), f(100000)], [1.0, 1.0, 1.0, 1.0])
+        self.assertEqual(f(250000), 2.5)
+        self.assertEqual(f(10 ** 7), 4.0, 'capped at size_factor_max')
+
+    def test_only_volume_metrics_scale(self):
+        info = MOD.METRIC_THRESHOLDS
+        self.assertEqual(MOD._effective_thresholds(info['views'], 2.5),
+                         [500, 1250, 2500, 5000, 10000])
+        for key in ('cad_imports', 'file_size_mb', 'in_place_families',
+                    'duplicate_elements', 'rooms_unplaced', 'linked_dwg_not_pinned'):
+            self.assertEqual(MOD._effective_thresholds(info[key], 4.0),
+                             info[key]['thresholds'], key)
+        scaled = sorted(k for k, v in info.items() if v.get('scales'))
+        self.assertEqual(scaled, ['critical_warnings', 'detail_lines', 'filled_regions', 'groups',
+                                  'reference_planes', 'sheets', 'views', 'warnings'])
+
+    def test_a_big_model_is_not_marked_down_for_its_size(self):
+        results = {'views': 900, 'warnings': 900}
+        small, _, _ = MOD._health_score(results, 1.0)
+        big, _, _ = MOD._health_score(results, 4.0)
+        self.assertLess(small, 70)
+        self.assertGreater(big, 85)
+
+    def test_one_severe_heavy_metric_caps_at_C_two_at_D(self):
+        clean = dict((k, 0) for k in MOD.METRIC_THRESHOLDS)
+        score, capped, measured = MOD._health_score(clean)
+        self.assertEqual((score, capped, measured), (100.0, [], 18))
+        one = dict(clean, cad_imports=50)
+        score, capped, _ = MOD._health_score(one)
+        self.assertEqual((score, capped), (74.9, ['CAD Imports']))
+        self.assertEqual(MOD._grade_for(score)[0], 'C')
+        two = dict(one, warnings=10 ** 6)
+        score, capped, _ = MOD._health_score(two)
+        self.assertEqual(score, 59.9)
+        self.assertEqual(len(capped), 2)
+        self.assertEqual(MOD._grade_for(score)[0], 'D')
+
+    def test_a_light_metric_at_severe_does_not_cap(self):
+        clean = dict((k, 0) for k in MOD.METRIC_THRESHOLDS)
+        score, capped, _ = MOD._health_score(dict(clean, design_options=99))
+        self.assertEqual(capped, [])
+        self.assertGreater(score, 90)
+
+    def test_a_score_already_under_the_cap_is_left_alone(self):
+        bad = dict((k, 10 ** 7) for k in MOD.METRIC_THRESHOLDS)
+        score, capped, _ = MOD._health_score(bad)
+        self.assertEqual((score, capped), (0.0, []))
+
+    def test_unmeasured_metrics_leave_the_average(self):
+        score, _, measured = MOD._health_score({'views': None, 'sheets': 0, 'bogus': 5})
+        self.assertEqual((score, measured), (100.0, 1))
+        self.assertEqual(MOD._health_score({'views': None})[0], 0.0)
+
+    def test_grades(self):
+        self.assertEqual([MOD._grade_for(s)[0] for s in (100, 90, 89.9, 75, 60, 40, 39.9)],
+                         ['A', 'A', 'B', 'B', 'C', 'D', 'F'])
+
+    def test_verdict_does_not_call_a_model_with_warnings_fine(self):
+        v = MOD._health_verdict
+        self.assertEqual(v(0, 0), 'Model is in good shape.')
+        self.assertIn('review the warnings', v(0, 3))
+        self.assertEqual(v(2, 3), 'Immediate attention needed.')
+        self.assertIn('Grade capped: Warnings', v(1, 0, ['Warnings']))
+
+
+class CriticalWarningTests(unittest.TestCase):
+    """Critical Warnings: a curated list by Revit's failure name, not by text."""
+
+    NAMES = {'g-walls': 'OverlapFailures.WallsOverlap',
+             'g-dupes': 'OverlapFailures.DuplicateInstances',
+             'g-lines': 'OverlapFailures.CurvesOverlap',
+             'g-room': 'RoomFailures.RoomNotEnclosed',
+             'g-join': 'JoinElementsFailures.JoiningDisjointWarn',
+             'g-join2': 'JoinElementsFailures.CannotJoinElementsWarn',
+             'g-sketch': 'InaccurateFailures.InaccurateSketchLine'}
+
+    @staticmethod
+    def _warning(guid, ids=()):
+        w = FakeWarning('any language', failing=[FakeElementId(i) for i in ids])
+        w.GetFailureDefinitionId = lambda: SimpleNamespace(Guid=guid.upper())
+        return w
+
+    def test_list_is_matched_by_name_and_by_class(self):
+        crit = lambda guid: MOD._is_critical_warning(self._warning(guid), self.NAMES)
+        self.assertEqual([g for g in sorted(self.NAMES) if crit(g)],
+                         ['g-join', 'g-room', 'g-walls'])
+        self.assertFalse(crit('not-a-revit-failure'))
+        self.assertFalse(MOD._is_critical_warning(FakeWarning('no id'), self.NAMES))
+
+    def test_exclude_wins_over_include(self):
+        rules = {'include': ['OverlapFailures.*'], 'exclude': ['OverlapFailures.WallsOverlap']}
+        self.assertFalse(MOD._is_critical_warning(self._warning('g-walls'), self.NAMES, rules))
+        self.assertTrue(MOD._is_critical_warning(self._warning('g-lines'), self.NAMES, rules))
+
+    def test_metric_counts_warnings_and_keeps_their_elements(self):
+        globs = MOD.ModelHealthAnalyzer._critical_warnings.__globals__
+        globs['_FAILURE_NAMES'].update(self.NAMES)
+        try:
+            doc = FakeDoc(warnings=[self._warning('g-walls', (1, 2)), self._warning('g-room', (2, 3)),
+                                    self._warning('g-sketch', (9,))])
+            analyzer = MOD.ModelHealthAnalyzer(doc)
+            m = analyzer.analyze()
+        finally:
+            globs['_FAILURE_NAMES'].clear()
+        self.assertEqual(m['critical_warnings'], 2)
+        self.assertEqual(m['warnings'], 3, 'critical ones stay in the total')
+        self.assertEqual(sorted(e.value for e in analyzer.element_ids['critical_warnings']), [1, 2, 3])
+
+    def test_without_revits_failure_list_the_metric_is_left_out(self):
+        analyzer = MOD.ModelHealthAnalyzer(FakeDoc(warnings=[self._warning('g-walls')]))
+        self.assertIsNone(analyzer.analyze()['critical_warnings'])
+        self.assertIn('critical_warnings', analyzer.not_applicable)
+
+    def test_metric_is_heavy_enough_to_cap_the_grade(self):
+        info = MOD.METRIC_THRESHOLDS['critical_warnings']
+        self.assertGreaterEqual(info['weight'], MOD.SCORING['cap_weight'])
+        self.assertEqual(info['thresholds'][0], 0, 'none is the only Good')
+
+
+class HistoryAndReportTests(unittest.TestCase):
+    """History keeps changes, not window opens; the CSV says what it reports on."""
+
+    @staticmethod
+    def _run(score, when, **metrics):
+        return {'timestamp': when, 'score': score, 'size_factor': 1.0,
+                'metrics': metrics or {'views': 1}}
+
+    def test_an_unchanged_run_replaces_the_last_one(self):
+        first = self._run(80.0, '2026-12-20 09:00:00')
+        history, previous = MOD._record_run([], first)
+        self.assertEqual((len(history), previous), (1, None))
+        again = self._run(80.0, '2026-12-25 10:00:00')
+        history, previous = MOD._record_run(history, again)
+        self.assertEqual(len(history), 1, 'opening the window is not a new point')
+        self.assertEqual(history[-1]['timestamp'], '2026-12-25 10:00:00')
+        self.assertIsNone(previous)
+
+    def test_a_changed_run_is_compared_with_the_one_before(self):
+        history = [self._run(80.0, '2026-12-20 09:00:00')]
+        history, previous = MOD._record_run(history, self._run(84.5, '2026-12-25 10:00:00', views=2))
+        self.assertEqual((len(history), previous['score']), (2, 80.0))
+        # Opening again keeps comparing with the 20th, not with itself.
+        history, previous = MOD._record_run(history, self._run(84.5, '2026-12-26 08:00:00', views=2))
+        self.assertEqual((len(history), previous['score']), (2, 80.0))
+        self.assertEqual(MOD._trend_text(84.5, previous), ('Up 4.5 vs 2026-12-20', 'up'))
+
+    def test_old_records_without_metrics_are_never_replaced(self):
+        old = {'timestamp': '2026-11-01 08:00:00', 'score': 80.0}
+        history, previous = MOD._record_run([old], {'timestamp': 't', 'score': 80.0})
+        self.assertEqual((len(history), previous), (2, old))
+
+    def test_history_is_capped_at_50(self):
+        history = [self._run(float(i), 't', views=i) for i in range(50)]
+        history, _ = MOD._record_run(history, self._run(99.0, 't', views=99))
+        self.assertEqual((len(history), history[0]['score']), (50, 1.0))
+
+    def test_trend_text(self):
+        f = MOD._trend_text
+        self.assertEqual(f(70.0, None), ('No previous run to compare', 'none'))
+        self.assertEqual(f(70.0, {'score': 75.5, 'timestamp': '2026-12-01 10:00:00'}),
+                         ('Down 5.5 vs 2026-12-01', 'down'))
+        self.assertEqual(f(70.0, {'score': 70.0}), ('No change vs last run', 'same'))
+
+    def test_two_models_with_one_file_name_get_two_histories(self):
+        a = MOD._history_name('Tower.rvt', 'C:\\Jobs\\A\\Tower.rvt')
+        b = MOD._history_name('Tower.rvt', 'C:\\Jobs\\B\\Tower.rvt')
+        same = MOD._history_name('Tower.rvt', 'c:\\jobs\\a\\TOWER.rvt')
+        self.assertEqual(a[0], 'Tower.rvt')
+        self.assertNotEqual(a[1], b[1])
+        self.assertEqual(a[1], same[1], 'Windows paths: case does not matter')
+        self.assertEqual(MOD._history_name('', '')[0], 'UnsavedProject')
+
+    def test_model_key_prefers_the_central_path(self):
+        local = SimpleNamespace(IsWorkshared=False, PathName='C:\\x\\a.rvt', Title='a')
+        self.assertEqual(MOD._model_key(local), 'C:\\x\\a.rvt')
+        self.assertEqual(MOD._model_key(SimpleNamespace(IsWorkshared=False, PathName='', Title='New')), 'New')
+
+    def test_csv_says_what_was_audited_and_how_it_scored(self):
+        summary = {'model': 'Tower.rvt', 'timestamp': '2026-12-25 10:00:00', 'score': 74.9,
+                   'grade': 'C', 'rag': 'Amber', 'measured': 16, 'total': 18,
+                   'elements': 250000, 'size_factor': 2.5, 'capped_by': ['Warnings']}
+        rows = [SimpleNamespace(label='Views', value_display='900', status='Good', points=100.0,
+                                weight=3, limits=[500, 1250, 2500, 5000, 10000],
+                                recommendation='-'),
+                SimpleNamespace(label='File Size', value_display='n/a', status='Not measured',
+                                recommendation='Save the model first.')]
+        out = MOD._health_csv_rows(summary, rows)
+        flat = dict((line[0], line[1]) for line in out if len(line) == 2)
+        self.assertEqual(flat['Model'], 'Tower.rvt')
+        self.assertEqual((flat['Score'], flat['Grade']), (74.9, 'C'))
+        self.assertEqual(flat['Metrics scored'], '16 of 18')
+        self.assertEqual(flat['Grade capped by'], 'Warnings')
+        header = out.index(["Metric", "Value", "Status", "Points (0-100)", "Weight",
+                            "Good up to", "Severe above", "Recommendation"])
+        self.assertEqual(out[header + 1], ['Views', '900', 'Good', 100.0, 3, 500, 10000, '-'])
+        self.assertEqual(out[header + 2][:3] + out[header + 2][-1:],
+                         ['File Size', 'n/a', 'Not measured', 'Save the model first.'])
+        self.assertEqual(MOD._health_csv_rows({}, [])[8], ['Grade capped by', '-'])
+
+
+class CountingTests(unittest.TestCase):
+    """What each metric counts (checked against Revit 2026, 2026-12-25)."""
+
+    def setUp(self):
+        FakeCollector.passes = []
+
+    @staticmethod
+    def _param(text):
+        return lambda _bip: SimpleNamespace(AsString=lambda: text)
+
+    def test_duplicate_warning_is_found_by_failure_id_not_by_language(self):
+        guid = SimpleNamespace(Guid='B4176CEF-6086-45A8-A066-C3FD424C9412')
+        german = FakeWarning('Identische Exemplare am selben Ort',
+                             failing=[FakeElementId(1), FakeElementId(2)])
+        german.GetFailureDefinitionId = lambda: guid
+        other = FakeWarning('identical instances in the same place')     # English text,
+        other.GetFailureDefinitionId = lambda: SimpleNamespace(Guid='0000')   # other id
+        self.assertTrue(MOD._is_duplicate_warning(german))
+        self.assertFalse(MOD._is_duplicate_warning(other))
+        m = MOD.ModelHealthAnalyzer(FakeDoc(warnings=[german, other])).analyze()
+        self.assertEqual((m['warnings'], m['duplicate_elements']), (1, 1))
+
+    def test_duplicates_count_the_copies_to_remove_and_keep_element_ids(self):
+        ids = [FakeElementId(i) for i in (1, 2, 3)]
+        text = 'There are identical instances in the same place'
+        doc = FakeDoc(warnings=[FakeWarning(text, failing=[ids[0], ids[1]]),
+                                FakeWarning(text, failing=[ids[1], ids[2]])])
+        analyzer = MOD.ModelHealthAnalyzer(doc)
+        m = analyzer.analyze()
+        self.assertEqual(m['duplicate_elements'], 2, 'a stack of 3 has 2 copies to remove')
+        kept = analyzer.element_ids['duplicate_elements']
+        self.assertTrue(all(isinstance(eid, FakeElementId) for eid in kept),
+                        'ints here made the detail window show "Unknown" rows')
+
+    def test_views_leave_out_schedules_legends_and_browsers(self):
+        def view(i, kind, template=False):
+            return SimpleNamespace(Id=FakeElementId(i), IsTemplate=template, ViewType=kind)
+        kinds = ['FloorPlan', 'ThreeD', 'Section', 'DraftingView', 'Schedule', 'Legend',
+                 'ProjectBrowser', 'SystemBrowser', 'DrawingSheet', 'Internal']
+        doc = FakeDoc(elements={'View': [view(i, k) for i, k in enumerate(kinds)]
+                                + [view(99, 'FloorPlan', template=True)]})
+        self.assertEqual(MOD.ModelHealthAnalyzer(doc).analyze()['views'], 4)
+
+    def test_only_unnamed_reference_planes_count(self):
+        named = SimpleNamespace(Id=FakeElementId(1), get_Parameter=self._param('Grid A'))
+        unnamed = SimpleNamespace(Id=FakeElementId(2), get_Parameter=self._param(''))
+        no_text = SimpleNamespace(Id=FakeElementId(3), get_Parameter=self._param(None))
+        MOD.ModelHealthAnalyzer._is_unnamed_plane.__globals__['BuiltInParameter'] = (
+            SimpleNamespace(DATUM_TEXT='DATUM_TEXT'))
+        doc = FakeDoc(elements={'ReferencePlane': [named, unnamed, no_text]})
+        analyzer = MOD.ModelHealthAnalyzer(doc)
+        self.assertEqual(analyzer.analyze()['reference_planes'], 2)
+        self.assertEqual([e.value for e in analyzer.element_ids['reference_planes']], [2, 3])
+
+    def test_rooms_without_area_count_with_the_unplaced_ones(self):
+        rooms = [SimpleNamespace(Id=FakeElementId(1), Location=None, Area=0),
+                 SimpleNamespace(Id=FakeElementId(2), Location='pt', Area=0),     # not enclosed
+                 SimpleNamespace(Id=FakeElementId(3), Location='pt', Area=12.5)]
+        doc = FakeDoc(elements={'OST_Rooms': rooms})
+        self.assertEqual(MOD.ModelHealthAnalyzer(doc).analyze()['rooms_unplaced'], 2)
+
+    def test_a_link_placed_twice_is_one_link(self):
+        links = [SimpleNamespace(Id=FakeElementId(i), Pinned=True,
+                                 GetTypeId=lambda t=t: FakeElementId(t))
+                 for i, t in ((1, 50), (2, 50), (3, 51))]
+        analyzer = MOD.ModelHealthAnalyzer(FakeDoc(elements={'RevitLinkInstance': links}))
+        self.assertEqual(analyzer.analyze()['rvt_links'], 2)
+        self.assertEqual(len(analyzer.element_ids['rvt_links']), 3, 'Select still gets every instance')
+
+    def test_detail_lines_ask_revit_for_view_specific_lines_only(self):
+        asked = []
+
+        class OwnerViewFilter(object):
+            def __init__(self, view_id, inverted):
+                asked.append((view_id, inverted))
+                self.matches = [SimpleNamespace(Id=FakeElementId(7))]
+        globs = MOD.ModelHealthAnalyzer._ids_of_class.__globals__
+        globs['ElementOwnerViewFilter'] = OwnerViewFilter
+        MOD.FakeInvalid = FakeElementId(-1)
+        FakeElementId.InvalidElementId = MOD.FakeInvalid
+        try:
+            lines = [SimpleNamespace(Id=FakeElementId(i)) for i in (7, 8, 9)]
+            m = MOD.ModelHealthAnalyzer(FakeDoc(elements={'CurveElement': lines})).analyze()
+        finally:
+            del globs['ElementOwnerViewFilter']
+            del FakeElementId.InvalidElementId
+        self.assertEqual(asked, [(FakeElementId(-1), True)])
+        self.assertEqual(m['detail_lines'], 1)
+
+    def test_detail_lines_fall_back_when_the_filter_is_missing(self):
+        lines = [SimpleNamespace(Id=FakeElementId(i)) for i in (7, 8, 9)]
+        m = MOD.ModelHealthAnalyzer(FakeDoc(elements={'CurveElement': lines})).analyze()
+        self.assertEqual(m['detail_lines'], 3)
+
+    def test_only_empty_worksets_are_counted(self):
+        doc = FakeDoc()
+        doc.IsWorkshared = True
+        analyzer = MOD.ModelHealthAnalyzer(doc)
+        analyzer._user_worksets = lambda: ['A', 'B', 'C']
+        analyzer._workset_element_count = lambda w: {'A': 120, 'B': 0, 'C': 4}[w]
+        self.assertEqual(analyzer.analyze()['worksets'], 1)
+
+    def test_placed_groups_cost_nothing(self):
+        placed = [SimpleNamespace(Id=FakeElementId(i), GroupId=FakeElementId(-1)) for i in (1, 2, 3)]
+        nested = SimpleNamespace(Id=FakeElementId(4), GroupId=FakeElementId(1))
+        used = SimpleNamespace(Id=FakeElementId(10), Groups=SimpleNamespace(Size=3))
+        unused = SimpleNamespace(Id=FakeElementId(11), Groups=SimpleNamespace(Size=0))
+        m = MOD.ModelHealthAnalyzer(FakeDoc(elements={'Group': placed})).analyze()
+        self.assertEqual(m['groups'], 0)
+        analyzer = MOD.ModelHealthAnalyzer(FakeDoc(elements={
+            'Group': placed + [nested], 'GroupType': [used, unused]}))
+        self.assertEqual(analyzer.analyze()['groups'], 2)
+        self.assertEqual(len(analyzer.element_ids['groups']), 2)
+
+    def test_a_cad_import_in_one_view_is_not_counted(self):
+        def cad(i, view):
+            return SimpleNamespace(Id=FakeElementId(i), IsLinked=False, Pinned=True, ViewSpecific=view)
+        doc = FakeDoc(elements={'ImportInstance': [cad(1, True), cad(2, True), cad(3, False)]})
+        self.assertEqual(MOD.ModelHealthAnalyzer(doc).analyze()['cad_imports'], 1)
+
+    def test_worksets_do_not_apply_to_a_model_that_is_not_workshared(self):
+        analyzer = MOD.ModelHealthAnalyzer(FakeDoc())
+        self.assertIsNone(analyzer.analyze()['worksets'])
+        self.assertIn('worksets', analyzer.not_applicable)
+
+    def test_config_refuses_limits_out_of_order(self):
+        import json, os, tempfile
+        globs = MOD._load_metric_config.__globals__
+        before = list(MOD.METRIC_THRESHOLDS['views']['thresholds'])
+        folder = tempfile.mkdtemp()
+        path = os.path.join(folder, 't.json')
+        with open(path, 'w') as f:
+            json.dump({'views': {'thresholds': [500, 200, 1000, 2000, 4000]},
+                       '_scoring': {'size_factor_max': 2, 'cap_weight': 'x'}}, f)
+        old_path, old_scoring = globs.get('_CONFIG_PATH'), dict(MOD.SCORING)
+        globs['_CONFIG_PATH'] = path
+        try:
+            MOD._load_metric_config()
+            self.assertEqual(MOD.METRIC_THRESHOLDS['views']['thresholds'], before)
+            self.assertEqual(MOD.SCORING['size_factor_max'], 2.0)
+            self.assertEqual(MOD.SCORING['cap_weight'], old_scoring['cap_weight'])
+        finally:
+            MOD.SCORING.update(old_scoring)
+            globs['_CONFIG_PATH'] = old_path
+            os.remove(path)
+            os.rmdir(folder)
 
 
 class ThresholdBandTests(unittest.TestCase):
@@ -873,7 +1264,29 @@ class WarningTests(unittest.TestCase):
         win.on_warning_reload(None, None)
         rows = win.dg_warning_groups.ItemsSource
         self.assertEqual(len(rows), 2)
-        self.assertEqual(rows[0].count, 2, 'rows must be sorted by count, biggest first')
+        # COUNT is warnings, not failing elements: the 2-element duplicate is 1.
+        self.assertEqual([r.count for r in rows], [1, 1])
+        self.assertEqual(sorted(r.element_count for r in rows), [0, 2])
+
+    def test_warning_rows_carry_a_type_and_critical_ones_come_first(self):
+        self.assertEqual(MOD._warning_kind('critical'), ('Critical', 'Danger', 0))
+        self.assertEqual(MOD._warning_kind(''), ('Review', '', 2))
+        rows = [MOD.GridRow(StatusText='Review', count=5),
+                MOD.GridRow(StatusText='Critical', count=2),
+                MOD.GridRow(StatusText='Duplicate', count=3)]
+        text = MOD._warning_summary(rows)
+        self.assertIn('10 warnings in 3 types', text)
+        self.assertIn('2 critical', text)
+        self.assertIn('3 duplicate', text)
+        self.assertEqual(MOD._warning_summary([]), 'No warnings in this model.')
+
+    def test_purge_summary_names_the_biggest_categories(self):
+        rows = ([MOD.GridRow(category='Walls')] * 3 + [MOD.GridRow(category='Materials')] * 2
+                + [MOD.GridRow(category=c) for c in 'abcd'])
+        text = MOD._purge_summary(rows, top=2)
+        self.assertTrue(text.startswith('9 unused items'))
+        self.assertIn('Walls 3', text)
+        self.assertIn('4 more categories', text)
 
     def test_autofix_asks_before_deleting(self):
         win = self._window()

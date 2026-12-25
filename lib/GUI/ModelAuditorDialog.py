@@ -38,7 +38,7 @@ clr.AddReference('RevitAPIUI')
 
 import System
 
-from pyrevit import forms, DB, script, revit
+from pyrevit import forms, script, revit
 from GUI.WPF_Base import T3WPFWindow, to_items_source
 from GUI.T3Dialog import confirm, show_error, show_info, show_warning
 
@@ -46,7 +46,8 @@ logger = script.get_logger()
 from Autodesk.Revit.DB import (
     FilteredElementCollector, BuiltInCategory, ElementId, Transaction,
     Family, FamilyInstance, FamilyInstanceFilter, ImportInstance, RevitLinkInstance,
-    View, ViewSheet, Group, DesignOption, ReferencePlane, CurveElement, FilledRegion
+    View, ViewSheet, Group, GroupType, DesignOption, ReferencePlane, CurveElement, FilledRegion,
+    BuiltInParameter, ElementOwnerViewFilter, BuiltInFailures
 )
 
 _XAML = os.path.join(os.path.dirname(__file__), 'Tools', 'ModelAuditor.xaml')
@@ -94,22 +95,34 @@ METRIC_THRESHOLDS = OrderedDict([
         "recommendation": "Purge unused families, remove imported CAD files, audit model."
     }),
     ("warnings", {
-        "label": "Warnings",
+        "label": "Warnings (excl. duplicates)",
         "thresholds": [100, 500, 1000, 2000, 5000],
-        "tooltip": "Total warnings. High count = model instability.",
+        "scales": True,
+        "tooltip": "Revit warnings, without the 'identical instances in the same place' ones: those are scored once, under Duplicate Elements.",
         "unit": "",
         "selectable": False,
         "weight": 5,
         "recommendation": "Review and resolve warnings. Start with most frequent types."
     }),
+    ("critical_warnings", {
+        "label": "Critical Warnings",
+        "thresholds": [0, 10, 25, 50, 100],
+        "scales": True,
+        "tooltip": "Warnings that make quantities, areas or coordination wrong: overlapping walls / floors, rooms not enclosed, joined elements that do not intersect, openings that cut nothing. The list is '_critical_warnings' in model_auditor_thresholds.json.",
+        "unit": "",
+        "selectable": True,
+        "weight": 4,
+        "recommendation": "Fix these first: each one is a wrong quantity, a wrong area or a clash."
+    }),
     ("cad_imports", {
         "label": "CAD Imports",
         "thresholds": [0, 2, 5, 7, 10],
-        "tooltip": "Imported CAD (not linked). Bloats file size significantly.",
+        "tooltip": "CAD imported into the model (not linked). "
+                   "Imports placed in the current view only are not counted.",
         "unit": "",
         "selectable": True,
         "weight": 5,
-        "recommendation": "Delete imported CAD. Use linked CAD instead."
+        "recommendation": "Delete CAD imported into the model. Link it, or import it to one view."
     }),
     ("in_place_families", {
         "label": "In-Place Families",
@@ -123,20 +136,20 @@ METRIC_THRESHOLDS = OrderedDict([
     ("rvt_links", {
         "label": "RVT Links",
         "thresholds": [10, 20, 35, 50, 80],
-        "tooltip": "Linked Revit files. Too many = slow performance.",
+        "tooltip": "Linked Revit files (one per file, however many times it is placed). Too many = slow performance.",
         "unit": "",
         "selectable": True,
         "weight": 2,
         "recommendation": "Review if all RVT links are necessary. Unload unused."
     }),
     ("worksets", {
-        "label": "Worksets",
+        "label": "Empty Worksets",
         "thresholds": [10, 20, 30, 40, 50],
-        "tooltip": "User worksets. Excessive worksets complicate management.",
+        "tooltip": "User worksets with no element on them. Worksets in use are not counted.",
         "unit": "",
         "selectable": False,
         "weight": 1,
-        "recommendation": "Consolidate worksets if possible."
+        "recommendation": "Delete the empty worksets nobody plans to use."
     }),
     ("cad_links", {
         "label": "CAD Links",
@@ -150,7 +163,8 @@ METRIC_THRESHOLDS = OrderedDict([
     ("views", {
         "label": "Views",
         "thresholds": [200, 500, 1000, 2000, 4000],
-        "tooltip": "Total views. Too many slow file open/save.",
+        "scales": True,
+        "tooltip": "Views, without sheets, view templates, schedules and legends. Too many slow file open/save.",
         "unit": "",
         "selectable": True,
         "weight": 3,
@@ -159,6 +173,7 @@ METRIC_THRESHOLDS = OrderedDict([
     ("sheets", {
         "label": "Sheets",
         "thresholds": [100, 200, 400, 600, 1000],
+        "scales": True,
         "tooltip": "Total sheets with placed views increase file size.",
         "unit": "",
         "selectable": True,
@@ -166,13 +181,15 @@ METRIC_THRESHOLDS = OrderedDict([
         "recommendation": "Archive completed sheets. Remove test sheets."
     }),
     ("groups", {
-        "label": "Groups",
-        "thresholds": [20, 50, 100, 200, 500],
-        "tooltip": "Model and Detail Groups cause performance issues.",
+        "label": "Group Issues",
+        "thresholds": [5, 10, 25, 50, 100],
+        "scales": True,
+        "tooltip": "Group types never placed, and groups nested inside a group. "
+                   "Groups that are placed are not counted.",
         "unit": "",
         "selectable": True,
-        "weight": 3,
-        "recommendation": "Ungroup where possible. Use families instead."
+        "weight": 2,
+        "recommendation": "Purge the unused group types and flatten the nested groups."
     }),
     ("design_options", {
         "label": "Design Options",
@@ -184,18 +201,20 @@ METRIC_THRESHOLDS = OrderedDict([
         "recommendation": "Finalize and accept primary design options."
     }),
     ("reference_planes", {
-        "label": "Ref. Planes",
+        "label": "Unnamed Ref. Planes",
         "thresholds": [100, 200, 500, 800, 1500],
-        "tooltip": "Leftover reference planes clutter the model.",
+        "scales": True,
+        "tooltip": "Reference planes without a name: leftovers that clutter the model. Named ones are not counted.",
         "unit": "",
         "selectable": True,
         "weight": 1,
-        "recommendation": "Delete unnamed/unnecessary reference planes."
+        "recommendation": "Delete the unnamed reference planes that are no longer needed, or name the ones in use."
     }),
     ("detail_lines", {
         "label": "Detail Lines",
         "thresholds": [1000, 5000, 10000, 25000, 50000],
-        "tooltip": "Excessive detail lines = drafting overuse.",
+        "scales": True,
+        "tooltip": "Detail lines (drawn in one view; model lines are not counted). Excessive detail lines = drafting overuse.",
         "unit": "",
         "selectable": True,
         "weight": 2,
@@ -204,6 +223,7 @@ METRIC_THRESHOLDS = OrderedDict([
     ("filled_regions", {
         "label": "Filled Regions",
         "thresholds": [100, 500, 1000, 3000, 5000],
+        "scales": True,
         "tooltip": "Many filled regions slow view rendering.",
         "unit": "",
         "selectable": True,
@@ -211,13 +231,13 @@ METRIC_THRESHOLDS = OrderedDict([
         "recommendation": "Minimize filled regions. Use material hatching."
     }),
     ("rooms_unplaced", {
-        "label": "Unplaced Rooms",
+        "label": "Unplaced / Unbounded Rooms",
         "thresholds": [0, 5, 15, 30, 50],
-        "tooltip": "Unplaced rooms cause errors in schedules.",
+        "tooltip": "Rooms that are not placed, not enclosed or redundant (no area). They cause errors in schedules.",
         "unit": "",
         "selectable": True,
         "weight": 2,
-        "recommendation": "Place or delete unplaced rooms."
+        "recommendation": "Place or delete unplaced rooms; close the boundary of rooms that have no area."
     }),
     ("linked_dwg_not_pinned", {
         "label": "Unpinned Links",
@@ -231,7 +251,7 @@ METRIC_THRESHOLDS = OrderedDict([
     ("duplicate_elements", {
         "label": "Duplicate Elements",
         "thresholds": [0, 10, 30, 60, 100],
-        "tooltip": "Elements of same type overlapping at same location.",
+        "tooltip": "Extra copies of an element in the same place (a pair counts as 1: one of the two has to go).",
         "unit": "",
         "selectable": True,
         "weight": 4,
@@ -287,13 +307,55 @@ def _load_metric_config():
     except Exception:
         return
     for key, cfg in overrides.items():
+        if key == SCORING_KEY and isinstance(cfg, dict):
+            for name in SCORING:
+                try:
+                    if float(cfg.get(name, 0)) > 0:
+                        SCORING[name] = float(cfg[name])
+                except (TypeError, ValueError):
+                    pass
+            continue
+        if key == CRITICAL_KEY and isinstance(cfg, dict):
+            for name in CRITICAL_WARNINGS:
+                names = cfg.get(name)
+                if isinstance(names, list):
+                    CRITICAL_WARNINGS[name] = [str(n) for n in names]
+            continue
         if key not in METRIC_THRESHOLDS:
             continue
-        if "thresholds" in cfg and len(cfg["thresholds"]) == 5:
-            METRIC_THRESHOLDS[key]["thresholds"] = cfg["thresholds"]
+        limits = cfg.get("thresholds")
+        # Five rising limits; a list out of order would put a value in two bands.
+        if limits and len(limits) == 5 and list(limits) == sorted(limits):
+            METRIC_THRESHOLDS[key]["thresholds"] = limits
         if "weight" in cfg:
             METRIC_THRESHOLDS[key]["weight"] = cfg["weight"]
+        if "scales" in cfg:
+            METRIC_THRESHOLDS[key]["scales"] = bool(cfg["scales"])
 
+
+# Scoring settings, overridable under "_scoring" in model_auditor_thresholds.json.
+# The limits of the "scales" metrics were set for a model of size_reference_elements;
+# a bigger model gets them multiplied by elements / reference, up to size_factor_max
+# (a 400,000-element model is not unhealthy for having 4x the views).
+# A metric this heavy or heavier at Severe caps the grade: C for one, D for more.
+SCORING_KEY = "_scoring"
+SCORING = {"size_reference_elements": 100000.0, "size_factor_max": 4.0,
+           "cap_weight": 4.0}
+# Which warnings count as critical, by Revit's own failure name
+# ("<BuiltInFailures class>.<property>", the same in every language; "Class.*" = all
+# of a class). Revit gives every warning one severity, so the list is curated:
+# overridable under "_critical_warnings" in model_auditor_thresholds.json.
+CRITICAL_KEY = "_critical_warnings"
+CRITICAL_WARNINGS = {
+    "include": ["OverlapFailures.*", "RoomFailures.*",
+                "JoinElementsFailures.JoiningDisjointWarn",
+                "OpeningFailures.OpeningRectDoesnotCutHost"],
+    # DuplicateInstances has its own metric; the other two are drafting noise.
+    "exclude": ["OverlapFailures.DuplicateInstances", "OverlapFailures.CurvesOverlap",
+                "OverlapFailures.WallRoomSeparationOverlap"],
+}
+_CAP_ONE = 74.9         # top of grade C
+_CAP_MANY = 59.9        # top of grade D
 
 _load_metric_config()
 
@@ -347,6 +409,213 @@ def _status_for(value, thresholds):
         if value <= limit:
             return _STATUS_ORDER[idx]
     return _STATUS_ORDER[-1]
+
+
+# ── SCORE — pure functions (no Revit, no WPF); lite_guard/test_model_auditor.py ──
+def _size_factor(element_count):
+    """Multiplier for the limits of the "scales" metrics; 1.0 when unknown."""
+    try:
+        factor = float(element_count) / SCORING["size_reference_elements"]
+    except (TypeError, ValueError, ZeroDivisionError):
+        return 1.0
+    return round(max(1.0, min(factor, SCORING["size_factor_max"])), 2)
+
+
+def _effective_thresholds(info, factor=1.0):
+    """The five limits of a metric for this model size, as whole numbers."""
+    limits = list(info["thresholds"])
+    if not info.get("scales") or factor <= 1.0:
+        return limits
+    return [int(round(limit * factor)) for limit in limits]
+
+
+def _metric_score(value, thresholds):
+    """0-100 for one metric: 100 up to the Good limit, then a straight line
+    through 80/60/40/20 at the next limits and on to 0 one band past the last.
+    Continuous, so 101 warnings no longer score 20 points under 100."""
+    limits = [float(t) for t in thresholds]
+    value = float(value)
+    if value <= limits[0]:
+        return 100.0
+    for idx in range(1, len(limits)):
+        lo, hi = limits[idx - 1], limits[idx]
+        if value <= hi:
+            top = 100.0 - 20.0 * (idx - 1)
+            return top - 20.0 * (value - lo) / (hi - lo) if hi > lo else top - 20.0
+    tail = (limits[-1] - limits[-2]) or 1.0
+    return max(0.0, 20.0 - 20.0 * (value - limits[-1]) / tail)
+
+
+def _health_score(results, factor=1.0):
+    """(score, capped_by, measured) for a {metric: value or None} dict.
+
+    A None is left out of both sides of the average. `capped_by` lists the
+    labels of the heavy metrics at Severe that capped the score ([] = no cap):
+    without it Warnings and CAD Imports both at Severe still averaged to a B.
+    """
+    total, weights, measured, severe = 0.0, 0.0, 0, []
+    for key, value in results.items():
+        info = METRIC_THRESHOLDS.get(key)
+        if info is None or value is None:
+            continue
+        limits = _effective_thresholds(info, factor)
+        weight = info.get("weight", 1)
+        total += _metric_score(value, limits) * weight
+        weights += weight
+        measured += 1
+        if weight >= SCORING["cap_weight"] and _status_for(value, limits) == "Severe":
+            severe.append(info["label"])
+    score = total / weights if weights else 0.0
+    cap = _CAP_MANY if len(severe) > 1 else _CAP_ONE
+    if severe and score > cap:
+        score = cap
+    else:
+        severe = []
+    return round(score, 1), severe, measured
+
+
+def _grade_for(score):
+    """(letter, word) of a score."""
+    for floor, grade, word in ((90, "A", "Excellent"), (75, "B", "Good"),
+                               (60, "C", "Fair"), (40, "D", "Poor")):
+        if score >= floor:
+            return grade, word
+    return "F", "Critical"
+
+
+def _health_verdict(crit_severe, warn_concern, capped_by=()):
+    """Last sentence of the summary line."""
+    if capped_by:
+        return "Grade capped: {} is Severe.".format(" and ".join(capped_by))
+    if crit_severe:
+        return "Immediate attention needed."
+    if warn_concern:
+        return "No critical issue; review the warnings below."
+    return "Model is in good shape."
+
+
+# Revit's "identical instances in the same place" failure
+# (BuiltInFailures.OverlapFailures.DuplicateInstances; same in Revit 2026 as read
+# 2026-12-25). The description text is translated, the id is not.
+_DUPLICATE_FAILURE_GUID = "b4176cef-6086-45a8-a066-c3fd424c9412"
+
+
+def _is_duplicate_warning(warning):
+    try:
+        return (str(warning.GetFailureDefinitionId().Guid).lower()
+                == _DUPLICATE_FAILURE_GUID)
+    except Exception:       # no id to read: fall back to the English text
+        desc = warning.GetDescriptionText().lower()
+        return "identical instances" in desc and "same place" in desc
+
+
+_FAILURE_NAMES = {}     # guid -> "Class.Property"; Revit's list, read once per session
+
+
+def _failure_names():
+    """Names of Revit's ~2,500 built-in failures by guid (80 ms in Revit 2026)."""
+    if _FAILURE_NAMES:
+        return _FAILURE_NAMES
+    try:
+        import clr
+        from System.Reflection import BindingFlags
+        flags = BindingFlags.Public | BindingFlags.Static
+        for group in clr.GetClrType(BuiltInFailures).GetNestedTypes():
+            for prop in group.GetProperties(flags):
+                try:
+                    guid = str(prop.GetValue(None, None).Guid).lower()
+                    _FAILURE_NAMES[guid] = "{}.{}".format(group.Name, prop.Name)
+                except Exception:
+                    continue
+    except Exception:
+        logger.debug(traceback.format_exc())
+    return _FAILURE_NAMES
+
+
+def _name_matches(name, patterns):
+    group = name.split(".", 1)[0]
+    return any(p == name or p == group + ".*" for p in patterns)
+
+
+def _is_critical_warning(warning, names, rules=None):
+    """True for a warning on the curated list; `names` = _failure_names()."""
+    rules = CRITICAL_WARNINGS if rules is None else rules
+    try:
+        name = names.get(str(warning.GetFailureDefinitionId().Guid).lower())
+    except Exception:
+        return False
+    if not name or _name_matches(name, rules.get("exclude", ())):
+        return False
+    return _name_matches(name, rules.get("include", ()))
+
+
+def _record_run(history, record):
+    """(history with this run, the run to compare it with).
+
+    The dashboard runs on every open: a run that measured the same as the
+    last one replaces it, so the trend stays "since the model last changed"
+    and 50 opens do not push the real history out of the file."""
+    history = list(history or [])
+    same = ("score", "metrics", "size_factor")
+    if history and all(history[-1].get(k) == record.get(k) for k in same) \
+            and history[-1].get("metrics") is not None:
+        history[-1] = record
+    else:
+        history.append(record)
+    previous = history[-2] if len(history) > 1 else None
+    return history[-50:], previous
+
+
+def _trend_text(score, previous):
+    """('Up 3.2 vs 2026-12-20', 'up' | 'down' | 'same' | 'none')."""
+    if not previous or previous.get("score") is None:
+        return "No previous run to compare", "none"
+    when = str(previous.get("timestamp") or "")[:10] or "last run"
+    delta = round(score - previous["score"], 1)
+    if delta > 0:
+        return "Up {} vs {}".format(delta, when), "up"
+    if delta < 0:
+        return "Down {} vs {}".format(abs(delta), when), "down"
+    return "No change vs {}".format(when), "same"
+
+
+def _model_key(doc):
+    """What tells two models apart: the central / cloud path, else the file path."""
+    try:
+        if doc.IsWorkshared:
+            from Autodesk.Revit.DB import ModelPathUtils
+            central = ModelPathUtils.ConvertModelPathToUserVisiblePath(
+                doc.GetWorksharingCentralModelPath())
+            if central:
+                return central
+    except Exception:
+        pass
+    return doc.PathName or doc.Title
+
+
+def _health_csv_rows(summary, rows):
+    """The Health CSV: what was audited and how it scored, then one line per metric."""
+    out = [["Model", summary.get("model", "")],
+           ["Analyzed", summary.get("timestamp", "")],
+           ["Score", summary.get("score", "")],
+           ["Grade", summary.get("grade", "")],
+           ["RAG", summary.get("rag", "")],
+           ["Metrics scored", "{} of {}".format(summary.get("measured", ""),
+                                               summary.get("total", ""))],
+           ["Model elements", summary.get("elements", "")],
+           ["Volume limits multiplied by", summary.get("size_factor", "")],
+           ["Grade capped by", ", ".join(summary.get("capped_by") or []) or "-"],
+           [],
+           ["Metric", "Value", "Status", "Points (0-100)", "Weight",
+            "Good up to", "Severe above", "Recommendation"]]
+    for row in rows:
+        limits = getattr(row, "limits", None) or []
+        out.append([getattr(row, "label", ""), getattr(row, "value_display", ""),
+                    getattr(row, "status", ""), getattr(row, "points", ""),
+                    getattr(row, "weight", ""),
+                    limits[0] if limits else "", limits[-1] if limits else "",
+                    getattr(row, "recommendation", "")])
+    return out
 
 
 # ── THRESHOLD BANDS — cột THRESHOLDS của bảng Health ──
@@ -470,25 +739,37 @@ def _rag_status(score):
     return "Red", "T3.Danger.Fill", "T3.Danger.Text"
 
 
+def _history_name(file_name, model_key):
+    """'<file name>-<8 hex of the model path>': two models that share a file
+    name (a copy in another project folder) no longer share one trend."""
+    import hashlib
+    safe = re.sub(r'[^A-Za-z0-9_.-]', '_', file_name or '') or "UnsavedProject"
+    digest = hashlib.sha1((model_key or '').lower().encode('utf-8')).hexdigest()[:8]
+    return safe, "{}-{}".format(safe, digest)
+
+
 def _history_file_for_doc(doc):
     name = os.path.basename(doc.PathName) if doc.PathName else doc.Title
-    safe = re.sub(r'[^A-Za-z0-9_.-]', '_', name) or "UnsavedProject"
+    safe, keyed = _history_name(name, _model_key(doc))
     hist_dir = _history_dir()
     if not os.path.isdir(hist_dir):
         try:
             os.makedirs(hist_dir)
         except Exception:
             pass
-    path = os.path.join(hist_dir, safe + '.json')
-    # One-time carry-over from the old in-extension folder, so "vs last run"
-    # keeps working after the move. The legacy file is left untouched.
-    legacy = os.path.join(_LEGACY_HISTORY_DIR, safe + '.json')
-    if not os.path.isfile(path) and os.path.isfile(legacy):
-        try:
-            import shutil
-            shutil.copyfile(legacy, path)
-        except Exception:
-            pass
+    path = os.path.join(hist_dir, keyed + '.json')
+    # One-time carry-over from the file-name-only history (before 2026-12-25),
+    # so "vs last run" keeps working. The old file is left untouched.
+    if not os.path.isfile(path):
+        for old in (os.path.join(hist_dir, safe + '.json'),
+                    os.path.join(_LEGACY_HISTORY_DIR, safe + '.json')):
+            if os.path.isfile(old):
+                try:
+                    import shutil
+                    shutil.copyfile(old, path)
+                except Exception:
+                    pass
+                break
     return path
 
 
@@ -504,19 +785,52 @@ def _load_history(doc):
 
 
 def _append_history(doc, record):
-    """Append a health-run snapshot (timestamp, score, grade, RAG) and keep the last 50 runs."""
-    history = _load_history(doc)
-    history.append(record)
-    history = history[-50:]
+    """Store a health run (last 50 kept); returns (history, run to compare with)."""
+    history, previous = _record_run(_load_history(doc), record)
     try:
         with codecs.open(_history_file_for_doc(doc), 'w', encoding='utf-8') as f:
             json.dump(history, f, indent=2)
     except Exception:
         pass
-    return history
+    return history, previous
 
 
 # ── MODEL HEALTH ANALYZER ──
+_WARNING_KINDS = {"critical": ("Critical", "Danger", 0),
+                  "duplicate": ("Duplicate", "Warning", 1)}
+
+
+def _warning_kind(kind):
+    """(pill text, T3.StatusPill severity, sort rank) of a warning type."""
+    return _WARNING_KINDS.get(kind, ("Review", "", 2))
+
+
+def _warning_summary(rows):
+    """One line above the Warnings table: totals by kind."""
+    if not rows:
+        return "No warnings in this model."
+    by_kind = defaultdict(int)
+    for row in rows:
+        by_kind[row.StatusText] += row.count
+    return "{} warnings in {} types  \u00b7  {} critical  \u00b7  {} duplicate  \u00b7  {} to review".format(
+        sum(by_kind.values()), len(rows), by_kind["Critical"], by_kind["Duplicate"],
+        by_kind["Review"])
+
+
+def _purge_summary(rows, top=4):
+    """One line above the Smart Purge table: the biggest categories."""
+    if not rows:
+        return "Nothing unused found."
+    counts = defaultdict(int)
+    for row in rows:
+        counts[str(row.get("category") or "Other")] += 1
+    ranked = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+    parts = ["{} {}".format(name, n) for name, n in ranked[:top]]
+    if len(ranked) > top:
+        parts.append("{} more categories".format(len(ranked) - top))
+    return "{} unused items  \u00b7  ".format(len(rows)) + "  \u00b7  ".join(parts)
+
+
 def _duplicates_to_delete(warnings_ids):
     """(ids to delete, number of places) for overlap warnings given as id lists.
 
@@ -562,6 +876,8 @@ class ModelHealthAnalyzer(object):
         self.doc = doc
         self.metrics = OrderedDict()
         self.element_ids = {}
+        self.not_applicable = {}    # metric -> why it does not apply to this model
+        self.element_count = None   # model size, for _size_factor
         self._cache = {}
 
     # ── shared collections ───────────────────────────────────────────────
@@ -579,7 +895,7 @@ class ModelHealthAnalyzer(object):
                 .OfClass(cls).WhereElementIsNotElementType())
         return self._cache[key]
 
-    def _ids_of_class(self, cls, category=None):
+    def _ids_of_class(self, cls, category=None, view_specific=False):
         """Element ids only — Revit answers from its own index and never
         marshals Element objects into Python. This is the cheap path and most
         metrics are on it: they need a number and a list to select, nothing
@@ -587,7 +903,11 @@ class ModelHealthAnalyzer(object):
         col = FilteredElementCollector(self.doc)
         if category is not None:
             col = col.OfCategory(category)
-        return list(col.OfClass(cls).WhereElementIsNotElementType().ToElementIds())
+        col = col.OfClass(cls).WhereElementIsNotElementType()
+        if view_specific:
+            # Owned by a view = "not owned by no view" (inverted filter).
+            col = col.WherePasses(ElementOwnerViewFilter(ElementId.InvalidElementId, True))
+        return list(col.ToElementIds())
 
     def _warning_list(self):
         if "warnings" not in self._cache:
@@ -626,9 +946,13 @@ class ModelHealthAnalyzer(object):
         self._cache = {}
         self.metrics = OrderedDict()
         self.element_ids = {}
+        self.not_applicable = {}
+        self.element_count = None
         steps = [
+            (self._model_size, "Measuring model size"),
             (self._file_size, "Calculating file size"),
             (self._warnings, "Collecting warnings"),
+            (self._critical_warnings, "Rating warnings"),
             (self._imports_and_links, "Scanning CAD imports and links"),
             (self._in_place_families, "Scanning in-place families"),
             (self._revit_links, "Scanning Revit links"),
@@ -675,8 +999,36 @@ class ModelHealthAnalyzer(object):
             round(os.path.getsize(path) / (1024.0 * 1024.0), 1)
             if path and os.path.exists(path) else None)     # unsaved or cloud model
 
+    def _model_size(self):
+        """Element count (native, no wrappers): scales the volume limits."""
+        self.element_count = (FilteredElementCollector(self.doc)
+                              .WhereElementIsNotElementType().GetElementCount())
+
     def _warnings(self):
-        self.metrics["warnings"] = len(self._warning_list())
+        """Every warning but the duplicate-instance ones, which have their own
+        metric: counted in both, one stack of copies cost points twice."""
+        self.metrics["warnings"] = len(
+            [w for w in self._warning_list() if not _is_duplicate_warning(w)])
+
+    def _critical_warnings(self):
+        names = _failure_names()
+        if not names:
+            self.metrics["critical_warnings"] = None
+            self.not_applicable["critical_warnings"] = (
+                "Revit's failure list could not be read.")
+            return
+        ids, count = OrderedDict(), 0
+        for warning in self._warning_list():
+            if not _is_critical_warning(warning, names):
+                continue
+            count += 1
+            try:
+                for eid in warning.GetFailingElements():
+                    ids[_eid_int(eid)] = eid
+            except Exception:
+                pass
+        self.metrics["critical_warnings"] = count
+        self.element_ids["critical_warnings"] = list(ids.values())
 
     def _imports_and_links(self):
         """CAD imports, CAD links and unpinned links share one collector pass."""
@@ -687,7 +1039,10 @@ class ModelHealthAnalyzer(object):
                     cad_links.append(inst)
                     if not inst.Pinned:
                         unpinned.append(inst)
-                else:
+                elif not getattr(inst, 'ViewSpecific', False):
+                    # "Current view only" imports are a legitimate underlay
+                    # (owner, 2026-12-25): only a CAD file imported into the
+                    # model itself counts.
                     imports.append(inst)
             except Exception:
                 continue
@@ -753,15 +1108,38 @@ class ModelHealthAnalyzer(object):
         # Reuses the cached elements rather than asking for ids: links are few,
         # and _imports_and_links has to read .Pinned off them anyway. Taking
         # the id path here would query RevitLinkInstance a second time.
-        self._record("rvt_links", self._of_class(RevitLinkInstance))
+        links = self._of_class(RevitLinkInstance)
+        self._record("rvt_links", links)
+        try:    # one linked file placed 12 times is one link to load, not 12
+            self.metrics["rvt_links"] = len(set(_eid_int(link.GetTypeId()) for link in links))
+        except Exception:
+            pass
 
     def _worksets(self):
         if not self.doc.IsWorkshared:
-            self.metrics["worksets"] = 0
+            # None, not 0: a perfect score for a check that cannot apply.
+            self.metrics["worksets"] = None
+            self.not_applicable["worksets"] = "This model is not workshared."
             return
+        # Empty ones only (2026-12-25: 46 worksets, all named and 32 in use,
+        # scored Critical on the plain count).
+        self.metrics["worksets"] = len(
+            [w for w in self._user_worksets() if self._workset_element_count(w) == 0])
+
+    def _user_worksets(self):
         from Autodesk.Revit.DB import FilteredWorksetCollector, WorksetKind
-        worksets = FilteredWorksetCollector(self.doc).OfKind(WorksetKind.UserWorkset).ToWorksets()
-        self.metrics["worksets"] = worksets.Count
+        return list(FilteredWorksetCollector(self.doc).OfKind(WorksetKind.UserWorkset).ToWorksets())
+
+    def _workset_element_count(self, workset):
+        from Autodesk.Revit.DB import ElementWorksetFilter
+        return FilteredElementCollector(self.doc).WherePasses(
+            ElementWorksetFilter(workset.Id)).GetElementCount()
+
+    # ViewType names that are not views a user makes and can delete: schedules
+    # (a title block's revision schedule is one), legends, browsers.
+    NOT_A_VIEW = frozenset(("Internal", "Undefined", "Schedule", "ColumnSchedule",
+                            "PanelSchedule", "Legend", "DrawingSheet", "Report",
+                            "ProjectBrowser", "SystemBrowser"))
 
     def _views_and_sheets(self):
         """ViewSheet derives from View, so one View pass covers both metrics."""
@@ -770,7 +1148,7 @@ class ModelHealthAnalyzer(object):
             try:
                 if isinstance(v, ViewSheet):
                     sheets.append(v)
-                elif not v.IsTemplate and v.ViewType != DB.ViewType.Internal:
+                elif not v.IsTemplate and str(v.ViewType) not in self.NOT_A_VIEW:
                     views.append(v)
             except Exception:
                 continue
@@ -778,24 +1156,50 @@ class ModelHealthAnalyzer(object):
         self._record("sheets", sheets)
 
     def _groups(self):
-        self._record_ids("groups", self._ids_of_class(Group))
+        """Problem groups only: a type never placed, a group inside a group.
+
+        A placed group is correct use and costs no score (2026-12-25: 272
+        placed groups of 92 types scored Critical on the plain count).
+        """
+        unused = [t for t in self._of_class(GroupType) if t.Groups.Size == 0]
+        nested = [g for g in self._of_class(Group)
+                  if _eid_int(getattr(g, 'GroupId', None)) > 0]
+        self._record("groups", unused + nested)
 
     def _design_options(self):
         self._record_ids("design_options", self._ids_of_class(DesignOption))
 
     def _reference_planes(self):
-        self._record_ids("reference_planes", self._ids_of_class(ReferencePlane))
+        """Unnamed planes only: a named one is in use on purpose."""
+        self._record("reference_planes", [
+            plane for plane in self._of_class(ReferencePlane)
+            if self._is_unnamed_plane(plane)])
+
+    @staticmethod
+    def _is_unnamed_plane(plane):
+        """Name parameter empty (read in Revit 2026: .Name then says "Reference
+        Plane", in Revit's language). Unreadable counts as unnamed."""
+        try:
+            param = plane.get_Parameter(BuiltInParameter.DATUM_TEXT)
+            return param is None or not param.AsString()
+        except Exception:
+            return True
 
     def _detail_lines(self):
-        """Detail and model lines.
+        """Detail lines (view-specific); model lines are geometry, not drafting.
 
         Revit does the category filtering natively here. The old code pulled
         every CurveElement in the model into Python and read `.Category.Name`
         on each one — two interop calls per element, on the category that is
         usually the most numerous in a drafting-heavy model.
         """
-        self._record_ids("detail_lines",
-                         self._ids_of_class(CurveElement, BuiltInCategory.OST_Lines))
+        try:
+            ids = self._ids_of_class(CurveElement, BuiltInCategory.OST_Lines,
+                                     view_specific=True)
+        except Exception as ex:
+            logger.debug("Detail lines counted with model lines: %s", ex)
+            ids = self._ids_of_class(CurveElement, BuiltInCategory.OST_Lines)
+        self._record_ids("detail_lines", ids)
 
     def _filled_regions(self):
         self._record_ids("filled_regions", self._ids_of_class(FilledRegion))
@@ -804,24 +1208,33 @@ class ModelHealthAnalyzer(object):
         col = (FilteredElementCollector(self.doc)
                .OfCategory(BuiltInCategory.OST_Rooms)
                .WhereElementIsNotElementType())
-        self._record("rooms_unplaced", [rm for rm in col if rm.Location is None])
+        self._record("rooms_unplaced", [rm for rm in col if self._room_has_no_area(rm)])
+
+    @staticmethod
+    def _room_has_no_area(room):
+        """Unplaced (no Location), or placed but not enclosed / redundant (Area 0)."""
+        if room.Location is None:
+            return True
+        try:
+            return room.Area <= 0
+        except Exception:
+            return False
 
     def _duplicate_elements(self):
-        dupe_ids = set()
+        """The copies to remove: a stack of 3 counts 2, a pair counts 1."""
+        stacks = []
         for warning in self._warning_list():
             try:
-                desc = warning.GetDescriptionText().lower()
-                if "identical instances" not in desc or "same place" not in desc:
+                if not _is_duplicate_warning(warning):
                     continue
+                ids = []
                 for getter in (warning.GetFailingElements, warning.GetAdditionalElements):
-                    ids = getter()
-                    if ids:
-                        for eid in ids:
-                            dupe_ids.add(_eid_int(eid))
+                    ids.extend(getter() or [])
+                stacks.append(ids)
             except Exception:
                 continue
-        self.metrics["duplicate_elements"] = len(dupe_ids)
-        self.element_ids["duplicate_elements"] = list(dupe_ids)
+        extra, _places = _duplicates_to_delete(stacks)
+        self._record_ids("duplicate_elements", extra)     # ElementIds, for Select
 
 
 # ── COMPLIANCE CHECKER RULE ENGINE ──
@@ -1200,30 +1613,11 @@ class ModelAuditorWindow(T3WPFWindow):
             self.status_text.Text = "Health analysis cancelled."
             return
 
-        weighted_total = 0
-        weight_sum = 0
-        for key, value in self.health_results.items():
-            if key in METRIC_THRESHOLDS and value is not None:
-                t = METRIC_THRESHOLDS[key]["thresholds"]
-                w = METRIC_THRESHOLDS[key].get("weight", 1)
-                if value <= t[0]: s = 100
-                elif value <= t[1]: s = 80
-                elif value <= t[2]: s = 60
-                elif value <= t[3]: s = 40
-                elif value <= t[4]: s = 20
-                else: s = 0
-                weighted_total += s * w
-                weight_sum += w
-        
-        score = round(weighted_total / max(weight_sum, 1), 1)
-        
-        grade = "F"
-        desc = "Critical"
-        if score >= 90: grade, desc = "A", "Excellent"
-        elif score >= 75: grade, desc = "B", "Good"
-        elif score >= 60: grade, desc = "C", "Fair"
-        elif score >= 40: grade, desc = "D", "Poor"
-        
+        element_count = getattr(self.health_analyzer, 'element_count', None)
+        factor = _size_factor(element_count)
+        score, capped_by, measured = _health_score(self.health_results, factor)
+        grade, desc = _grade_for(score)
+
         # Score badge, RAG chip and trend all read from the same three T3
         # token families as the legend above the table.
         fill, text = _GRADE_TOKENS[grade]
@@ -1253,33 +1647,31 @@ class ModelAuditorWindow(T3WPFWindow):
         self.border_health_rag.Background = self._brush(rag_fill)
 
         # Historical trend — compare against the previous run for this model
-        history = _load_history(self.doc)
-        prev_score = history[-1]["score"] if history else None
-        _append_history(self.doc, {
-            "timestamp": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        doc_name = os.path.basename(self.doc.PathName) if self.doc.PathName else "Unsaved Project"
+        stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        self._health_summary = {
+            "model": doc_name, "timestamp": stamp, "score": score, "grade": grade,
+            "rag": rag_label, "measured": measured, "total": len(METRIC_THRESHOLDS),
+            "elements": element_count, "size_factor": factor, "capped_by": capped_by}
+        _history, previous = _append_history(self.doc, {
+            "timestamp": stamp,
             "score": score,
             "grade": grade,
             "rag": rag_label,
+            # What the score was made of: two scores only compare when the
+            # same metrics were measured with the same limits.
+            "measured": measured,
+            "size_factor": factor,
+            "elements": element_count,
+            "metrics": dict(self.health_results),
         })
-        if prev_score is None:
-            self.txt_health_trend.Text = "No previous run to compare"
-            self.txt_health_trend.Foreground = self._brush("T3.TextMuted")
-        else:
-            delta = round(score - prev_score, 1)
-            if delta > 0:
-                self.txt_health_trend.Text = "Up {} vs last run".format(delta)
-                self.txt_health_trend.Foreground = self._brush("T3.Success.Text")
-            elif delta < 0:
-                self.txt_health_trend.Text = "Down {} vs last run".format(abs(delta))
-                self.txt_health_trend.Foreground = self._brush("T3.Danger.Text")
-            else:
-                self.txt_health_trend.Text = "No change vs last run"
-                self.txt_health_trend.Foreground = self._brush("T3.TextMuted")
+        trend, direction = _trend_text(score, previous)
+        self.txt_health_trend.Text = trend
+        self.txt_health_trend.Foreground = self._brush(
+            {"up": "T3.Success.Text", "down": "T3.Danger.Text"}.get(direction, "T3.TextMuted"))
 
-        doc_name = os.path.basename(self.doc.PathName) if self.doc.PathName else "Unsaved Project"
         self.txt_health_doc_name.Text = "Model: {}".format(doc_name)
-        self.txt_health_last_run.Text = "Last analyzed: {}".format(
-            datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+        self.txt_health_last_run.Text = "Last analyzed: {}".format(stamp)
 
         # Load metrics data to DataGrid and collect counts & recommendations
         grid_data = []
@@ -1291,10 +1683,11 @@ class ModelAuditorWindow(T3WPFWindow):
             m_info = METRIC_THRESHOLDS.get(key)
             if not m_info:
                 continue
-            thresholds = m_info["thresholds"]
+            thresholds = _effective_thresholds(m_info, factor)
             if value is None:
+                why = getattr(self.health_analyzer, 'not_applicable', {}).get(key)
                 not_measured.append(m_info["label"])
-                grid_data.append(self._unmeasured_row(key, m_info))
+                grid_data.append(self._unmeasured_row(key, m_info, why))
                 continue
             status = _status_for(value, thresholds)
             counts[status] += 1
@@ -1302,6 +1695,9 @@ class ModelAuditorWindow(T3WPFWindow):
             unit = m_info["unit"]
             value_display = "{}{}".format(value, " " + unit if unit else "")
             band = _threshold_bands(value, thresholds, unit)
+            if thresholds != list(m_info["thresholds"]):
+                band["tooltip"] += ("\n\nLimits x{:g} for the size of this model "
+                                    "({} elements).".format(factor, _fmt_number(element_count)))
             ticks = band["ticks"]
             over_display, over_tooltip = _over_limit(value, thresholds, unit)
 
@@ -1338,6 +1734,10 @@ class ModelAuditorWindow(T3WPFWindow):
                 over_tooltip=over_tooltip,
                 select_visibility="Visible" if selectable else "Collapsed",
                 recommendation=m_info["recommendation"],
+                # Not bound in the XAML: read by the CSV export.
+                weight=m_info["weight"],
+                points=round(_metric_score(value, thresholds), 1),
+                limits=list(thresholds),
             ))
 
             # Collect recommendations if status is concerning or worse
@@ -1358,14 +1758,16 @@ class ModelAuditorWindow(T3WPFWindow):
         warn_concern = counts["Warning"] + counts["Concerning"]
         self.txt_health_summary.Text = "{} critical/severe issues, {} warnings. {}".format(
             crit_severe, warn_concern,
-            "Immediate attention needed." if crit_severe > 0 else "Model is in good shape.")
+            _health_verdict(crit_severe, warn_concern, capped_by))
 
         # The per-status numbers live in the coloured tally strip now; this
         # line only carries the total.
-        self.txt_health_summary_metrics.Text = "{} metrics analysed{}".format(
-            len(grid_data) - len(not_measured),
-            ", not measured (left out of the score): {}".format(", ".join(not_measured))
-            if not_measured else "")
+        self.txt_health_summary_metrics.Text = "{} of {} metrics scored{}{}".format(
+            measured, len(grid_data),
+            ", left out of the score: {}".format(", ".join(not_measured))
+            if not_measured else "",
+            " · volume limits x{:g} for {} elements".format(factor, _fmt_number(element_count))
+            if factor > 1.0 else "")
         self.txt_tally_good.Text = str(counts["Good"] + counts["Acceptable"])
         self.txt_tally_warning.Text = str(warn_concern)
         self.txt_tally_critical.Text = str(crit_severe)
@@ -1386,11 +1788,12 @@ class ModelAuditorWindow(T3WPFWindow):
         self.status_text.Text = "Health analysis complete. Score: {}".format(score)
 
     @staticmethod
-    def _unmeasured_row(key, m_info):
+    def _unmeasured_row(key, m_info, why=None):
         """Row of a metric without a value; no severity, so the pill stays neutral."""
         ticks = _threshold_bands(0, m_info["thresholds"], m_info["unit"])["ticks"]
-        note = ("The model has no file on this computer to measure (unsaved or cloud model)."
-                if key == "file_size_mb" else "Revit could not read this metric.")
+        note = why or (
+            "The model has no file on this computer to measure (unsaved or cloud model)."
+            if key == "file_size_mb" else "Revit could not read this metric.")
         note += " It is left out of the score."
         return GridRow(
             key=key, label=m_info["label"], tooltip=m_info["tooltip"],
@@ -1463,14 +1866,9 @@ class ModelAuditorWindow(T3WPFWindow):
             with _open_csv_write(filepath) as f:
                 import csv
                 writer = csv.writer(f)
-                writer.writerow(["Metric", "Value", "Status", "Recommendation"])
-                for row in self.dg_health_metrics.ItemsSource:
-                    writer.writerow([
-                        _csv_cell(getattr(row, 'label', '')),
-                        _csv_cell(getattr(row, 'value_display', '')),
-                        _csv_cell(getattr(row, 'status', '')),
-                        _csv_cell(getattr(row, 'recommendation', ''))
-                    ])
+                for line in _health_csv_rows(getattr(self, '_health_summary', {}),
+                                             self.dg_health_metrics.ItemsSource):
+                    writer.writerow([_csv_cell(cell) for cell in line])
             show_info("Health report exported successfully to:\n\n{}".format(filepath),
                       title="Model Health Check", owner=self)
         except Exception as ex:
@@ -1483,25 +1881,43 @@ class ModelAuditorWindow(T3WPFWindow):
     # The full id list stays on the row, and 'Select in Model' uses that.
     _MAX_WARNING_ROWS = 200
 
+    def _set_text(self, name, text):
+        control = getattr(self, name, None)
+        if control is not None:
+            control.Text = text
+
     def on_warning_reload(self, sender, e):
         self.status_text.Text = "Collecting Revit warnings..."
         try:
             warnings = self.doc.GetWarnings()
             groups = defaultdict(list)
+            counts = defaultdict(int)       # warnings per group (COUNT column)
+            kinds = {}                      # description -> "critical" / "duplicate" / ""
+            names = _failure_names()
             total = 0
 
             if warnings:
                 for w in warnings:
                     total += 1
+                    counts[w.GetDescriptionText()] += 1
+                    if w.GetDescriptionText() not in kinds:
+                        kinds[w.GetDescriptionText()] = (
+                            "critical" if names and _is_critical_warning(w, names)
+                            else "duplicate" if _is_duplicate_warning(w) else "")
                     # The ElementIds are kept as they come out of Revit.
                     # Converting every failing id to an int up front cost one
                     # interop call per element on a list that is usually never
                     # opened — the group counts alone drive the grid.
                     groups[w.GetDescriptionText()].extend(w.GetFailingElements())
 
-            grid_data = [GridRow(description=desc, count=len(ids), element_ids=ids)
-                         for desc, ids in groups.items()]
-            grid_data.sort(key=lambda row: row.count, reverse=True)
+            grid_data = []
+            for desc, ids in groups.items():
+                label, severity, rank = _warning_kind(kinds.get(desc))
+                grid_data.append(GridRow(
+                    description=desc, count=counts[desc], element_count=len(ids),
+                    element_ids=ids, StatusText=label, Severity=severity, rank=rank))
+            grid_data.sort(key=lambda row: (row.rank, -row.count))
+            self._set_text('txt_warning_summary', _warning_summary(grid_data))
 
             self._set_rows(self.dg_warning_groups, 'empty_warning_groups', grid_data)
             self._set_rows(self.lst_warning_elements, 'empty_warning_elements', [])
@@ -1594,8 +2010,7 @@ class ModelAuditorWindow(T3WPFWindow):
             overlapping_pairs = []
             if warnings:
                 for w in warnings:
-                    desc = w.GetDescriptionText()
-                    if "identical instances" in desc.lower() and "same place" in desc.lower():
+                    if _is_duplicate_warning(w):
                         overlapping_pairs.append(list(w.GetFailingElements()))
             
             if not overlapping_pairs:
@@ -1723,7 +2138,10 @@ class ModelAuditorWindow(T3WPFWindow):
                     "Nothing found, but the scan is not complete.\nSee the status line below."
                     if failed_scanners or cancelled else
                     "Nothing unused found.\nThe model is already clean.")
+            self.purge_items.sort(key=lambda row: (str(row.get("category") or ""),
+                                                   str(row.get("name") or "")))
             self._set_rows(self.dg_smart_purge, 'empty_smart_purge', self.purge_items)
+            self._set_text('txt_purge_summary', _purge_summary(self.purge_items))
             msg = "Smart Purge scan {}. Unused items found: {}".format(
                 "cancelled" if cancelled else "complete", len(self.purge_items))
             if failed_scanners:

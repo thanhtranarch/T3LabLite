@@ -684,11 +684,15 @@ class AnnotationManagerWindow(T3WPFWindow):
             # the tool does not wait for it.
             self._txts_loaded = False
             self._txt_type_names = {}
+            self._t3_step('setup')      # open timing log: split init_data
             self._refresh_dim_cache()
+            self._t3_step('dim_cache')
             self._apply_dim_mode()
             self._apply_txt_mode()
             self._load_all_dims()
+            self._t3_step('dim_rows')
             self._load_sidebar_lists()
+            self._t3_step('sidebar')
 
             # Bind after initial population so selection sync does not run for
             # thousands of transient rows while the DataTables are built.

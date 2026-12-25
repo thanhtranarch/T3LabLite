@@ -1379,6 +1379,7 @@ class ManaParaWindow(T3WPFWindow):
         self._init_file_transfer_tab()
         self._init_transfer_tab()
         self._init_loader_tab()
+        self._t3_step('tabs')       # open timing log: split init_data
 
         self._load_param_data()
 
@@ -1489,9 +1490,12 @@ class ManaParaWindow(T3WPFWindow):
                 )
                 self._all_param_items.append(item)
             self._all_param_items.sort(key=lambda x: natural_sort_key(x.name))
+            self._t3_step('bindings')
             self._all_groups = _get_all_parameter_groups()
             self._all_categories = _get_all_categories()
+            self._t3_step('groups_cats')
             self._apply_param_filters()
+            self._t3_step('grid')
             self._set_status("Loaded {} parameters.".format(len(self._all_param_items)))
         except Exception as ex:
             self._set_status("Error loading parameters: {}".format(str(ex)))

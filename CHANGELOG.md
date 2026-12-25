@@ -19,15 +19,17 @@ Releasing a new version:
 
 ## [Unreleased]
 
+## [2.18.0] - 2026-12-25
+
+### Added
+- **FamiGen — import a Claude 3D Builds design (MCP tool `famigen_import_3d_build`):** an AI app passes the design's text files and gets a family proposal with native forms, the category's parameters and one nested family per part. Not tested in Revit yet. See `docs/famigen-3d-builds.md`.
+- **MCP Control — Python row (Settings tab):** shows which Python AI apps use, whether it is T3Lab's own copy, and what to do when there is none.
+
 ### Changed
 - **Ribbon icons:** a softer coral and green on every T3Lab icon, and 22 icons redrawn (arrows are now plain triangles, a few small details added). The three cloud-link icons and the T3Lab Assistant icon are unchanged. Not checked in Revit yet.
 
 ### Fixed
 - **MCP — no Python downloaded on PCs with only the Microsoft Store placeholder:** T3Lab now treats the placeholder as "no Python" at Revit start and on Connect, and downloads its own copy. If an AI app was already connected there, click **Connect** once.
-
-### Added
-- **FamiGen — import a Claude 3D Builds design (MCP tool `famigen_import_3d_build`):** an AI app passes the design's text files and gets a family proposal with native forms, the category's parameters and one nested family per part. Not tested in Revit yet. See `docs/famigen-3d-builds.md`.
-- **MCP Control — Python row (Settings tab):** shows which Python AI apps use, whether it is T3Lab's own copy, and what to do when there is none.
 
 ## [2.17.1] - 2026-12-24
 

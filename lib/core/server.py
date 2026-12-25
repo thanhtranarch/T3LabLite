@@ -4443,6 +4443,7 @@ class T3LabAIServer(object):
     # these pairs and no others.
     _ARGUMENT_REDIRECTS = {
         'get_schedule_data': frozenset(['category']),
+        'send_code_to_revit': frozenset(['static_geometry']),    # core/code_guard.py
     }
 
     def _verify_write(self, app, task, started):
@@ -9416,6 +9417,13 @@ class T3LabAIServer(object):
             code = arguments.get('code', '')
             if not code:
                 return {'error': 'No code provided'}
+            # static_geometry is not in the schema on purpose: the refusal names it,
+            # and the manifest stays at its size (lite_guard/test_mcp_tokens.py).
+            from core import code_guard
+            _refusal = code_guard.static_geometry_refusal(
+                code, bool(arguments.get(code_guard.STATIC_ARG)))
+            if _refusal:
+                return _refusal
             if _target is not None and _target[1] is None:          # background doc
                 ui_refs = self._ui_code_refs(code)
                 if ui_refs:

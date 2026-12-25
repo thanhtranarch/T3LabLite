@@ -227,6 +227,11 @@ def test_narrate_and_glow():
           and [r[0] for r in AC.plan_rows(AC._plan_of('codex'))] == ['done'] * 3, res)
     check('plans are per agent', AC.current_task(AC._plan_of('claude-ai')) == '')
     check('nothing to show is an error', AC.narrate('cursor')['error_code'] == 'bad_arguments')
+    view = AC.plans_view()
+    check('plans_view: every agent of this window, for the one board',
+          view.get('codex', {}).get('goal') == 'Renumber stairs'
+          and view['codex']['step'] == len(view['codex']['tasks']) + 1
+          and view.get('claude-desktop', {}).get('tasks') == [] and 'cursor' not in view)
     check('too many tasks capped', len(AC.clean_tasks(['t'] * 20)) == AC.PLAN_MAX)
     AC.waiting('claude-ai', 'delete_element', {'element_ids': [1]}, True)   # no overlay: quiet
     check('waiting never raises without an overlay', True)

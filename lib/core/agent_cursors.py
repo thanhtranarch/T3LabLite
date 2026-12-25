@@ -2076,6 +2076,23 @@ def _plan_of(agent):
     return _session['plans'].get(agent_key(agent) or 'mcp-client') or {}
 
 
+def plans_view():
+    """/health: {agent: {'goal', 'tasks', 'step'}} of this Revit window, for the one
+    board of Agent Studio. Any thread; never raises."""
+    out = {}
+    try:
+        goals, plans = dict(_session['goals']), dict(_session['plans'])
+        for key in set(goals) | set(plans):
+            plan = plans.get(key) or {}
+            tasks = list(plan.get('tasks') or [])
+            if goals.get(key) or tasks:
+                out[key] = {'goal': goals.get(key) or '', 'tasks': tasks,
+                            'step': int(plan.get('step') or 0)}
+    except Exception:
+        pass
+    return out
+
+
 def _task_text(task, agent):
     """What the cursor names: the agent's own plan step (t3lab_narrate)."""
     return current_task(_plan_of(agent))

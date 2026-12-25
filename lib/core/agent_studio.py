@@ -158,9 +158,27 @@ class AuditTail(object):
             'via': faces.via_of(rec.get('session')),
             'tool': rec.get('tool') or '', 'status': rec.get('status') or '',
             'task': rec.get('task'), 'document': rec.get('doc_title') or '',
+            'port': rec.get('revit_port'), 'pid': rec.get('revit_pid'),
+            'purpose': _purpose(rec.get('args_preview')),
             'added': numbers[0], 'modified': numbers[1], 'deleted': numbers[2],
             'exec_ms': rec.get('exec_ms') or 0,
             'error': '{}'.format(rec.get('error') or '')[:200]})
+
+
+PURPOSE_RE = re.compile(r'"purpose"\s*:\s*"((?:[^"\\]|\\.)*)')
+
+
+def _purpose(preview):
+    """What a send_code_to_revit call said it is for (its `purpose`), from the log's
+    argument preview, which may be cut short."""
+    found = PURPOSE_RE.search('{}'.format(preview or ''))
+    if not found:
+        return ''
+    try:
+        text = json.loads('"{}"'.format(found.group(1)))
+    except ValueError:
+        text = found.group(1)
+    return ' '.join(text.split())[:120]
 
 
 def _epoch(ts):
@@ -173,6 +191,138 @@ def _epoch(ts):
 
 
 # ─── Studio: what the page shows and may change ──────────────────────────────
+
+FAILED = ('error', 'crashed', 'rejected', 'denied')
+RANK = {'running': 0, 'approval': 1, 'waiting': 2, 'failed': 3, 'idle': 4}
+
+
+def model_board(revit, calls, tasks, approvals):
+    """One board for every Revit window: [model] -> agents -> plan steps and tasks.
+
+    A model is (window port, document title); port None = its Revit window is closed
+    (a port is reused, so a call counts for a window only with the same pid). Known
+    facts only: calls from the audit log (written when a call ends), /health of each
+    window (who holds Revit, who waits, each agent's t3lab_narrate plan, the open
+    models as of the window's last call) and the task board. /health names no model
+    for a running call or a plan: both go to the model of that agent's last call in
+    the window, else the active one. A call on no model counts only for an agent
+    that has no model in that window.
+    """
+    windows = dict((w['port'], w) for w in revit or [])
+    models, latest = {}, {}
+
+    def window_of(call):
+        w = windows.get(call.get('port'))
+        same = w and (not w.get('pid') or not call.get('pid') or w['pid'] == call['pid'])
+        return call.get('port') if same else None
+
+    def model(port, document):
+        key = (port, document or '')
+        if key not in models:
+            w = windows.get(port) or {}
+            known = w.get('documents')
+            models[key] = {
+                'port': port, 'model': document or '', 'revit': w.get('revit') or '',
+                'window': port in windows,
+                'open': document in known if isinstance(known, list) and document else None,
+                'active': bool(document) and document == w.get('active_document'),
+                'at': 0, 'agents': {}}
+        return models[key]
+
+    def agent(entry, name):
+        key = faces.agent_key(name) or 'mcp-client'
+        if key not in entry['agents']:
+            entry['agents'][key] = {'id': key, 'state': 'idle', 'calls': 0, 'failed': 0,
+                                    'changes': 0, 'last': None, 'goal': '', 'steps': [],
+                                    'tasks': [], '_tasks': []}
+        return entry['agents'][key]
+
+    def where(port, name):
+        """The model `name` works in, in this window."""
+        key = latest.get((port, faces.agent_key(name) or 'mcp-client'))
+        if key is None:
+            key = (port, (windows.get(port) or {}).get('active_document') or '')
+        return agent(model(*key), name)
+
+    with_model = [c for c in calls if c['document']]
+    seen = set((window_of(c), faces.agent_key(c['agent']) or 'mcp-client') for c in with_model)
+    for call in calls:
+        port = window_of(call)
+        if not call['document'] and (port, faces.agent_key(call['agent']) or 'mcp-client') in seen:
+            continue
+        entry = model(port, call['document'])
+        row = agent(entry, call['agent'])
+        row['calls'] += 1
+        row['failed'] += call['status'] in FAILED
+        row['changes'] += call['added'] + call['modified'] + call['deleted']
+        row['last'] = dict((k, call.get(k) or '') for k in ('at', 'tool', 'status', 'error',
+                                                            'purpose'))
+        if call.get('task') is not None and call['task'] not in row['_tasks']:
+            row['_tasks'].append(call['task'])
+        entry['at'] = max(entry['at'], call['at'] or 0)
+        latest[(port, row['id'])] = (port, call['document'])
+    for port, w in windows.items():
+        for document in w.get('documents') or []:
+            model(port, document)
+        if not any(key[0] == port for key in models):
+            model(port, w.get('active_document') or '')
+    for entry in models.values():
+        for row in entry['agents'].values():
+            if row['last'] and row['last']['status'] in FAILED:
+                row['state'] = 'failed'
+    by_id = dict((t['id'], t) for t in tasks)
+    for entry in models.values():
+        for row in entry['agents'].values():
+            row['tasks'] = [dict((k, by_id[i][k]) for k in ('id', 'title', 'status'))
+                            for i in row.pop('_tasks') if i in by_id]
+    for port, w in windows.items():
+        for name, plan in sorted((w.get('plans') or {}).items()):
+            if not isinstance(plan, dict):
+                continue
+            steps, step = plan.get('tasks') or [], plan.get('step') or 0
+            row = where(port, name)
+            row['goal'] = '{}'.format(plan.get('goal') or '')[:200]
+            row['steps'] = [{'n': n, 'text': '{}'.format(text)[:120],
+                             'state': 'done' if n < step else 'now' if n == step else 'next'}
+                            for n, text in enumerate(steps[:12], 1)]
+        for name in w.get('waiting_agents') or []:
+            where(port, name)['state'] = 'waiting'
+    for item in approvals:
+        name = faces.agent_key(item.get('agent')) or 'mcp-client'
+        last = [(models[key]['at'], key[1], key) for (port, who), key in latest.items()
+                if who == name and port is not None]
+        if last:
+            agent(models[max(last)[2]], name).update(state='approval', tool=item.get('tool'))
+    for port, w in windows.items():
+        if w.get('busy'):
+            where(port, w.get('agent')).update(state='running', tool=w.get('tool'),
+                                               running_s=w.get('running_s'))
+    out = []
+    for entry in models.values():
+        for row in entry['agents'].values():
+            # What it is on right now, in words: its plan's step, else its board task.
+            step = [s for s in row['steps'] if s['state'] == 'now']
+            working = [t for t in row['tasks'] if t['status'] == 'working']
+            if step:
+                row['now'] = 'Step {} of {}: {}'.format(step[0]['n'], len(row['steps']),
+                                                        step[0]['text'])
+            elif working:
+                row['now'] = 'Task {}: {}'.format(working[0]['id'], working[0]['title'])
+            elif row['steps'] and all(s['state'] == 'done' for s in row['steps']):
+                row['now'] = 'Plan finished ({} steps)'.format(len(row['steps']))
+            else:
+                row['now'] = ''
+        rows = sorted(entry['agents'].values(),
+                      key=lambda r: (RANK[r['state']], -((r['last'] or {}).get('at') or 0), r['id']))
+        for row in rows:
+            row['name'], row['color'] = faces.agent_style(row['id'])
+        entry['agents'] = rows
+        entry['state'] = min([r['state'] for r in rows] or ['idle'], key=RANK.get)
+        out.append(entry)
+    out.sort(key=lambda e: (not e['window'], RANK[e['state']], -e['at'], e['port'] or 0,
+                            e['model']))
+    return out
+
 
 class Studio(object):
 
@@ -216,6 +366,10 @@ class Studio(object):
                     if info is not None:
                         queue = info.get('queue') or {}
                         found.append({'port': port, 'revit': info.get('revit'),
+                                      'pid': info.get('pid'),
+                                      'documents': info.get('documents'),
+                                      'active_document': info.get('active_document') or '',
+                                      'plans': info.get('plans') or {},
                                       'busy': bool(queue.get('busy')),
                                       'agent': queue.get('agent'), 'tool': queue.get('tool'),
                                       'running_s': queue.get('running_s'),
@@ -289,6 +443,7 @@ class Studio(object):
         return {'now': now, 'agents': sorted(agents.values(), key=lambda a: a['id']),
                 'revit': revit, 'tasks': tasks, 'approvals': approvals,
                 'tokens': self.tokens(),
+                'board': model_board(revit, recent, tasks, approvals),
                 'changes': sum(c['added'] + c['modified'] + c['deleted'] for c in writes),
                 'writes': len(writes),
                 'runs': self.runner.views() if self.runner else [],

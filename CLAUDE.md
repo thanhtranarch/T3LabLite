@@ -87,6 +87,7 @@ python lite_guard/test_cad_to_elements_geometry.py
 python lite_guard/test_conductor.py
 python lite_guard/test_mcp_config_safety.py
 python lite_guard/test_python_installer.py
+python lite_guard/test_python_status.py
 python lite_guard/audit_ipy_compat.py --quiet
 python lite_guard/test_audit_ipy_compat.py
 python lite_guard/test_compat_replace_file.py

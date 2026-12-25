@@ -3071,6 +3071,20 @@
                                                      Style="{StaticResource T3.TextBox.Mono}" TextAlignment="Center"/>
                                         </Grid>
                                     </Border>
+                                    <Border Style="{StaticResource T3.Group.Row}">
+                                        <StackPanel>
+                                            <TextBlock Text="Python" Style="{StaticResource T3.Body}"/>
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <Border Grid.Column="0" x:Name="python_indicator" Style="{StaticResource T3.StatusDot}"/>
+                                                <TextBlock Grid.Column="1" x:Name="python_status_label" Text="Checking Python..."
+                                                           Style="{StaticResource T3.Caption}" TextWrapping="Wrap"/>
+                                            </Grid>
+                                        </StackPanel>
+                                    </Border>
                                 </StackPanel>
                             </Border>
 

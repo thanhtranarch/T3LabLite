@@ -19,6 +19,12 @@ Releasing a new version:
 
 ## [Unreleased]
 
+### Fixed
+- **MCP — no Python downloaded on PCs with only the Microsoft Store placeholder:** T3Lab now treats the placeholder as "no Python" at Revit start and on Connect, and downloads its own copy. If an AI app was already connected there, click **Connect** once.
+
+### Added
+- **MCP Control — Python row (Settings tab):** shows which Python AI apps use, whether it is T3Lab's own copy, and what to do when there is none.
+
 ## [2.17.1] - 2026-12-24
 
 ### Added

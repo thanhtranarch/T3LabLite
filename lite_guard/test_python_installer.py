@@ -6,6 +6,7 @@ built here.
 
 Run:  python3 lite_guard/test_python_installer.py   (exit 0 = all pass)
 """
+import glob
 import json
 import os
 import shutil
@@ -186,6 +187,56 @@ class ServiceTests(_Temp):
         self.assertEqual([c['ok'] for c in done], [True])
         self.assertTrue(os.path.isfile(os.path.join(self.dir, 'cc', '.claude.json')))
         self.assertFalse(os.path.exists(self.claude_json()))
+
+
+class PlaceholderTests(_Temp):
+    """A PC whose only "python" is the Microsoft Store alias (2026-12-25: it
+    passed isfile, so nothing was ever downloaded). Only the disk is faked."""
+
+    setUp_service, tearDown = ServiceTests.setUp, ServiceTests.tearDown
+    claude_json = ServiceTests.claude_json
+
+    def setUp(self):
+        self.setUp_service()
+        self.apps = os.path.join(self.dir, 'Microsoft', 'WindowsApps')
+        os.makedirs(self.apps)
+        for name in ('python.exe', 'python3.exe', 'python', 'python3'):
+            open(os.path.join(self.apps, name), 'w').close()
+        path, real_glob = os.environ.get('PATH', ''), glob.glob
+        os.environ['PATH'] = self.apps
+        glob.glob = lambda p: [m for m in real_glob(p) if m.startswith(self.dir)]
+        self.addCleanup(os.environ.__setitem__, 'PATH', path)
+        self.addCleanup(setattr, glob, 'glob', real_glob)
+        bridge = os.path.join(self.dir, 'bridge.py')     # `ready` needs a real file
+        open(bridge, 'w').close()
+        M._get_bridge_path = lambda take_ownership=True: bridge
+
+    def command(self):
+        with open(self.claude_json(), encoding='utf-8') as f:
+            return json.load(f)['mcpServers'][M.MCP_SERVER_NAME]['command']
+
+    def test_revit_start_asks_for_python(self):
+        first = M.MCPService.auto_connect_clients()
+        self.assertEqual([c.get('need_python') for c in first], [True])
+        self.assertFalse(os.path.exists(self.claude_json()))
+
+    def test_connect_installs(self):
+        ok, msg = M.MCPService.configure_client('claudecode')
+        self.assertTrue(ok, msg)
+        self.assertEqual(self.command(), PI.find())
+
+    def test_connect_all_installs(self):
+        results = M.MCPService.configure_all_clients(keys=['claudecode'])
+        self.assertEqual([r['ready'] for r in results], [True], results)
+        self.assertEqual(self.command(), PI.find())
+
+    def test_real_store_python_is_not_replaced(self):
+        os.makedirs(os.path.join(self.apps, 'PythonSoftwareFoundation.Python.3.12_qbz5n2kfra8p0'))
+        done = M.MCPService.auto_connect_clients()
+        self.assertEqual([(c.get('need_python'), c['ok']) for c in done], [(None, True)])
+        M.MCPService.configure_client('claudecode')
+        self.assertEqual(PI.find(), '')
+        self.assertIn('WindowsApps', self.command())
 
 
 if __name__ == '__main__':

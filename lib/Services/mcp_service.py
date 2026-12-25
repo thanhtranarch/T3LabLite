@@ -201,6 +201,21 @@ def _find_python_executable():
     return 'python' if is_windows else 'python3'
 
 
+def _interpreter_version(path, timeout=3):
+    """(3, 12, 1) of the interpreter at `path`, None when it does not run."""
+    import subprocess
+    kw = {'creationflags': 0x08000000} if os.name == 'nt' else {}     # no console
+    if sys.version_info[0] >= 3:
+        kw['timeout'] = timeout           # called on the UI thread
+    try:
+        out = subprocess.check_output(
+            [path, '-c', 'import sys; print("%d.%d.%d" % sys.version_info[:3])'],
+            stderr=subprocess.STDOUT, **kw)
+        return tuple(int(v) for v in out.decode('ascii', 'ignore').strip().split('.')[:3])
+    except Exception:
+        return None
+
+
 # ─── Cross-engine server detection ───
 # startup.py (IronPython) and `#! python3` buttons (CPython) share one Revit process,
 # but core/server.py's AppDomain singleton is opaque to the other engine, which then
@@ -1180,6 +1195,11 @@ def _store_python_installed(exe):
     return bool(glob.glob(os.path.join(os.path.dirname(exe), 'PythonSoftwareFoundation.Python.3*')))
 
 
+def _is_python(path):
+    """False when T3Lab should get its own: nothing there, or only the Store alias."""
+    return os.path.isfile(path) and (not _is_store_stub(path) or _store_python_installed(path))
+
+
 _NO_PYTHON_FIX = 'install Python 3 from python.org, then click Connect again'
 
 
@@ -1981,7 +2001,7 @@ class MCPService(object):
 
         try:
             python = _find_python_executable()
-            if fresh_addin is not None and not os.path.isfile(python):
+            if fresh_addin is not None and not _is_python(python):
                 # A click on Connect: fetch a Python now (startup does it in
                 # the background, see auto_connect_clients).
                 python = MCPService.install_python()[0] or python
@@ -2280,7 +2300,7 @@ class MCPService(object):
         if not pending:
             return out
         try:
-            has_python = os.path.isfile(_find_python_executable())
+            has_python = _is_python(_find_python_executable())
         except Exception:
             has_python = False
         if not has_python:
@@ -2323,6 +2343,36 @@ class MCPService(object):
             return exe, 'Python installed for the MCP bridge: {}'.format(exe)
         except Exception as ex:
             return '', 'Python was not installed: {}'.format(ex)
+
+    @staticmethod
+    def python_status():
+        """
+        The Python the bridge would use, for MCP Control. Installs nothing.
+
+        Returns:
+            dict: state 'ok' | 'private' (T3Lab's own copy) | 'missing' (also
+            a lone Store alias) | 'broken' (does not run); path; version; download (bool);
+            at_start (bool: Revit start may download too).
+        """
+        path = _find_python_executable()
+        try:
+            download = _get_paths_module().load_settings().get('auto_install_python') is not False
+        except Exception:
+            download = True
+        out = {'state': 'missing', 'path': '', 'version': '', 'download': download,
+               'at_start': MCPService.auto_connect_enabled()}
+        if not (os.path.isabs(path) and _is_python(path)):
+            return out                    # never run the alias: it opens the Store
+        out['path'] = path
+        version = _interpreter_version(path)
+        if not version:
+            out['state'] = 'broken'
+            return out
+        from Services import python_installer
+        own = os.path.normcase(os.path.abspath(python_installer.private_dir())) + os.sep
+        out['version'] = '.'.join(str(v) for v in version)
+        out['state'] = 'private' if os.path.normcase(os.path.abspath(path)).startswith(own) else 'ok'
+        return out
 
     # ── Backwards-compatible Claude Desktop wrappers ──────────────────────────
 

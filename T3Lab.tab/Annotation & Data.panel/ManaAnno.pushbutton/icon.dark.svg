@@ -2,8 +2,8 @@
      Nguon: icon.svg . Bang mau: dev/icons/tokens.json -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" data-icon-style="t3gon">
   <path d="M4,4 V12 M28,4 V12" fill="none" stroke="#A2B8BF" stroke-width="1.60" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M4,8 H28" fill="none" stroke="#FF7A70" stroke-width="2.00" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M2.5,10 l3,-4 M26.5,10 l3,-4" fill="none" stroke="#FF7A70" stroke-width="1.80" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M4,8 H28" fill="none" stroke="#EC8C80" stroke-width="2.00" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M2.5,10 l3,-4 M26.5,10 l3,-4" fill="none" stroke="#EC8C80" stroke-width="1.80" stroke-linecap="round" stroke-linejoin="round"/>
   <rect x="4" y="16.0" width="22" height="2.4" rx="1.2" fill="#F3F8F9"/>
   <rect x="4" y="20.2" width="16" height="2.4" rx="1.2" fill="#F3F8F9"/>
   <rect x="4" y="24.4" width="11" height="2.4" rx="1.2" fill="#F3F8F9"/>

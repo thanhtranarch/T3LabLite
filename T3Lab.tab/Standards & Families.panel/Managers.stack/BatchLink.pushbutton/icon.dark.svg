@@ -2,5 +2,5 @@
      Nguon: icon.svg . Bang mau: dev/icons/tokens.json -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" data-icon-style="t3gon">
   <rect x="5" y="11" width="13" height="10" rx="5" fill="none" stroke="#F3F8F9" stroke-width="2.00"/>
-  <rect x="14" y="11" width="13" height="10" rx="5" fill="none" stroke="#FF7A70" stroke-width="2.00"/>
+  <rect x="14" y="11" width="13" height="10" rx="5" fill="none" stroke="#EC8C80" stroke-width="2.00"/>
 </svg>

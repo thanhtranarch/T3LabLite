@@ -4,6 +4,6 @@
   <polygon points="3,17 19,9 29,14 13,22" fill="#4C6A74" stroke="#4C6A74" stroke-width="1.40" stroke-linejoin="round"/>
   <polygon points="3,17 13,22 13,28 3,23" fill="#A2B8BF" stroke="#A2B8BF" stroke-width="1.40" stroke-linejoin="round"/>
   <polygon points="13,22 29,14 29,20 13,28" fill="#F3F8F9" stroke="#F3F8F9" stroke-width="1.40" stroke-linejoin="round"/>
-  <path d="M8.5,16.6 v-4 a2.5,2.5 0 0 1 5,0 v1.5" fill="none" stroke="#FF7A70" stroke-width="2.00" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M17,12.4 v-4 a2.5,2.5 0 0 1 5,0 v1.5" fill="none" stroke="#FF7A70" stroke-width="2.00" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M8.5,16.6 v-4 a2.5,2.5 0 0 1 5,0 v1.5" fill="none" stroke="#EC8C80" stroke-width="2.00" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M17,12.4 v-4 a2.5,2.5 0 0 1 5,0 v1.5" fill="none" stroke="#EC8C80" stroke-width="2.00" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

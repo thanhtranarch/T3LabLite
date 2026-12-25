@@ -3,6 +3,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" data-icon-style="t3gon">
   <polygon points="4,10 14,4 26,9 24,25 7,26" fill="#4C6A74" stroke="#4C6A74" stroke-width="1.40" stroke-linejoin="round"/>
   <path d="M4,10 L14,4 L26,9 L24,25 L7,26 Z" fill="none" stroke="#F3F8F9" stroke-width="1.80" stroke-dasharray="5 1.6 1.2 1.6" stroke-linecap="butt" stroke-linejoin="round"/>
-  <path d="M16,24 c-4,-5 -5.5,-7.5 -5.5,-10 a5.5,5.5 0 0 1 11,0 c0,2.5 -1.5,5 -5.5,10z" fill="#FF7A70"/>
+  <path d="M16,24 c-4,-5 -5.5,-7.5 -5.5,-10 a5.5,5.5 0 0 1 11,0 c0,2.5 -1.5,5 -5.5,10z" fill="#EC8C80"/>
   <circle cx="16" cy="14" r="2" fill="#232D37"/>
 </svg>

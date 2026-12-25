@@ -37,7 +37,9 @@ Nó **không** thay thế mục "Icon" trong `T3LAB_UI_STANDARD.md` — mục đ
 - Hình khối (khối iso, tấm chồng) dùng **mặt phẳng nhiều tông** `ink` / `slate` / `mist`, không phối cảnh ảnh thật.
 - Ít nhất một chi tiết **coral** = thứ tool làm ra / tác động lên; **green** chỉ cho dấu kiểm tra ✓.
 - **Không** trang trí bằng mũi tên chuyển / vòng xoay đồng bộ / huy hiệu list · gear · link — ở 16 px chúng
-  thành vệt nhoè (lý do chủ extension bỏ bộ F). Mũi tên chỉ còn ở 3 tool mà hướng **là** chức năng (§2.3).
+  thành vệt nhoè (lý do chủ extension bỏ bộ F). Khi hướng **là** chức năng (xuất / nhập / chuyển), dùng tam giác đặc
+  không đuôi (§2.3, 2026-12-25); không vẽ mới mũi tên có thân, cong hay nét chấm — icon cũ còn đường nối chấm
+  (ViewTemplateTransfer) giữ nguyên tới khi vẽ lại.
 - Huy hiệu tách khỏi thân bằng một khe hở thật: `<mask>` cắt thân (màu `white` / `black` có tên, không phải
   hex → không bị đổi theo theme), **không** tô màu nền ribbon.
 
@@ -66,23 +68,24 @@ Nó **không** thay thế mục "Icon" trong `T3LAB_UI_STANDARD.md` — mục đ
 | `mist` | `#B4C6CC` | `#A2B8BF` | thân sáng: giấy, khối, mặt bên |
 | `slate` | `#5A7983` | `#4C6A74` | thân thứ hai: mặt bên tối, tấm lót |
 | `paper` | `#FFFFFF` | `#232D37` | lỗ / chữ trên đĩa màu |
-| `coral` | `#EE5A51` | `#FF7A70` | nhấn |
-| `green` | `#18A558` | `#36D27A` | chỉ dấu ✓ |
+| `coral` | `#DC6A5E` | `#EC8C80` | nhấn (dịu hơn, 2026-12-25) |
+| `green` | `#2E9A62` | `#5CC48A` | chỉ dấu ✓ |
 
 - Màu ngoài bảng = **P0**. Coral ~3 : 1 trên ribbon → **không tự mang nghĩa**: icon phải đọc được ở thang xám.
 - Dark = đổi màu theo bảng, **một lượt** (`iconlib.to_dark`); `ink` đảo thành gần trắng để nổi trên `#3B4453`.
 - Revit 2023 không có dark (`resolve_icon_file()` chỉ dùng `icon.dark.png` khi
   `HOST_APP.is_newer_than(2024)`).
 
-### 2.3 Huy hiệu và mũi tên — chỉ những cái này
+### 2.3 Huy hiệu và dấu hướng — chỉ những cái này
 
 | Dấu | Hình | Mẫu |
 |-----|------|-----|
-| Tạo mới | đĩa coral + `+` (`paper`) | SheetGen · MakePattern · ImageToDrafting |
+| Tạo mới | đĩa coral + `+` (`paper`) | MakePattern |
 | Kiểm tra | đĩa green + ✓ | IFC-SG · RebarCheck · ModelAuditor |
 | Tự động / AI | sao ✦ coral (không vẽ gậy: que mảnh vỡ ở 16 px) | FamiGen · RebarWizard · LLMsSetting |
-| Sửa / ghi chú | bút chì đặc nghiêng 45°, rộng 5, đầu `ink`, có khe `<mask>` | PDFMarkup · T3Lab PDF Markup · Ribbon Names |
-| Xuất / nhập | **một** mũi tên thẳng coral | BatchOut · BVBSExport · PDF import |
+| Sửa / ghi chú | bút chì đặc nghiêng 45°, rộng 5, đầu `ink`, có khe `<mask>` | PDFMarkup |
+| Bình luận | bong bóng thoại coral trên tờ giấy, có khe `<mask>` | T3Lab PDF Markup |
+| Hướng: xuất / nhập / chuyển | tam giác đặc không đuôi: coral, có thể thêm một tam giác `slate` nối sau (2026-12-25) | BatchOut · BVBSExport · PDF import · FamiTransfer · Text to Element · CADToElements · Wall_Adjust Base (lên / xuống) |
 
 Đĩa huy hiệu bán kính ~6 ở góc dưới-phải, thân bị cắt bằng `<mask>` rộng hơn đĩa ~1.3.
 
@@ -90,12 +93,16 @@ Nó **không** thay thế mục "Icon" trong `T3LAB_UI_STANDARD.md` — mục đ
 
 | Đối tượng | Cách vẽ | Mẫu |
 |-----------|---------|-----|
-| Sheet / file | giấy gấp góc + dòng `slate` | BatchOut · ManaDWG · PDFMarkup |
-| Family / phần tử | khối iso (`ink` / `mist` / `slate` / `coral`) | ManaFami · FamiGen · PointCloud |
+| Sheet / file | giấy gấp góc + dòng / khối nội dung | BatchOut (hai tờ chồng) · SheetGen (tờ đã xếp view) · ManaDWG · PDFMarkup |
+| Family / phần tử | khối iso (`ink` / `mist` / `slate` / `coral`) | ManaFami · FamiGen · FamiTransfer |
+| Point cloud | lưới chấm dồn vào nửa khối iso | PointCloud |
+| Sửa phần tử | phần tử có grip `ink` + con trỏ coral | Modify |
+| Kết nối | hub coral nối ba node | MCPControl |
 | Tấm / layer | tấm iso mỏng chồng nhau | ManaWorkset · FinishFloors |
-| Thép | mặt cắt = đĩa tròn; thanh = nét | RebarWizard · RebarCheck |
+| Thép | đai + thanh đứng + ✦; kính lúp soi thanh gân, ✓ green | RebarWizard · RebarCheck |
 | Bảng | lưới ô + header coral | ManaSched |
-| Vùng / crop | góc ngoặc coral | ViewSync · ManaContains |
+| Vùng / crop | góc ngoặc coral | ViewSync |
+| Chứa | khung `ink` hở đỉnh, bên trong khối vuông coral + chấm tròn | ManaContains |
 
 ---
 
@@ -200,7 +207,7 @@ pyRevit thu ảnh xuống trông ra sao trên máy thật.
 ```
 [ ] Revit 2023 (light) — cả 6 panel: khối rõ, khe hở quanh huy hiệu còn thấy
 [ ] Revit 2026 (light) — giống 2023
-[ ] Revit 2026 (dark)  — chi tiết ink thành gần trắng #F3F8F9, coral #FF7A70 nổi rõ
+[ ] Revit 2026 (dark)  — chi tiết ink thành gần trắng #F3F8F9, coral #EC8C80 nổi rõ
 [ ] Icon tier B (stack / pulldown) ở 24 px và 16 px: còn đọc ra được là cái gì
 [ ] Đặt cạnh panel Revit gốc: màu không quá nặng, chấp nhận được?
 [ ] Chụp ribbon, chuyển thang xám: vẫn phân biệt được từng tool khi mất coral

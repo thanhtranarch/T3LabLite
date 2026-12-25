@@ -4,5 +4,5 @@
   <rect x="3" y="13" width="26" height="11" rx="2" fill="#A2B8BF"/>
   <path d="M3,13 v-4.5 a1.5,1.5 0 0 1 1.5,-1.5 h5 a1.5,1.5 0 0 1 1.5,1.5 v4.5z" fill="#F3F8F9"/>
   <path d="M12.5,13 v-4.5 h8 v4.5" fill="none" stroke="#F3F8F9" stroke-width="1.40" stroke-dasharray="2 1.4" stroke-linecap="butt" stroke-linejoin="round"/>
-  <path d="M22,13 v-4.5 a1.5,1.5 0 0 1 1.5,-1.5 h4 a1.5,1.5 0 0 1 1.5,1.5 v4.5z" fill="#FF7A70"/>
+  <path d="M22,13 v-4.5 a1.5,1.5 0 0 1 1.5,-1.5 h4 a1.5,1.5 0 0 1 1.5,1.5 v4.5z" fill="#EC8C80"/>
 </svg>

@@ -19,6 +19,9 @@ Releasing a new version:
 
 ## [Unreleased]
 
+### Changed
+- **Ribbon icons:** a softer coral and green on every T3Lab icon, and 22 icons redrawn (arrows are now plain triangles, a few small details added). The three cloud-link icons and the T3Lab Assistant icon are unchanged. Not checked in Revit yet.
+
 ### Fixed
 - **MCP — no Python downloaded on PCs with only the Microsoft Store placeholder:** T3Lab now treats the placeholder as "no Python" at Revit start and on Connect, and downloads its own copy. If an AI app was already connected there, click **Connect** once.
 

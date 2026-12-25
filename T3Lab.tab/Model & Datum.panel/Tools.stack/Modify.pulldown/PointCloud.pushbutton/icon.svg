@@ -1,17 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" data-icon-style="t3gon">
-  <circle cx="5" cy="9" r="1.6" fill="#B4C6CC"/>
-  <circle cx="8.5" cy="6.5" r="1.6" fill="#B4C6CC"/>
-  <circle cx="12" cy="4.5" r="1.6" fill="#B4C6CC"/>
-  <circle cx="15.5" cy="6.5" r="1.6" fill="#B4C6CC"/>
-  <circle cx="5" cy="13.5" r="1.6" fill="#B4C6CC"/>
-  <circle cx="8.5" cy="11" r="1.6" fill="#EE5A51"/>
-  <circle cx="12" cy="9" r="1.6" fill="#EE5A51"/>
-  <circle cx="15.5" cy="11" r="1.6" fill="#B4C6CC"/>
-  <circle cx="8.5" cy="15.5" r="1.6" fill="#B4C6CC"/>
-  <circle cx="12" cy="13.5" r="1.6" fill="#EE5A51"/>
-  <circle cx="5" cy="18" r="1.6" fill="#B4C6CC"/>
-  <circle cx="12" cy="18" r="1.6" fill="#B4C6CC"/>
-  <polygon points="14.0,17.75 21.5,21.5 21.5,29.5 14.0,25.75" fill="#B4C6CC" stroke="#B4C6CC" stroke-width="1.40" stroke-linejoin="round"/>
-  <polygon points="21.5,21.5 29.0,17.75 29.0,25.75 21.5,29.5" fill="#5A7983" stroke="#5A7983" stroke-width="1.40" stroke-linejoin="round"/>
-  <polygon points="21.5,14 29.0,17.75 21.5,21.5 14.0,17.75" fill="#14363E" stroke="#14363E" stroke-width="1.40" stroke-linejoin="round"/>
+  <path d="M20,4 L29,8.5 L20,13 L11,8.5 Z" fill="#14363E"/>
+  <path d="M20,14.8 L29,10.3 V21.5 L20,26 Z" fill="#B4C6CC"/>
+  <path d="M20,20 L29,15.5" fill="none" stroke="#5A7983" stroke-width="1.6"/>
+  <circle cx="17.5" cy="15.5" r="1.8" fill="#5A7983"/><circle cx="17.5" cy="20.5" r="1.8" fill="#5A7983"/><circle cx="17.5" cy="25.5" r="1.8" fill="#DC6A5E"/>
+  <circle cx="11.5" cy="12.5" r="1.8" fill="#5A7983"/><circle cx="11.5" cy="17.5" r="1.8" fill="#DC6A5E"/><circle cx="11.5" cy="22.5" r="1.8" fill="#5A7983"/>
+  <circle cx="5.5" cy="9.5" r="1.8" fill="#DC6A5E"/><circle cx="5.5" cy="14.5" r="1.8" fill="#5A7983"/><circle cx="5.5" cy="19.5" r="1.8" fill="#5A7983"/>
 </svg>

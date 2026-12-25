@@ -1,7 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" data-icon-style="t3gon">
-  <rect x="3" y="4" width="13" height="13" rx="2" fill="#B4C6CC"/>
-  <path d="M6,8 h7 M9.5,8 v6.5" fill="none" stroke="#14363E" stroke-width="2.00" stroke-linecap="round" stroke-linejoin="round"/>
-  <polygon points="15,15.5 22,19 22,27 15,23.5" fill="#B4C6CC" stroke="#B4C6CC" stroke-width="1.40" stroke-linejoin="round"/>
-  <polygon points="22,19 29,15.5 29,23.5 22,27" fill="#5A7983" stroke="#5A7983" stroke-width="1.40" stroke-linejoin="round"/>
-  <polygon points="22,12 29,15.5 22,19 15,15.5" fill="#EE5A51" stroke="#EE5A51" stroke-width="1.40" stroke-linejoin="round"/>
+  <path d="M4.5,3 H12 L16,7 V14.5 a2.5,2.5 0 0 1 -2.5,2.5 H4.5 a2.5,2.5 0 0 1 -2.5,-2.5 V5.5 a2.5,2.5 0 0 1 2.5,-2.5 z" fill="#B4C6CC"/>
+  <polygon points="12,3 16,7 12,7" fill="#5A7983"/>
+  <path d="M4.2,6.8 h7 v2.8 h-2 v5 h-3 v-5 h-2 z" fill="#14363E"/>
+  <polygon points="15,16.75 22.5,20.5 22.5,30 15,26.25" fill="#B4C6CC"/>
+  <polygon points="22.5,20.5 30,16.75 30,26.25 22.5,30" fill="#5A7983"/>
+  <polygon points="22.5,13 30,16.75 22.5,20.5 15,16.75" fill="#DC6A5E"/>
+  <polygon points="5,19.5 12,24 5,28.5" fill="#DC6A5E"/>
+  <path d="M16.6,21 L20.8,23.1 M16.6,24.6 L19.4,26" fill="none" stroke="#14363E" stroke-width="1.7"/>
 </svg>

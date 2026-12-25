@@ -1,13 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" data-icon-style="t3gon">
-  <mask id="cut1">
-    <rect width="32" height="32" fill="white"/>
-    <circle cx="25" cy="25" r="7.3" fill="black"/>
-  </mask>
-  <g mask="url(#cut1)">
-    <rect x="3" y="5" width="20" height="18" rx="2.5" fill="#B4C6CC"/>
-    <path d="M5.5,20.5 l5,-7 3.5,4 2.5,-2.5 4,5.5z" fill="#14363E"/>
-    <circle cx="17" cy="10" r="2.2" fill="#FFFFFF"/>
-  </g>
-  <circle cx="25" cy="25" r="6" fill="#EE5A51"/>
-  <path d="M22,25 h6 M25,22 v6" fill="none" stroke="#FFFFFF" stroke-width="2.00" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M5,4 H16 V28 H5 a2,2 0 0 1 -2,-2 V6 a2,2 0 0 1 2,-2 Z" fill="#B4C6CC"/>
+  <circle cx="8.5" cy="9.5" r="2.4" fill="#FFFFFF"/>
+  <path d="M3,25 L11,13 L16,18 V28 H5 a2,2 0 0 1 -2,-2 Z" fill="#14363E"/>
+  <path d="M16,5 H28 V27 H16" fill="none" stroke="#5A7983" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M16,18 L20,22 L23,17 L28,24" fill="none" stroke="#DC6A5E" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="23" cy="10" r="2.8" fill="#DC6A5E"/>
+  <rect x="18.4" y="20.4" width="3.2" height="3.2" rx="0.6" fill="#14363E"/>
+  <rect x="21.4" y="15.4" width="3.2" height="3.2" rx="0.6" fill="#14363E"/>
 </svg>

@@ -22,6 +22,6 @@
       <line x1="26" y1="28" x2="52" y2="2" stroke="#F3F8F9" stroke-width="2.00"/>
     </g>
   </g>
-  <circle cx="25" cy="25" r="6" fill="#FF7A70"/>
+  <circle cx="25" cy="25" r="6" fill="#EC8C80"/>
   <path d="M22,25 h6 M25,22 v6" fill="none" stroke="#232D37" stroke-width="2.00" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

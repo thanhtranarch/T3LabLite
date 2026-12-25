@@ -8,9 +8,9 @@
   <g mask="url(#cut1)">
     <rect x="3" y="4" width="24" height="17" rx="2.5" fill="#A2B8BF"/>
     <rect x="5.5" y="6.5" width="19" height="12" rx="1.2" fill="#232D37"/>
-    <path d="M7,13 h3.5 l2,-4 3,8 2,-4 h3" fill="none" stroke="#FF7A70" stroke-width="2.00" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M7,13 h3.5 l2,-4 3,8 2,-4 h3" fill="none" stroke="#EC8C80" stroke-width="2.00" stroke-linecap="round" stroke-linejoin="round"/>
     <rect x="10" y="23" width="10" height="2.5" rx="1.2" fill="#F3F8F9"/>
   </g>
-  <circle cx="25" cy="25" r="6" fill="#36D27A"/>
+  <circle cx="25" cy="25" r="6" fill="#5CC48A"/>
   <path d="M21.8,25.3 l2.2,2.2 l4.2,-4.6" fill="none" stroke="#232D37" stroke-width="2.00" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

@@ -47,6 +47,11 @@ short Blends: tell the user the count from `notes`. A rim fillet or chamfer smal
 of these is in `unconverted[]` with its reason.
 
 ## Rules
+- Native forms only. Never build the design with `send_code_to_revit`, a DirectShape, or an
+  STL / SAT / STEP import: that is a hard lump the user cannot edit (the server refuses it).
+- Changing a family that is already in the project: `famigen_patch_family` on its last
+  `proposal_id` (or import again with `values`), then `famigen_create_family` with the SAME
+  family name. It is loaded over the old one, so every placed instance updates.
 - Never resend the family JSON: every edit is a `famigen_patch_family` on the `proposal_id`.
 - Another size (e.g. "make it 700 wide") = call `famigen_import_3d_build` again with
   `values: {"<design parameter>": 700}`. The design text is the parametric model, so the new

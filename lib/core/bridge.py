@@ -181,7 +181,11 @@ SERVER_INSTRUCTIONS = (
     'not in past chats. Call famigen_wait_for_message, do what the messages ask '
     'on the family it returns, then call it again until the user says stop.\n'
     '8. Several models open: pass revit_document="<title>" on every call, so a '
-    'call reaches that model or is refused, never another one.')
+    'call reaches that model or is refused, never another one.\n'
+    '9. A Claude 3D Builds design goes to Revit through famigen_import_3d_build '
+    'only (skill 3d-build-to-revit): native forms with parameters that stay '
+    'editable, updated later with famigen_patch_family + famigen_create_family. '
+    'Never write a DirectShape or import STL / SAT for it.')
 
 # ─── Per-call pins (several chats sharing this bridge) ───
 PIN_DOCUMENT = 'revit_document'

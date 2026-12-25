@@ -142,7 +142,7 @@ Test: `lite_guard/test_task_board.py`, `test_agent_studio.py`, `test_agent_runne
 - Cùng kiểu với FamiGen Studio: theme sáng, wordmark + tên + dòng phụ, nút cửa sổ 40 × 32, viền T3.BorderStrong
   (chủ extension, 2026-12-24). Khi văn phòng vào ban đêm thì title bar, viền và panel
   cũng tối theo (`frameTheme`; theo giờ máy, không theo Windows). Không vẽ đường đi dưới chân nhân vật.
-- Khung cửa sổ: một title bar chứa hai nút Tasks · Objects, không có rail bên trái; sân 3D chiếm hết chỗ còn lại.
+- Khung cửa sổ: một title bar chứa hai nút Agents · Objects, không có rail bên trái; sân 3D chiếm hết chỗ còn lại.
   Panel phải đóng sẵn, bấm nút thì mở, bấm lại hoặc bấm X thì đóng; không lặp lại điều sân 3D đã nói (chủ
   extension, 2026-12-23: bỏ trang Agents và Look; 2026-12-24: bỏ rail và trang Activity). Icon lấy từ T3 Space Solid của stylesheet (có test so từng path).
 - Sân 3D không có thanh nút nổi, và chỉ có một cảnh: văn phòng (chủ extension, 2026-12-24: bỏ cảnh Garden cùng phần chơi
@@ -192,6 +192,25 @@ Test: `lite_guard/test_task_board.py`, `test_agent_studio.py`, `test_agent_runne
   (`agent_runner.design_command`), bằng gói của chính người dùng, tối đa 5 phút. Đang chọn một món thì AI
   sửa món đó. Câu trả lời chỉ là **dữ liệu** (khối hộp, cầu, trụ... với giới hạn trong `clean_kind`),
   không bao giờ được chạy như code.
-- Tool MCP `t3lab_garden` (list / make / add / move / remove) đặt đồ vào cùng văn phòng, cho AI app không
+- **Kệ đồ** (2026-12-25): 36 món có sẵn chia theo kệ `GROUPS` của `garden.py`: Winter (sự kiện tháng 12–2, 10
+  món: người tuyết, thông phủ tuyết, đống tuyết, lều tuyết, xe trượt, đèn lồng, lò sưởi, kẹo gậy, cây thông,
+  quà), Tet (sự kiện tháng 1–2, 10 món: đào, mai, quất, bánh chưng, bao lì xì, đèn lồng đỏ, pháo, mâm ngũ
+  quả, dưa hấu, câu đối), Furniture, Plants, và "Made for you" cho đồ AI làm. Kệ sự kiện có danh sách tháng: đúng tháng thì đứng
+  đầu và ghi "this season", ngoài mùa thì xuống cuối, vẫn dùng được. Thêm sự kiện mới = một dòng trong
+  `GROUPS` + tên món trong `GROUP_OF`.
+- **Kho** (Storage): nút Store hoặc phím S cất món đang chọn, giữ nguyên hướng và cỡ; bấm món trong kho là
+  lấy ra chỗ trống gần nhất. "Store all" cất hết; "Remove all" và "Starting layout" không đụng tới kho.
+  Món trong kho là item có `stored: true`, vẫn tính vào giới hạn 90 món.
+- **Phím** khi đang chọn một món: mũi tên dời 0,25 m theo hướng nhìn (Shift = 1 m), Q / E xoay 15° (Shift =
+  90°), D thêm một cái nữa, S cất kho, Delete xoá.
+- **Không còn tab Tasks** (chủ extension, 2026-12-25): phần cần bạn duyệt và danh sách "Shared tasks" nằm
+  ngay trên trang Agents; số đếm việc cần bạn nằm trên nút Agents. Ô thêm task bằng tay đã bỏ: task do AI
+  app tạo qua `t3lab_tasks`.
+- **Bảng "Tasks done"** cuối trang Agents (`task_stats`): mỗi agent một dòng với số task xong hôm nay / 7
+  ngày / tất cả, lỗi, đang mở, thời gian trung bình (từ lúc nhận đến lúc xong), thêm dòng Total; bên dưới
+  là từng task đã xong với agent, model, thời gian làm, lúc xong (rê chuột = kết quả, số lời gọi, số thay
+  đổi). Chỉ là số đang có: bảng task giữ 200 task xong gần nhất, và model / lời gọi của một task lấy từ
+  audit log còn trong bộ nhớ, task cũ hơn hiện "–".
+- Tool MCP `t3lab_garden` (list / make / add / move / store / take / remove) đặt đồ vào cùng văn phòng, cho AI app không
   có dòng lệnh.
 - Lưu ở `garden.db`, dòng 2; dòng 1 là khu vườn cũ của người dùng, giữ nguyên, không đọc. Test: `python lite_guard/test_garden.py`.

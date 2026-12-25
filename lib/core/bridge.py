@@ -300,9 +300,11 @@ BRIDGE_TOOLS = [
     {'name': GARDEN_TOOL,
      'description': ('Objects in the 3D office of Agent Studio, not the Revit model. list '
                      'first: it gives the object format. make: object = {name, parts}. add: '
-                     'kind. move, remove: item.'),
+                     'kind. move, remove: item. store: item into storage (none = all), take: '
+                     'item back out.'),
      'inputSchema': {'type': 'object', 'properties': {
-         'action': {'type': 'string', 'enum': ['list', 'make', 'add', 'move', 'remove']},
+         'action': {'type': 'string', 'enum': ['list', 'make', 'add', 'move', 'remove',
+                                               'store', 'take']},
          'object': {'type': 'object'},
          'kind': {'type': 'string'},
          'item': {'type': 'integer'},

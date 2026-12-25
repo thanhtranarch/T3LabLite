@@ -12,6 +12,6 @@
     <polygon points="12.5,15 18.5,12.0 18.5,19.0 12.5,22" fill="#4C6A74" stroke="#4C6A74" stroke-width="1.40" stroke-linejoin="round"/>
     <polygon points="12.5,9 18.5,12.0 12.5,15 6.5,12.0" fill="#232D37" stroke="#232D37" stroke-width="1.40" stroke-linejoin="round"/>
   </g>
-  <circle cx="25" cy="25" r="6" fill="#36D27A"/>
+  <circle cx="25" cy="25" r="6" fill="#5CC48A"/>
   <path d="M21.8,25.3 l2.2,2.2 l4.2,-4.6" fill="none" stroke="#232D37" stroke-width="2.00" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

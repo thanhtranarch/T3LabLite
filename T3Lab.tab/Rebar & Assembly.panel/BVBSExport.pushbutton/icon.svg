@@ -1,6 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" data-icon-style="t3gon">
-  <path d="M6,3 h10 l5,5 v15 a2,2 0 0 1 -2,2 h-13 a2,2 0 0 1 -2,-2 v-18 a2,2 0 0 1 2,-2z" fill="#B4C6CC"/>
-  <path d="M16,3 v5 h5 z" fill="#5A7983"/>
-  <path d="M7.5,17.5 H11 L15,10.5 H18" fill="none" stroke="#14363E" stroke-width="2.00" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M19,25 h9 M25,22 l3,3 -3,3" fill="none" stroke="#EE5A51" stroke-width="2.00" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M3,19 V9 a6,6 0 0 1 6,-6 H15 L22.5,11 H29 V17 H20 L12.5,9 H10 a1,1 0 0 0 -1,1 V19 z" fill="#14363E"/>
+  <polygon points="16,21 22,25.5 16,30" fill="#DC6A5E"/>
+  <polygon points="23,21 29,25.5 23,30" fill="#5A7983"/>
+  <path d="M3.8,15.8 L8.2,13.4 M13,8.2 L15.4,3.8 M23.2,16.2 L25.6,11.8" fill="none" stroke="#B4C6CC" stroke-width="1.8"/>
+  <rect x="3" y="22.5" width="10" height="2.4" rx="1.2" fill="#5A7983"/>
+  <rect x="3" y="26.5" width="7" height="2.4" rx="1.2" fill="#5A7983"/>
 </svg>

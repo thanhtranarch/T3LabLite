@@ -1,6 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" data-icon-style="t3gon">
-  <path d="M5,3 h11 l5,5 v17 a2,2 0 0 1 -2,2 h-14 a2,2 0 0 1 -2,-2 v-20 a2,2 0 0 1 2,-2z" fill="#B4C6CC"/>
-  <path d="M16,3 v5 h5 z" fill="#5A7983"/>
-  <rect x="3" y="17" width="13" height="6" rx="1.2" fill="#14363E"/>
-  <path d="M29,25 h-9 M23,22 l-3,3 3,3" fill="none" stroke="#EE5A51" stroke-width="2.00" stroke-linecap="round" stroke-linejoin="round"/>
+  <polygon points="2,11 8,16 2,21" fill="#DC6A5E"/>
+  <polygon points="8.5,11 13.5,16 8.5,21" fill="#5A7983"/>
+  <path d="M17,3 h6 l6,6 v18 a2,2 0 0 1 -2,2 h-10 a2,2 0 0 1 -2,-2 v-22 a2,2 0 0 1 2,-2z" fill="#B4C6CC"/>
+  <polygon points="23,3 29,9 23,9" fill="#5A7983"/>
+  <rect x="17.5" y="17" width="9" height="7" rx="1.5" fill="#14363E"/>
+  <rect x="17.5" y="11.8" width="9" height="2.2" rx="1.1" fill="#5A7983"/>
+  <polygon points="18.8,22.6 21.6,19 24,22.6" fill="#B4C6CC"/>
+  <rect x="17.5" y="25.8" width="5.5" height="2" rx="1" fill="#5A7983"/>
 </svg>

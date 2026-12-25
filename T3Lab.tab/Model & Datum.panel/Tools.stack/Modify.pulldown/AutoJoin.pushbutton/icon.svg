@@ -1,5 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" data-icon-style="t3gon">
-  <polygon points="4,3 12,3 12,20 4,28" fill="#B4C6CC" stroke="#B4C6CC" stroke-width="1.40" stroke-linejoin="round"/>
-  <polygon points="4,28 12,20 28,20 28,28" fill="#14363E" stroke="#14363E" stroke-width="1.40" stroke-linejoin="round"/>
-  <path d="M4,28 L12,20" fill="none" stroke="#EE5A51" stroke-width="2.00" stroke-linecap="round" stroke-linejoin="round"/>
+  <polygon points="3,3 13,3 13,19 3,29" fill="#5A7983"/>
+  <polygon points="3,29 13,19 29,19 29,29" fill="#B4C6CC"/>
+  <polygon points="3,22.5 13,12.5 13,19 19.5,19 9.5,29 3,29" fill="#DC6A5E"/>
+  <rect x="3" y="3" width="10" height="2.8" fill="#14363E"/>
+  <rect x="26.2" y="19" width="2.8" height="10" fill="#14363E"/>
+  <rect x="7.1" y="8" width="1.8" height="7" rx="0.9" fill="#B4C6CC"/>
+  <rect x="17" y="23.1" width="7" height="1.8" rx="0.9" fill="#5A7983"/>
 </svg>

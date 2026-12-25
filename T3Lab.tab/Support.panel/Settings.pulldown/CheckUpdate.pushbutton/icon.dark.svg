@@ -3,6 +3,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" data-icon-style="t3gon">
   <path d="M3,18 h7 l2,3.5 h8 l2,-3.5 h7 v7 a3,3 0 0 1 -3,3 h-20 a3,3 0 0 1 -3,-3z" fill="#A2B8BF"/>
   <rect x="11" y="23.6" width="10" height="2" rx="1" fill="#F3F8F9"/>
-  <rect x="14.2" y="3" width="3.6" height="9" rx="1.2" fill="#FF7A70"/>
-  <path d="M9.5,10.5 h13 L16,18z" fill="#FF7A70"/>
+  <rect x="14.2" y="3" width="3.6" height="9" rx="1.2" fill="#EC8C80"/>
+  <path d="M9.5,10.5 h13 L16,18z" fill="#EC8C80"/>
 </svg>

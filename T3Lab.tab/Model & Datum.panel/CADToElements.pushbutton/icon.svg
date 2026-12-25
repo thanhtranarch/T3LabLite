@@ -1,9 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" data-icon-style="t3gon">
-  <path d="M5,3 h9 l5,5 v14 a2,2 0 0 1 -2,2 h-12 a2,2 0 0 1 -2,-2 v-17 a2,2 0 0 1 2,-2z" fill="#B4C6CC"/>
-  <path d="M14,3 v5 h5 z" fill="#5A7983"/>
-  <path d="M6.5,20 V9 H14" fill="none" stroke="#14363E" stroke-width="1.60" stroke-linecap="butt" stroke-linejoin="round"/>
-  <path d="M10,20 V13 H14" fill="none" stroke="#14363E" stroke-width="1.60" stroke-linecap="butt" stroke-linejoin="round"/>
-  <polygon points="16.5,15.25 23,18.5 23,27.0 16.5,23.75" fill="#B4C6CC" stroke="#B4C6CC" stroke-width="1.40" stroke-linejoin="round"/>
-  <polygon points="23,18.5 29.5,15.25 29.5,23.75 23,27.0" fill="#5A7983" stroke="#5A7983" stroke-width="1.40" stroke-linejoin="round"/>
-  <polygon points="23,12 29.5,15.25 23,18.5 16.5,15.25" fill="#EE5A51" stroke="#EE5A51" stroke-width="1.40" stroke-linejoin="round"/>
+  <path d="M3,17 V3 H17 M8,17 V8 H17" fill="none" stroke="#14363E" stroke-width="2" stroke-linecap="butt" stroke-linejoin="round"/>
+  <path d="M10,19 L16,23.5 L10,28 Z" fill="#DC6A5E"/>
+  <path d="M24,11 L31,14.5 L24,18 L17,14.5 Z" fill="#DC6A5E"/>
+  <path d="M17,14.5 L24,18 V30 L17,26.5 Z" fill="#B4C6CC"/>
+  <path d="M24,18 L31,14.5 V26.5 L24,30 Z" fill="#5A7983"/>
+  <rect x="1.4" y="1.4" width="4" height="4" rx="0.8" fill="#5A7983"/>
+  <rect x="6.4" y="6.4" width="4" height="4" rx="0.8" fill="#5A7983"/>
+  <path d="M17,20.25 L24,23.75" fill="none" stroke="#5A7983" stroke-width="1.5"/>
+  <path d="M24,23.75 L31,20.25" fill="none" stroke="#B4C6CC" stroke-width="1.5"/>
 </svg>

@@ -1,9 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" data-icon-style="t3gon">
-  <polygon points="3,6.0 9,9 9,15.5 3,12.5" fill="#B4C6CC" stroke="#B4C6CC" stroke-width="1.40" stroke-linejoin="round"/>
-  <polygon points="9,9 15,6.0 15,12.5 9,15.5" fill="#5A7983" stroke="#5A7983" stroke-width="1.40" stroke-linejoin="round"/>
-  <polygon points="9,3 15,6.0 9,9 3,6.0" fill="#14363E" stroke="#14363E" stroke-width="1.40" stroke-linejoin="round"/>
-  <polygon points="15,17.5 22,21 22,28.5 15,25.0" fill="#B4C6CC" stroke="#B4C6CC" stroke-width="1.40" stroke-linejoin="round"/>
-  <polygon points="22,21 29,17.5 29,25.0 22,28.5" fill="#5A7983" stroke="#5A7983" stroke-width="1.40" stroke-linejoin="round"/>
-  <polygon points="22,14 29,17.5 22,21 15,17.5" fill="#EE5A51" stroke="#EE5A51" stroke-width="1.40" stroke-linejoin="round"/>
-  <path d="M9,18 V24 H14" fill="none" stroke="#EE5A51" stroke-width="1.80" stroke-dasharray="2 1.8" stroke-linecap="butt" stroke-linejoin="round"/>
+  <polygon points="2,6.25 8.5,9.5 8.5,17 2,13.75" fill="#B4C6CC"/>
+  <polygon points="8.5,9.5 15,6.25 15,13.75 8.5,17" fill="#5A7983"/>
+  <polygon points="8.5,3 15,6.25 8.5,9.5 2,6.25" fill="#14363E"/>
+  <polygon points="16,17.5 23,21 23,30 16,26.5" fill="#B4C6CC"/>
+  <polygon points="23,21 30,17.5 30,26.5 23,30" fill="#5A7983"/>
+  <polygon points="23,14 30,17.5 23,21 16,17.5" fill="#DC6A5E"/>
+  <polygon points="5,19.5 11,24 5,28.5" fill="#DC6A5E"/>
+  <polygon points="4,10.6 6.6,11.9 6.6,15.9 4,14.6" fill="#14363E"/>
+  <polygon points="10.3,11 13.2,9.55 13.2,12.15 10.3,13.6" fill="#B4C6CC"/>
+  <polygon points="18.1,22.1 20.9,23.5 20.9,28.9 18.1,27.5" fill="#14363E"/>
+  <polygon points="24.9,22.4 28.1,20.8 28.1,23.8 24.9,25.4" fill="#B4C6CC"/>
 </svg>

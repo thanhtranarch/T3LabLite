@@ -256,6 +256,38 @@ class HttpTests(Case):
                                     text))
         self.assertGreater(len(self.ask('/three.min.js', token='')[1]), 500000)
 
+    def test_stats_count_done_tasks_per_agent(self):
+        """The owner (2026-12-25): a table of the tasks that were done."""
+        call = dict(status='ok', added=0, deleted=0, own=False)
+        calls = [dict(call, task=1, document='A.rvt', modified=4),
+                 dict(call, task=1, document='B.rvt', modified=1, status='error'),
+                 dict(call, task=1, document='A.rvt', modified=2),
+                 dict(call, task=1, document='PROBE', modified=9, own=True)]
+        now, day = self.now, 86400
+        task = lambda i, who, status, started=None, ended=None: {
+            'id': i, 'title': 'T{}'.format(i), 'who': who, 'status': status,
+            'started': started, 'ended': ended, 'result': 'r'}
+        out = A.task_stats([task(1, 'codex', 'done', now - 400, now - 100),
+                            task(2, 'codex', 'done', now - 3 * day - 60, now - 3 * day),
+                            task(3, 'codex', 'done', now - 9 * day - 50, now - 9 * day),
+                            task(4, 'codex', 'failed'), task(5, 'cursor', 'working'),
+                            task(6, '', 'todo')], calls, now)
+        codex, cursor = out['rows']
+        self.assertEqual([codex[k] for k in ('today', 'week', 'done', 'failed', 'open',
+                                             'changes', 'avg_s')], [1, 2, 3, 1, 0, 6, 137])
+        self.assertEqual((cursor['open'], cursor['done'], cursor['avg_s']), (1, 0, None))
+        self.assertEqual((out['total']['done'], out['total']['open']), (3, 1))
+        first = out['done'][0]
+        self.assertEqual([t['id'] for t in out['done']], [1, 2, 3])
+        self.assertEqual((first['models'], first['calls'], first['changes'], first['took_s']),
+                         (['A.rvt', 'B.rvt'], 3, 6, 300))
+        self.assertEqual(out['done'][1]['models'], [])      # its calls left the log tail
+        self.board.add('you', [{'title': 'Walls', 'who': 'codex'}])
+        self.board.take('codex')
+        self.now += 30
+        self.board.done('codex', 1, 'ok')
+        self.assertEqual(self.studio.state()['stats']['done'][0]['took_s'], 30)
+
     def test_board_and_approvals(self):
         def act(action, **args):
             return self.ask('/api/act', {'action': action, 'args': args})[1]
@@ -448,6 +480,20 @@ class LookTests(unittest.TestCase):
 
     def test_no_line_on_the_floor(self):
         self.assertNotIn('THREE.Line(', self.html)
+
+    def test_two_pages_and_no_tasks_tab(self):
+        """The owner (2026-12-25): no Tasks tab; what needs the person is on Agents."""
+        pages = re.search(r'const PAGES=\{(.*?)\};', self.html, re.S).group(1)
+        self.assertEqual(re.findall(r'(\w+):\[', pages), ['board', 'garden'])
+        board = re.search(r'<section id="s_board">(.*?)</section>', self.html).group(1)
+        for block in ('needs', 'board', 'tasks'):
+            self.assertIn('id="{}"'.format(block), board)
+        self.assertNotIn("tab('tasks')", self.html)
+        for name in ('storeItem', "garden('take'", 'G.groups', 'arrowup'):
+            self.assertIn(name, self.html)
+        # 2026-12-25: the done-task table took the class of the status pill and drew as one
+        self.assertIn("el('table','tally')", self.html)
+        self.assertEqual(re.findall(r'(?<![\w.])\.tally\b', self.html.split('</style>')[0]), [])
 
     def test_icons_are_the_glyphs_of_the_stylesheet(self):
         with open(os.path.join(LIB, 'GUI', 'Tools', 'BGTheme.xaml'), encoding='utf-8') as f:

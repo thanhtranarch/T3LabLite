@@ -125,8 +125,48 @@ class GardenTests(Case):
         self.assertNotIn('swing', [i['kind'] for i in self.g.read()['items']])
         self.assertRaises(G.GardenError, self.g.forget, 'chair')
 
+    def test_storage_keeps_an_object_as_it_was(self):
+        a = self.g.move(self.g.add('snowman')['id'], x=3, z=8, turn=45, size=1.5)
+        n = len(self.g.view()['items'])
+        self.g.store(a['id'])
+        view = self.g.view()
+        self.assertEqual(len(view['items']), n - 1)
+        self.assertEqual([(i['kind'], i['turn'], i['size']) for i in view['stored']],
+                         [('snowman', 45, 1.5)])
+        self.g.clear()                          # Remove all leaves storage alone
+        self.assertEqual(len(self.g.view()['stored']), 1)
+        back = self.g.take(a['id'])
+        self.assertEqual((back['turn'], back['size'], 'stored' in back), (45, 1.5, False))
+        self.assertEqual(self.g.view()['stored'], [])
+        self.g.add('lamp')
+        self.assertEqual(self.g.store()['stored'], 2)       # no item = everything
+        self.assertEqual(self.g.view()['items'], [])
+        ids = [i['id'] for i in self.g.read()['items']]
+        self.g.clear(start=True)
+        self.assertEqual(len(set(ids + [i['id'] for i in self.g.view()['items']])),
+                         len(ids) + len(G.START))           # a fresh id never meets a stored one
+
+    def test_shelves_put_the_event_of_the_month_first(self):
+        """The owner (2026-12-25): event objects, snow for now."""
+        self.assertEqual(G.groups(12)[0], {'id': 'winter', 'title': 'Winter', 'event': True,
+                                           'now': True})
+        self.assertEqual([g['id'] for g in G.groups(12)][-1], 'tet')     # not its month yet
+        self.assertEqual([g['id'] for g in G.groups(2)][:2], ['tet', 'winter'])
+        july = G.groups(7)
+        self.assertEqual((july[0]['id'], [g['id'] for g in july[-2:]], july[-1]['now']),
+                         ('furniture', ['tet', 'winter'], False))
+        self.assertTrue(set(G.GROUP_OF) <= set(G.KINDS))
+        self.assertTrue(set(G.GROUP_OF.values()) <= set(g for g, _t, _m in G.GROUPS))
+        kinds = self.g.view(month=12)['kinds']
+        self.assertGreaterEqual(len(kinds), 35)
+        self.assertEqual(set(k['group'] for k in kinds), {'tet', 'winter', 'furniture', 'plants'})
+        self.assertEqual(len(set(t for t, _p in G.KINDS.values())), len(G.KINDS))
+
     def test_tool(self):
         out = G.tool({'action': 'make', 'object': SWING}, self.g)
+        self.assertEqual(G.tool({'action': 'store', 'item': out['id']}, self.g), {'stored': 1})
+        self.assertEqual(G.tool({'action': 'take', 'item': out['id'], 'x': 2, 'z': 9},
+                                self.g)['x'], 2)
         self.assertEqual(out['kind'], 'swing')
         self.assertIn('swing', G.tool({}, self.g)['kinds'])
         self.assertEqual(G.tool({'action': 'fly'}, self.g)['error_code'], 'bad_arguments')

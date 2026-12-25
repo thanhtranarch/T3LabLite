@@ -199,6 +199,61 @@ FAILED = ('error', 'crashed', 'rejected', 'denied')
 RANK = {'running': 0, 'approval': 1, 'waiting': 2, 'failed': 3, 'idle': 4}
 
 
+def task_stats(tasks, calls, now):
+    """Tasks done, counted per agent, and the done tasks newest first.
+
+    Only what the board and the audit log hold: the board keeps the last
+    task_board.MAX_DONE_KEPT done tasks, and models / calls / changes of a task come
+    from the calls the tail still has (older ones show as none)."""
+    day = time.localtime(now)
+    midnight = now - (day.tm_hour * 3600 + day.tm_min * 60 + day.tm_sec)
+    work = {}
+    for call in calls:
+        if call.get('task') is None or call.get('own'):
+            continue
+        w = work.setdefault(call['task'], {'models': [], 'calls': 0, 'changes': 0})
+        w['calls'] += 1
+        if call['status'] == 'ok':
+            w['changes'] += call['added'] + call['modified'] + call['deleted']
+        if call['document'] and call['document'] not in w['models']:
+            w['models'].append(call['document'])
+    keys = ('today', 'week', 'done', 'failed', 'open', 'changes')
+    rows, done = {}, []
+    for task in tasks:
+        who = task.get('who') or ''
+        if task['status'] in ('proposed', 'todo') and not who:
+            continue                              # given to nobody yet: nobody's number
+        row = rows.setdefault(who, dict(dict.fromkeys(keys, 0), _took=[]))
+        if task['status'] == 'failed':
+            row['failed'] += 1
+        elif task['status'] != 'done':
+            row['open'] += 1
+        else:
+            ended, started = task.get('ended') or 0, task.get('started')
+            w = work.get(task['id'], {'models': [], 'calls': 0, 'changes': 0})
+            took = max(0, ended - started) if started and ended else None
+            row['done'] += 1
+            row['today'] += ended >= midnight
+            row['week'] += ended >= now - 7 * 86400
+            row['changes'] += w['changes']
+            if took is not None:
+                row['_took'].append(took)
+            done.append({'id': task['id'], 'title': task['title'], 'who': who, 'ended': ended,
+                         'took_s': took, 'result': task.get('result') or '',
+                         'models': w['models'], 'calls': w['calls'], 'changes': w['changes']})
+    out = []
+    for who, row in sorted(rows.items()):
+        took = row.pop('_took')
+        out.append(dict(row, agent=who, name=faces.agent_style(who)[0] if who else 'Nobody',
+                        avg_s=round(sum(took) / len(took)) if took else None))
+    total = dict((k, sum(r[k] for r in out)) for k in keys)
+    return {'rows': out, 'total': total,
+            'done': sorted(done, key=lambda t: -t['ended'])[:STATS_DONE_SHOWN]}
+
+
+STATS_DONE_SHOWN = 60
+
+
 def model_board(revit, calls, tasks, approvals):
     """One board for every Revit window: [model] -> agents -> plan steps and tasks.
 
@@ -449,6 +504,7 @@ class Studio(object):
                 'revit': revit, 'tasks': tasks, 'approvals': approvals,
                 'tokens': self.tokens(),
                 'board': model_board(revit, recent, tasks, approvals),
+                'stats': task_stats(tasks, calls, now),
                 'changes': sum(c['added'] + c['modified'] + c['deleted'] for c in writes),
                 'writes': len(writes),
                 'runs': self.runner.views() if self.runner else [],
@@ -498,6 +554,10 @@ class Studio(object):
             return g.move(item, **put)
         if do == 'remove':
             return g.remove(item)
+        if do == 'store':
+            return g.store(item)
+        if do == 'take':
+            return g.take(item, args.get('x'), args.get('z'))
         if do == 'forget':
             return g.forget(args.get('kind'))
         if do == 'clear':

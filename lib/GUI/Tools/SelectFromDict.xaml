@@ -1049,6 +1049,9 @@
                không DataTrigger bind thẳng field. Mặc định vẫn trong suốt, không đổi. -->
           <Style x:Key="T3.DataGridCell" TargetType="DataGridCell">
             <Setter Property="Background" Value="Transparent"/>
+            <!-- Without it the theme's IsSelected trigger turns plain text columns white
+                 on the light selected row (Model Auditor > Warnings, 2026-12-25). -->
+            <Setter Property="Foreground" Value="{StaticResource T3.Text}"/>
             <Setter Property="BorderBrush" Value="Transparent"/>
             <Setter Property="BorderThickness" Value="0"/>
             <Setter Property="Padding" Value="8,0"/>

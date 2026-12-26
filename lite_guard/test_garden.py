@@ -64,6 +64,38 @@ class GardenTests(Case):
         for item in self.g.read()['items']:
             self.assertLessEqual(self.far(item), G.HALF + .01, item)
 
+    def test_what_stood_in_the_middle_makes_room_for_the_table(self):
+        """The owner (2026-12-26): no lone pole there, a table; the season stands on the table."""
+        x, z, r = G.TAKEN[0]
+        plain = {'x': .3, 'z': -2.6, 'turn': 0, 'size': 1}
+        marked = dict(plain, kind='neu', season=True)
+        with self.g._change() as data:
+            data['items'] = [dict(marked, id=50), dict(marked, id=51, x=9, z=9),
+                             dict(marked, id=52, stored=True), dict(plain, id=53, kind='chair')]
+            del data['hub']
+        items = dict((i['id'], i) for i in self.g.read()['items'])
+        self.assertEqual(sorted(items), [51, 52, 53])       # moved away or stored = the person's own
+        self.assertFalse([i for i in items.values() if 'season' in i])
+        self.assertGreater(math.hypot(items[53]['x'] - x, items[53]['z'] - z), r)
+        self.g.move(53, x=x, z=z)                           # once: put there by hand it stays
+        self.assertEqual([(i['x'], i['z']) for i in self.g.read()['items'] if i['id'] == 53], [(x, z)])
+
+    def test_a_setup_file_of_the_pole_loads_without_it(self):
+        saved = self.g.export()
+        pole = {'kind': 'neu', 'x': .5, 'z': -2.5, 'turn': 0, 'size': 1.4, 'season': True}
+        self.g.load(dict(saved, items=saved['items'] + [pole, dict(pole, x=9, z=9)]))
+        self.assertEqual([(i['kind'], i['x']) for i in self.g.read()['items'] if i['kind'] == 'neu'], [('neu', 9)])
+
+    def test_the_table_wears_objects_that_exist(self):
+        with open(os.path.join(LIB, 'core', 'agent_studio.html'), encoding='utf-8') as f:
+            page = f.read()
+        decor = page[page.index('const DECOR='):]
+        kinds = re.findall(r"\['(\w+)',", decor[:decor.index(';')])
+        self.assertIn('peach', kinds)
+        self.assertTrue(set(kinds) <= set(G.KINDS), kinds)
+        hub = re.search(r'const HUB=\[(-?[\d.]+),(-?[\d.]+),', page)
+        self.assertEqual(tuple(float(v) for v in hub.groups()), G.TAKEN[0][:2])
+
     def test_a_free_spot_is_free(self):
         for _ in range(6):
             a = self.g.add('chair')

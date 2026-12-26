@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Snow theme (GUI/Snow.py, docs/snow-theme.md): on by default, one question, one switch
+"""Seasonal background, snow then Tet (GUI/Snow.py, docs/snow-theme.md): on by default, a switch on every title bar, one file
 shared with T3Lab Lite, overlay markup that WPF can parse. Fakes, no WPF.
 
 Run:  python lite_guard/test_snow.py
@@ -46,6 +46,7 @@ class SnowTests(unittest.TestCase):
         self.addCleanup(lambda: (os.environ.clear(), os.environ.update(saved)))
         os.environ['APPDATA'] = self.dir
         os.environ.pop(Snow.SINCE_ENV, None)
+        os.environ[Snow.SEASON_ENV] = 'snow'            # these tests run after 1 January too
 
     def test_on_until_turned_off(self):
         self.assertTrue(Snow.is_on())
@@ -61,57 +62,140 @@ class SnowTests(unittest.TestCase):
         self.assertTrue(Snow.FIRST < half < 1)
         self.assertEqual(Snow.level(1000 + 9 * Snow.FULL_S), 1.0)
 
-    def ask(self, answer, window=None):
-        """Run one window through the question; the number of questions shown."""
-        asked = []
-        dialog = types.ModuleType('GUI.T3Dialog')
-        dialog.choose = lambda *a, **k: asked.append(a) or answer
-        system = types.ModuleType('System')
-        system.Action = lambda fn: fn
-        threading = types.ModuleType('System.Windows.Threading')
-        threading.DispatcherPriority = types.SimpleNamespace(ApplicationIdle='idle')
-        fakes = {'System': system, 'System.Windows': types.ModuleType('System.Windows'),
-                 'System.Windows.Threading': threading, 'GUI.T3Dialog': dialog}
+    def switch(self, window):
+        """Give `window` a fake title bar switch; the icons it was shown."""
+        ui = types.ModuleType('GUI.t3_code_ui')
+        ui.icon = lambda glyph, owner=None: [glyph]
+        ui.set_icon_brush = lambda icon, brush: icon.append(brush)
+        controls = types.ModuleType('System.Windows.Controls')      # no WPF here
+
+        class Grid(object):
+            def __init__(self):
+                self.parts = []
+                self.Children = types.SimpleNamespace(Add=self.parts.append)
+        controls.Grid = Grid
+        for name in ('System', 'System.Windows', 'System.Windows.Controls'):
+            if name not in sys.modules:
+                sys.modules[name] = controls if name.endswith('Controls') else types.ModuleType(name)
+                self.addCleanup(sys.modules.pop, name, None)
         import GUI
-        old = dict((k, sys.modules.get(k)) for k in fakes)
-        old_attr = getattr(GUI, 'T3Dialog', None)
-        sys.modules.update(fakes)
-        GUI.T3Dialog = dialog
-        try:
-            window = window or Window()
-            Snow._ask_once(window)
-            for fn in list(window.ContentRendered):
-                fn(None, None)
-            for priority, fn in window.queued:
-                self.assertEqual(priority, 'idle')      # never inside a pumped job
-                fn()
-        finally:
-            for k, v in old.items():
-                sys.modules.pop(k) if v is None else sys.modules.__setitem__(k, v)
-            GUI.T3Dialog = old_attr
-        return len(asked)
+        old, old_attr = sys.modules.get('GUI.t3_code_ui'), getattr(GUI, 't3_code_ui', None)
+        sys.modules['GUI.t3_code_ui'] = GUI.t3_code_ui = ui
 
-    def test_asks_once_and_turns_off(self):
-        self.assertEqual(self.ask('Turn off'), 1)
+        def undo():
+            sys.modules.pop('GUI.t3_code_ui') if old is None else sys.modules.__setitem__('GUI.t3_code_ui', old)
+            GUI.t3_code_ui = old_attr
+        self.addCleanup(undo)
+        shown = []
+
+        class Button(object):
+            ToolTip = None
+            Content = property(lambda self: shown[-1],
+                               lambda self, icon: shown.append(getattr(icon, 'parts', icon)))
+        window._t3_snow_switch = Button()
+        window.FindResource = lambda key: key
+        return shown
+
+    def test_switch_saves_and_shows_the_state(self):
+        window, told = Window(), []
+        window.snow_switched = told.append
+        shown = self.switch(window)
+        self.assertFalse(Snow.toggle(window))
         self.assertFalse(Snow.is_on())
-        self.assertEqual(self.ask('Turn off'), 0)
+        self.assertEqual(window._t3_snow_switch.ToolTip, 'Snow off. Click to turn on')
+        self.assertTrue(Snow.toggle(window))
+        self.assertEqual((shown, told), ([[['snow'], ['slash', 'T3.TextDisabled']], ['snow']], [False, True]))
 
-    def test_closing_the_question_keeps_the_snow(self):
-        self.assertEqual(self.ask(None), 1)
+    def test_another_window_follows_when_it_comes_to_the_front(self):
+        first, second = Window(), Window()
+        shown = self.switch(second)
+        self.switch(first)
+        self.assertTrue(Snow.follow(second))            # first look: on
+        Snow.toggle(first)
+        self.assertTrue(Snow.follow(second))
+        self.assertFalse(Snow.follow(second))           # nothing changed since
+        self.assertEqual(shown[:2], [['snow'], [['snow'], ['slash', 'T3.TextDisabled']]])
+
+    def test_a_switch_that_cannot_save_changes_nothing(self):
+        window = Window()
+        shown = self.switch(window)
+        with open(os.path.join(self.dir, 'T3LabAI'), 'w') as f:      # the settings folder cannot exist
+            f.write('x')
+        self.assertTrue(Snow.toggle(window))
+        self.assertEqual(shown, [])
+
+    def test_no_window_asks_about_the_snow(self):
+        self.assertFalse(hasattr(Snow, '_ask_once'))
+        self.assertFalse(Snow.add_switch(type('T3Dialog', (Window,), {})()))
+        self.assertFalse(Snow.add_switch(Window()))     # no WPF here: a tool still opens
+
+    def test_every_tool_window_has_a_row_for_the_switch(self):
+        """add_switch finds the X by name and puts the switch in its horizontal StackPanel."""
+        tools = os.path.join(LIB, 'GUI', 'Tools')
+        ns = '{http://schemas.microsoft.com/winfx/2006/xaml/presentation}'
+        x_name = '{http://schemas.microsoft.com/winfx/2006/xaml}Name'
+        seen = 0
+        for name in sorted(os.listdir(tools)):
+            if not name.endswith('.xaml'):
+                continue
+            root = ET.parse(os.path.join(tools, name)).getroot()
+            for parent in root.iter():
+                for child in parent:
+                    if child.get('Style') != '{StaticResource T3.WinClose}':
+                        continue
+                    seen += 1
+                    self.assertIn(child.get(x_name), Snow.CLOSE_NAMES, name)
+                    self.assertEqual((parent.tag, parent.get('Orientation')),
+                                     (ns + 'StackPanel', 'Horizontal'), name)
+        self.assertGreater(seen, 50)
+
+    def test_tet_releases_itself_on_1_january(self):
+        import datetime
+        day = datetime.date
+        self.assertEqual(Snow.TET_FROM, day(2027, 1, 1))
+        self.assertEqual(Snow.season(day(2026, 12, 31), {}), 'snow')
+        self.assertEqual(Snow.season(day(2027, 1, 1), {}), 'tet')
+        self.assertEqual(Snow.season(day(2026, 12, 26), {Snow.SEASON_ENV: 'Tet'}), 'tet')    # a look ahead
+        self.assertEqual(Snow.season(day(2027, 2, 1), {Snow.SEASON_ENV: 'nonsense'}), 'tet')
+
+    def test_each_season_has_its_own_switch(self):
+        """Snow turned off in December does not hide Tet, and the other way round."""
+        window = Window()
+        shown = self.switch(window)
+        self.assertFalse(Snow.toggle(window))
+        os.environ[Snow.SEASON_ENV] = 'tet'
         self.assertTrue(Snow.is_on())
-        self.assertEqual(self.ask('Turn off'), 0)
+        self.assertFalse(Snow.toggle(window))
+        self.assertEqual([icon[0] for icon in shown], [['snow'], ['lixi']])
+        self.assertEqual(shown[1][1], ['slash', 'T3.TextDisabled'])
+        self.assertIn('Tet', window._t3_snow_switch.ToolTip)
+        self.assertTrue(Snow.toggle(window))
+        os.environ[Snow.SEASON_ENV] = 'snow'
+        self.assertFalse(Snow.is_on())
 
-    def test_no_question_on_a_question_or_behind_another_window(self):
-        self.assertEqual(self.ask('Turn off', type('T3Dialog', (Window,), {})()), 0)
-        behind = Window()
-        behind.IsActive = False
-        self.assertEqual(self.ask('Turn off', behind), 0)
-        self.assertEqual(self.ask('Keep snow'), 1)      # the next window asks
+    def test_every_season_is_complete(self):
+        sys.path.insert(0, os.path.join(REPO, 'lite_guard', 'icons'))
+        import t3_glyphs
+        glyphs = t3_glyphs.all_glyphs()
+        # Lite has no stylesheet file: read the block synced into a tool window
+        with open(os.path.join(REPO, 'lib', 'GUI', 'Tools', 'T3Dialog.xaml'), encoding='utf-8') as f:
+            styles = f.read()
+        for name, look in Snow.SEASONS.items():
+            self.assertEqual(len(look['colours']), len(look['layers']), name)
+            self.assertEqual(len(look['shape']), len(look['layers']), name)
+            self.assertIn(look['glyph'], glyphs, name)
+            self.assertIn(Snow.OFF_GLYPH, glyphs)
+            for key in look['colours'] + look['pile']:
+                self.assertIn('x:Key="{}"'.format(key), styles, name)
 
     def test_overlay_markup(self):
-        for layer in Snow.LAYERS + tuple(Snow.scatter(l) for l in Snow.LAYERS * 20):
+        for shape, layers in (('dot', Snow.LAYERS), ('petal', Snow.TET_LAYERS), ('lixi', Snow.TET_LAYERS)):
+            self.overlay_markup(shape, layers)
+
+    def overlay_markup(self, shape, layers):
+        for layer in layers + tuple(Snow.scatter(l) for l in layers * 20):
             size, _seconds, opacity, flakes = layer
-            node = ET.fromstring(Snow.fall_xaml('#FF000000', layer))
+            node = ET.fromstring(Snow.fall_xaml('#FF000000', layer, shape))
             self.assertEqual(node.get('IsHitTestVisible'), 'False')
             self.assertLess(opacity, 0.5)
             for x, y, r in flakes:                      # cut at the tile edge otherwise

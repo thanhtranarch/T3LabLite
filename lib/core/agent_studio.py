@@ -33,6 +33,10 @@ SCAN_S = 6                      # all ports: a refused connect takes ~2 s on Win
 SLEEP_AFTER_S = 15              # no page asked: stop probing Revit
 TAIL_BYTES = 1024 * 1024
 LOG_KEPT = 2000
+INBOX_S = 5                     # how often the hand-over folder is read
+TWIN_S = 15 * 60                # two sessions of one app this close are shown as two agents
+SETUP_KEY = 't3lab_setup'       # marks a setup file (Objects > Export setup)
+LOG_PAGE = 500                  # calls one Log page request returns
 TOKENS_S = 10
 WISH_CHARS = 600
 SEEN_S = 8 * 3600               # an agent stays in the garden this long after a call
@@ -58,6 +62,8 @@ def _load(name):
 faces = _load('agent_faces')
 token_log = _load('token_log')
 garden = _load('garden')
+studio_inbox = _load('studio_inbox')
+season = _load('season')
 
 
 def studio_dir():               # = core/task_board.studio_dir
@@ -155,7 +161,7 @@ class AuditTail(object):
             'n': self._n, 'at': _epoch(rec.get('ts')),
             'agent': rec.get('agent') or ('t3lab-assistant' if rec.get('source') == 'assistant'
                                           else 'mcp-client'),
-            'via': faces.via_of(rec.get('session')),
+            'via': faces.via_of(rec.get('session')), 'session': rec.get('session') or '',
             'tool': rec.get('tool') or '', 'status': rec.get('status') or '',
             'task': rec.get('task'), 'document': rec.get('doc_title') or '',
             'port': rec.get('revit_port'), 'pid': rec.get('revit_pid'),
@@ -384,6 +390,24 @@ def model_board(revit, calls, tasks, approvals):
     return out
 
 
+def twins(calls, now):
+    """Two chats of one app at work in the same TWIN_S are two agents: the calls of the
+    second session go to '<agent>/2', and so on (owner, 2026-12-26). The task board still
+    knows one agent per app."""
+    seen = {}
+    for call in calls:
+        if call['session'] and '/' not in call['agent'] and now - call['at'] < TWIN_S:
+            order = seen.setdefault(call['agent'], [])
+            if call['session'] not in order:
+                order.append(call['session'])
+    out = []
+    for call in calls:
+        order = seen.get(call['agent']) or []
+        n = order.index(call['session']) if call['session'] in order else 0
+        out.append(dict(call, agent='{}/{}'.format(call['agent'], n + 1)) if n else call)
+    return out
+
+
 class Studio(object):
 
     def __init__(self, board, health, ports, approve, approvals, folder=None, audit=None,
@@ -440,8 +464,21 @@ class Studio(object):
         self._revit = found
         return found
 
+    def handover(self):
+        """Work other T3Lab apps on this PC left for the Studio, and what became of it
+        (core/studio_inbox.py)."""
+        try:
+            studio_inbox.take(self.board, self.folder)
+            studio_inbox.report(self.board.read()['tasks'], self.folder)
+        except Exception:
+            pass                        # a locked file waits for the next look
+
     def watch(self, stop):
+        looked = 0
         while not stop.wait(POLL_S):
+            if self._clock() - looked >= INBOX_S:
+                looked = self._clock()
+                self.handover()
             if self._clock() - self.last_request < SLEEP_AFTER_S:
                 try:
                     self.probe()
@@ -453,11 +490,21 @@ class Studio(object):
         now = self._clock()
         with self._lock:
             self._tail.poll()
-            calls = list(self._tail.calls)
+            calls = twins(list(self._tail.calls), now)
         data = self.board.read()
         tasks = [dict(self.board.view(data, t), detail=t['detail'], by=t['by'],
                       review=t['review'], result=t['result'], started=t.get('started'),
                       ended=t.get('ended')) for t in data['tasks']]
+        work = {}                       # task -> what the audit log still knows of its calls
+        for call in calls:
+            if call['task'] is not None:
+                tally = work.setdefault(call['task'], {'calls': 0, 'failed_calls': 0, 'changes': 0})
+                tally['calls'] += 1
+                tally['failed_calls'] += call['status'] != 'ok'
+                tally['changes'] += call['added'] + call['modified'] + call['deleted']
+                tally['last_at'] = call['at']
+        for task in tasks:
+            task.update(work.get(task['id']) or {})
         approvals = self._approvals()
         revit = self._revit
         reads = _read_json(os.path.join(self.folder, READS_FILE))
@@ -498,8 +545,15 @@ class Studio(object):
             if agent not in agents:
                 agents[agent] = {'id': agent, 'state': 'away',
                                  'last': None, 'read_at': None, 'done': 0}
+        used = {}                       # "mana": what T3Lab added to each app's chats today
+        for row in self.tokens().get('rows') or []:
+            mana = used.setdefault(faces.agent_key(row['agent']) or row['agent'],
+                                   {'mana': 0, 'mana_exact': True})
+            mana['mana'] += row['total']
+            mana['mana_exact'] = mana['mana_exact'] and bool(row.get('exact'))
         for agent, entry in agents.items():
             entry['name'], entry['color'] = faces.agent_style(agent)
+            entry.update(used.get(agent.split('/')[0]) or {'mana': 0, 'mana_exact': True})
         return {'now': now, 'agents': sorted(agents.values(), key=lambda a: a['id']),
                 'revit': revit, 'tasks': tasks, 'approvals': approvals,
                 'tokens': self.tokens(),
@@ -508,11 +562,24 @@ class Studio(object):
                 'changes': sum(c['added'] + c['modified'] + c['deleted'] for c in writes),
                 'writes': len(writes),
                 'runs': self.runner.views() if self.runner else [],
+                'season': season.view(),
                 'garden': {'rev': self.garden.read()['rev'],
                            'chat': self.chat[-8:],
                            'designers': self.runner.designers() if self.runner else []},
                 'can_start': self.runner.available() if self.runner else {},
                 'document': next((c['document'] for c in reversed(recent) if c['document']), '')}
+
+    def log(self, after=None, limit=LOG_PAGE):
+        """Audit-log calls newer than record number `after`, oldest first (the newest `limit`)."""
+        try:
+            after = int(after or 0)
+        except (TypeError, ValueError):
+            after = 0
+        with self._lock:
+            self._tail.poll()
+            calls = [c for c in self._tail.calls if c['n'] > after][-limit:]
+        return {'calls': [dict(c, name=faces.agent_style(c['agent'])[0]) for c in calls],
+                'kept': LOG_KEPT}
 
     # ── actions of the person ───────────────────────────────────────────
     def act(self, action, args=None):
@@ -534,6 +601,14 @@ class Studio(object):
             who = '{}'.format(args.get('who') or '')
             return self.runner.start(who, args.get('task')) if action == 'start' \
                 else self.runner.stop(who)
+        if action == 'log':             # read only: the Log page asks for what it has not shown
+            return self.log(args.get('after'))
+        if action == 'season':          # the snow / Tet background, shared with every T3 window
+            if not season.set_on(bool(args.get('on'))):
+                return {'error': 'The background setting could not be saved.'}
+            return season.view()
+        if action == 'setup':           # one file to carry the Studio's look to another PC
+            return self._setup(args.get('load'))
         if action == 'garden':
             return self._garden('{}'.format(args.get('do') or ''), args)
         if action == 'colors':          # shared with Agent Cursors; None = its default
@@ -543,6 +618,25 @@ class Studio(object):
             return {'colors': faces.set_colors(dict((k, v) for k, v in colors.items()
                                                     if ID_RE.match(k)))}
         return {'error': 'Unknown action.', 'error_code': 'bad_arguments'}
+
+    def _setup(self, bundle=None):
+        """No bundle: the setup file (office, agent colours, season switches). A bundle:
+        take it over. It is data from a file: each part goes through its own checks."""
+        if bundle is None:
+            return {SETUP_KEY: 1, 'garden': self.garden.export(),
+                    'colors': faces.custom_colors(),
+                    'season': dict((k, v) for k, v in season.read().items()
+                                   if k in season.KEYS.values() and isinstance(v, bool))}
+        if not isinstance(bundle, dict) or bundle.get(SETUP_KEY) != 1:
+            return {'error': 'This is not a T3Lab setup file.', 'error_code': 'bad_arguments'}
+        done = self.garden.load(bundle.get('garden'))
+        colors = bundle.get('colors') if isinstance(bundle.get('colors'), dict) else {}
+        colors = dict((k, v) for k, v in colors.items() if isinstance(k, str) and ID_RE.match(k)
+                      and isinstance(v, str) and re.match(r'^#[0-9A-Fa-f]{6}$', v))
+        if colors:
+            faces.set_colors(colors)
+        season.restore(bundle.get('season'))
+        return dict(done, colors=len(colors))
 
     def _garden(self, do, args):
         """Furnish the garden (core/garden.py). `ask` has an AI design one object."""
@@ -562,6 +656,8 @@ class Studio(object):
             return g.forget(args.get('kind'))
         if do == 'clear':
             return g.clear(bool(args.get('start')))
+        if do == 'tidy':
+            return g.tidy()
         if do == 'ask' and self.runner:
             wish = _wish(args.get('text'))
             if not wish:

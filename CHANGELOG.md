@@ -19,6 +19,17 @@ Releasing a new version:
 
 ## [Unreleased]
 
+## [2.19.0] - 2026-12-26
+
+### Added
+- **Seasonal background on every tool window:** snow now, Tet red envelopes from 1 January, with an on/off button on the title bar. Agent Studio and FamiGen Studio show it too.
+- **Agent Studio:** two chats of one app are two characters; each character shows the task it is on and its usage (mana); Tidy up, Export setup and Import setup for the office; a table with seating in the middle of the room; a Neu pole, a candied-fruit box and redrawn Tet objects.
+- **Agent Studio characters:** a plush look, a new face with one expression per state, and seasonal clothes (knitted hat, scarf and socks in winter; non la, silk scarf and socks for Tet) in random colours.
+- **Agent Studio inbox:** another T3Lab app on the same PC can hand one task to the board as a suggestion you accept or remove.
+
+### Changed
+- **Agent Studio:** an agent using Revit works at its own desk; the name tag is shorter; one panel button next to the season button opens the side panel.
+
 ## [2.18.0] - 2026-12-25
 
 ### Added

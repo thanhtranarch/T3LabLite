@@ -300,6 +300,40 @@ class UpdaterGlue(unittest.TestCase):
         self.apply_result = (True, 'updated via git pull')
         self.assertEqual(self.u.run_auto_update()[0], 'updated')
 
+    def test_blocked_update_asks_the_user_once_a_week(self):
+        said = []
+        toast = lambda text, **kw: said.append(text)
+        self.apply_result = (False, 'git pull --ff-only failed: local edits')
+        self.u.run_auto_update()
+        self.assertEqual(self.settings()['update_pending'], '9.9.9')
+        self.assertTrue(self.u._ask_to_update(toast))
+        self.assertIn('9.9.9', said[0])
+        self.assertIn('Check Update', said[0])
+        self.today = TUE                                # silent retry fails again
+        self.u.run_auto_update()
+        self.assertFalse(self.u._ask_to_update(toast))  # already asked this week
+        self.today = NEXT_MON
+        self.u.run_auto_update()
+        self.assertTrue(self.u._ask_to_update(toast))
+        self.assertEqual(len(said), 2)
+
+    def test_no_request_once_the_update_is_in(self):
+        said = []
+        self.apply_result = (False, 'blocked')
+        self.u.run_auto_update()
+        self.today = TUE
+        self.apply_result = (True, 'updated via git pull')
+        self.assertEqual(self.u.run_auto_update()[0], 'updated')
+        self.assertFalse(self.u._ask_to_update(lambda text, **kw: said.append(text)))
+        self.assertFalse(self.settings().get('update_pending'))
+        self.assertEqual(said, [])
+
+    def test_request_without_a_toast_is_kept_for_the_next_start(self):
+        self.apply_result = (False, 'blocked')
+        self.u.run_auto_update()
+        self.assertFalse(self.u._ask_to_update(None))
+        self.assertNotIn('last_update_ask', self.settings())
+
     def test_opt_out_is_respected_and_kept(self):
         self.write(auto_update=False)
         self.assertEqual(self.u.run_auto_update()[0], 'disabled')

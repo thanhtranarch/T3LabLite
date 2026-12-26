@@ -25,6 +25,7 @@ import os
 import re
 import time
 
+from core import season
 from FamilyGen import claude_designer as cd
 from FamilyGen import flex
 from FamilyGen import param_profiles
@@ -437,6 +438,7 @@ class StudioController(object):
             'pyrevit': self.pyrevit_version,
             # False: the host kept its own title bar, so the page hides its own.
             'frameless': bool(getattr(self.revit, 'frameless', True)),
+            'season': season.view(),
             'categories': [AUTO_CATEGORY] + list(SUPPORTED_CATEGORIES),
             'check_refs': self.check_refs,
             'engine': self._engine_info(),
@@ -525,6 +527,12 @@ class StudioController(object):
                 self.revit.window_state(action)
             except Exception:
                 pass
+
+    def _on_season(self, message):
+        """The title bar's snow / Tet switch (core/season.py, shared with every T3 window)."""
+        if not season.set_on(bool(message.get('on'))):
+            self._status(u'The background setting could not be saved.', 'warning')
+        self.post(dict({'type': 'season'}, **season.view()))
 
     def _on_close(self, message):
         self._reset_session()

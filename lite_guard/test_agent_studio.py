@@ -256,6 +256,88 @@ class HttpTests(Case):
                                     text))
         self.assertGreater(len(self.ask('/three.min.js', token='')[1]), 500000)
 
+    def test_log_page_reads_new_calls_and_tasks_carry_their_calls(self):
+        self.board.add('you', [{'title': 'Tag doors', 'who': 'claude-code'}])
+        self.log(record('claude-code', 'tag_elements', task=1, doc_title='A.rvt',
+                        changes={'added': 3}))
+        self.log(record('codex', 'list_views', 'error', error='No view'))
+        first = self.studio.act('log', {})
+        self.assertEqual([(c['tool'], c['status'], c['name']) for c in first['calls']],
+                         [('tag_elements', 'ok', 'Claude Code'), ('list_views', 'error', first['calls'][1]['name'])])
+        after = first['calls'][-1]['n']
+        self.assertEqual(self.studio.act('log', {'after': after})['calls'], [])
+        self.log(record('codex', 'list_sheets'))
+        self.assertEqual([c['tool'] for c in self.studio.act('log', {'after': after})['calls']],
+                         ['list_sheets'])
+        self.assertEqual(self.studio.act('log', {'after': 'x'})['calls'][0]['tool'], 'tag_elements')
+        task, = self.studio.state()['tasks']
+        self.assertEqual((task['calls'], task['failed_calls'], task['changes']), (1, 0, 3))
+
+    def test_two_chats_of_one_app_are_two_agents(self):
+        """Owner, 2026-12-26: the same app twice at work shows as two characters."""
+        self.log(record('claude-code', 'list_views', session='stdio-a', doc_title='A.rvt'))
+        self.log(record('claude-code', 'list_sheets', session='stdio-b', doc_title='B.rvt'))
+        self.log(record('codex', 'list_views', session='stdio-c'))
+        state = self.studio.state()
+        names = dict((a['id'], a['name']) for a in state['agents'])
+        self.assertIn('claude-code', names)
+        self.assertIn('claude-code/2', names)
+        self.assertNotIn('codex/2', names)
+        self.assertEqual(names['claude-code/2'], names['claude-code'] + u' \u00b7 2')
+        self.assertEqual(self.agent('claude-code/2')['last']['tool'], 'list_sheets')
+        # an hour later the second chat alone is the app again
+        self.now += 3600
+        self.log(record('claude-code', 'list_levels', session='stdio-b',
+                        ts='2026-12-23T07:00:05.000Z'))
+        self.assertEqual(self.agent('claude-code')['last']['tool'], 'list_levels')
+
+    def test_each_agent_shows_its_mana_and_its_task(self):
+        """Mana = the tokens T3Lab added to the app's chats today (core/token_log.py)."""
+        self.log(record('claude-code', 'list_views', session='stdio-a'))
+        self.log(record('claude-code', 'list_sheets', session='stdio-b'))
+        self.studio._tokens = (self.now, {'rows': [
+            {'agent': 'claude-code', 'via': 'MCP', 'total': 1200, 'exact': False},
+            {'agent': 'claude-code', 'via': 'CLI', 'total': 300, 'exact': True}]})
+        for name in ('claude-code', 'claude-code/2'):       # one app, one pool
+            self.assertEqual((self.agent(name)['mana'], self.agent(name)['mana_exact']), (1500, False))
+        self.assertEqual(self.agent('codex')['mana'], 0)
+        with open(os.path.join(LIB, 'core', 'agent_studio.html'), encoding='utf-8') as f:
+            html = f.read()
+        self.assertIn("job?job.title:'Running '", html)     # the tag names the task, not the call
+        self.assertIn("'Mana'", html)
+        self.assertIn("at(a,a.home);else if(a.s.state==='waiting')", html)     # works at its own desk
+        self.assertIn("$('season').after(b)", html)                             # one panel button, right
+        self.assertIn("st.season&&st.season.on?st.season.season:''", html)      # clothes follow the switch
+
+    def test_setup_file_carries_office_colours_and_switch(self):
+        self.studio.act('garden', {'do': 'add', 'kind': 'plant', 'x': 1.26, 'z': 2.2, 'turn': 40})
+        self.assertGreaterEqual(self.studio.act('garden', {'do': 'tidy'})['moved'], 1)
+        self.studio.act('colors', {'colors': {'codex': '#123456'}})
+        self.studio.act('season', {'on': False})
+        setup = json.loads(json.dumps(self.studio.act('setup', {})))
+        placed = [(i['x'], i['z'], i['turn']) for i in setup['garden']['items']]
+        self.assertIn((1.5, 2.0, 0.0), placed)
+        other = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, other, True)
+        os.environ['APPDATA'] = other                   # another PC
+        there = A.Studio(T.Board(other), None, [], None, lambda: [], folder=other, audit=other)
+        self.assertEqual(there.act('setup', {'load': {'garden': {}}})['error_code'], 'bad_arguments')
+        done = there.act('setup', {'load': setup})
+        self.assertEqual(done['objects'], len(placed))
+        self.assertEqual(there.act('setup', {})['garden'], setup['garden'])
+        self.assertEqual(there.act('setup', {})['colors'], {'codex': '#123456'})
+        self.assertEqual(there.state()['season']['on'], False)
+        bad = dict(setup, garden={'kinds': {}, 'items': [{'kind': 'no-such-thing'}]})
+        self.assertIn('error', self.ask_act(there, bad))
+        self.assertEqual(there.act('setup', {})['garden'], setup['garden'])     # nothing half loaded
+
+    @staticmethod
+    def ask_act(studio, bundle):
+        try:
+            return studio.act('setup', {'load': bundle})
+        except Exception as ex:
+            return {'error': '{}'.format(ex)}
+
     def test_stats_count_done_tasks_per_agent(self):
         """The owner (2026-12-25): a table of the tasks that were done."""
         call = dict(status='ok', added=0, deleted=0, own=False)
@@ -481,14 +563,20 @@ class LookTests(unittest.TestCase):
     def test_no_line_on_the_floor(self):
         self.assertNotIn('THREE.Line(', self.html)
 
-    def test_two_pages_and_no_tasks_tab(self):
-        """The owner (2026-12-25): no Tasks tab; what needs the person is on Agents."""
+    def test_four_pages(self):
+        """The owner (2026-12-26): tasks, coordination and the log each get room again;
+        what needs the person stays on Agents."""
         pages = re.search(r'const PAGES=\{(.*?)\};', self.html, re.S).group(1)
-        self.assertEqual(re.findall(r'(\w+):\[', pages), ['board', 'garden'])
-        board = re.search(r'<section id="s_board">(.*?)</section>', self.html).group(1)
-        for block in ('needs', 'board', 'tasks'):
-            self.assertIn('id="{}"'.format(block), board)
-        self.assertNotIn("tab('tasks')", self.html)
+        self.assertEqual(re.findall(r'(\w+):\[', pages), ['board', 'tasks', 'log', 'garden'])
+        for page, blocks in (('board', ('needs', 'queue', 'board')),
+                             ('tasks', ('t_filter', 'call', 'tasks', 'done')),
+                             ('log', ('l_a', 'l_s', 'l_q', 'log'))):
+            section = re.search(r'<section id="s_{}">(.*?)</section>'.format(page), self.html).group(1)
+            for block in blocks:
+                self.assertIn('id="{}"'.format(block), section)
+        # Tasks come from the AI apps (owner, 2026-12-25 and 12-26): the add form is never shown.
+        self.assertNotIn("$('f').hidden=", self.html)
+        self.assertIn('<form class="foot" id="f" data-p="tasks" hidden>', self.html)
         for name in ('storeItem', "garden('take'", 'G.groups', 'arrowup'):
             self.assertIn(name, self.html)
         # 2026-12-25: the done-task table took the class of the status pill and drew as one

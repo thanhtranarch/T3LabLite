@@ -35,6 +35,11 @@ checks GitHub is decided by `lib/core/update_schedule.py` (first start of the
 ISO week, retried the next day if GitHub was unreachable). Both files are
 Lite only and listed under `lite_only`.
 
+A newer version that the silent update cannot install (local edits block the
+pull, no git.exe) is kept as `update_pending`; the user gets one toast per week
+asking to run Settings > Check Update (`_ask_to_update`), and the silent retry
+goes on the next day.
+
 ```
 python lite_guard/test_update_schedule.py
 ```

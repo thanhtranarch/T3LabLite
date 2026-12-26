@@ -18,16 +18,16 @@ import re
 import sqlite3
 
 SHAPES = ('box', 'ball', 'cylinder', 'cone', 'ring', 'trunk', 'leaves', 'rock',
-          'water')
+          'water', 'flower')
 FINISHES = ('matte', 'gloss', 'metal', 'glass', 'glow', 'wood', 'stone', 'fabric', 'tiles')
 MAX_ITEMS, MAX_KINDS, MAX_PARTS = 90, 40, 60
 REACH, HIGH, SMALL, BIG = 4.0, 9.0, 0.01, 8.0       # of one object, in metres
 SIZE_RANGE = (0.4, 2.5)
 ROW = 2                         # of garden.db; row 1 = the outdoor garden of before 2026-12-24, left as it was
 HALF = 12.0                     # the room is a square; nothing sticks out of it
-# x, z, radius of what stands in the office of the page (roomBuild): Revit desk, 8 desks with their
+# x, z, radius of what stands in the office of the page (roomBuild): the shared table, 8 desks with their
 # seats, data room, library, sheets, pantry, meeting room, lounge, gate
-TAKEN = ((.3, -2.6, 3.2),
+TAKEN = ((.15, -1.95, 3.0),
               (-2.9, 5.4, 2.0), (1.3, 5.4, 2.0), (7.3, -3.5, 2.0), (10.6, -3.5, 2.0),
               (-2.9, 9.9, 2.0), (1.3, 9.9, 2.0), (7.3, .9, 2.0), (10.6, .9, 2.0),
               (-9.5, -9.4, 3.6), (-2.9, -9.6, 3.3), (1.4, -11.5, 2.4), (8.3, -9.8, 4.6),
@@ -53,20 +53,39 @@ def _legs(x, z, h, t, color, finish='wood'):
             for i in (-1, 1) for j in (-1, 1)]
 
 
+def _rod(a, b, d, color, finish='wood'):
+    """A round bar from point a to point b."""
+    x, y, z = (q - p for p, q in zip(a, b))
+    n = math.sqrt(x * x + y * y + z * z)
+    return _p('cylinder', [round((p + q) / 2.0, 3) for p, q in zip(a, b)], (d, round(n, 3), d), color,
+              finish, (round(math.degrees(math.atan2(z, y)), 1), 0, round(-math.degrees(math.asin(x / n)), 1)))
+
+
+def _round(r, y, a):
+    """The point at angle a (degrees) of a circle of radius r at height y."""
+    a = math.radians(a)
+    return round(r * math.sin(a), 3), round(y, 3), round(r * math.cos(a), 3)
+
+
 def _pine():
-    out = [_p('trunk', (0, .8, 0), (1.1, 1.6, 1.1), '#6f4b2e', 'wood')]
-    for i in range(4):
-        out.append(_p('leaves', (0, .95 + i * .52, 0), (1.7 - i * .36, .95, 1.7 - i * .36),
-                      '#2f6b46'))
-    colors = ('#ffd36b', '#ff5a4f', '#6fc3ff')
-    for i in range(12):
-        a, h = i * 2.4, .75 + i * .15
-        r = .82 - i * .055
-        out.append(_p('ball', (round(r * math.cos(a), 2), round(h, 2),
-                               round(r * math.sin(a), 2)), (.12, .12, .12),
-                      colors[i % 3], 'glow'))
-    out.append(_p('ball', (0, 3.05, 0), (.24, .24, .24), '#ffd36b', 'glow'))
-    return out
+    out = [_p('cylinder', (0, .2, 0), (.66, .4, .66), '#b23a2e', 'gloss'),
+           _p('ring', (0, .4, 0), (.74, .07, .74), '#e0b23c', 'metal'),
+           _p('cylinder', (0, .39, 0), (.6, .04, .6), '#4a3a2c'),
+           _p('cylinder', (0, .6, 0), (.17, .5, .17), '#6f4b2e', 'wood')]
+    balls = ('#d2332b', '#e8b93e', '#f4efe3')
+    for i, (w, y, h, n) in enumerate(((1.72, .68, .86, 7), (1.42, 1.1, .8, 6), (1.12, 1.5, .74, 5),
+                                      (.82, 1.88, .68, 4), (.52, 2.24, .6, 0))):
+        # a darker, wider skirt under each tier keeps the layers apart
+        out += [_p('cone', (0, y + h * .35, 0), (w, h * .7, w), '#24573a'),
+                _p('cone', (0, y + .07 + h / 2, 0), (w * .9, h, w * .9), '#37794f')]
+        out += [_p('ball', _round(w * .47, y + .03, i * 26 + j * 360.0 / n), (.14, .14, .14),
+                   balls[(i + j) % 3], 'gloss') for j in range(n)]
+        if n:
+            out += [_p('ball', _round(w * .375, y + .07 + h * .2, i * 26 + (j + .5) * 360.0 / (n - 1)),
+                       (.075, .075, .075), '#ffd36b', 'glow') for j in range(n - 1)]
+    return out + [_p('cone', (round(.13 * math.sin(math.radians(a)), 3),
+                              round(2.98 + .13 * math.cos(math.radians(a)), 3), 0), (.16, .2, .08),
+                     '#ffc53d', 'glow', (0, 0, -a)) for a in range(0, 360, 72)]
 
 
 def _flowers():
@@ -264,116 +283,267 @@ KINDS.update({
     'fireplace': ('Fireplace', _fireplace()),
     'candy': ('Candy cane', _candy()),
 })
-def _blossom(flower, heart, pot):
+def _pot(d, h, color, band):
+    return [_p('cylinder', (0, .03, 0), (d * .8, .06, d * .8), color, 'gloss'),
+            _p('cylinder', (0, .05 + h / 2, 0), (d, h, d), color, 'gloss'),
+            _p('ring', (0, h + .03, 0), (d * 1.12, .09, d * 1.12), color, 'gloss'),
+            _p('ring', (0, h * .55, 0), (d * 1.03, .05, d * 1.03), band, 'gloss'),
+            _p('cylinder', (0, h + .04, 0), (d * .92, .04, d * .92), '#4a3a2c')]
+
+
+def _blossom(flower, light, bud, pot, band):
     """A Tet blossom tree in a pot: peach (pink) in the north, apricot (yellow) in the south."""
-    out = [_p('cylinder', (0, .26, 0), (.7, .52, .7), pot, 'gloss'),
-           _p('cylinder', (0, .53, 0), (.6, .04, .6), '#4a3a2c'),
-           _p('cylinder', (0, 1.0, 0), (.09, 1.0, .09), '#5a3d28', 'wood')]
+    bark = '#5a3d28'
+    a, b, c, d = (0, .4, 0), (.07, .85, .03), (-.04, 1.25, -.02), (.03, 1.75, .02)
+    out = _pot(.72, .42, pot, band) + [_rod(a, b, .11, bark), _rod(b, c, .085, bark), _rod(c, d, .055, bark)]
+    ends = [(c, d)]
     for i in range(7):
-        a, tilt, h = math.radians(i * 51.4), 38 + (i % 3) * 10, 1.25 + (i % 4) * .22
-        r = .26 + (i % 3) * .1
-        x, z = r * math.sin(a), r * math.cos(a)
-        out.append(_p('cylinder', (round(x, 2), round(h, 2), round(z, 2)), (.045, .8, .045),
-                      '#5a3d28', 'wood', (tilt * math.cos(a), 0, -tilt * math.sin(a))))
-        for j in range(5):
-            k = (j - 2) * .17
-            out.append(_p('ball', (round(x * (1 + k * 1.5) + .05 * math.cos(j * 2.4), 2),
-                                   round(h + k * 1.2 + .06, 2),
-                                   round(z * (1 + k * 1.5) + .05 * math.sin(j * 2.4), 2)),
-                          (.13, .11, .13), heart if (i + j) % 6 == 0 else flower))
-    return out
+        t = (i + .5) / 7
+        (low, top), k = ((b, c), (t - .45) / .55) if t > .45 else ((a, b), .55 + t)
+        p = [q + (r - q) * k for q, r in zip(low, top)]
+        x, _y, z = _round(1, 0, i * 137.5)
+        m = (p[0] + x * .28, p[1] + .16, p[2] + z * .28)
+        n = (p[0] + x * (.56 - t * .16), p[1] + .5 + t * .06, p[2] + z * (.56 - t * .16))
+        out += [_rod(p, m, .045, bark), _rod(m, n, .03, bark)]
+        ends.append((m, n))
+    for i, (m, n) in enumerate(ends):
+        for j in range(4):
+            k, w = (.08, .42, .74, 1.02)[j], (.21, .24, .2, .17)[(i + j) % 4]
+            u, _y, v = _round(.05 if j % 3 else .03, 0, i * 70 + j * 150)
+            out.append(_p('flower', [round(q + (r - q) * k + o, 3) for q, r, o in zip(m, n, (u, .035, v))],
+                          (w, w * .5, w), (flower, light, flower, bud)[(i + j * 3) % 4], 'matte',
+                          (round(v * 700), 0, round(-u * 700))))
+    # lucky red envelopes on the branches
+    return out + [_p('box', (round(n[0], 3), round(n[1] - .17, 3), round(n[2], 3)), (.09, .15, .012),
+                     '#d2332b', 'gloss', (0, 45, 0)) for _m, n in (ends[1], ends[4], ends[6])]
 
 
 def _kumquat():
-    out = [_p('cylinder', (0, .28, 0), (.72, .56, .72), '#b4553e', 'gloss'),
-           _p('cylinder', (0, .57, 0), (.62, .04, .62), '#4a3a2c'),
-           _p('cylinder', (0, .8, 0), (.09, .5, .09), '#5a3d28', 'wood')]
-    for i in range(4):
-        w = 1.25 - i * .27
-        out.append(_p('leaves', (0, 1.0 + i * .36, 0), (w, .62, w), '#2f6b46'))
-    for i in range(24):
-        a, h = i * 2.4, .86 + (i % 8) * .15
-        r = .56 - (h - .86) * .34
-        out.append(_p('ball', (round(r * math.cos(a), 2), round(h, 2), round(r * math.sin(a), 2)),
-                      (.11, .11, .11), '#f59a23', 'gloss'))
+    out = _pot(.74, .46, '#b4553e', '#e0b23c') + [_p('cylinder', (0, .68, 0), (.1, .4, .1), '#5a3d28', 'wood')]
+    # a clipped cone of leaves with the fruit on its skin
+    crown = ((1.16, 1.02, .6), (1.0, 1.27, .56), (.8, 1.52, .52), (.58, 1.76, .48), (.34, 1.98, .4))
+    out += [_p('ball', (0, y, 0), (w, h, w), ('#2f6b3c', '#3c7f45')[i % 2]) for i, (w, y, h) in enumerate(crown)]
+    for i in range(40):
+        y = .84 + 1.2 * (1 - math.sqrt(1 - (i + .5) / 40))
+        skin = max(w / 2 * math.sqrt(max(0, 1 - ((y - c) * 2 / h) ** 2)) for w, c, h in crown)
+        out.append(_p('ball', _round(skin + .015, y, i * 137.5), (.11, .115, .11),
+                      '#f59a23' if i % 5 else '#f6b93a', 'gloss'))
+    return out + [_p('box', (s * .1, .72, .06), (.18, .1, .04), '#d2332b', 'gloss', (0, 0, s * 20))
+                  for s in (-1, 1)]
+
+
+def _cake(y, turn):
+    """One chung cake: a square of dong leaves tied with two strings each way."""
+    c, n = math.cos(math.radians(turn)), math.sin(math.radians(turn))
+    out = [_p('box', (0, y, 0), (.56, .17, .56), '#4d7a3a', 'matte', (0, turn, 0)),
+           _p('box', (.14 * c, y + .084, -.14 * n), (.27, .012, .55), '#5c8c45', 'matte', (0, turn, 0))]
+    for d in (-.1, .1):
+        out += [_p('box', (round(d * c, 3), y, round(-d * n, 3)), (.018, .2, .585), '#ead9a0', 'matte',
+                   (0, turn, 0)),
+                _p('box', (round(d * n, 3), y, round(d * c, 3)), (.585, .2, .018), '#ead9a0', 'matte',
+                   (0, turn, 0))]
     return out
 
 
 def _chung():
+    out = [_p('cylinder', (0, .03, 0), (1.12, .06, 1.12), '#8a2f24', 'gloss'),
+           _p('ring', (0, .06, 0), (1.18, .06, 1.18), '#e0b23c', 'metal')]
+    out += _cake(.15, 8) + _cake(.33, 30)
+    out += [_p('box', (0, .432, 0), (.17, .012, .17), '#d2332b', 'matte', (0, 30, 0)),
+            _p('box', (0, .438, 0), (.1, .012, .1), '#e0b23c', 'metal', (0, 75, 0))]
+    # tet cake: the round one of the south, lying in front
+    out.append(_p('cylinder', (.02, .15, .4), (.17, .5, .17), '#5c8c45', 'matte', (0, 0, 90)))
+    return out + [_p('cylinder', (x, .15, .4), (.18, .02, .18), '#ead9a0', 'matte', (0, 0, 90))
+                  for x in (-.17, -.06, .06, .17)]
+
+
+def _hung(x, y, z, d, string=.1):
+    """A round red lantern under the point x, y, z: gold caps and a tassel."""
+    top, gold = y - string, '#e0b23c'
     out = []
-    for y, turn in ((.09, 0), (.27, 25)):
-        out += [_p('box', (0, y, 0), (.6, .17, .6), '#4d7a3a', 'matte', (0, turn, 0)),
-                _p('box', (0, y, 0), (.62, .18, .03), '#e6d7a6', 'matte', (0, turn, 0)),
-                _p('box', (0, y, 0), (.03, .18, .62), '#e6d7a6', 'matte', (0, turn, 0))]
+    for shape, h, size, color, finish in (
+            ('cylinder', y - string / 2, (.012, string, .012), '#c9302c', 'matte'),
+            ('cylinder', top - d * .04, (d * .42, d * .1, d * .42), gold, 'metal'),
+            ('ball', top - d * .48, (d, d * .86, d), '#c9241d', 'glow'),
+            ('cylinder', top - d * .92, (d * .42, d * .1, d * .42), gold, 'metal'),
+            ('cone', top - d * 1.25, (d * .2, d * .6, d * .2), gold, 'gloss')):
+        out.append(_p(shape, (round(x, 3), round(h, 3), round(z, 3)), [round(v, 3) for v in size], color, finish))
     return out
 
 
 def _tet_lantern():
-    out = [_p('cylinder', (0, .03, 0), (.5, .06, .5), '#22262b', 'metal'),
-           _p('cylinder', (0, 1.0, 0), (.05, 1.95, .05), '#22262b', 'metal'),
-           _p('cylinder', (.25, 1.95, 0), (.04, .5, .04), '#22262b', 'metal', (0, 0, 90))]
-    for y, c, s in ((1.84, '#e0b23c', (.2, .05, .2)), (1.58, '#d2332b', (.5, .46, .5)),
-                    (1.33, '#e0b23c', (.2, .05, .2)), (1.16, '#e0b23c', (.05, .3, .05))):
-        out.append(_p('ball' if s[1] > .4 else 'cylinder', (.48, y, 0), s, c,
-                      'glow' if s[1] > .4 else 'metal'))
-    return out
+    wood, gold = '#4a2a20', '#e0b23c'
+    out = [_p('cylinder', (0, .04, 0), (.56, .08, .56), wood, 'gloss'),
+           _p('ring', (0, .08, 0), (.5, .04, .5), gold, 'metal'),
+           _p('cylinder', (0, 1.08, 0), (.06, 2.05, .06), wood, 'gloss'),
+           _p('ball', (0, 2.13, 0), (.11, .11, .11), gold, 'metal'),
+           _rod((-.14, 1.98, 0), (.56, 1.98, 0), .045, wood, 'gloss'),
+           _rod((0, 1.72, 0), (.27, 1.97, 0), .03, wood, 'gloss'),
+           _p('ball', (.56, 1.98, 0), (.07, .07, .07), gold, 'metal')]
+    return out + _hung(.48, 1.97, 0, .54, .12) + [
+        _p('ring', (.48, 1.591, 0), (.566, .02, .486), gold, 'metal', (90, 0, a)) for a in (0, 45, 90, 135)]
 
 
 def _firecrackers():
-    out = [_p('cylinder', (0, .03, 0), (.44, .06, .44), '#22262b', 'metal'),
-           _p('cylinder', (0, .95, 0), (.05, 1.85, .05), '#8a5f3c', 'wood'),
-           _p('cylinder', (.2, 1.85, 0), (.04, .42, .04), '#8a5f3c', 'wood', (0, 0, 90)),
-           _p('ball', (.38, 1.8, 0), (.16, .12, .16), '#e0b23c', 'metal')]
-    for i in range(11):
-        out.append(_p('cylinder', (.38 + (.07 if i % 2 else -.07), round(1.68 - i * .13, 2), 0),
-                      (.08, .2, .08), '#d2332b', 'gloss', (0, 0, 35 if i % 2 else -35)))
-    out.append(_p('cone', (.38, .2, 0), (.1, .16, .1), '#e0b23c', 'matte', (180, 0, 0)))
-    return out
+    wood, red, gold = '#8a5f3c', '#d2332b', '#e0b23c'
+    out = [_p('cylinder', (0, .04, 0), (.5, .08, .5), wood, 'wood'),
+           _p('cylinder', (0, 1.05, 0), (.055, 2.0, .055), wood, 'wood'),
+           _rod((-.1, 2.0, 0), (.42, 2.0, 0), .045, wood),
+           _p('cylinder', (.34, 1.16, 0), (.02, 1.66, .02), '#7a1f1a'),
+           _p('ball', (.34, 1.9, 0), (.2, .16, .2), gold, 'metal'),
+           _p('cylinder', (.34, 1.8, 0), (.13, .06, .13), red, 'gloss')]
+    # pairs hang from the cord, each pair a quarter turn from the last
+    for i in range(12):
+        y = 1.68 - i * .112
+        for s in (-1, 1):
+            u, v = (s, 0) if i % 2 else (0, s)
+            out.append(_rod((.34 + u * .02, y + .05, v * .02), (.34 + u * .13, y - .08, v * .13), .072,
+                            red if i % 4 < 3 else '#b8261f', 'gloss'))
+            if i % 2:
+                out.append(_rod((.34 + u * .115, y - .062, v * .115), (.34 + u * .132, y - .083, v * .132),
+                                .076, gold, 'metal'))
+    return out + [_p('cone', (.34, .3, 0), (.12, .22, .12), gold, 'gloss'),
+                  _p('ball', (.34, .42, 0), (.09, .09, .09), red, 'gloss')]
 
 
 def _fruits():
-    out = [_p('cylinder', (0, .5, 0), (.5, 1.0, .5), '#8a2f24', 'wood'),
-           _p('cylinder', (0, 1.03, 0), (.8, .06, .8), '#c9302c', 'gloss'),
-           _p('ball', (0, 1.3, 0), (.36, .36, .36), '#e6c94a', 'gloss')]
-    out += [_p('ball', (round(.24 * math.cos(a), 2), 1.17, round(.24 * math.sin(a), 2)), (d, d, d), c,
-               'gloss') for a, d, c in ((0, .2, '#f08a3c'), (1.26, .22, '#c8453b'), (2.51, .2, '#8fbf4a'),
-                                        (3.77, .22, '#f59a23'), (5.03, .2, '#7a4a8c'))]
-    out += [_p('cylinder', (round(.2 * math.cos(a), 2), 1.3, round(-.2 + .1 * math.sin(a), 2)),
-               (.07, .44, .07), '#a9c43c', 'gloss', (0, 0, t)) for a, t in ((1.2, 35), (1.57, 50), (1.9, 65))]
-    return out
+    red, gold = '#a82a20', '#e0b23c'
+    out = [_p('cylinder', (0, .04, 0), (.6, .08, .6), red, 'gloss'),
+           _p('cylinder', (0, .4, 0), (.2, .7, .2), red, 'gloss'),
+           _p('cylinder', (0, .74, 0), (.42, .06, .42), gold, 'metal'),
+           _p('cylinder', (0, .81, 0), (.98, .08, .98), red, 'gloss'),
+           _p('ring', (0, .86, 0), (1.04, .06, 1.04), gold, 'metal')]
+    # a hand of green bananas holds the rest: each finger bends up at its end
+    for i in range(7):
+        a = -66 + i * 22
+        p, q, m, r = _round(.08, .93, a), _round(.43, .97, a), _round(.29, .9, a), _round(.49, 1.13, a)
+        out += [dict(_rod(p, q, .11, '#7fa63a', 'gloss'), shape='ball'),
+                dict(_rod(m, r, .1, '#8fb545', 'gloss'), shape='ball'),
+                _p('ball', r, (.045, .045, .045), '#5d7a2c')]
+    out += [_p('ball', (0, 1.2, -.02), (.42, .42, .42), '#dcc64a', 'gloss'),              # pomelo
+            _p('cylinder', (0, 1.43, -.02), (.03, .08, .03), '#5a3d28', 'wood'),
+            _p('ball', (.09, 1.45, 0), (.17, .02, .09), '#3f7a3f', 'gloss', (0, 20, 15)),
+            _p('ball', (-.08, 1.45, -.04), (.17, .02, .09), '#4c8d47', 'gloss', (0, -30, -15)),
+            _p('ball', (-.27, 1.02, -.2), (.25, .32, .25), '#e58a2e', 'gloss', (0, 0, 20)),       # papaya
+            _p('ball', (.28, 1.0, -.2), (.25, .24, .25), '#c8372d', 'gloss'),
+            _p('ball', (0, 1.0, -.35), (.24, .24, .24), '#7a4a8c', 'gloss')]
+    return out + [_p('ball', _round(r, y, a), (.13, .13, .13), '#f59a23', 'gloss')
+                  for r, y, a in ((.23, 1.06, -38), (.25, 1.05, 0), (.23, 1.06, 38), (.2, 1.17, 70), (.2, 1.17, -70))]
+
+
+def _melon():
+    vine, red, gold = '#5a7a35', '#d2332b', '#e0b23c'
+    out = [_p('cylinder', (0, .04, 0), (.56, .08, .56), '#8a2f24', 'gloss'),
+           _p('ring', (0, .08, 0), (.6, .05, .6), gold, 'metal'),
+           _p('ball', (0, .44, 0), (.66, .74, .66), '#5f9a46', 'gloss')]
+    out += [_p('ring', (0, .44, 0), (.672, .05, .752), '#245a30', 'gloss', (90, 0, a + d))
+            for a in range(0, 180, 30) for d in (0, 5)]
+    return out + [_rod((0, .8, 0), (.03, .88, 0), .03, vine), _rod((.03, .88, 0), (.1, .9, .03), .022, vine),
+                  _p('box', (0, .46, .33), (.25, .25, .02), red, 'matte', (0, 0, 45)),
+                  _p('box', (0, .46, .338), (.19, .19, .02), gold, 'metal', (0, 0, 45)),
+                  _p('box', (0, .46, .346), (.15, .15, .02), red, 'matte', (0, 0, 45))]
 
 
 def _couplets():
-    out = [_p('box', (0, .03, 0), (1.3, .06, .3), '#5a3d28', 'wood'),
-           _p('box', (0, 1.95, 0), (1.3, .08, .08), '#5a3d28', 'wood')]
-    for x in (-.5, .5):
-        out += [_p('box', (x, 1.0, 0), (.05, 1.9, .05), '#5a3d28', 'wood'),
-                _p('box', (x * .56, 1.0, 0), (.3, 1.7, .03), '#d2332b')]
-        out += [_p('box', (x * .56, 1.62 - i * .31, .02), (.16, .16, .01), '#e0b23c', 'metal',
-                   (0, 0, 45)) for i in range(5)]
-    out.append(_p('box', (0, 1.72, 0), (.24, .24, .03), '#d2332b', 'matte', (0, 0, 45)))
+    wood, red, gold = '#5a3d28', '#c92a22', '#e0b23c'
+    out = [_p('box', (0, .16, 0), (1.16, .05, .05), wood, 'wood'),
+           _p('box', (0, 2.06, 0), (1.44, .08, .08), wood, 'wood')]
+    for s in (-1, 1):
+        out += [_p('box', (s * .58, .04, 0), (.1, .08, .44), wood, 'wood'),
+                _p('box', (s * .58, 1.05, 0), (.06, 2.0, .06), wood, 'wood'),
+                _p('ball', (s * .73, 2.06, 0), (.11, .11, .11), gold, 'metal')]
+    for x in (-.32, .32):
+        out += [_p('box', (x, 1.1, 0), (.33, 1.62, .016), gold, 'metal'),
+                _p('box', (x, 1.1, 0), (.29, 1.58, .026), red)]
+        out += [_rod((x - .2, y, 0), (x + .2, y, 0), .045, wood, 'gloss') for y in (1.92, .28)]
+        out += [_p('cylinder', (x + s * .1, 1.98, 0), (.012, .12, .012), gold) for s in (-1, 1)]
+        for i in range(5):
+            y = round(1.68 - i * .29, 2)
+            out += [_p('cylinder', (x, y, .012), (.2, .012, .2), gold, 'metal', (90, 0, 0)),
+                    _p('box', (x, y, .018), (.09, .09, .012), red, 'matte', (0, 0, 45 * (i % 2)))]
+    return out + [_p('box', (0, 1.78, 0), (.25, .25, .016), gold, 'metal', (0, 0, 45)),
+                  _p('box', (0, 1.78, 0), (.21, .21, .026), red, 'matte', (0, 0, 45)),
+                  _p('cylinder', (0, 1.98, 0), (.012, .1, .012), gold),
+                  _p('cone', (0, 1.5, 0), (.06, .2, .06), gold, 'gloss')]
+
+
+def _neu():
+    """The Tet pole: a whole bamboo with its leafy top left on, bending over a hoop of lanterns."""
+    cane, node, red, hoop = '#8fa552', '#5f7a38', '#c9302c', '#b98a4a'
+    out = [_p('cylinder', (0, .07, 0), (.86, .14, .86), '#bdb6a7', 'stone'),
+           _p('cylinder', (0, .2, 0), (.62, .14, .62), '#a82a20', 'gloss'),
+           _p('ring', (0, .27, 0), (.62, .05, .62), '#e0b23c', 'metal')]
+    line = [(0, .2, 0), (0, .85, 0), (.01, 1.5, 0), (.02, 2.1, 0), (.03, 2.65, 0), (.06, 3.15, 0),
+            (.14, 3.6, 0), (.29, 3.98, 0), (.52, 4.22, 0)]
+    for i, (a, b) in enumerate(zip(line, line[1:])):
+        d = .095 - i * .0095
+        out.append(_rod(a, b, round(d, 3), cane, 'gloss'))
+        if i:
+            out.append(_p('ball', a, (round(d * 1.45, 3), .045, round(d * 1.45, 3)), node, 'gloss'))
+    for i in range(14):
+        k = i / 13.0 * 2.9
+        n = min(int(k), 2)
+        p = [q + (r - q) * (k - n) for q, r in zip(line[5 + n], line[6 + n])]
+        x, _y, z = _round(.36, 0, i * 137.5)
+        leaf = _rod(p, (p[0] + x + .06, p[1] + (.12 if i % 3 else -.16), p[2] + z), .07,
+                    ('#5f9440', '#79ab4d', '#4c7d38')[i % 3], 'matte')
+        out.append(dict(leaf, shape='ball', size=[.1, .54, .025]))
+    y, rim = 2.95, [_round(.46, 2.95, a) for a in range(0, 361, 45)]
+    out += [_rod(p, q, .035, hoop, 'gloss') for p, q in zip(rim, rim[1:])]
+    out.append(_rod((-.44, y, 0), (.44, y, 0), .022, hoop))
+    for i in range(4):
+        x, _y, z = _round(.45, 0, i * 90 + 45)
+        out += [p for j, p in enumerate(_hung(x, y, z, .28)) if j != 3]
+    return out + [_p('box', (.06, 2.15, .08), (.17, 1.2, .014), red, 'fabric', (3, 0, 2)),
+                  _p('box', (-.08, 2.32, .06), (.11, .86, .014), '#d8453b', 'fabric', (4, 0, -5)),
+                  _p('cylinder', (.03, 2.76, 0), (.13, .09, .13), red, 'fabric')]
+
+
+def _envelopes():
+    out = [_p('box', (0, .025, 0), (.96, .05, .6), '#8a2f24', 'gloss'),
+           _p('box', (0, .052, 0), (.88, .012, .52), '#e0b23c', 'metal')]
+    for i, a in enumerate((32, 16, 0, -16, -32)):           # a fan
+        t, y = math.radians(a), .07 + i * .014
+        for r, w, d, dy, c, f in ((.3, .202, .372, -.003, '#e0b23c', 'metal'), (.3, .19, .36, 0, '#d2332b', 'gloss'),
+                                  (.425, .19, .1, .004, '#b8261f', 'gloss'),
+                                  (.37, .06, .06, .009, '#e0b23c', 'metal')):
+            out.append(_p('box', (round(-r * math.sin(t), 3), round(y + dy, 3), round(.27 - r * math.cos(t), 3)),
+                          (w, .012, d), c, f, (0, a, 0)))
+    for x, y, z in ((-.3, .07, .17), (.3, .07, .17), (.2, .09, .2)):        # old coins, a square hole in each
+        out += [_p('cylinder', (x, y, z), (.13, .02, .13), '#e8b93e', 'metal'),
+                _p('box', (x, y + .008, z), (.035, .012, .035), '#5a3d28')]
     return out
 
 
+def _mut():
+    """The round lacquer box of candied fruit put out for guests."""
+    red, dark, gold = '#a82a20', '#8a2f24', '#e0b23c'
+    out = [_p('cylinder', (0, .06, 0), (.8, .12, .8), red, 'gloss'),
+           _p('cylinder', (0, .115, 0), (.86, .03, .86), dark, 'gloss'),
+           _p('cylinder', (0, .125, 0), (.82, .02, .82), gold, 'metal'),
+           _p('cylinder', (0, .13, 0), (.77, .02, .77), dark, 'gloss'),
+           _p('cylinder', (0, .14, 0), (.22, .05, .22), red, 'gloss')]
+    for i in range(6):
+        out.append(_p('box', _round(.245, .155, i * 60), (.014, .05, .28), gold, 'metal', (0, i * 60, 0)))
+        c = ('#f4efe3', '#e58a2e', '#7fa63a', '#f0b7c4', '#8a4a2a', '#f0cf5a')[i]
+        out += [_p('ball', _round(r, y, i * 60 + a), (.095, .065, .075), c, 'gloss', (0, a * 5 + i * 30, 0))
+                for r, y, a in ((.18, .16, 30), (.27, .16, 14), (.27, .16, 46), (.32, .16, 30), (.24, .2, 31))]
+    return out + [_p('ball', _round(.05, .19, a), (.07, .07, .07), '#c8372d', 'gloss') for a in (0, 120, 240)]
+
+
 KINDS.update({
-    'peach': ('Peach blossom', _blossom('#f3a6bd', '#e8637a', '#3f6fb5')),
-    'apricot': ('Apricot blossom', _blossom('#f6d23c', '#f59a23', '#8a5f3c')),
+    'neu': ('Neu pole', _neu()),
+    'peach': ('Peach blossom', _blossom('#f08fae', '#fbc9d8', '#e0567c', '#3f6fb5', '#f4efe3')),
+    'apricot': ('Apricot blossom', _blossom('#f6c92e', '#fbe078', '#f0a81f', '#8c4a34', '#e0b23c')),
     'kumquat': ('Kumquat tree', _kumquat()),
     'chung': ('Chung cake', _chung()),
-    'envelopes': ('Red envelopes', [_p('box', (0, .02, 0), (.7, .04, .5), '#e0b23c', 'metal')]
-                  + [q for i, t in enumerate((-24, -8, 8, 24))
-                     for q in (_p('box', (-.2 + i * .13, .06 + i * .012, 0), (.2, .012, .34), '#d2332b',
-                                  'gloss', (0, t, 0)),
-                               _p('cylinder', (-.2 + i * .13, .07 + i * .012, 0), (.07, .012, .07),
-                                  '#e0b23c', 'metal'))]),
+    'envelopes': ('Red envelopes', _envelopes()),
     'tetlantern': ('Red lantern', _tet_lantern()),
     'firecrackers': ('Firecrackers', _firecrackers()),
     'fruits': ('Five-fruit tray', _fruits()),
-    'watermelon': ('Watermelon', [_p('cylinder', (0, .04, 0), (.5, .08, .5), '#8a2f24', 'wood'),
-                                  _p('ball', (0, .42, 0), (.62, .7, .62), '#2f7a3f', 'gloss'),
-                                  _p('box', (0, .46, .3), (.2, .2, .02), '#d2332b', 'matte', (0, 0, 45)),
-                                  _p('cylinder', (0, .8, 0), (.03, .1, .03), '#5a3d28', 'wood')]),
+    'watermelon': ('Watermelon', _melon()),
     'couplets': ('Couplets', _couplets()),
+    'mut': ('Candied fruit', _mut()),
 })
 # Shelves of the Objects panel, in order. An event shelf comes first in its months
 # (owner, 2026-12-25: "event objects, snow for now"); a kind not named here is Furniture.
@@ -381,9 +551,9 @@ GROUPS = (('tet', 'Tet', (1, 2)), ('winter', 'Winter', (12, 1, 2)), ('furniture'
           ('plants', 'Plants', None), ('own', 'Made for you', None))
 GROUP_OF = dict([(k, 'winter') for k in ('xmas', 'gifts', 'snowman', 'snowpine', 'snowpile', 'igloo',
                                          'sled', 'lantern', 'fireplace', 'candy')]
-                + [(k, 'tet') for k in ('peach', 'apricot', 'kumquat', 'chung', 'envelopes',
+                + [(k, 'tet') for k in ('neu', 'peach', 'apricot', 'kumquat', 'chung', 'envelopes',
                                         'tetlantern', 'firecrackers', 'fruits', 'watermelon',
-                                        'couplets')]
+                                        'couplets', 'mut')]
                 + [(k, 'plants') for k in ('plant', 'flowers', 'ficus', 'cactus')])
 
 
@@ -396,6 +566,13 @@ def groups(month):
 
 # kind, x, z, turn, size: what a new office starts with; all of it can be moved
 START = (('plant', 4.9, 11.3, 0, 1.1), ('plant', 4.4, 3.6, 80, .9), ('plant', -4.9, 1.6, 200, .9))
+
+
+def _off_the_table(item):
+    """False for the tree / pole the office put in the middle for a day (2026-12-26): its season now stands
+    on the shared table, drawn by the page. One the person moved away stays, as an ordinary object."""
+    return not item.pop('season', None) or item.get('stored') or math.hypot(
+        item['x'] - TAKEN[0][0], item['z'] - TAKEN[0][1]) >= TAKEN[0][2]
 
 
 def footprint(parts):
@@ -449,6 +626,7 @@ FORMAT = (
     'its centre, "size": [x, y, z] of its box, "color": "#rrggbb", "finish", "turn": [x, y, z] '
     'degrees (optional)}. Metres; y is up, the ground is y = 0, the front looks to +z. '
     'shape: %s. trunk = a tree trunk with branches, leaves = a ball of foliage, '
+    'flower = five petals facing up, '
     'ring lies flat, cylinder and cone stand up. '
     'finish: %s; glow gives light. At most %d parts, within %d m of the middle and %d m high. '
     'Real proportions: a chair seat is 0.45 high, a robot here is 2 m tall.') % (
@@ -541,9 +719,9 @@ def studio_dir():               # = core/task_board.studio_dir
 
 
 def _new():
-    return {'rev': 1, 'next': len(START) + 1, 'kinds': {}, 'office': 1,
-            'items': [{'id': i + 1, 'kind': k, 'x': x, 'z': z, 'turn': t, 'size': s}
-                      for i, (k, x, z, t, s) in enumerate(START)]}
+    return {'rev': 1, 'next': len(START) + 1, 'kinds': {}, 'office': 1, 'hub': 1,
+            'items': [dict(zip(('id', 'kind', 'x', 'z', 'turn', 'size'), (i + 1,) + row))
+                      for i, row in enumerate(START)]}
 
 
 class Garden(object):
@@ -569,6 +747,14 @@ class Garden(object):
             for item in data['items']:
                 if any(math.hypot(item['x'] - x, item['z'] - z) < r for x, z, r in TAKEN):
                     item['x'], item['z'] = self._free(dict(data, items=[i for i in data['items'] if i is not item]))
+        if not data.get('hub'):
+            data['hub'] = 1         # an office of before the shared table (2026-12-26): what stood there makes room, once
+            data['items'] = [i for i in data['items'] if _off_the_table(i)]
+            x, z, r = TAKEN[0]
+            for item in data['items']:
+                if not item.get('stored') and math.hypot(item['x'] - x, item['z'] - z) < r:
+                    item['x'], item['z'] = self._free(dict(data, items=[i for i in data['items'] if i is not item]))
+            data['rev'] += 1
         return data
 
     def read(self):
@@ -701,6 +887,53 @@ class Garden(object):
             else:
                 item = self._add(data, name, x, z, None, None)
             return dict(item, title=kind['title'])
+
+    def tidy(self, grid=0.5, angle=90.0):
+        """Every object in the office onto the grid and a square turn; storage untouched."""
+        with self._change() as data:
+            moved = 0
+            for item in data['items']:
+                if item.get('stored'):
+                    continue
+                before = (item['x'], item['z'], item['turn'])
+                self._put(data, item, round(item['x'] / grid) * grid, round(item['z'] / grid) * grid,
+                          round(item['turn'] / angle) * angle)
+                moved += before != (item['x'], item['z'], item['turn'])
+        return {'moved': moved}
+
+    def export(self):
+        """Own kinds and every object, for a setup file (Studio > Objects > Export setup)."""
+        data = self.read()
+        return {'kinds': data['kinds'],
+                'items': [dict((k, i[k]) for k in ('kind', 'x', 'z', 'turn', 'size', 'stored')
+                                if k in i)
+                          for i in data['items']]}
+
+    def load(self, bundle):
+        """Replace the office by a setup file's. Read as data: every kind goes through
+        clean_kind, every object through _put, like one made here."""
+        bundle = bundle if isinstance(bundle, dict) else {}
+        kinds, items = bundle.get('kinds'), bundle.get('items')
+        if not isinstance(kinds, dict) or not isinstance(items, list):
+            raise GardenError('This file has no office layout.')
+        if len(kinds) > MAX_KINDS or len(items) > MAX_ITEMS:
+            raise GardenError('The file holds more objects than the office takes.', 'garden_full')
+        own = {}
+        for name, spec in kinds.items():
+            if not re.match(r'^[a-z0-9][a-z0-9-]{0,40}$', '{}'.format(name)) or name in KINDS:
+                raise GardenError('The file names an object this office cannot keep.')
+            own[name] = clean_kind(spec)
+        with self._change() as data:
+            data['kinds'], data['items'] = own, []
+            for raw in items:
+                raw = raw if isinstance(raw, dict) else {}
+                item = self._add(data, '{}'.format(raw.get('kind')), raw.get('x') or 0,
+                                 raw.get('z') or 0, raw.get('turn'), raw.get('size'))
+                if raw.get('stored'):
+                    item['stored'] = True
+                if raw.get('season') is True and not _off_the_table(dict(item, season=True)):
+                    data['items'].remove(item)
+        return {'objects': len(items), 'own_kinds': len(own)}
 
     def forget(self, kind):
         """Delete an own kind and every one of it."""

@@ -65,6 +65,47 @@ trong Revit**: mới chạy với dữ liệu mẫu trong trình duyệt và v�
   nào hơn một giờ gập vào một mục. Kế hoạch từng bước và model đang mở **chưa** thử với server mới.
 - Server T3Lab bản cũ chưa gửi `plans` / `documents`: thẻ vẫn hiện từ audit log, không có các bước.
 
+## Bốn trang: Agents · Tasks · Log · Objects (chủ extension, 2026-12-26)
+
+Nút ở title bar và dải nút ở đầu panel phải (`p_tabs`) cùng chuyển trang. **NEEDS VERIFICATION trong Revit**:
+mới chạy với dữ liệu mẫu trong Chromium.
+
+| Trang | Có gì |
+|---|---|
+| Agents | việc cần bạn, **Revit queue** (ai đang giữ từng cửa sổ Revit, tool nào, bao lâu, ai đang chờ: `/health.queue`), bảng model |
+| Tasks | mọi task chưa xong, lọc All / Ready / Working / Waiting / Needs you; mỗi task có người làm (đổi được), Start / Take back / Remove, số lời gọi · lỗi · thay đổi còn trong audit log, nút **Show in Log**; bảng "Tasks done" |
+| Log | các lời gọi của audit log, mới nhất trên cùng: lọc theo agent, kết quả (Failed / Changed the model), tìm chữ, Copy; trang hỏi phần chưa có bằng `act('log', {after})` (`Studio.log`, chỉ đọc) |
+
+Task do AI app tạo qua `t3lab_tasks`; Studio không có ô tạo task bằng tay (form `#f` vẫn ẩn).
+
+## Hai chat của cùng một app, Tidy up, file setup (chủ extension, 2026-12-26)
+
+**NEEDS VERIFICATION trong Revit**: mới chạy với dữ liệu mẫu trong Chromium.
+
+- **Hai chat của cùng một app = hai nhân vật** (`agent_studio.twins`): trong 15 phút (`TWIN_S`) mà một app có
+  lời gọi từ hai session thì session thứ hai hiện là `<agent>/2` ("Claude Code · 2"), có bàn và dòng riêng trên
+  trang Agents. Chỉ là cách Studio hiện audit log: bảng task vẫn coi một app là một agent (một task mỗi app),
+  lời gọi đang chạy và task đang giữ hiện ở nhân vật thứ nhất. Session cũ im hơn 15 phút thì số được dồn lại.
+- **Tên task thay cho tên lệnh**: agent đang giữ một task `working` thì thẻ trên sân 3D và dòng đầu của thẻ ở
+  trang Agents ghi tên task, không ghi `Running <tool>`; tên tool vẫn ở dòng phụ.
+- **Mana** = token T3Lab đã thêm vào chat của app đó hôm nay (`core/token_log.py`, `~` là ước lượng): hiện trên
+  thẻ 3D, thành thanh trên thẻ agent (so với app dùng nhiều nhất hôm nay) và cột Mana của bảng "Tasks done".
+  T3Lab không biết hạn mức gói của người dùng nên thanh không phải "còn lại bao nhiêu". Hai chat của một app
+  chung một con số.
+- **Thanh trên cùng chỉ còn một nút panel** (icon, bên phải, cạnh nút nền theo mùa; chấm đỏ = việc chờ bạn):
+  mở / đóng bảng bên phải ở trang xem gần nhất. Bốn trang là tab của chính bảng đó.
+- **Làm việc tại bàn riêng**: agent đang dùng Revit ngồi ở bàn của nó, không ra bàn chung giữa phòng. Agent
+  đang chờ Revit vẫn đứng ở hàng chờ.
+- **Thẻ trên đầu gọn hơn**: dòng 1 tên + mana, dòng 2 việc đang làm (tối đa 200 px, cắt bằng dấu …).
+- **Đồ theo mùa** (`dress`, theo công tắc nền): mùa đông len đỏ / trắng, từ 1/1 đỏ / vàng. Mỗi agent mặc một
+  tổ hợp riêng của nón, khăn choàng cổ, tất, cố định theo id của nó; tắt nền thì cởi đồ.
+- **Tidy up** (trang Objects, `Garden.tidy`): mọi món trong phòng về lưới 0,5 m và góc 90°; kho không đổi.
+- **Export setup / Import setup** (`Studio._setup`): một file `t3lab-studio-setup.json` gồm văn phòng (món có
+  sẵn, món AI làm, kho), màu agent và công tắc nền theo mùa. Mang file sang máy khác bằng cách nào cũng được
+  (Claude Project, Drive, USB) rồi Import; Import thay cả văn phòng ở máy đó trong một transaction. File là
+  dữ liệu: món đi qua `clean_kind` / `_put`, màu qua `ID_RE` và `#RRGGBB`. Bảng task, audit log và cài đặt MCP
+  không nằm trong file. T3Lab không tự gửi file đi đâu.
+
 ## Bảng task: `t3lab_tasks` (`lib/core/task_board.py`)
 
 | action | Việc |
@@ -192,19 +233,23 @@ Test: `lite_guard/test_task_board.py`, `test_agent_studio.py`, `test_agent_runne
   (`agent_runner.design_command`), bằng gói của chính người dùng, tối đa 5 phút. Đang chọn một món thì AI
   sửa món đó. Câu trả lời chỉ là **dữ liệu** (khối hộp, cầu, trụ... với giới hạn trong `clean_kind`),
   không bao giờ được chạy như code.
-- **Kệ đồ** (2026-12-25): 36 món có sẵn chia theo kệ `GROUPS` của `garden.py`: Winter (sự kiện tháng 12–2, 10
+- **Kệ đồ** (2026-12-25): 38 món có sẵn chia theo kệ `GROUPS` của `garden.py`: Winter (sự kiện tháng 12–2, 10
   món: người tuyết, thông phủ tuyết, đống tuyết, lều tuyết, xe trượt, đèn lồng, lò sưởi, kẹo gậy, cây thông,
-  quà), Tet (sự kiện tháng 1–2, 10 món: đào, mai, quất, bánh chưng, bao lì xì, đèn lồng đỏ, pháo, mâm ngũ
-  quả, dưa hấu, câu đối), Furniture, Plants, và "Made for you" cho đồ AI làm. Kệ sự kiện có danh sách tháng: đúng tháng thì đứng
+  quà), Tet (sự kiện tháng 1–2, 12 món: cây nêu, đào, mai, quất, bánh chưng, bao lì xì, đèn lồng đỏ, pháo, mâm ngũ
+  quả, dưa hấu, câu đối, khay mứt), Furniture, Plants, và "Made for you" cho đồ AI làm. Kệ sự kiện có danh sách tháng: đúng tháng thì đứng
   đầu và ghi "this season", ngoài mùa thì xuống cuối, vẫn dùng được. Thêm sự kiện mới = một dòng trong
   `GROUPS` + tên món trong `GROUP_OF`.
+- **Giữa phòng** (2026-12-26, chỗ bàn lớn đã bỏ): bàn tròn chung, ghế cong phía sau, 4 đôn màu theo các khu; là đồ cố
+  định (`HUB` trong trang, ô đầu của `TAKEN`), agent chỉ đi vòng. Đồ trên bàn theo mùa và theo nút nền như quần áo
+  (`DECOR`, `hubDress`): cây thông nhỏ + hộp quà, từ Tết là chậu đào + khay mứt, tắt nền thì là chậu cây. Cây nêu /
+  cây thông lớn đặt ở đây trước đó được gỡ một lần (`data['hub']`), đồ khác đứng trong chỗ bàn dời ra ô trống.
 - **Kho** (Storage): nút Store hoặc phím S cất món đang chọn, giữ nguyên hướng và cỡ; bấm món trong kho là
   lấy ra chỗ trống gần nhất. "Store all" cất hết; "Remove all" và "Starting layout" không đụng tới kho.
   Món trong kho là item có `stored: true`, vẫn tính vào giới hạn 90 món.
 - **Phím** khi đang chọn một món: mũi tên dời 0,25 m theo hướng nhìn (Shift = 1 m), Q / E xoay 15° (Shift =
   90°), D thêm một cái nữa, S cất kho, Delete xoá.
-- **Không còn tab Tasks** (chủ extension, 2026-12-25): phần cần bạn duyệt và danh sách "Shared tasks" nằm
-  ngay trên trang Agents; số đếm việc cần bạn nằm trên nút Agents. Ô thêm task bằng tay đã bỏ: task do AI
+- **Tab Tasks** (bỏ 2026-12-25, có lại 2026-12-26 cùng trang Log): phần cần bạn duyệt vẫn nằm
+  trên trang Agents; số đếm việc cần bạn nằm trên nút Agents. Ô thêm task bằng tay đã bỏ: task do AI
   app tạo qua `t3lab_tasks`.
 - **Bảng "Tasks done"** cuối trang Agents (`task_stats`): mỗi agent một dòng với số task xong hôm nay / 7
   ngày / tất cả, lỗi, đang mở, thời gian trung bình (từ lúc nhận đến lúc xong), thêm dòng Total; bên dưới

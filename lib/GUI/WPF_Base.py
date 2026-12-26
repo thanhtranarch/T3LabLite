@@ -597,6 +597,7 @@ class T3WPFWindow(Window):
         try:
             from GUI import Snow
             Snow.attach(self)
+            Snow.add_switch(self)
         except Exception:
             pass
         self._t3_step('snow')

@@ -32,6 +32,12 @@ Settings live in %APPDATA%\\T3LabAI\\mcp_paths.json:
     "auto_update_interval" -- "weekly" (default) or "daily"
     "last_update_check"    -- period of the last completed check ('2026-W41')
     "last_update_attempt"  -- 'YYYY-MM-DD' of the last attempt, any outcome
+    "update_pending"       -- newer version found that could not be installed
+    "last_update_ask"      -- period in which the user was last asked to update
+
+A newer version that cannot be installed unattended (local edits block the
+pull, git.exe missing) is not dropped: the user is asked, once per period, to
+run Settings > Check Update. The silent retry on the next day stays.
 
 Progress is logged to %APPDATA%\\T3LabAI\\update.log.
 """
@@ -91,6 +97,8 @@ ENABLED_KEY  = 'auto_update'
 INTERVAL_KEY = _schedule.INTERVAL_KEY
 STAMP_KEY    = _schedule.STAMP_KEY
 ATTEMPT_KEY  = _schedule.ATTEMPT_KEY
+PENDING_KEY  = 'update_pending'
+ASK_KEY      = 'last_update_ask'
 
 # Seconds to wait after Revit startup before touching the network, so the
 # ribbon is fully built and the user is never waiting on us.
@@ -462,6 +470,39 @@ def stamp_check():
         pass
 
 
+def set_pending(version):
+    """Remember (or, with None, forget) a newer version that is not installed yet."""
+    try:
+        from core import paths as _paths
+        if _paths.load_settings().get(PENDING_KEY) != version:
+            _paths.set_setting(PENDING_KEY, version)
+    except Exception:
+        pass
+
+
+def ask_due():
+    """The pending version when the user still has to be asked this period, else None."""
+    try:
+        from core import paths as _paths
+        data = _paths.load_settings()
+        version = data.get(PENDING_KEY)
+        if not version or parse_version(version) <= parse_version(read_local_version()):
+            return None
+        if data.get(ASK_KEY) == _schedule.period_id(_today(), auto_update_interval()):
+            return None
+        return version
+    except Exception:
+        return None
+
+
+def stamp_ask():
+    try:
+        from core import paths as _paths
+        _paths.set_setting(ASK_KEY, _schedule.period_id(_today(), auto_update_interval()))
+    except Exception:
+        pass
+
+
 def auto_apply_update():
     """Apply the update without asking anything. Returns (ok, message).
 
@@ -509,6 +550,7 @@ def run_auto_update(force=False):
             return 'failed', "could not reach GitHub: {}".format(ex)
 
         if parse_version(remote_text) <= parse_version(local_text):
+            set_pending(None)
             stamp_check()
             log("up to date (installed {}, latest {})".format(local_text, remote_text))
             return 'current', remote_text
@@ -516,9 +558,11 @@ def run_auto_update(force=False):
         log("new version found: {} -> {}".format(local_text, remote_text))
         ok, detail = auto_apply_update()
         if not ok:
+            set_pending(remote_text)
             log("auto-update skipped: {}".format(detail))
             return 'failed', detail
 
+        set_pending(None)
         stamp_check()
         log("auto-update finished: {} (now {})".format(detail, remote_text))
         return 'updated', remote_text
@@ -559,12 +603,37 @@ def _notify_updated(new_version, toast=None):
         log("could not show update toast: {}".format(ex))
 
 
+def _ask_to_update(toast=None):
+    """Ask the user, once per period, to install a version the silent update could not."""
+    version = ask_due()
+    if version is None:
+        return False
+    if toast is None:
+        log("update {} is waiting; no toast to ask with".format(version))
+        return False
+    try:
+        toast(
+            "T3Lab Lite {} is available, but it could not be installed "
+            "automatically. Open Settings > Check Update to update "
+            "(you have {}).".format(version, read_local_version()),
+            title="T3Lab update needed",
+            appid="T3Lab Lite")
+    except Exception as ex:
+        log("could not show the update request: {}".format(ex))
+        return False
+    stamp_ask()
+    log("asked the user to update to {}".format(version))
+    return True
+
+
 def _auto_worker(delay, toast=None):
     if delay:
         time.sleep(delay)
     status, detail = run_auto_update()
     if status == 'updated':
         _notify_updated(detail, toast)
+    elif status == 'failed':
+        _ask_to_update(toast)
 
 
 def start_auto_update(delay=STARTUP_DELAY):

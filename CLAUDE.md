@@ -74,6 +74,9 @@ python lite_guard/test_task_board.py
 python lite_guard/test_studio_log.py
 python lite_guard/test_garden.py
 python lite_guard/test_snow.py
+python lite_guard/test_season.py
+python lite_guard/build_season_web.py --check
+python lite_guard/test_studio_inbox.py
 python lite_guard/test_cursor_consent.py
 python lite_guard/test_open_timing.py
 python lite_guard/test_lite_user.py

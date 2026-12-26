@@ -285,6 +285,9 @@ class BackgroundThemeWindow(T3WPFWindow):
         self.LiveApply.IsChecked = bool(cfg.get("live_apply", False))
         self.AllViews3D.IsChecked = bool((grad or {}).get("all_views", False))
         self.SnowOn.IsChecked = Snow.is_on()
+        name = Snow.look()['name']      # Snow, or Tet from 1 January
+        self.TabSnow.Content = name
+        self.SnowOn.Content = name + " in T3Lab windows"
 
         self._build_presets()
         self._rebuild_custom_presets()
@@ -368,10 +371,15 @@ class BackgroundThemeWindow(T3WPFWindow):
         on = bool(self.SnowOn.IsChecked)
         if not Snow.set_on(on):
             self.SnowOn.IsChecked = Snow.is_on()
-            self._status("The snow setting could not be saved")
+            self._status("The background setting could not be saved")
             return
-        Snow.attach(self, on)
-        self._status("Snow is on" if on else "Snow is off")
+        if not Snow.follow(self):       # no title bar switch to follow
+            Snow.attach(self, on)
+        self._status("{} is {}".format(Snow.look()['name'], "on" if on else "off"))
+
+    def snow_switched(self, on):
+        """The title bar switch was clicked (Snow.toggle)."""
+        self.SnowOn.IsChecked = on
 
     # ------------------------------------------------------------ colour core
 

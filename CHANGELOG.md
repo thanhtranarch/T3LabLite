@@ -19,6 +19,13 @@ Releasing a new version:
 
 ## [Unreleased]
 
+## [2.20.0] - 2026-12-27
+
+### Changed
+- **Agent Studio characters:** thick fluffy fur, a simpler face and calmer colours, so each app is easy to tell apart. T3Lab is a white rabbit with an orange mark.
+- **Agent Studio clothes:** white scarf and socks in winter, orange for T3Lab, no hats. No clothes at Tet: only the falling red envelopes and the decorations.
+- Not tested in Revit yet; on a slow PC the page draws less fur by itself.
+
 ## [2.19.0] - 2026-12-26
 
 ### Added

@@ -97,8 +97,9 @@ Task do AI app tạo qua `t3lab_tasks`; Studio không có ô tạo task bằng t
 - **Làm việc tại bàn riêng**: agent đang dùng Revit ngồi ở bàn của nó, không ra bàn chung giữa phòng. Agent
   đang chờ Revit vẫn đứng ở hàng chờ.
 - **Thẻ trên đầu gọn hơn**: dòng 1 tên + mana, dòng 2 việc đang làm (tối đa 200 px, cắt bằng dấu …).
-- **Đồ theo mùa** (`dress`, theo công tắc nền): mùa đông len đỏ / trắng, từ 1/1 đỏ / vàng. Mỗi agent mặc một
-  tổ hợp riêng của nón, khăn choàng cổ, tất, cố định theo id của nó; tắt nền thì cởi đồ.
+- **Đồ mùa đông** (`dress`, theo công tắc nền): khăn / tất len trắng, riêng T3Lab màu cam, không mũ;
+  cố định theo id. Tết không mặc đồ: chỉ bao lì xì rơi và đồ trang trí. Tắt nền thì cởi đồ.
+- **Dáng riêng từng app** (`PELT` màu lông, `BUILD` cao / rộng): đầu để trống, chỉ T3Lab có tai thỏ cụp (trắng, chữ cam).
 - **Tidy up** (trang Objects, `Garden.tidy`): mọi món trong phòng về lưới 0,5 m và góc 90°; kho không đổi.
 - **Export setup / Import setup** (`Studio._setup`): một file `t3lab-studio-setup.json` gồm văn phòng (món có
   sẵn, món AI làm, kho), màu agent và công tắc nền theo mùa. Mang file sang máy khác bằng cách nào cũng được

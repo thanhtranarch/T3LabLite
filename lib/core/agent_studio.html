@@ -185,7 +185,8 @@ const TX={wood:()=>tex(256,1,1,(g,s)=>{g.fillStyle=grey(225);g.fillRect(0,0,s,s)
  bark:()=>tex(128,2,2,(g,s)=>{g.fillStyle=grey(190);g.fillRect(0,0,s,s);for(let i=0;i<220;i++){g.fillStyle=grey(between(70,250),.4);g.fillRect(rnd()*s,rnd()*s,between(1,3),between(8,34))}}),
  soil:()=>tex(256,6,2,(g,s)=>{g.fillStyle=grey(180);g.fillRect(0,0,s,s);specks(g,s,1800,90,250,.4,6)}),
  fur:()=>tex(128,1,1,(g,s)=>{g.fillStyle=grey(128);g.fillRect(0,0,s,s);g.lineCap='round';for(let i=0;i<2600;i++){const x=rnd()*s,y=rnd()*s,a=rnd()*6.3,l=between(2,6);g.strokeStyle=grey(rnd()<.5?40:225,.3);g.lineWidth=between(.6,1.5);for(const u of[-s,0,s])for(const v of[-s,0,s]){if(Math.abs(x+u-s/2)>s*.55||Math.abs(y+v-s/2)>s*.55)continue;g.beginPath();g.moveTo(x+u,y+v);g.lineTo(x+u+l*Math.cos(a),y+v+l*Math.sin(a));g.stroke()}}}),
- /* gold on silk: a small mai, a dot between */print:()=>tex(128,1,1,(g,s)=>{g.fillStyle='#000';g.fillRect(0,0,s,s);g.fillStyle='#fff';const o=(x,y,r)=>{g.beginPath();g.arc(x,y,r,0,7);g.fill()};for(let i=0;i<5;i++)o(64+15*Math.sin(i*1.2566),64-15*Math.cos(i*1.2566),10);for(const x of[0,s])for(const y of[0,s])o(x,y,9);g.fillStyle='#000';o(64,64,5)}),
+ /* height of the hair at each point: cones, in tufts. It keeps the seed, so the rest of the office stays as it was */hair:()=>{const was=seed,t=tex(256,1,1,(g,s)=>{g.fillStyle='#000';g.fillRect(0,0,s,s);g.globalCompositeOperation='lighten';const f=Math.PI*2/s;for(let i=0;i<3400;i++){const x=rnd()*s,y=rnd()*s,r=between(3.5,6),h=(.7+.3*rnd())*(.82+.18*Math.sin(x*f*3+2*Math.sin(y*f*2))*Math.sin(y*f*3+2*Math.sin(x*f)));for(const u of[-s,0,s])for(const v of[-s,0,s]){const X=x+u,Y=y+v;if(Math.max(Math.abs(X-s/2),Math.abs(Y-s/2))>s/2+r)continue;const c=g.createRadialGradient(X,Y,0,X,Y,r);c.addColorStop(0,grey(255*h));c.addColorStop(.6,grey(255*h*.62));c.addColorStop(1,'#000');g.fillStyle=c;g.fillRect(X-r,Y-r,2*r,2*r)}}});t.colorSpace=THREE.NoColorSpace;seed=was;return t},
+
  flake:()=>tex(32,1,1,(g,s)=>{const r=g.createRadialGradient(16,16,0,16,16,15);r.addColorStop(0,'#fff');r.addColorStop(.45,'rgba(255,255,255,.85)');r.addColorStop(1,'rgba(255,255,255,0)');g.fillStyle=r;g.fillRect(0,0,s,s)})};
 const made={},T=k=>made[k]||(made[k]=TX[k]());
 const MADE_OF={'#8a5f3c':'wood','#6f4b2e':'wood','#7a5a3e':'bark','#7b5a3d':'soil','#f8f5ee':'plaster','#c7533f':'tiles','#e7dfcd':'stone','#d5cfc0':'stone','#bdb6a7':'stone','#96704e':'soil','#d8d2c4':'plaster'};
@@ -301,7 +302,7 @@ function still3d(){indoors.updateMatrixWorld(true);const live=new Set([...cards,
   const m=mesh(g,l[0].material,0,0,0,indoors);m.castShadow=l[0].castShadow;m.receiveShadow=l[0].receiveShadow;for(const o of l)o.removeFromParent()}}
 /* a desk takes the colour and the logo of its agent; its computer is lit while the agent works */
 function deskPaint(){desks.forEach((d,i)=>{const a=[...agents.values()].find(a=>a.i===i),c=a?colorOf(a.id):'',on=!!a&&(a.s&&['task','running'].includes(a.s.state)),k=c+on+(a&&a.id);if(d.key===k)return;d.key=k;
- d.f.color.set(a?plushColor(a.id):'#e3e1dd');for(const l of d.logo)l.visible=!!a;if(a){d.k.map=mark(logoOf(a.id));d.k.color.set(inkOn(c));d.k.needsUpdate=true}d.screen.color.set(on?'#bfe9f5':'#20252c');d.screen.emissive.set(on?'#8fdcf0':'#000')})}
+ d.f.color.set(a?plushColor(a.id):'#e3e1dd');for(const l of d.logo)l.visible=!!a;if(a){d.k.map=mark(logoOf(a.id));d.k.color.set(markOf(a.id));d.k.needsUpdate=true}d.screen.color.set(on?'#bfe9f5':'#20252c');d.screen.emissive.set(on?'#8fdcf0':'#000')})}
 /* the shortest way round the furniture: corners that see each other are joined once, then Dijkstra */
 let WAYS;const PAD=.8;
 const cuts=(p,q,skip)=>SOLID.some((s,i)=>{/* what it stands close to counts with less room */const w=skip&&skip.includes(i)?.45:PAD,[l,r,b,f]=[s[0]-w,s[1]+w,s[2]-w,s[3]+w];let t0=0,t1=1;for(const [o,d,lo,hi] of[[p.x,q.x-p.x,l,r],[p.z,q.z-p.z,b,f]]){if(Math.abs(d)<1e-9){if(o<=lo||o>=hi)return false;continue}const u=(lo-o)/d,v=(hi-o)/d;t0=Math.max(t0,Math.min(u,v));t1=Math.min(t1,Math.max(u,v))}return t1-t0>1e-4});
@@ -338,8 +339,8 @@ function build(){
  const p=l=>l.map(spot);spots={read:p(ROOM.read),plan:p(ROOM.plan),skill:p(ROOM.skill),queue:p(ROOM.queue),desk:p(ROOM.desk),rest:p(ROOM.rest),slot:p(ROOM.slot)[0],you:V(8.65,10.6)};
  here=indoors=new THREE.Group();scene.add(indoors);roomBuild();here=scene;light();lampsOn();
 }
-const tint=a=>{const c=plushColor(a.id);a.m.color.copy(c);a.face.map=faceMap(a.mood,a.id);a.mark.color.set(inkOn(colorOf(a.id)));a.mark.emissive.copy(a.mark.color)};
-/* A smooth soft toy in the agent's colour with a smiling face and the logo of its app on the belly and the back.
+const tint=a=>{const c=plushColor(a.id);a.m.color.copy(c);a.face.map=faceMap(a.mood,a.id);a.dye.value.set(markOf(a.id))};
+/* A fluffy soft toy in the agent's colour with a simple face; the logo of its app is dyed into the fur of belly and back.
    FORM = [radius, height] of the body, flattened front to back by FLAT. */
 const FORM=[[0,.215],[.27,.225],[.47,.305],[.595,.5],[.625,.74],[.59,.98],[.55,1.19],[.55,1.4],[.52,1.6],[.435,1.77],[.3,1.885],[.15,1.945],[0,1.96]],FLAT=.84;
 const curve=(l,n)=>new THREE.SplineCurve(l.map(([x,y])=>new THREE.Vector2(x,y))).getSpacedPoints(n).map(v=>v.setX(Math.max(0,v.x)));
@@ -350,16 +351,29 @@ const sheet=(w,h,y,up,round,back)=>{const N=14,P=[],U=[],I=[];for(let j=0;j<=N;j
   const Y=y+v*h/2,r=girth(Y),t=u*w/2/girth(y),e=.02,n=new THREE.Vector3(Math.sin(t),-(girth(Y+e)-girth(Y-e))/(2*e),Math.cos(t)/FLAT).normalize().multiplyScalar(up(u,v)),z=back?-1:1;P.push(z*(r*Math.sin(t)+n.x),Y+n.y,z*(r*FLAT*Math.cos(t)+n.z));U.push((u+1)/2,(v+1)/2);if(i<N&&j<N){const a=j*(N+1)+i;I.push(a,a+1,a+N+1,a+1,a+N+2,a+N+1)}}
  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(P,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(U,2));g.setIndex(I);g.computeVertexNormals();return g};
 const marks={},mark=n=>{if(marks[n])return marks[n];const c=document.createElement('canvas');c.width=c.height=384;const g=c.getContext('2d');g.scale(16,16);g.fillStyle='#fff';for(const p of document.getElementById('g-'+n).querySelectorAll('path'))g.fill(new Path2D(p.getAttribute('d')),'evenodd');const t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;t.anisotropy=8;return marks[n]=t};
-const plushColor=id=>new THREE.Color(colorOf(id)).lerp(new THREE.Color('#fff'),.08);
-/* The face lies on the skin. FACE picks the style: a = big dot eyes · b = cartoon eyes with brows · c = a small screen.
+/* The fur of an app's own colour: calm tones, far from each other (three apps are orange). T3Lab is white with an orange mark (owner, 2026-12-27).
+   A colour the user picked is used as it is. */
+const PELT={'#d97757':'#e39a7b','#b4532a':'#8e4430','#ea680c':'#f7f4ee','#10a37f':'#2b8763','#4285f4':'#4a80e8','#7c3aed':'#a996e6','#24292f':'#33373e','#0078d4':'#86c3ea','#0f6cbd':'#3a5590','#64748b':'#a7b0bb','#e11d48':'#d0607a','#0ea5e9':'#6db4dc','#22c55e':'#93c48b','#f59e0b':'#ecc468','#8b5cf6':'#9b86d8','#14b8a6':'#8accc0'};
+const markOf=id=>{const c=colorOf(id).toLowerCase();return c==='#ea680c'?c:inkOn(PELT[c]||c)};
+const plushColor=id=>{const c=colorOf(id).toLowerCase();return new THREE.Color(PELT[c]||c)};
+/* [wide, tall] of an app's character. Heads stay bare; only T3Lab has something there, its rabbit ears (owner, 2026-12-27) */
+const BUILD={'claude-code':[1.07,.92],codex:[.95,1.05],chatgpt:[.95,1.05],antigravity:[.92,1.08],cursor:[.94,1.04],'copilot-studio':[1.05,.96],'m365-copilot':[.95,1.04],'github-copilot':[1.08,.95],'t3lab-assistant':[1.04,.98]};
+const buildOf=id=>BUILD[(id||'').split('/')[0]]||[1,1],isOurs=id=>id.startsWith('t3lab');
+/* The face lies on the short hair there. FACE picks the style: d = two plain eyes, a mouth only where the mood needs one (default, owner,
+   2026-12-27: fluffy and simple) · a = big dot eyes with glasses · b = cartoon eyes with brows · c = a small screen.
    Moods: smile · look (works) · oh (needs you) · wait (for Revit) · yay (done) · oops (failed) · shut (sleeps); a '-' after it = a blink.
    1 unit = .001 of the body, 0,0 = its middle. A hat leaves -130..160 free: eyes and mouth stay in there, only brows may go higher. */
-const FACE='a',faces={},faceMap=(n,id)=>{const own=plushColor(id),dark=own.r*.21+own.g*.72+own.b*.07<.12,key=FACE+n+dark;if(faces[key])return faces[key];const c=document.createElement('canvas');c.width=795;c.height=525;const g=c.getContext('2d');g.scale(.75,.75);g.translate(530,350);g.lineCap=g.lineJoin='round';
+const FACE='d',faces={},faceMap=(n,id)=>{const own=plushColor(id),dark=own.r*.21+own.g*.72+own.b*.07<.12,key=FACE+n+dark+rosy(own);if(faces[key])return faces[key];const c=document.createElement('canvas');c.width=795;c.height=525;const g=c.getContext('2d');g.scale(.75,.75);g.translate(530,350);g.lineCap=g.lineJoin='round';
  const blink=n.endsWith('-'),INK='#1f1a1c';n=n.replace('-','');let line=dark?'#f4f4f5':INK;
  const oval=(x,y,a,b=a,f=line)=>{g.fillStyle=f;g.beginPath();g.ellipse(x,y,a,b,0,0,7);g.fill()},pen=(w,d,x=0,y=0,k=1)=>{g.save();g.translate(x,y);g.scale(k,1);g.strokeStyle=line;g.lineWidth=w;g.stroke(new Path2D(d));g.restore()},
   /* an open mouth with its tongue */laugh=(w,y,h)=>{g.save();g.translate(0,y);const p=new Path2D(`M${-w} 0Q0 ${h*.16} ${w} 0Q${w*1.1} ${h} 0 ${h}Q${-w*1.1} ${h} ${-w} 0Z`);g.fillStyle=g.strokeStyle=line;g.lineWidth=14;g.fill(p);g.stroke(p);g.clip(p);oval(0,h*1.08,w*.66,h*.46,'#f0797a');g.restore()},
   cheeks=(x,y,r)=>{for(const k of[-x,x]){g.save();g.translate(k,y);g.scale(1,.68);const b=g.createRadialGradient(0,0,0,0,0,r);b.addColorStop(0,'rgba(255,122,140,.8)');b.addColorStop(.6,'rgba(255,122,140,.6)');b.addColorStop(1,'rgba(255,122,140,0)');g.fillStyle=b;g.fillRect(-r,-r,r*2,r*2);g.restore()}};
- ({a(){cheeks(274,78,70);
+ ({d(){if(rosy(own)){g.globalAlpha=.4;cheeks(262,76,60);g.globalAlpha=1}
+   for(const k of[-1,1]){const x=k*136;if(blink)pen(25,'M-48 0Q0 14 48 0',x,2);else if(n==='yay')pen(31,'M-56 30Q0 -68 56 30',x,-14);else if(n==='shut')pen(27,'M-54 -8Q0 50 54 -8',x,-4);
+    else if(n==='look'){/* eyes on the work: narrow and low. A straight lid across a round eye reads as angry */pen(78,'M-15 0L15 0',x,2);if(!dark)oval(x+20,-14,13,13,'#fff')}
+    else{const[X,Y,a,b,r]={smile:[x,-16,56,76,0],oh:[x+k*10,-24,68,94,0],wait:[x+46,-44,50,64,0],oops:[x,-6,36,72,-.62*k]}[n];g.save();g.translate(X,Y);g.rotate(r);oval(0,0,a,b);if(!dark&&!r)oval(a*.3,-b*.42,a*.22,a*.22,'#fff');g.restore()}}
+   if(n==='smile')pen(21,'M-32 0Q0 38 32 0',0,72);else if(n==='look')pen(20,'M-18 0Q0 18 18 0',0,86);else if(n==='oh')oval(0,102,26,31);else if(n==='wait')pen(21,'M-26 0L26 0',46,84);else if(n==='yay')laugh(56,48,68);else if(n==='oops')pen(21,'M-32 12Q0 -22 32 12',0,96)},
+  a(){cheeks(274,78,70);
    /* it puts its glasses on to work: seen from across the room, and a lowered lid would glare */if(n==='look'){for(const x of[-140,140]){oval(x,-10,98,98,'rgba(255,255,255,.2)');pen(17,'M98 0A98 98 0 1 1 98 -1Z',x,-10)}pen(17,'M-44 -20Q0 -44 44 -20')}
    for(const k of[-1,1]){const x=k*140;if(blink)pen(n==='look'?22:27,n==='look'?'M-42 0Q0 16 42 0':'M-54 0Q0 18 54 0',x,4);else if(n==='yay')pen(31,'M-62 32Q0 -74 62 32',x,-14);else if(n==='shut')pen(27,'M-58 -8Q0 54 58 -8',x,-2);else if(n==='oops')pen(31,'M-48 -50L40 0L-48 50',x,-12,-k);
     else{const[X,Y,a,b]={smile:[x,-18,70,86],look:[x-k*4,-6,50,58],oh:[x,-26,77,96],wait:[x+36,-32,64,74]}[n],q=dark?.58:1,s=dark&&n==='wait'?18:0;oval(X,Y,a,b);if(dark)oval(X+s,Y+4,a*q,b*q,INK);/* a small light: a big one washes the eye out from afar */oval(X+s+a*.3*q,Y-b*.4*q,a*.25*q,a*.25*q,'#fff')}
@@ -381,10 +395,19 @@ const FACE='a',faces={},faceMap=(n,id)=>{const own=plushColor(id),dark=own.r*.21
 const smooth=(geo,m,x,y,z,p)=>{const b=mesh(geo,m,x,y,z,p);b.receiveShadow=true;return b};
 /* a foot is longer to the front; the sock follows it */
 const toe=(y,z)=>z>0?z*(1+.34*ease((-.02-y)/.16)):z;
-let parts;const PART=()=>parts||(parts={body:turned(FORM,56,42,FLAT),leg:turned([[0,-.3],[.11,-.296],[.19,-.25],[.215,-.165],[.198,-.06],[.17,.03],[.165,.14],[.16,.24],[.1,.3],[0,.315]],28,16,1,toe),
- face:sheet(1.06,.7,1.42,()=>.006,0),badge:[0,1].map(b=>sheet(.5,.5,.78,()=>.008,0,b))});
+/* Fur = COATS copies of the skin, one outside the other, in a single instanced draw; the skin is the last copy. Hairs are
+   placed by `rest`, the shape before any pose, so they do not swim when an arm bends; its y tells the parts apart (body < 5). */
+const COATS=14,coat=(g,rest,restN)=>{const c=new THREE.InstancedBufferGeometry().copy(g);c.instanceCount=1;c.setAttribute('rest',rest);c.setAttribute('restN',restN);return c},sleeve=g=>coat(g,g.attributes.position.clone().applyMatrix4(new THREE.Matrix4().makeTranslation(0,10,0)),g.attributes.normal);
+let parts;const PART=()=>{if(parts)return parts;const b=turned(FORM,40,30,FLAT);return parts={body:coat(b,b.attributes.position,b.attributes.normal),leg:sleeve(turned([[0,-.3],[.11,-.296],[.19,-.25],[.215,-.165],[.198,-.06],[.17,.03],[.165,.14],[.16,.24],[.1,.3],[0,.315]],20,12,1,toe)),
+ face:sheet(1.06,.7,1.42,()=>.026,0),arm:(o=>{bend(o,0,.5,0,[]);return sleeve(o.geometry)})({geometry:armGeo(),parent:{rotation:{y:0}}})}};
+/* Long rabbit ears that fold over at the top of the head and hang to the shoulder: a flat tube along a curve. Far up in `rest`, so hair() keeps the hair short there */
+const LOP=new THREE.CatmullRomCurve3([[.2,1.82],[.4,1.98],[.63,1.86],[.75,1.55],[.79,1.22],[.76,.98]].map(([x,y])=>new THREE.Vector3(x,y,0)));
+let lop;const ears=()=>{if(lop)return lop;const P=[],N=[],I=[];for(const k of[1,-1]){const g=turned([[0,0],[.1,.03],[.12,.2],[.15,.55],[.185,.85],[.16,1.06],[.09,1.16],[0,1.18]],16,18,.5),p=g.attributes.position;
+  for(let i=0;i<p.count;i++){const u=Math.min(1,Math.max(0,p.getY(i)/1.18)),c=LOP.getPointAt(u),d=LOP.getTangentAt(u),w=p.getX(i),h=p.getZ(i);p.setXYZ(i,k*(c.x-d.y*h),c.y+d.x*h,k*w)}
+  g.computeVertexNormals();const o=P.length/3;P.push(...p.array);N.push(...g.attributes.normal.array);for(const i of g.index.array)I.push(i+o)}
+ const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(P,3));g.setAttribute('normal',new THREE.Float32BufferAttribute(N,3));g.setIndex(I);return lop=coat(g,g.attributes.position.clone().applyMatrix4(new THREE.Matrix4().makeTranslation(0,20,0)),g.attributes.normal)};
 /* An arm is one soft tube with round ends along a curve from a shoulder deep in the body to the hand: no elbow. */
-const AR=20,AS=20,CAP=5,ARM=.43,ease=x=>(x=Math.max(0,Math.min(1,x)),x*x*(3-2*x)),V3=(x,y,z)=>new THREE.Vector3(x,y,z);
+const AR=16,AS=16,CAP=4,ARM=.43,ease=x=>(x=Math.max(0,Math.min(1,x)),x*x*(3-2*x)),V3=(x,y,z)=>new THREE.Vector3(x,y,z);
 const armIndex=[];for(let i=0;i<AR;i++)for(let j=0;j<AS;j++){const a=i*(AS+1)+j,b=a+AS+1;armIndex.push(a,a+1,b,b,a+1,b+1)}
 /* keeps a point of the arm d off the side of the body */
 const clear=(p,d)=>{p.x=Math.max(p.x,Math.sqrt(Math.max(0,girth(p.y)**2-(p.z/FLAT)**2))+d);return p};
@@ -406,8 +429,16 @@ let podMap;const pod=()=>{if(podMap)return podMap;const W=56,H=112,D=new Uint16A
   for(let k=1;k<WAIST.length;k++){const p=WAIST[k-1],q=WAIST[k],ex=q.x-p.x,ey=q.y-p.y,l=Math.hypot(ex,ey)||1,s=Math.max(0,Math.min(1,((x-p.x)*ex+(y-p.y)*ey)/l/l)),dx=x-p.x-ex*s,dy=y-p.y-ey*s,d=Math.hypot(dx,dy);if(d<Math.abs(b)){const g=dx*ey-dy*ex<0?-1:1;b=g*d;if(d>.004){nx=g*dx/d;ny=g*dy/d}else{nx=ey/l;ny=-ex/l}}}
   D[m]=h(b);D[m+1]=h(nx);D[m+2]=h(ny)}
  podMap=new THREE.DataTexture(D,W,H,THREE.RGBAFormat,THREE.HalfFloatType);podMap.minFilter=podMap.magFilter=THREE.LinearFilter;podMap.needsUpdate=true;return podMap};
-const JOIN=`uniform sampler2D pod;uniform vec3 arm[6],leg[4];
+const JOIN=`uniform sampler2D pod;uniform vec3 arm[6],leg[4];uniform vec2 cover;attribute vec3 rest,restN;
 void meet(float d,vec3 n,float e,vec3 m,float k,inout vec3 lift,inout vec4 turn){float h=k>.001?max(0.,1.-abs(d-e)/k)*(1.-smoothstep(k*.3,k*.5,min(d,e))):0.;if(h<=0.)return;float w=.5+.5*clamp((d-e)/k,-1.,1.);vec3 g=mix(n,m,w);float l=max(.5,length(g));lift+=g/l/l*h*h*k*.25;if(h>turn.w)turn=vec4(g/l,h);}
+/* how long the hair is, 0..1: short round the face and the logo; flat under clothes (cover = scarf, socks), so
+   nothing pokes through them. m is the line of the scarf, as in scarf() */
+float hair(vec3 p){float l=1.;if(rest.y<5.){float a=abs(atan(p.x,p.z)),g=length(vec2(p.x,p.z/${FLAT}));
+  if(p.z>0.)l*=mix(.3,1.,smoothstep(.7,1.3,length(vec2(a*g/.43,(p.y-1.42)/.25))));
+  l*=mix(.28,1.,smoothstep(.8,1.25,length(vec2((p.z>0.?a:${Math.PI.toFixed(4)}-a)*g/.27,(p.y-.78)/.27))));
+  float m=1.145+.25*smoothstep(0.,1.,(a-.45)/1.2)-.08*smoothstep(0.,1.,(a-1.7)/1.3);l*=1.-cover.x*.9*(1.-smoothstep(.11,.19,abs(p.y-m)));
+  l*=1.-cover.x*.75*step(0.,p.x)*step(0.,p.z)*(1.-smoothstep(.22,.34,abs(a-.75)))*smoothstep(.72,.82,p.y)*(1.-step(1.15,p.y));
+ }else if(rest.y>15.)l=.5;else if(rest.y<10.5)l*=1.-cover.y*smoothstep(-.06,.05,dot(p-leg[p.x>0.?2:0],leg[p.x>0.?3:1]));return l;}
 void join(vec3 p,out vec3 lift,out vec4 turn){lift=vec3(0.);turn=vec4(0.,1.,0.,0.);
  float r=max(.001,length(vec2(p.x,p.z/${FLAT})));vec3 s=texture2D(pod,vec2(r/1.1,p.y/2.2)).xyz,n=vec3(s.y*p.x/r,s.z,s.y*p.z/r/${FLAT});float l=max(.001,length(n)),d=s.x/l;n/=l;if(d>.4)return;
  int i=p.x>0.?3:0;vec3 a=arm[i],b=arm[i+1]-a,c=arm[i+2]-arm[i+1]-b,q;float u=0.,z=9.;for(int j=0;j<5;j++){float t=float(j)*.25;q=p-a-t*(2.*b+t*c);if(dot(q,q)<z){z=dot(q,q);u=t;}}
@@ -415,68 +446,58 @@ void join(vec3 p,out vec3 lift,out vec4 turn){lift=vec3(0.);turn=vec4(0.,1.,0.,0
  q=p-a-u*(2.*b+u*c);l=max(.001,length(q));meet(d,n,l-(.185-.046*smoothstep(0.,1.,u)),q/l,.23*(1.-smoothstep(.25,.8,u)),lift,turn);
  i=p.x>0.?2:0;q=p-leg[i];u=dot(q,leg[i+1]);q-=leg[i+1]*u;l=max(.001,length(q));if(u>-.3)meet(d,n,l-.165-.045*smoothstep(-.03,.15,u),q/l,.2*(1.-smoothstep(-.02,.16,u)),lift,turn);}
 `;
-/* makes the furry material of an agent one skin over body, arms and legs */
-const joined=a=>{const m=a.m,fur=m.onBeforeCompile,l=n=>({value:[...Array(n)].map(()=>V3(0,-1,0))}),u=a.join={pod:{value:pod()},arm:l(6),leg:l(4),toBlock:{value:new THREE.Matrix4()},blockN:{value:new THREE.Matrix3()}},w=new THREE.Matrix4();
- m.onBeforeCompile=s=>{fur(s);Object.assign(s.uniforms,u);
-  s.vertexShader='uniform mat4 toBlock;varying vec3 vB;\n'+JOIN+s.vertexShader.replace('#include <project_vertex>',`{mat4 o=toBlock*modelMatrix;vec3 lift;vec4 turn;vB=(o*vec4(transformed,1.)).xyz;join(vB,lift,turn);vB+=lift;transformed+=lift*mat3(o);}
+/* The fur of an agent: one skin over body, arms and legs, with COATS alpha-tested copies of it that hang and curl more the
+   further out they are. No blending, so nothing to sort: the outermost copy goes first and hides what it covers.
+   MSAA smooths the hair ends (alphaToCoverage); the blend factors keep the canvas itself opaque. */
+const joined=a=>{const m=a.m,l=n=>({value:[...Array(n)].map(()=>V3(0,-1,0))}),u=a.join={pod:{value:pod()},arm:l(6),leg:l(4),toBlock:{value:new THREE.Matrix4()},blockN:{value:new THREE.Matrix3()},cover:a.cover,coats,strands:{value:T('hair')},logo:{value:mark(logoOf(a.id))},dye:a.dye},w=new THREE.Matrix4();
+ Object.assign(m,{roughness:.95,alphaToCoverage:true,blending:THREE.CustomBlending,blendSrc:THREE.OneFactor,blendDst:THREE.ZeroFactor,blendSrcAlpha:THREE.ZeroFactor,blendDstAlpha:THREE.OneFactor});
+ m.onBeforeCompile=s=>{Object.assign(s.uniforms,u);
+  s.vertexShader='uniform mat4 toBlock;uniform mat3 blockN;uniform float coats;varying vec3 vP,vO;varying float vH,vD,vL;\n'+JOIN+s.vertexShader.replace('#include <project_vertex>',`{mat4 o=toBlock*modelMatrix;vec3 lift,p=(o*vec4(transformed,1.)).xyz,n=normalize(mat3(o)*normal);vec4 turn;join(p,lift,turn);
+ n=normalize(mix(n,turn.xyz,smoothstep(0.,.4,turn.w)));vNormal=normalize(blockN*n);vP=rest;vO=restN;vH=1.-float(gl_InstanceID)/coats;
+ /* less sky from below and in the hollow of a limb */vD=mix(.8,1.06,smoothstep(-.8,.6,n.y))*(1.-.22*smoothstep(.2,1.,turn.w));
+ vL=hair(p);float len=vL*.12;vec3 hang=vec3(0.,-1.,0.),curl=sin(rest.yzx*vec3(9.,11.,8.)+rest.zxy*6.);hang=hang-n*dot(hang,n)+(curl-n*dot(curl,n))*.4;
+ transformed+=(lift+n*(len*vH-.025)+hang*len*vH*vH*.6)*mat3(o);}
 #include <project_vertex>`);
-  s.fragmentShader='uniform mat3 blockN;varying vec3 vB;\n'+JOIN+s.fragmentShader.replace('#include <normal_fragment_begin>','#include <normal_fragment_begin>\nvec3 bare=normal;').replace('#include <clearcoat_normal_fragment_begin>',`{vec3 lift;vec4 turn;join(vB,lift,turn);normal=normalize(normal-bare+mix(bare,normalize(blockN*turn.xyz),smoothstep(0.,.4,turn.w)));}
-#include <clearcoat_normal_fragment_begin>`)};
+  s.fragmentShader='varying vec3 vP,vO;varying float vH,vD,vL;uniform sampler2D strands,logo;uniform vec3 dye;\n'+s.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
+ {/* one of three sides; no coarser than 4 x the finer pixel size, or the hairs at the outline melt away */
+ vec3 w=abs(vO),X=dFdx(vP),Y=dFdy(vP);float x=length(X),y=length(Y),g=min(max(x,y),4.*min(x,y));vec2 at=w.y>max(w.x,w.z)?vP.xz:w.x>w.z?vP.zy:vP.xy;
+ float e=textureGrad(strands,at*2.,vec2(g,0.),vec2(0.,g)).r-vH;if(vH>.01){diffuseColor.a=clamp(e/max(fwidth(e),.02)+.5,0.,1.);if(diffuseColor.a<=0.)discard;}
+ if(vP.y<5.){vec2 q=vec2(atan(vP.z<0.?-vP.x:vP.x,abs(vP.z)/${FLAT})*length(vec2(vP.x,vP.z/${FLAT})),vP.y-.78)/.5+.5;float t=texture2D(logo,q).a;if(max(abs(q.x-.5),abs(q.y-.5))<.5)diffuseColor.rgb=mix(diffuseColor.rgb,dye,smoothstep(.3,.7,t));}
+ /* dark roots, light tips; hardly on short hair, it would look speckled */diffuseColor.rgb*=vD*(1.+vL*(.4*pow(vH,.7)-.27));}`).replace('#include <opaque_fragment>',`outgoingLight+=(reflectedLight.directDiffuse+reflectedLight.indirectDiffuse)*.75*pow(1.-clamp(normal.z,0.,1.),2.2);
+#include <opaque_fragment>`)};
  m.customProgramCacheKey=()=>'joined';
- /* the logo rides on the swell of the thighs */const b=a.mark;b.onBeforeCompile=s=>{Object.assign(s.uniforms,u);s.vertexShader=JOIN+s.vertexShader.replace('#include <project_vertex>','{vec3 lift;vec4 turn;join(transformed,lift,turn);transformed+=lift*1.1;}\n#include <project_vertex>')};b.customProgramCacheKey=()=>'ride';
- return(R,S,cam)=>{u.toBlock.value.copy(a.block.matrixWorld).invert();u.blockN.value.getNormalMatrix(w.multiplyMatrices(cam.matrixWorldInverse,a.block.matrixWorld))}};
-/* Seasonal clothes, with the background switch (st.season). Winter: knitted wool. From Tet: red silk with gold,
-   the non la leaf hat with a mai blossom, a printed scarf, gold cuffs (owner, 2026-12-26: Tet reads as Tet, not as red wool).
-   Each agent wears its own mix of hat, scarf (at the neck, under the face) and socks, fixed by its id.
-   All are cut from the body's own oval, so nothing gaps or pokes through; folds and ribs are real shape, darker in the groove. */
-/* [main, trim] sets; each agent's hat, scarf and socks each take one by its id (owner, 2026-12-26: random colours) */
-const WEAR={snow:[['#c8402e','#f6f3ee'],['#2f7a5b','#f6f3ee'],['#2f4f8a','#f3ead6'],['#d9a02b','#f6f3ee'],['#1f8a8a','#f6f3ee'],['#d8698f','#f6f3ee'],['#6c4fa3','#f3ead6']],
- tet:[['#c8201c','#e8b64c'],['#e8b64c','#c8201c'],['#e0577a','#e8b64c'],['#1f8f6a','#e8b64c'],['#7a3fa0','#e8b64c'],['#2f5fb5','#e8b64c'],['#e8731c','#f6e7b0']]};
-const pickOf=(id,n,l)=>{let h=n.length*13+5;for(const c of id+n)h=(h*37+c.charCodeAt(0))%1013;return h%l};let worn='';const closet={},CLOTHS={};
-const mixOf=id=>{let h=7;for(const c of id)h=(h*31+c.charCodeAt(0))%1009;return h%7+1};/* bits: hat, scarf, socks; never none */
-/* one mesh from pieces [f, rows, points round, rows close too]; f(u, angle) = [x, y, z, light, 0 main .. 1 trim | 2 straw, printed] */
-const STRAW=new THREE.Color('#e3d4ae');
-function sew(cols,pieces){const P=[],C=[],U=[],I=[],c=cols.map(c=>new THREE.Color(c));for(const [f,M,N,shut] of pieces){const o=P.length/3,k=I.length,H=shut?M:M+1;for(let i=0;i<H;i++)for(let j=0;j<N;j++){const [x,y,z,l=1,t=0,p=0]=f(i/M,j/N*Math.PI*2),q=t===2?STRAW:c[0].clone().lerp(c[1],t);P.push(x,y,z);C.push(q.r*l,q.g*l,q.b*l);U.push(p,t===2?1:0);if(i<M){const a=o+i*N+j,b=o+i*N+(j+1)%N,d=o+(i+1)%H*N+j,e=o+(i+1)%H*N+(j+1)%N;I.push(a,b,d,b,e,d)}}
+ /* the shadow pass runs before and draws one copy only */
+ return[(R,S,cam,g)=>{g.instanceCount=coats.value+1;u.toBlock.value.copy(a.block.matrixWorld).invert();u.blockN.value.getNormalMatrix(w.multiplyMatrices(cam.matrixWorldInverse,a.block.matrixWorld))},(R,S,cam,g)=>{g.instanceCount=1}]},coats={value:COATS};
+/* Winter clothes, with the background switch (st.season): white wool, orange for T3Lab; no hats. None at Tet: the room and the
+   falling li xi say it (owner, 2026-12-27). All are cut from the body's own oval, so nothing gaps or pokes through;
+   folds and ribs are real shape, darker in the groove. */
+const WOOL=['#faf7f1','#dcd8d1'],OURS=['#ea680c','#faf7f1'];
+/* warm or white fur can blush; on blue or green the pink turns muddy */
+const rosy=c=>{const h={};c.getHSL(h,THREE.SRGBColorSpace);return h.l>.88||h.s>=.3&&h.l>=.25&&(h.h<.17||h.h>.92)};
+const pickOf=(id,n,l)=>{let h=n.length*13+5;for(const c of id+n)h=(h*37+c.charCodeAt(0))%1013;return h%l};let worn='',knitted;const closet={};
+const mixOf=id=>isOurs(id)?3:1+pickOf(id,'mix',3);/* bits: scarf, socks */
+/* one mesh from pieces [f, rows, points round, rows close too]; f(u, angle) = [x, y, z, light, 0 main .. 1 trim] */
+function sew(cols,pieces){const P=[],C=[],I=[],c=cols.map(c=>new THREE.Color(c));for(const [f,M,N,shut] of pieces){const o=P.length/3,k=I.length,H=shut?M:M+1;for(let i=0;i<H;i++)for(let j=0;j<N;j++){const [x,y,z,l=1,t=0]=f(i/M,j/N*Math.PI*2),q=c[0].clone().lerp(c[1],t);P.push(x,y,z);C.push(q.r*l,q.g*l,q.b*l);if(i<M){const a=o+i*N+j,b=o+i*N+(j+1)%N,d=o+(i+1)%H*N+j,e=o+(i+1)%H*N+(j+1)%N;I.push(a,b,d,b,e,d)}}
   /* face outwards, whichever way f runs */let v=0;const p=i=>V3(P[i*3],P[i*3+1],P[i*3+2]);for(let i=k;i<I.length;i+=3)v+=p(I[i]).dot(p(I[i+1]).cross(p(I[i+2])));if(v<0)for(let i=k;i<I.length;i+=3)[I[i],I[i+1]]=[I[i+1],I[i]]}
- const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(P,3));g.setAttribute('color',new THREE.Float32BufferAttribute(C,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(U,2));g.setIndex(I);g.computeVertexNormals();return g}
-/* satin: a soft sheen where the cloth turns away; gold thread shines like metal. The print goes by the angle and the
-   height, so it needs no uv; the uv says where there is a print. */
-const silk=m=>{m.onBeforeCompile=s=>{s.uniforms.print={value:T('print')};s.vertexShader='varying vec4 vS;varying float vM;\n'+s.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvS=vec4(position,uv.x);vM=uv.y;');
-  s.fragmentShader='varying vec4 vS;varying float vM;uniform sampler2D print;float au;\n'+s.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
- vec2 at=vec2(atan(vS.x,vS.z)*2.387,vS.y*4.);diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.8,.46,.07),texture2D(print,at).r*vS.w);au=smoothstep(.15,.4,diffuseColor.g/max(.01,diffuseColor.r))*(1.-vM);`)
-  .replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\nroughnessFactor=mix(mix(.4,.34,au),.85,vM);').replace('#include <metalnessmap_fragment>','#include <metalnessmap_fragment>\nmetalnessFactor=au*.3;')
-  .replace('#include <opaque_fragment>',`outgoingLight+=diffuseColor.rgb*(reflectedLight.directDiffuse+reflectedLight.indirectDiffuse)*(1.6-1.3*vM)*pow(1.-clamp(normal.z,0.,1.),1.6);
-#include <opaque_fragment>`)};m.customProgramCacheKey=()=>'silk';return m};
+ const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(P,3));g.setAttribute('color',new THREE.Float32BufferAttribute(C,3));g.setIndex(I);g.computeVertexNormals();return g}
 /* a profile [radius, y] turned on the oval, knitted in n ribs of depth d: 4 points to a rib are its crest and its groove */
 const knit=(l,n,d,t=0,shut=false,M=12,flat=FLAT,put)=>{const c=new THREE.CatmullRomCurve3(l.map(([x,y])=>V3(x,y,0)),shut);return[(u,a)=>{const p=c.getPoint(u),k=Math.sqrt(Math.abs(Math.cos(a*n/2))),r=Math.max(0,p.x+d*(k-1)*Math.min(1,p.x*4)),z=r*Math.cos(a)*flat;return[r*Math.sin(a),p.y,put?put(p.y,z):z,1-.3*(1-k),t]},M,n?n*4:40,shut]};
 /* d off the skin at angle t, height y */
 const skin=(t,y,d)=>{const r=girth(y),n=V3(Math.sin(t),-(girth(y+.04)-girth(y-.04))/.08,Math.cos(t)/FLAT).normalize();return[r*Math.sin(t)+n.x*d,y+n.y*d,r*FLAT*Math.cos(t)+n.z*d]};
 const front=a=>Math.abs(a>Math.PI?a-Math.PI*2:a);
 /* over the shoulders and down to the front, below the mouth: level all round reads as a belt (owner, 2026-12-26).
-   Wool: thick, 4 folds. Silk: thin, one soft fold, printed, with a gold hem. The ends hang beside the logo. */
-const scarf=(c,s)=>{const mid=a=>{const f=front(a);return 1.145+.25*ease((f-.45)/1.2)-.08*ease((f-1.7)/1.3)},
-  wrap=(dy,h,w,s2,q)=>[(u,a)=>{const b=u*Math.PI*2,k=.5+.5*Math.cos(b*(s?2:4)+s2*Math.sin(a+q)*1.6+q),e=1-(s?.1:.17)*(1-k),hem=s?ease((-.72-Math.sin(b))/.12):0;return[...skin(a,mid(a)+dy+.018*Math.sin(a*2+q)+h*Math.sin(b)*e,.032+w*Math.cos(b)*e),1-(s?.18:.3)*(1-k),hem,s2>0?1-hem:0]},16,56,true],
-  tail=(t,y,len,w,d)=>[(u,a)=>{const v=ease(u/.35),x=Math.cos(a),end=Math.sqrt(Math.max(0,1-Math.max(0,(u-.88)/.12)**2)),W=(.05+(w-.05)*v)*end,k=.5+.5*Math.cos(x*Math.PI*2),Y=y-len*u,i=Math.round(u*24);return[...skin(t+.05*u+W*x/.58,Y,d*(1-.45*v)+(.03*Math.sin(a)-(a<Math.PI?.012*(1-k):0))*(.35+.65*end)),1-.2*(1-k),(s?i>18:i===15||i===16||i===19||i===20)?1:0,s&&i<18?v:0]},24,16];
+   Thick wool in 4 folds; the ends hang beside the logo. */
+const scarf=c=>{const mid=a=>{const f=front(a);return 1.145+.25*ease((f-.45)/1.2)-.08*ease((f-1.7)/1.3)},
+  wrap=(dy,h,w,s2,q)=>[(u,a)=>{const b=u*Math.PI*2,k=.5+.5*Math.cos(b*4+s2*Math.sin(a+q)*1.6+q),e=1-.17*(1-k);return[...skin(a,mid(a)+dy+.018*Math.sin(a*2+q)+h*Math.sin(b)*e,.032+w*Math.cos(b)*e),1-.3*(1-k)]},16,56,true],
+  tail=(t,y,len,w,d)=>[(u,a)=>{const v=ease(u/.35),x=Math.cos(a),end=Math.sqrt(Math.max(0,1-Math.max(0,(u-.88)/.12)**2)),W=(.05+(w-.05)*v)*end,k=.5+.5*Math.cos(x*Math.PI*2),Y=y-len*u,i=Math.round(u*24);return[...skin(t+.05*u+W*x/.58,Y,d*(1-.45*v)+(.03*Math.sin(a)-(a<Math.PI?.012*(1-k):0))*(.35+.65*end)),1-.2*(1-k),i===15||i===16||i===19||i===20?1:0]},24,16];
   return sew(c,[wrap(-.035,.085,.07,1,0),wrap(.035,.062,.085,-1,2),tail(.62,1.13,.36,.1,.08),tail(.82,1.13,.26,.09,.06),
-   [(u,a)=>{const h=Math.cos(u*Math.PI),q=Math.sin(u*Math.PI),k=.5+.5*Math.cos(a*5+h*2),r=1-.1*(1-k)*q;return[...skin(.7+.14*q*Math.cos(a)*r,1.135+.095*h,.085+.08*q*Math.sin(a)*r),1-.25*(1-k)*q,s?1:0]},12,24]])};
-/* a mai blossom: five round petals and a heart, at angle t and height y, d off the middle, leaning back by b */
-const blossom=(t,y,R,d,b)=>[(u,a)=>{const p=Math.abs(Math.cos(a*2.5))**.55,r=u*R*(.5+.5*p),h=.05*Math.sin(u*2.6)-.03*u*(1-p)*2-.02*u,X=r*Math.sin(a),Y=r*Math.cos(a),o=d+h*Math.cos(b)-Y*Math.sin(b);return[o*Math.sin(t)+X*Math.cos(t),y+h*Math.sin(b)+Y*Math.cos(b),o*Math.cos(t)-X*Math.sin(t),u<.2?.8:1.15-.35*u*(1-p),u<.22?0:1]},7,50];
+   [(u,a)=>{const h=Math.cos(u*Math.PI),q=Math.sin(u*Math.PI),k=.5+.5*Math.cos(a*5+h*2),r=1-.1*(1-k)*q;return[...skin(.7+.14*q*Math.cos(a)*r,1.135+.095*h,.085+.08*q*Math.sin(a)*r),1-.25*(1-k)*q]},12,24]])};
 const CLOTH={
- snow:c=>sew(c,[knit([[.52,1.66],[.56,1.76],[.55,1.88],[.47,2.02],[.31,2.12],[.12,2.155],[0,2.16]],26,.028,0,false,14),
-  knit([[.5,1.69],[.52,1.59],[.575,1.565],[.62,1.6],[.63,1.69],[.615,1.775],[.57,1.8],[.52,1.78]],28,.022,1,true,12),
-  /* tufts on a golden spiral */[(u,a)=>{const h=Math.cos(u*Math.PI),s=Math.sin(u*Math.PI);let m=-1;for(let i=0;i<70;i++){const y=1-(i+.5)/35,q=Math.sqrt(1-y*y),f=i*2.39996;m=Math.max(m,h*y+s*q*Math.cos(a-f))}const k=Math.min(1,Math.acos(Math.min(1,m))/.25),r=.16-.02*k*k;return[r*s*Math.sin(a),2.24+r*h,r*s*Math.cos(a),1-.2*k*k,1]},24,46]]),
- /* non la: a cone of pale leaf over 14 hoops, a bound rim, a silk strap under the chin. The front is tipped up, so
-    the eyes stay free from above. */
- tet:c=>{const tip=([x,y,z,...l])=>[x,y+z*.09,z,...l],flower=blossom(1.05,1.94,.14,.425,.95);return sew(c,[
-  [(u,a)=>{const v=Math.min(1,u/.9),w=Math.max(0,u-.9)/.1,r=.76*v-.2*w,k=Math.abs(Math.sin(v*14*Math.PI)),rim=v>.965&&!w;return tip([r*Math.sin(a),2.22-.53*v**.94+(rim?.012:0)+.09*w+.007*k,r*Math.cos(a)*.94,(rim?.72:.8+.2*k**.5)*(1-.035*Math.cos(a*24))*(1-.4*w),2])},62,48],
-  [(u,a)=>{const f=(u*2-1)*Math.PI/2,g=q=>[1.22*Math.sign(q)*Math.abs(Math.sin(q))**.75,1.71-.545*Math.max(0,Math.cos(q))**.75],[t,y]=g(f),[t1,y1]=g(f+.03),[t0,y0]=g(f-.03),X=(t1-t0)*.55,Y=y1-y0,l=Math.hypot(X,Y)||1,w=.034*Math.cos(a);return skin(t-Y/l*w/.55,y+X/l*w,.012+.012*Math.sin(a))},40,8],
-  [(u,a)=>tip(flower[0](u,a)),7,50]])},
  scarf,
- sock:(c,s)=>sew(c,s?[knit([[0,-.312],[.12,-.308],[.205,-.26],[.232,-.17],[.222,-.08]],0,0,0,false,9,1,toe),knit([[.205,-.15],[.245,-.16],[.262,-.12],[.25,-.05],[.225,-.03],[.195,-.05]],0,0,1,true,10,1)]
-  :[knit([[0,-.312],[.12,-.308],[.205,-.26],[.232,-.17],[.222,-.08]],22,.005,0,false,9,1,toe),knit([[.2,-.14],[.24,-.155],[.266,-.12],[.262,-.06],[.235,-.035],[.2,-.055]],18,.018,1,true,8,1)])};
-function dress(a){for(const o of a.wear||[])o.parent&&o.parent.remove(o);a.wear=[];const W=WEAR[worn],mix=mixOf(a.id);if(!W||!a.block)return;
- const s=worn==='tet',m=CLOTHS[worn]=CLOTHS[worn]||(s?silk:m=>furry(m,.5,.5))(new THREE.MeshStandardMaterial({vertexColors:true})),put=(n,p)=>{const i=pickOf(a.id,n,W.length),k=worn+n+i;a.wear.push(smooth(closet[k]=closet[k]||CLOTH[n](W[i],s),m,0,0,0,p))};
- if(mix&1)put(worn,a.block);if(mix&2)put('scarf',a.block);if(mix&4)for(const l of a.legs)put('sock',l)}
+ sock:c=>sew(c,[knit([[0,-.312],[.12,-.308],[.205,-.26],[.232,-.17],[.222,-.08]],22,.005,0,false,9,1,toe),knit([[.2,-.14],[.24,-.155],[.266,-.12],[.262,-.06],[.235,-.035],[.2,-.055]],18,.018,1,true,8,1)])};
+function dress(a){for(const o of a.wear||[])o.parent&&o.parent.remove(o);a.wear=[];if(a.cover)a.cover.value.set(0,0);if(worn!=='snow'||!a.block)return;
+ const mix=mixOf(a.id),own=isOurs(a.id),m=knitted=knitted||furry(new THREE.MeshStandardMaterial({vertexColors:true}),.5,.5),put=(n,p)=>{const k=n+own;a.wear.push(smooth(closet[k]=closet[k]||CLOTH[n](own?OURS:WOOL),m,0,0,0,p))};
+ if(mix&1)put('scarf',a.block);if(mix&2)for(const l of a.legs)put('sock',l);a.cover.value.set(mix&1,mix>>1&1)}
 /* Short pile: fibres from three sides (no uv, so no pole and no seam) and light caught at the rim, a share of the
    light that is there, so nothing glows at night. The camera is orthographic: the rim is where normal.z is low. */
 const furry=(m,pile,rim)=>{m.roughness=.95;m.onBeforeCompile=s=>{s.uniforms.fur={value:T('fur')};s.vertexShader='varying vec3 vP,vO;\n'+s.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvP=position*3.2;vO=normal;');
@@ -486,12 +507,11 @@ const furry=(m,pile,rim)=>{m.roughness=.95;m.onBeforeCompile=s=>{s.uniforms.fur=
  {vec3 X=dFdx(-vViewPosition),Y=dFdy(-vViewPosition),A=cross(Y,normal),B=cross(normal,X);float d=dot(X,A);normal=normalize(abs(d)*normal-sign(d)*${(pile*.02).toFixed(4)}*(dFdx(pile)*A+dFdy(pile)*B));}`)
   .replace('#include <opaque_fragment>',`outgoingLight+=(reflectedLight.directDiffuse+reflectedLight.indirectDiffuse)*${rim.toFixed(2)}*pow(1.-clamp(normal.z,0.,1.),2.2);
 #include <opaque_fragment>`)};m.customProgramCacheKey=()=>'fur'+pile+rim;return m};
-function plush(a,g){const q=PART(),m=furry(a.m,.55,.75);a.top=2.05;
- a.shade=blobs(0,.02,1.5,1.24,.36,g);a.block=new THREE.Group();g.add(a.block);smooth(q.body,m,0,0,0,a.block);
+function plush(a,g){const q=PART(),m=a.m,[wide,tall]=a.shape=buildOf(a.id);a.top=(isOurs(a.id)?2.15:2.05)*tall;a.dye={value:new THREE.Color()};a.cover={value:new THREE.Vector2()};
+ a.shade=blobs(0,.02,1.62*wide,1.36*wide,.42,g);a.block=new THREE.Group();g.add(a.block);smooth(q.body,m,0,0,0,a.block);if(isOurs(a.id))smooth(ears(),m,0,0,0,a.block);
  a.face=new THREE.MeshStandardMaterial({map:faceMap('smile',a.id),transparent:true,roughness:.6,depthWrite:false});a.mood='smile';mesh(q.face,a.face,0,0,0,a.block).castShadow=false;
- a.mark=new THREE.MeshStandardMaterial({map:mark(logoOf(a.id)),emissiveIntensity:.3,transparent:true,roughness:.8,depthWrite:false});for(const b of q.badge)mesh(b,a.mark,0,0,0,a.block).castShadow=false;
- a.arms=[-1,1].map(k=>{const s=new THREE.Group();a.block.add(s);/* the left one is the right one turned round */s.rotation.y=k<0?Math.PI:0;return smooth(armGeo(),m,0,0,0,s)});
- a.legs=[-1,1].map(k=>{const s=new THREE.Group();s.position.set(k*.27,.3,0);a.block.add(s);smooth(q.leg,m,0,0,0,s);return s});a.held={};a.f=a.on?1:0;const frame=joined(a);a.block.traverse(o=>{if(o.material===m)o.onBeforeRender=frame});
+ a.arms=[-1,1].map(k=>{const s=new THREE.Group();a.block.add(s);/* the left one is the right one turned round */s.rotation.y=k<0?Math.PI:0;return smooth(coat(armGeo(),q.arm.attributes.rest,q.arm.attributes.restN),m,0,0,0,s)});
+ a.legs=[-1,1].map(k=>{const s=new THREE.Group();s.position.set(k*.27,.3,0);a.block.add(s);smooth(q.leg,m,0,0,0,s);return s});a.held={};a.f=a.on?1:0;const[before,after]=joined(a);a.block.traverse(o=>{if(o.material===m){o.onBeforeRender=before;o.onAfterRender=after}});
  g.scale.setScalar(1.1);tint(a);dress(a)}
 /* What it holds, made when first needed: a cup in the right hand, the rest between both hands.
    A book and a tablet stand up with their inside to its face: we see the cover and the back. */
@@ -526,7 +546,7 @@ function stroll(a,now,mv){const k=now/1000+a.i*1.7,s=a.s.state,on=!mv&&a.to||{},
  /* a new act starts from where the last one left the body, not with a jump */const way=[mv,!!a.hop,joy,oops,ask,job,sit].join(),S3=a.last3||[up,sq,roll],Z3=a.slip=a.way===way||still?(a.slip||[0,0,0]).map(v=>v*.8):[S3[0]-up,S3[1]-sq,S3[2]-roll];a.way=way;up+=Z3[0];sq+=Z3[1];roll+=Z3[2];a.last3=[up,sq,roll];
  const e=a.pose||(a.pose=[0,.5,0,.5,0,0,0,0,0]),two=thing&&thing!=='cup'&&thing!=='zzz',to=[...A[0],...A[1],...L,lean,yaw,two?.2:0],q=still?1:.28;for(let i=0;i<9;i++)e[i]+=(to[i]-e[i])*q;
  a.arms.forEach((o,i)=>bend(o,i?e[2]:-e[0],e[i*2+1],e[8],a.join.arm.value.slice(i*3,i*3+3)));a.legs.forEach((o,i)=>{o.rotation.set(e[4+i],0,(i?.26:-.26)*f);o.position.y=.3+.13*f;o.position.z=.42*f;const l=a.join.leg.value;l[i*2].copy(o.position);l[i*2+1].set(0,-1,0).applyEuler(o.rotation)});
- if(!a.hop)a.g.position.y=f?on.sit||0:0;a.block.position.y=up;a.block.scale.set(1-sq*.6,1+sq,1-sq*.6).multiplyScalar(1-.045*f);a.block.rotation.set(e[6],e[7],roll);a.shade.visible=!f;a.shade.scale.setScalar(1-.45*Math.min(1,up));
+ if(!a.hop)a.g.position.y=f?on.sit||0:0;a.block.position.y=up;a.block.scale.set(1-sq*.6,1+sq,1-sq*.6).multiplyScalar(1-.045*f).multiply(V3(a.shape[0],a.shape[1],a.shape[0]));a.block.rotation.set(e[6],e[7],roll);a.shade.visible=!f;a.shade.scale.setScalar(1-.45*Math.min(1,up));
  const h=hold(a,thing);if(thing==='cup'){h.position.copy(reach(e[2],e[3],ARM+.02)).add(V3(-.02,.05,.16));h.rotation.x=-.5*Math.max(0,-1.15-e[2])}else if(thing==='zzz')h.children.forEach((o,i)=>{const u=(k*.35+i/3)%1;o.position.set(.35+.35*u+.06*sn(k*2+i*2),1.95+.95*u,.1);o.scale.setScalar(.2+.22*u);o.material.opacity=Math.min(1,4*u,3*(1-u))});else if(h){/* the leaf turns with the hand */if(thing==='folder'){h.position.set(0,.84,.86);h.rotation.x=0}else{h.position.set(0,1,.9);h.rotation.x=-.95}if(h.leaf){const u=t9<.8&&!still?ease(t9/.8):0;h.leaf.visible=u>0&&u<1;h.leaf.rotation.z=.3+(Math.PI-.6)*u}}
  /* a blink keeps the mouth; these three have no open eyes */if(!still&&!['yay','oops','shut'].includes(mood)&&(k%4.7<.13||k%14.1<.42&&k%14.1>.29))mood+='-';if(mood!==a.mood){a.mood=mood;a.face.map=faceMap(mood,a.id)}}
 function body(a){const old=a.g,g=new THREE.Group();a.m=mat(colorOf(a.id));plush(a,g);
@@ -758,7 +778,7 @@ function draw(){
  block('board',[st.board,Math.floor(st.now/60)],boardRows);if(page==='board'){const b=st.board||[],n=b.filter(e=>e.window).length,w=b.reduce((s,e)=>s+e.agents.filter(a=>a.state==='running').length,0);$('p_s').textContent=n?n+(n===1?' model':' models')+' open · '+(w?w+' working':'nobody working'):PAGES.board[2]}
  if(R)walls();
  hubDress();drawGarden();if(R&&st.garden.rev!==G.rev&&!G.drag&&!G.asking){G.asking=true;api('/api/garden').then(d=>{if(!d.error&&!G.drag)gardenSync(d)}).finally(()=>G.asking=false)}}
-const paint=()=>{for(const a of agents.values())if(a.m){a.m.color.set(colorOf(a.id));tint(a)}};
+const paint=()=>{for(const a of agents.values())if(a.m){tint(a);dress(a)}};
 /* the light follows the clock of this computer */
 const hourLight=()=>{const d=new Date(),h=d.getHours()+d.getMinutes()/60;return h>=6.5&&h<17?'Day':h>=5.5&&h<18.5?'Sunset':'Night'};
 let sky=hourLight();
@@ -794,6 +814,7 @@ function frame(now){requestAnimationFrame(frame);if(now-(frame.t||0)<30)return;i
  const f=focus;const tx=f?f.g.position.x:view.tx,tz=f?f.g.position.z:view.tz,k=1-Math.exp(-dt*4);frame.x=(frame.x??tx)+(tx-(frame.x??tx))*k;frame.z=(frame.z??tz)+(tz-(frame.z??tz))*k;
  const r=2.75*(f?Math.min(view.r,15):view.r)*Math.max(1,1.6/cam.aspect);frame.r=(frame.r??r)+(r-(frame.r??r))*k;cam.position.set(frame.x+frame.r*Math.cos(view.e)*Math.sin(view.a),frame.r*Math.sin(view.e),frame.z+frame.r*Math.cos(view.e)*Math.cos(view.a));cam.lookAt(frame.x,1,frame.z);
  const h=frame.r*.114;cam.top=h;cam.bottom=-h;cam.right=h*cam.aspect;cam.left=-cam.right;cam.updateProjectionMatrix();
+ /* a copy of the skin per pixel of hair is enough: 8 for the whole room, all of them close by */coats.value=level?8:Math.max(8,Math.min(COATS,Math.ceil(.065*H/h)));
  for(const a of agents.values())stroll(a,still?4e3:now,!!(a.path.length||a.hop));
  parcels=parcels.filter(o=>{o.k+=dt*.7;if(o.k>=1){scene.remove(o.p);return false}const b=o.b.g.position;o.p.position.set(o.a.x+(b.x-o.a.x)*o.k,1.6+4.2*Math.sin(Math.PI*o.k),o.a.z+(b.z-o.a.z)*o.k);o.p.rotation.y+=dt*3;return true});
  gate.color.set(!st.revit||!st.revit.length?'#8a938d':st.revit.some(i=>i.busy)?'#ee5a51':'#18a558');lamp.color.set(st.approvals.length||st.tasks.some(t=>['proposed','review','failed'].includes(t.status))?(still||Math.sin(now/200)>0?'#ff4a3d':'#ffb0a8'):'#ffd9a0');

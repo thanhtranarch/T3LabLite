@@ -382,6 +382,7 @@ def install_fakes():
         FilteredElementCollector=Collector, IFailuresPreprocessor=object,
         FailureProcessingResult=SimpleNamespace(Continue=0),
         FailureSeverity=SimpleNamespace(Warning=1, Error=2),
+        FailureResolutionType=SimpleNamespace(DeleteElements=1),
         SpatialElementBoundaryOptions=lambda: SimpleNamespace(
             SpatialElementBoundaryLocation=None),
         SpatialElementBoundaryLocation=SimpleNamespace(Finish='Finish', Center='Center'),

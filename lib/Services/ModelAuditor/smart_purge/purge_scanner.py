@@ -329,11 +329,11 @@ class FillPatternScanner(BasePurgeScanner):
 
 
 class TextTypeScanner(BasePurgeScanner):
-    """Text note types without a text note."""
+    """Text types no text note and no schedule uses."""
 
     def scan(self):
         return self.collect_unused(self.elements_of(TextNoteType),
-                                   usage.type_counts(self.doc, TextNote),
+                                   usage.text_types_in_use(self.doc),
                                    lambda t: {'type': 'Text Note Type'}, "text types")
 
 

@@ -446,7 +446,8 @@ def clone_drawing(doc, args):
         for r in targets:
             if r.view_ids or r.sheet_ids:
                 replace_plan[r.id] = dc.replaceable_ids(doc, doc.GetElement(make_eid(r.id)), specs,
-                                                        src.mark, settings, views_index)
+                                                        src.mark, settings, views_index,
+                                                        doc.GetElement(make_eid(src.id)))
     deletes = sum(len(ids) for plan in replace_plan.values() for _v, ids in plan)
     message, details, _ok = dc.confirm_text(mark_of(src), specs, len(targets), settings, deletes)
     out = {'source': mark_of(src), 'preset': preset, 'existing': settings.existing,
@@ -556,7 +557,8 @@ def export_bvbs(doc, args):
     sets, notes = rd.bar_sets(rows, True)          # shape-driven only, the window's default
     weights = {}
     items, _stopped = rd.read_sets(doc, sets, group, rd.assembly_maps(index, assemblies)[0],
-                                   _bvbs.load_weight_table(), weights)
+                                   _bvbs.load_weight_table(), weights,
+                                   one_file=not args.get('per_assembly'))
     flagged = bool(args.get('include_flagged'))
     take = [i for i in items if i.exportable and (i.selected or flagged)]
     held = [i for i in items if i.exportable and not i.selected and not flagged]

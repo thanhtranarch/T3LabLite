@@ -179,6 +179,26 @@ class ElementData(object):
         self.y = MILLIMETERS.from_feet(pos.Y)
         self.z = MILLIMETERS.from_feet(pos.Z)
         self._orig_mm = (self.x, self.y, self.z)
+        self._read_points(element)
+
+    def _read_points(self, element):
+        """The points odd / round look at: the insertion point, or both ends of a line.
+        The middle of a wall on the grid may well lie off it."""
+        self.has_point, points = False, []
+        try:
+            points = [element.Location.Point]
+            self.has_point = points[0] is not None
+        except Exception:
+            try:
+                curve = element.Location.Curve
+                points = [curve.GetEndPoint(0), curve.GetEndPoint(1)]
+            except Exception:
+                pass                        # a box centre: nobody placed it there
+        self._offsets = [tuple(MILLIMETERS.from_feet(v) - at for v, at in
+                               zip((p.X, p.Y, p.Z), self._orig_mm)) for p in points if p is not None]
+
+    def _odd(self, axis, value):
+        return any(is_odd(value + off[axis], self._odd_step) for off in self._offsets)
 
     def _get_type_name(self, element):
         try:
@@ -284,11 +304,11 @@ class ElementData(object):
 
     # Chữ đỏ = toạ độ không nằm trên bước odd (tròn mm / 1/8").
     @property
-    def odd_x_mm(self): return is_odd(self.x, self._odd_step)
+    def odd_x_mm(self): return self._odd(0, self.x)
     @property
-    def odd_y_mm(self): return is_odd(self.y, self._odd_step)
+    def odd_y_mm(self): return self._odd(1, self.y)
     @property
-    def odd_z_mm(self): return is_odd(self.z, self._odd_step)
+    def odd_z_mm(self): return self._odd(2, self.z)
 
     def is_edited(self):
         return self.dirty_x_mm or self.dirty_y_mm or self.dirty_z_mm
@@ -609,6 +629,8 @@ class LocationManagerHandler(IExternalEventHandler):
             return
 
         moved, failed = {}, []
+        locked = [item for item in changed if self._is_locked(doc, item)]
+        changed = [item for item in changed if item not in locked]
         try:
             with disposing(t.Tx(doc, "Move Elements")) as tx:
                 tx.Start()
@@ -638,7 +660,7 @@ class LocationManagerHandler(IExternalEventHandler):
 
         # Read every row back: joined walls and hosted elements move along.
         off = 0
-        changed_ids = set(item.id_val for item in changed)
+        changed_ids = set(item.id_val for item in changed + locked)
         for item in self.window.all_elements:
             try:
                 current = self._position_now(doc, item)
@@ -655,6 +677,8 @@ class LocationManagerHandler(IExternalEventHandler):
         if off:
             msg += (" {} did not reach the typed position (joined, hosted or constrained) "
                     "and stay yellow.".format(off))
+        if locked:
+            msg += " {} skipped: pinned or in a group.".format(len(locked))
         if failed:
             msg += " {} failed ({}).".format(len(failed), "; ".join(failed[:3]))
         self._invoke(lambda: self.window._on_applied(msg))
@@ -667,6 +691,14 @@ class LocationManagerHandler(IExternalEventHandler):
         if pos is None:
             raise RuntimeError("its position cannot be read")
         return pos
+
+    def _is_locked(self, doc, item):
+        """Pinned, or a member of a group: moving it alone breaks the group."""
+        element = doc.GetElement(item.elem_id)
+        if getattr(element, "Pinned", False):
+            return True
+        group = getattr(element, "GroupId", None)
+        return group is not None and self._t.eid_value(group) > 0
 
     @staticmethod
     def _has_host(doc, item):
@@ -1054,19 +1086,25 @@ class LocationManagerWindow(T3WPFWindow):
             rows = self.elem_datagrid.Items
 
         step = getattr(self, '_round_step_mm', 5.0)   # mm: 5 mm / 1/2"
-        count = 0
+        count = lines = 0
         for item in rows:
-            if hasattr(item, 'X'):
+            if not getattr(item, 'has_point', True):
+                lines += 1              # rounding its middle would move both ends off
+            elif hasattr(item, 'X'):
                 item.X = round(item.X / step) * step
                 item.Y = round(item.Y / step) * step
                 item.Z = round(item.Z / step) * step
                 count += 1
 
+        left = " {} without an insertion point (walls, beams, sketches) left as they are.".format(
+            lines) if lines else ""
         if count > 0:
             self._redraw_rows()
             self._set_status("Rounded {} element(s) to the nearest {}. "
-                             "Click Apply Changes to move them.".format(
-                                 count, step_text(self._unit, step)))
+                             "Click Apply Changes to move them.{}".format(
+                                 count, step_text(self._unit, step), left))
+        elif lines:
+            self._set_status("Nothing rounded.{}".format(left))
         else:
             self._set_status("No elements available to round.")
 

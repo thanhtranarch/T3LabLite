@@ -451,11 +451,21 @@ def _insert(doc, definition, binding, group_id):
 
 
 def _reinsert(doc, definition, binding):
+    """ReInsert that keeps the parameter's group and "values can vary by group
+    instance"; Revit resets the latter, which makes the values in groups equal."""
+    from Autodesk.Revit.DB import InstanceBinding
+    try:
+        varies = bool(definition.VariesAcrossGroups) and isinstance(binding, InstanceBinding)
+    except Exception:
+        varies = False                      # an external definition has no such setting
     try:
         group_id = definition.GetGroupTypeId()
-        return doc.ParameterBindings.ReInsert(definition, binding, group_id)
+        done = doc.ParameterBindings.ReInsert(definition, binding, group_id)
     except Exception:
-        return doc.ParameterBindings.ReInsert(definition, binding)
+        done = doc.ParameterBindings.ReInsert(definition, binding)
+    if done and varies and not definition.VariesAcrossGroups:
+        definition.SetAllowVaryBetweenGroups(doc, True)
+    return done
 
 
 def _add(doc, temp, action):

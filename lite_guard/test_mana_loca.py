@@ -247,6 +247,29 @@ class HandlerTests(unittest.TestCase):
         self.assertTrue(self.row(2).is_edited())
         self.assertAlmostEqual(self.row(2).X, 9 * FT)
 
+    def test_pinned_and_grouped_rows_are_skipped_and_counted(self):
+        self.wall.Pinned, self.door.GroupId = True, 77
+        self.row(1).X, self.row(2).X = 1 * FT, 9 * FT
+        self.assertIn('Moved 0 element(s). 2 skipped: pinned or in a group.',
+                      self.run_on(self.doc, 'ApplyChanges'))
+        self.assertEqual((self.x(1), self.x(2)), (0.0, 5.0))
+        self.assertTrue(self.row(1).is_edited())
+
+    def line(self, *ends):
+        element = Element(9, 0.0)
+        points = [XYZ(x / FT, 0.0, 0.0) for x in ends]
+        element.Location = NS(Curve=NS(
+            GetEndPoint=lambda i: points[i],
+            Evaluate=lambda at, normalized: XYZ(sum(ends) / 2.0 / FT, 0.0, 0.0)))
+        return S['ElementData'](element, self.doc, S['_T'])
+
+    def test_a_line_is_odd_by_its_ends_not_by_its_middle(self):
+        self.assertFalse(self.line(0.0, 3001.0).is_odd())      # middle 1500.5
+        row = self.line(0.4, 3000.6)                            # middle 1500.5 -> both ends off
+        self.assertTrue(row.is_odd())
+        self.assertFalse(row.has_point)
+        self.assertTrue(self.row(1).has_point)
+
     def test_clear_takes_only_the_red_away(self):
         mine = Overrides(color=Color(0, 0, 255), halftone=True)
         self.view.overrides = {1: Overrides(halftone=True), 2: mine}

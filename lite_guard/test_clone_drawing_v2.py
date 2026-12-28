@@ -13,6 +13,7 @@ import sys
 import tempfile
 import types
 import unittest
+import unittest.mock
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LIB_DIR = os.path.join(REPO, 'lib')
@@ -413,7 +414,58 @@ class TestReplaceable(unittest.TestCase):
         self.assertFalse(self.ok(dim))
         dim = self.make("Dimension", DimensionShape="Linear", References=[])
         self.assertTrue(self.ok(dim))
+        tag = self.make("IndependentTag", GetTaggedReferences=lambda: [types.SimpleNamespace(
+            ElementId=types.SimpleNamespace(Value=55, IntegerValue=55))])
+        with unittest.mock.patch.multiple(dc, _is_linked=lambda r: False,
+                                          _reference_is_whole_element=lambda r: True):
+            def kept(extra):
+                return not dc._is_replaceable(None, tag, dc.CloneSettings(), {1}, True, True, extra)
+            self.assertFalse(kept({56}))
+            self.assertTrue(kept({55}))                         # the source has no such member
         self.assertFalse(self.ok(dim, with_dims=False))         # "clone dimensions" off for the view
+
+
+class TestReplaceIsAllOrNothing(unittest.TestCase):
+    """T0 deletes in its own transaction: a later failure must bring it back."""
+
+    def run_on(self, **result):
+        calls = []
+
+        class Group(object):
+            def __init__(self, doc, name):
+                pass
+
+            def Start(self):
+                calls.append("start")
+
+            def Assimilate(self):
+                calls.append("keep")
+
+            def RollBack(self):
+                calls.append("undo")
+
+            HasStarted = lambda self: True
+            HasEnded = lambda self: len(calls) > 1
+            Dispose = lambda self: None
+        db = types.ModuleType("Autodesk.Revit.DB")
+        db.TransactionGroup = Group
+        stubs = {"Autodesk": types.ModuleType("Autodesk"),
+                 "Autodesk.Revit": types.ModuleType("Autodesk.Revit"), "Autodesk.Revit.DB": db}
+        outcome = dc.TargetOutcome(7, u"C-02")
+        for name, value in result.items():
+            setattr(outcome, name, value)
+        with unittest.mock.patch.dict(sys.modules, stubs):
+            return dc.replace_on_target(None, lambda: outcome), calls
+
+    def test_a_failed_layer_after_a_delete_leaves_the_target_as_it_was(self):
+        out, calls = self.run_on(deleted=5, copied=3, views_created=1, incomplete=u"tags - boom")
+        self.assertEqual(calls, ["start", "undo"])
+        self.assertEqual((out.status, out.detail), (dc.STATUS_FAILED, u"left as it was: tags - boom"))
+        self.assertEqual((out.deleted, out.copied, out.views_created), (0, 0, 0))
+
+    def test_everything_put_back_or_nothing_deleted_is_kept(self):
+        self.assertEqual(self.run_on(deleted=5)[1], ["start", "keep"])
+        self.assertEqual(self.run_on(incomplete=u"tags - boom")[1], ["start", "keep"])
 
 
 class TestCopyTransform(unittest.TestCase):

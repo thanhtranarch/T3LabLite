@@ -37,6 +37,19 @@ def type_counts(doc, cls):
     return counts
 
 
+def text_types_in_use(doc):
+    """Ids of the text types a text note or a schedule (title, headers, body) uses."""
+    from Autodesk.Revit.DB import TextNote, ViewSchedule
+    used = set(type_counts(doc, TextNote))
+    for schedule in _collect(doc, ViewSchedule):
+        for prop in ('TitleTextTypeId', 'HeaderTextTypeId', 'BodyTextTypeId'):
+            try:
+                _add(used, getattr(schedule, prop))
+            except Exception:
+                pass                        # some system schedules have no text style
+    return used
+
+
 def template_views(doc):
     """{view template id: [views, then view types (ViewFamilyType) that use it]}.
 

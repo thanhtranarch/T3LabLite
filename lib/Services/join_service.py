@@ -30,6 +30,7 @@ try:
         IFailuresPreprocessor,
         FailureProcessingResult,
         FailureSeverity,
+        FailureResolutionType,
         Options,
         ViewDetailLevel,
         Solid,
@@ -42,6 +43,7 @@ try:
 except Exception:
     Transaction = TransactionStatus = FilteredElementCollector = BuiltInCategory = JoinGeometryUtils = None
     BoundingBoxIntersectsFilter = Outline = IFailuresPreprocessor = FailureProcessingResult = FailureSeverity = None
+    FailureResolutionType = None
     Options = ViewDetailLevel = Solid = GeometryInstance = GeometryElement = None
     BooleanOperationsUtils = BooleanOperationsType = SolidUtils = None
 
@@ -90,6 +92,8 @@ DEFAULT_RULES = [
 
 from Snippets._compat import clr_namespace   # per-load .NET type name (CLAUDE.md rule 5)
 class JoinFailuresPreprocessor(IFailuresPreprocessor):
+    """Drops warnings and takes Revit's own fix for an error ("Unjoin Elements"), but
+    never the one that deletes elements: that error rolls the run back."""
     __namespace__ = clr_namespace('JoinServiceFailures')
 
     def PreprocessFailures(self, failuresAccessor):
@@ -100,6 +104,8 @@ class JoinFailuresPreprocessor(IFailuresPreprocessor):
                 failuresAccessor.DeleteWarning(f)
             elif sev == FailureSeverity.Error and f.HasResolutions():
                 try:
+                    if f.GetCurrentResolutionType() == FailureResolutionType.DeleteElements:
+                        continue
                     failuresAccessor.ResolveFailure(f)
                     resolved = True
                 except Exception:

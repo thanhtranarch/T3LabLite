@@ -529,7 +529,7 @@ class CloneDrawingDialog(T3WPFWindow):
                 element = self.doc.GetElement(make_eid(row.assembly_id))
                 plan[row.assembly_id] = dc.replaceable_ids(
                     self.doc, element, self._src_specs, self._source.mark, settings,
-                    self._views_index)
+                    self._views_index, self.doc.GetElement(make_eid(self._source.id)))
             except Exception:
                 plan[row.assembly_id] = []
         return plan

@@ -331,11 +331,18 @@ def legs_needed(rows):
     return ids
 
 
+def _first_bend_positive(chain):
+    first = next((angle for _length, angle in chain if angle), 0)
+    return tuple((length, -angle) for length, angle in chain) if first < 0 else chain
+
+
 def canonical_legs(legs):
     """Leg chain as a hashable key that ignores the direction the bar was drawn.
 
     ``legs`` is ``[(length_mm, angle_deg_after)]``; lengths are rounded to 1 mm,
-    angles to 1 degree, and the smaller of the chain and its reverse is kept.
+    angles to 1 degree, and the smaller of the chain and its reverse is kept. The
+    first bend is always positive (as ``centerline_to_legs`` gives it): the sign only
+    says from which side the bar is seen.
     """
     forward = tuple((int(round(length)), int(round(angle))) for length, angle in legs)
     count = len(forward)
@@ -346,7 +353,7 @@ def canonical_legs(legs):
     rev_lengths = lengths[::-1]
     rev_angles = [-angles[count - 2 - i] for i in range(count - 1)] + [0]
     backward = tuple(zip(rev_lengths, rev_angles))
-    return min(forward, backward)
+    return min(_first_bend_positive(forward), _first_bend_positive(backward))
 
 
 def check_duplicates(rows, legs_of=None, marks=None):

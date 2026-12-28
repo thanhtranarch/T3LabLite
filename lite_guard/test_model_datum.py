@@ -6,6 +6,7 @@ The shipped code runs on fake Revit geometry.
 Run: python3 lite_guard/test_model_datum.py
 """
 import ast
+import io
 import os
 import sys
 import types
@@ -303,6 +304,28 @@ class PropertyLine(unittest.TestCase):
         _, kind, made = self.draw(category='Detail Lines', view='Section')
         self.assertEqual(made[0][0], 'model')
         self.assertTrue(kind.startswith('model lines ('), kind)
+
+
+class TilePreview(unittest.TestCase):
+    """The preview tiles are real Generic Models: the user is told before they are drawn."""
+
+    def test_asks_with_the_count_and_cancel_draws_nothing(self):
+        path = os.path.join(LIB, 'GUI', 'TileLayoutDialog.py')
+        with io.open(path, encoding='utf-8-sig') as f:
+            window = [n for n in ast.parse(f.read()).body
+                      if getattr(n, 'name', None) == 'TileLayoutWindow'][0]
+        fn = [n for n in window.body if getattr(n, 'name', None) == '_apply_selection']
+        asked = []
+        ns = {'PREVIEW_DS_NAME': 'T3Lab TileLayout Preview',
+              'confirm': lambda text, **k: asked.append((text, k['details']))}
+        exec(compile(ast.Module(body=fn, type_ignores=[]), path, 'exec'), ns)
+        piece = lambda kind, n: types.SimpleNamespace(piece_type=kind, fragments=[0] * n)
+        option = types.SimpleNamespace(option_id=1, pieces=[piece('full', 1), piece('cut', 2),
+                                                            piece('waste', 1)])
+        floor = types.SimpleNamespace(chosen_option_id=1, options=[option])
+        ns['_apply_selection'](types.SimpleNamespace(_floors=[floor]))      # Cancel: no progress
+        self.assertIn('3 tile part(s) for 1 floor(s) as Generic Models', asked[0][0])
+        self.assertIn('Comments = "T3Lab TileLayout Preview"', asked[0][1])
 
 
 class TileHoles(unittest.TestCase):

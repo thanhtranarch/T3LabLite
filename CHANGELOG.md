@@ -19,6 +19,24 @@ Releasing a new version:
 
 ## [Unreleased]
 
+## [2.21.1] - 2026-12-28
+
+### Fixed
+- **BatchOut PDF:** a sheet with its own size (850 x 600) is no longer forced on A1.
+- **Wall Cut Profile:** a second run skips crossings that already have an opening.
+- **Mana Schedules:** `05` changed to `5` in a text field is now seen as a change.
+- **Undo:** Create Room Plan, Mana Views and Mana Schedules updates are one Ctrl+Z.
+- **Rebar check:** the same bar drawn from its other side is no longer a different shape.
+
+### Changed
+- **Mana Contains:** opens faster on large models and has a progress bar with Stop.
+- **Wall Cut Profile:** faster on many walls, with a progress bar and Stop.
+- **IFC-SG:** the parameter check is faster on large models.
+- **Tile Layout:** asks before it draws the preview tiles, which are real Generic Models.
+
+### Removed
+- **BatchOut DWG:** the "Export views on sheets" box, which did nothing. The external references box covers views and links.
+
 ## [2.21.0] - 2026-12-28
 
 ### Fixed

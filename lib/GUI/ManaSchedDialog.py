@@ -50,6 +50,7 @@ from GUI.WPF_Base import T3WPFWindow
 from Services.workset_naming import natural_sort_key
 from GUI import T3Dialog
 from Snippets._compat import eid_value, make_eid, short_error
+from core.mana_views import OneUndo
 from Snippets import xlsx_table as xt
 from Snippets import excel_table_revit as etr
 from Snippets import gsheet_source as gs
@@ -356,18 +357,28 @@ class ManaSchedWindow(T3WPFWindow):
 
     def _run_updates(self, rows, path_override=None):
         done, problems = 0, []
-        for row in rows:
-            view = self._view_of(row)
-            if view is None:
-                problems.append("'{}': the view no longer exists.".format(row.name))
-                continue
-            try:
-                new_view, warnings = etr.update_table(self._doc, view, row.info, path_override)
-                self._mark_current(new_view)
-                problems.extend(warnings)
-                done += 1
-            except etr.TableError as ex:
-                problems.append("'{}': {}".format(row.name, ex))
+        self.begin_progress(len(rows), disable=[self.Content])
+        try:
+            with OneUndo(self._doc, "Update Excel tables") as undo:
+                for i, row in enumerate(rows):
+                    self._status("Updating table {} of {}...".format(i + 1, len(rows)))
+                    self.step_progress(i)
+                    view = self._view_of(row)
+                    if view is None:
+                        problems.append("'{}': the view no longer exists.".format(row.name))
+                        continue
+                    try:
+                        new_view, warnings = etr.update_table(
+                            self._doc, view, row.info, path_override)
+                    except etr.TableError as ex:
+                        problems.append("'{}': {}".format(row.name, ex))
+                        continue
+                    undo.written = True
+                    self._mark_current(new_view)
+                    problems.extend(warnings)
+                    done += 1
+        finally:
+            self.end_progress()
         self._load_tables(recheck=False)
         self._status("Updated {} of {} table(s).".format(done, len(rows)))
         if problems:

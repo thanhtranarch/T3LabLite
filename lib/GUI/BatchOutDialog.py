@@ -573,7 +573,6 @@ class ExportProfile(object):
 
         self.DWGVersion = "AutoCAD 2013"
         self.CADExportSetup = "Use setup from file"
-        self.CADExportViewsOnSheets = False
         self.CADExportLinksAsExternal = False
         # Colors / line weights / linetype scale as the Revit view shows them
         self.CADMatchRevitDisplay = True
@@ -624,7 +623,6 @@ class ExportProfile(object):
             'ImageSettings': self.ImageSettings,
             'DWGVersion': self.DWGVersion,
             'CADExportSetup': self.CADExportSetup,
-            'CADExportViewsOnSheets': self.CADExportViewsOnSheets,
             'CADExportLinksAsExternal': self.CADExportLinksAsExternal,
             'CADMatchRevitDisplay': self.CADMatchRevitDisplay,
             'CADSkipImageReferences': self.CADSkipImageReferences,
@@ -1075,7 +1073,6 @@ class ExportManagerWindow(T3WPFWindow):
             profile.DWGVersion = self.dwg_version.SelectedItem.Content
         if self.cad_export_setup.SelectedItem:
             profile.CADExportSetup = self.cad_export_setup.SelectedItem.Content
-        profile.CADExportViewsOnSheets = self.cad_export_views_on_sheets.IsChecked if self.cad_export_views_on_sheets.IsChecked is not None else False
         profile.CADExportLinksAsExternal = self.cad_export_links_as_external.IsChecked if self.cad_export_links_as_external.IsChecked is not None else False
         profile.CADMatchRevitDisplay = bool(self.cad_match_revit_display.IsChecked)
         profile.CADSkipImageReferences = bool(self.cad_skip_image_references.IsChecked)
@@ -1155,7 +1152,6 @@ class ExportManagerWindow(T3WPFWindow):
 
             self._select_cad_setup(profile.CADExportSetup)
 
-            self.cad_export_views_on_sheets.IsChecked = profile.CADExportViewsOnSheets
             self.cad_export_links_as_external.IsChecked = profile.CADExportLinksAsExternal
             self.cad_match_revit_display.IsChecked = bool(profile.CADMatchRevitDisplay)
             self.cad_skip_image_references.IsChecked = bool(profile.CADSkipImageReferences)
@@ -1254,16 +1250,14 @@ class ExportManagerWindow(T3WPFWindow):
             self._titleblock_size_cache = {}
             self._titleblock_cache_loaded = True
 
-    def _detect_paper_size_from_dimensions(self, width_mm, height_mm):
-        """(size_name, orientation) from dimensions, ±10 mm; common sizes first."""
+    def _detect_paper_size_from_dimensions(self, width_mm, height_mm, tolerance=10):
+        """(size_name, orientation) from dimensions, ± tolerance mm; common sizes first."""
         # Normalize to landscape
         if width_mm > height_mm:
             orientation = "Landscape"
         else:
             orientation = "Portrait"
             width_mm, height_mm = height_mm, width_mm
-
-        tolerance = 10  # mm
 
         priority_sizes = ["A3", "A1", "A2", "A0", "A4", "ARCH D", "ARCH E", "ANSI D", "ANSI E"]
 
@@ -1323,6 +1317,16 @@ class ExportManagerWindow(T3WPFWindow):
             return DB.ExportPaperFormat.ARCH_E
         
         return DB.ExportPaperFormat.Default
+
+    def get_sheet_export_paper(self, sheet):
+        """(paper, orientation) to export on: a standard paper only when the title block
+        has that size to the millimetre. 850 x 600 shows as A1 but exports at its own size
+        (forced on A1 it was scaled, or cut at 100 %)."""
+        paper, orientation = self.get_sheet_paper_size_and_orientation(sheet)
+        size = self._titleblock_size_cache.get(eid_value(sheet.Id))
+        if size is not None:
+            paper = self._detect_paper_size_from_dimensions(size[0], size[1], 1)[0]
+        return paper, orientation
 
     def get_sheet_paper_size_and_orientation(self, sheet):
         """(paper_size, orientation) from the cached Title Block dimensions."""
@@ -3748,17 +3752,7 @@ class ExportManagerWindow(T3WPFWindow):
             else:
                 dwg_options.FileVersion = ACADVersion.R2007
 
-            # ExportingAreas availability varies by version
-            export_views_on_sheets = self.cad_export_views_on_sheets.IsChecked
-            try:
-                if hasattr(dwg_options, 'ExportingAreas') and hasattr(DB, 'ExportingAreas'):
-                    if export_views_on_sheets:
-                        dwg_options.ExportingAreas = DB.ExportingAreas.ExportViewsOnSheets
-                    else:
-                        dwg_options.ExportingAreas = DB.ExportingAreas.DontExportViewsOnSheets
-            except Exception as ex:
-                logger.debug("ExportingAreas not supported in Revit {}: {}".format(REVIT_VERSION, ex))
-
+            # Views on sheets and links are one switch in Revit: xref files or one merged DWG.
             export_links_as_external = self.cad_export_links_as_external.IsChecked
             try:
                 if hasattr(dwg_options, 'MergedViews'):
@@ -4154,7 +4148,7 @@ class ExportManagerWindow(T3WPFWindow):
                 sheet_orientation = None
                 
                 if (is_auto or manual_size == "Use Sheet Size") and hasattr(item, 'Sheet'):
-                    detected_size, detected_orientation = self.get_sheet_paper_size_and_orientation(item.Sheet)
+                    detected_size, detected_orientation = self.get_sheet_export_paper(item.Sheet)
                     sheet_size = detected_size
                     sheet_orientation = detected_orientation
                 else:
@@ -4587,12 +4581,16 @@ class ExportManagerWindow(T3WPFWindow):
             os.rename(target, expected_file)
         return expected_file
 
-    def _pdf24_paper_for(self, item):
-        """(paper size, orientation) for one item, same rules as the Revit engine."""
+    def _pdf_paper_for(self, item):
+        """(paper, orientation) of one item for Revit's own PDF export."""
+        return self._pdf24_paper_for(item, self.get_sheet_export_paper)
+
+    def _pdf24_paper_for(self, item, of_sheet=None):
+        """(paper size, orientation) for one item; a printer needs a paper it knows."""
         is_auto = self.pdf_auto_detect_size.IsChecked
         manual = self.pdf_paper_size.SelectedItem.Content if self.pdf_paper_size.SelectedItem else "Use Sheet Size"
         if (is_auto or manual == "Use Sheet Size") and hasattr(item, 'Sheet'):
-            return self.get_sheet_paper_size_and_orientation(item.Sheet)
+            return (of_sheet or self.get_sheet_paper_size_and_orientation)(item.Sheet)
         return manual, ("Landscape" if self.pdf_landscape.IsChecked else "Portrait")
 
     def _pdf24_page_setup(self, pm, size, orientation, print_file=None):

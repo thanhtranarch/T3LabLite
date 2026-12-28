@@ -532,21 +532,19 @@ class ParamChecker:
     @staticmethod
     def _own_param_has_value(element, param_name):
         """True / False, or None when the element has no such parameter."""
-        for p in element.Parameters:
-            if p.Definition.Name == param_name:
-                if not p.HasValue:
-                    return False
-                if p.StorageType == StorageType.String:
-                    val = p.AsString()
-                    return val is not None and val.strip() != ""
-                elif p.StorageType == StorageType.Integer:
-                    return True
-                elif p.StorageType == StorageType.Double:
-                    return True
-                elif p.StorageType == StorageType.ElementId:
-                    return p.AsElementId() != ElementId.InvalidElementId
-                return True
-        return None
+        # By name in one call: walking element.Parameters for every required
+        # parameter took minutes on a large model.
+        p = element.LookupParameter(param_name)
+        if p is None:
+            return None
+        if not p.HasValue:
+            return False
+        if p.StorageType == StorageType.String:
+            val = p.AsString()
+            return val is not None and val.strip() != ""
+        if p.StorageType == StorageType.ElementId:
+            return p.AsElementId() != ElementId.InvalidElementId
+        return True
 
     def run_check(self, config, progress_callback=None, cancel_check=None):
         results = []

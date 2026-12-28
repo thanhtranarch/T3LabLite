@@ -219,7 +219,9 @@ class RevitLinkInstance(El):
         return self.ldoc
 
     def GetTotalTransform(self):
-        return SimpleNamespace(OfPoint=lambda p: p + self.shift, OfVector=lambda v: v)
+        return SimpleNamespace(OfPoint=lambda p: p + self.shift, OfVector=lambda v: v,
+                               Inverse=SimpleNamespace(OfPoint=lambda p: p + XYZ(
+                                   -self.shift.X, -self.shift.Y, -self.shift.Z)))
 
 
 class Room(El):
@@ -393,7 +395,7 @@ def install_fakes():
         Line=SimpleNamespace(CreateBound=lambda a, b: (a, b)),
         HostObjectUtils=SimpleNamespace(GetSideFaces=lambda w, s: None),
         ShellLayerType=SimpleNamespace(Exterior=0, Interior=1),
-        JoinGeometryUtils=None, BoundingBoxIntersectsFilter=None, Outline=None, Options=None,
+        Opening=type('Opening', (), {}), JoinGeometryUtils=None, BoundingBoxIntersectsFilter=None, Outline=None, Options=None,
         ViewDetailLevel=None, Solid=type('Solid', (), {}),
         GeometryInstance=type('GeometryInstance', (), {}),
         GeometryElement=type('GeometryElement', (), {}), BooleanOperationsUtils=None,
@@ -647,7 +649,8 @@ print('[wall cut geometry]')
 
 
 def straight(i, a, b, width=0.5, z=(0, 10)):
-    w = Wall(i, ((0, 0, z[0]), (1, 1, z[1])))
+    w = Wall(i, ((min(a[0], b[0]), min(a[1], b[1]), z[0]),
+                 (max(a[0], b[0]), max(a[1], b[1]), z[1])))
     w.Location, w.Width = Run(a + (z[0],), b + (z[0],)), width
     return w
 
@@ -672,6 +675,39 @@ def hits_of(walls, *cutters):
 def near(got, want):
     return all(abs(a - b) < 1e-6 for a, b in zip(got, want))
 
+
+duct = duct_at((8, 0, 7), (8, 60, 7), 2.0, 1.0)
+seen = []
+check('scan: one step per wall, Stop gives None', WT.find_hits(
+    [straight(230, (0, 5), (20, 5)), straight(231, (0, 9), (20, 9))], [], 0.0,
+    lambda i: seen.append(i) or i < 1) is None and seen == [0, 1], seen)
+far, near_, fd = duct_at((800, 0, 7), (800, 60, 7)), duct_at((8, 0, 7), (8, 9, 7)), Doc()
+fd.add(far), fd.add(near_)
+wbox = straight(232, (0, 5), (20, 5))
+got = WT.collect_cutters([(fd, None)], [('x', Cat(BIC['OST_DuctCurves']))], WT.walls_box([wbox]))
+check('elements far from the walls are not read', [c['elem'] for c in got] == [near_], got)
+
+# A second run leaves crossings that are already cut alone.
+Opening = sys.modules['Autodesk.Revit.DB'].Opening
+hdoc, old = Doc(), Opening()
+old.BoundaryRect = [XYZ(7, 5, 6.5), XYZ(9, 5, 7.5)]
+hdoc.GetElement = lambda i: old
+wcut = straight(233, (0, 5), (20, 5))
+wcut.FindInserts = lambda *a: [1]
+hits = hits_of([wcut], duct)
+todo, cut, small = WT.split_cut(hdoc, hits)
+check('an opening on the crossing: skipped', (todo, len(cut), small) == ([], 1, 0), (cut, small))
+old.BoundaryRect = [XYZ(7.5, 5, 6.5), XYZ(8.5, 5, 7.5)]
+check('the duct outgrew its opening: skipped and counted', WT.split_cut(hdoc, hits)[2] == 1)
+old.BoundaryRect = [XYZ(12, 5, 6.5), XYZ(14, 5, 7.5)]
+check('an opening elsewhere in the wall: still cut', len(WT.split_cut(hdoc, hits)[0]) == 1)
+socket = SimpleNamespace(Category=SimpleNamespace(Id=SimpleNamespace(Value=-1)), Symbol=SimpleNamespace(
+    Family=SimpleNamespace(Id=SimpleNamespace(Value=5), Name='Socket')),
+    get_BoundingBox=lambda v: Box((7, 4, 6), (9, 6, 8)))
+hdoc.GetElement = lambda i: socket
+check('a socket on the wall is no opening', len(WT.split_cut(hdoc, hits)[0]) == 1)
+socket.Symbol.Family.Name = 'Round Sleeve'
+check('a sleeve is one', len(WT.split_cut(hdoc, hits)[1]) == 1)
 
 three = [straight(200 + i, (0, y), (20, y)) for i, y in enumerate((5, 20, 55))]
 got = hits_of(three, duct_at((8, 0, 7), (8, 60, 7), 2.0, 1.0))

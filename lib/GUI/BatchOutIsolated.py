@@ -58,7 +58,7 @@ def build_items(window, items, formats):
                    'kind': 'sheet' if hasattr(item, 'Sheet') else 'view',
                    'format': ext[1:], 'stem': stem, 'has_viewports': None}
             if fmt == "PDF":
-                paper, orientation = window._pdf24_paper_for(item)
+                paper, orientation = window._pdf_paper_for(item)
                 row.update(paper=None if paper == "Use Sheet Size" else paper,
                            orientation=orientation,
                            zoom='fit' if window.pdf_fit_to_page.IsChecked else 100,
@@ -76,7 +76,6 @@ def cad_settings(window):
     return {'export_setup': str(tag.Name) if tag else None,
             'dwg_version': str(version.Content) if version is not None else '',
             'match_display': bool(window.cad_match_revit_display.IsChecked),
-            'views_on_sheets': bool(window.cad_export_views_on_sheets.IsChecked),
             'links_external': bool(window.cad_export_links_as_external.IsChecked),
             'skip_images': bool(window.cad_skip_image_references.IsChecked)}
 

@@ -193,7 +193,12 @@ def rename_template(doc, template, new_name):
 
 
 def duplicate_views(doc, elements):
-    """One transaction per element: rejected copies leave no orphan views."""
+    """One transaction per element (rejected copies leave no orphan views), one undo step."""
+    with OneUndo(doc, "Duplicate views") as undo:
+        return _duplicate_each(doc, elements, undo)
+
+
+def _duplicate_each(doc, elements, undo):
     succeeded = failed = 0
     names = {fold(v.Name) for v in DB.FilteredElementCollector(doc).OfClass(DB.View)}
     for element in elements:
@@ -210,8 +215,12 @@ def duplicate_views(doc, elements):
                 new_view = doc.GetElement(element.Duplicate(option))
                 new_view.Name = name
             _write(doc, "Duplicate view", duplicate)
+            undo.written = True
             names.add(fold(name))
             succeeded += 1
+        except PendingCommit:
+            undo.pending = True
+            raise
         except Exception:
             failed += 1
     return succeeded, failed
@@ -246,7 +255,12 @@ def delete_impact(doc, elements):
 
 def delete_views(doc, elements):
     """Delete views or templates one by one: (number deleted, ["name: reason"]).
-    A dependent view that went with its parent counts as deleted."""
+    A dependent view that went with its parent counts as deleted. One undo step."""
+    with OneUndo(doc, "Delete views") as undo:
+        return _delete_each(doc, elements, undo)
+
+
+def _delete_each(doc, elements, undo):
     succeeded, failed = 0, []
     # Read before the first delete: a deleted element cannot be read any more.
     targets = [(element.Id, element.Name, element.IsTemplate) for element in elements]
@@ -263,10 +277,14 @@ def delete_views(doc, elements):
                 if users:
                     raise ValueError("in use by {} view(s) or view type(s)".format(len(users)))
             deleted = _write(doc, "Delete view", lambda: list(doc.Delete(element_id) or ()))
+            undo.written = True
             gone.update(eid_value(key) for key in deleted)
             if not is_template:
                 used = None                 # that view may have been a template's last user
             succeeded += 1
+        except PendingCommit:
+            undo.pending = True
+            raise
         except Exception as ex:
             failed.append("{}: {}".format(name, short_error(ex)))
     return succeeded, failed

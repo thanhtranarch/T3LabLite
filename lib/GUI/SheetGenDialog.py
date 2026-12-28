@@ -71,6 +71,7 @@ from Services.workset_naming import natural_sort_key
 # in a metric project, inches in an imperial one). Read per window.
 from Snippets._units import project_length_unit, paper_unit, MILLIMETERS
 from Snippets._compat import short_error
+from core.mana_views import OneUndo
 from Snippets import sheetgen as sg     # the Revit side, shared with generate_room_views
 
 # ╦  ╦╔═╗╦═╗╦╔═╗╔╗ ╦  ╔═╗╔═╗
@@ -900,47 +901,56 @@ class CreateRoomPlanWindow(T3WPFWindow):
 
         room_results = []
         self.begin_progress(len(selected_rooms), disable=[sender])
-        for _sg_idx, room_item in enumerate(selected_rooms):
-            if not self.step_progress(_sg_idx, "Processing room {}/{}...".format(_sg_idx + 1, len(selected_rooms))):
-                break
-            result = gen.create_room(room_item)
-            if result is not None:
-                room_results.append(result)
-        created_count = gen.created
-        error_count = gen.errors
         layout_problems = []
-
-        # ── Sheet Layout ────────────────────────────────
+        layout_errors = 0
         sheets_created = 0
         self._generated_sheets = []
         self.cmb_generated_sheets.Items.Clear()
         self.cmb_generated_sheets.IsEnabled = False
         self.btn_open_sheet.IsEnabled = False
-        if do_layout and room_results and not self.is_cancelled:
-            combined = bool(self.rdo_layout_combined.IsChecked)
-            for layout_index, result in enumerate(room_results):
-                if not self.step_progress(layout_index, "Laying out room {}/{}...".format(layout_index + 1, len(room_results))):
-                    break
-                try:
-                    sheets = self._layout_views_on_sheets(result, tb_id, combined)
-                    sheets_created += len(sheets)
-                    self._generated_sheets.extend(sheets)
-                except Exception as ex:
-                    error_count += 1
-                    layout_problems.append("Sheet for room {}: {}".format(
-                        result['room_item'].Number, short_error(ex)))
-                    logger.error("Sheet layout error for {}: {}".format(
-                        result['room_item'].Name, ex))
+        # Every room, view and sheet of this click is one undo step.
+        with OneUndo(doc, "Create Room Plans") as undo:
+            try:
+                for _sg_idx, room_item in enumerate(selected_rooms):
+                    if not self.step_progress(_sg_idx, "Processing room {}/{}...".format(_sg_idx + 1, len(selected_rooms))):
+                        break
+                    result = gen.create_room(room_item)
+                    if result is not None:
+                        room_results.append(result)
 
-            if self._generated_sheets:
-                self.cmb_generated_sheets.Items.Clear()
-                for sh in self._generated_sheets:
-                    sheet_num = sh.get_Parameter(DB.BuiltInParameter.SHEET_NUMBER)
-                    num_str = sheet_num.AsString() if sheet_num else "???"
-                    self.cmb_generated_sheets.Items.Add("{} - {}".format(num_str, sh.Name))
-                self.cmb_generated_sheets.SelectedIndex = 0
-                self.cmb_generated_sheets.IsEnabled = True
-                self.btn_open_sheet.IsEnabled = True
+                # ── Sheet Layout ──
+                if do_layout and room_results and not self.is_cancelled:
+                    combined = bool(self.rdo_layout_combined.IsChecked)
+                    for layout_index, result in enumerate(room_results):
+                        if not self.step_progress(layout_index, "Laying out room {}/{}...".format(layout_index + 1, len(room_results))):
+                            break
+                        try:
+                            sheets = self._layout_views_on_sheets(result, tb_id, combined)
+                            sheets_created += len(sheets)
+                            self._generated_sheets.extend(sheets)
+                        except Exception as ex:
+                            layout_errors += 1
+                            layout_problems.append("Sheet for room {}: {}".format(
+                                result['room_item'].Number, short_error(ex)))
+                            logger.error("Sheet layout error for {}: {}".format(
+                                result['room_item'].Name, ex))
+            except sg.SheetGenPending:
+                undo.pending = True
+                raise
+            finally:
+                undo.written = gen.created > 0 or sheets_created > 0
+        created_count = gen.created
+        error_count = gen.errors + layout_errors
+
+        if self._generated_sheets:
+            self.cmb_generated_sheets.Items.Clear()
+            for sh in self._generated_sheets:
+                sheet_num = sh.get_Parameter(DB.BuiltInParameter.SHEET_NUMBER)
+                num_str = sheet_num.AsString() if sheet_num else "???"
+                self.cmb_generated_sheets.Items.Add("{} - {}".format(num_str, sh.Name))
+            self.cmb_generated_sheets.SelectedIndex = 0
+            self.cmb_generated_sheets.IsEnabled = True
+            self.btn_open_sheet.IsEnabled = True
 
         # ── Result ─────────────────────────────────────
         if self.is_cancelled:

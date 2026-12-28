@@ -189,9 +189,11 @@ class IfcSg(unittest.TestCase):
         ns = cut('GUI/IFCSGDialog.py', '_check_param_has_value', '_own_param_has_value',
                  _eid_int=eid_int, ElementId=NS(InvalidElementId=eid(-1)),
                  StorageType=NS(String='s', Integer='i', Double='d', ElementId='e'))
-        door = NS(Parameters=[param('Mark', '')], GetTypeId=lambda: eid(9))
+        def element(p, **more):
+            return NS(LookupParameter=lambda name: p if p.Definition.Name == name else None, **more)
+        door = element(param('Mark', ''), GetTypeId=lambda: eid(9))
         me = NS(_type_values={}, _own_param_has_value=ns['_own_param_has_value'],
-                doc=NS(GetElement=lambda i: NS(Parameters=[param('FireRating', '2h')])))
+                doc=NS(GetElement=lambda i: element(param('FireRating', '2h'))))
         self.assertEqual([ns['_check_param_has_value'](me, door, n)
                           for n in ('FireRating', 'Mark', 'Agency')], [True, False, False])
 
@@ -236,10 +238,9 @@ class ManaContains(unittest.TestCase):
         self.assertFalse(ns['in_area_2d']((5, 5), [outer, hole]))
 
     def test_an_area_only_holds_its_own_storey(self):
-        ns = cut(self.P, 'on_area_level', get_elem_level_id=lambda e: e.level,
-                 get_elem_bbox=lambda e: e.box)
-        here, above = NS(level=1), NS(level=2)
-        no_level = NS(level=None, box=NS(Min=V(0, 0, 20), Max=V(0, 0, 21)))
+        ns = cut(self.P, 'on_area_level')
+        here, above = NS(level_id=1), NS(level_id=2)
+        no_level = NS(level_id=None, bbox=NS(Min=V(0, 0, 20), Max=V(0, 0, 21)))
         storey = (1, 0.0, 10.0)
         self.assertEqual([ns['on_area_level'](e, storey) for e in (here, above, no_level)],
                          [True, False, False])
@@ -272,10 +273,47 @@ class ManaContains(unittest.TestCase):
         self.assertEqual(ns['get_boundary_elements'](NS()), {7})    # not the slab overhead
 
     def test_a_door_is_in_both_rooms_it_opens_to(self):
-        fn = cut(self.P, 'opens_to_room', _eid_int=eid_int)['opens_to_room']
-        door = NS(FromRoom=NS(Id=eid(1)), ToRoom=None)
-        self.assertTrue(fn(door, NS(Id=eid(1))))
-        self.assertFalse(fn(door, NS(Id=eid(2))))
+        fn = cut(self.P, 'rooms_served', _eid_int=eid_int)['rooms_served']
+        self.assertEqual(fn(NS(FromRoom=NS(Id=eid(1)), ToRoom=None)), {1})
+        self.assertEqual(fn(NS()), set())
+
+    def probe_scope(self):
+        """Probe and the checks, from source (decorators kept), counting the slow reads."""
+        names = {'flat_box', 'near_box', 'Probe', 'LazyGeometry', 'check_element_in_room',
+                 'check_element_in_space', 'check_element_in_spatial'}
+        with io.open(os.path.join(LIB, self.P), encoding='utf-8-sig') as f:
+            body = [n for n in ast.parse(f.read()).body if getattr(n, 'name', None) in names]
+        self.assertEqual(len(body), len(names))
+        reads = []
+
+        def count(name, value):
+            return lambda *a: reads.append(name) or value(*a)
+        ns = dict(ROOMS='r', SPACES='s', AREAS='a', ZONES='z', MASSES='m', SCOPEBOXES='b',
+                  _eid_int=eid_int, rooms_served=lambda e: set(),
+                  get_check_points_3d=count('points', lambda e: [e.at]),
+                  get_elem_bbox=lambda e: e.box,
+                  get_boundary_elements=count('boundary', lambda e: {7}),
+                  in_room=count('in_room', lambda room, p: p.X < 10))
+        exec(compile(ast.Module(body=body, type_ignores=[]), self.P, 'exec'), ns)
+        return ns, reads
+
+    def test_boundaries_are_read_once_and_only_for_ticked_rooms(self):
+        ns, reads = self.probe_scope()
+
+        class Item(ns['LazyGeometry']):
+            def __init__(self, i, x):
+                self.spatial_type, self.element_id = 'r', i
+                self.element = NS(box=NS(Min=V(x, 0, 0), Max=V(x + 10, 10, 10)))
+        rooms = [Item(1, 0), Item(2, 500), Item(3, 900)]
+        self.assertEqual(reads, [])                          # opening the window reads nothing
+        chair = ns['Probe'](NS(Id=eid(5), at=V(5, 5, 1)))
+        wall = ns['Probe'](NS(Id=eid(7), at=V(-50, 0, 0)))
+        inside = ns['check_element_in_spatial']
+        self.assertEqual([[inside(p, r) for r in rooms[:2]] for p in (chair, wall)],
+                         [[True, False], [True, True]])      # 7 bounds the rooms
+        self.assertEqual(reads.count('boundary'), 2)
+        self.assertEqual(reads.count('points'), 1)           # one read per element, not per room
+        self.assertEqual(reads.count('in_room'), 1)          # the far room was ruled out by its box
 
     def test_mass_box_is_in_model_coordinates(self):
         box = NS(Min=V(-1, -1, -1), Max=V(1, 1, 1),

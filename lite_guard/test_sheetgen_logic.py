@@ -66,6 +66,16 @@ class FakeTransaction:
         self.options = options
 
 
+def one_undo(group):
+    """core.mana_views.OneUndo from source, on a fake TransactionGroup."""
+    path = PATH.parent.parent / 'core' / 'mana_views.py'
+    body = [n for n in ast.parse(path.read_text(encoding='utf-8')).body
+            if getattr(n, 'name', None) == 'OneUndo']
+    scope = {'DB': NS(TransactionGroup=group, TransactionStatus=STATUS)}
+    exec(compile(ast.Module(body=body, type_ignores=[]), str(path), 'exec'), scope)
+    return scope['OneUndo']
+
+
 class SheetGenTests(unittest.TestCase):
     def setUp(self):
         self.transactions = []
@@ -90,7 +100,12 @@ class SheetGenTests(unittest.TestCase):
                      ElementTransformUtils=Mock())
         SG._API['DB'] = self.db
         self.addCleanup(SG._API.clear)
-        scope = dict(contextmanager=contextmanager, DB=self.db, doc=self.doc, sg=SG,
+        self.groups = []
+
+        def group(doc, name):
+            self.groups.append(FakeTransaction(STATUS.Committed))
+            return self.groups[-1]
+        scope = dict(contextmanager=contextmanager, OneUndo=one_undo(group), DB=self.db, doc=self.doc, sg=SG,
                      T3WPFWindow=object, logger=Mock(), **t3_dialogs(self.dialog),
                      math=math, forms=Mock(), revit=Mock(),
                      project_length_unit=U.project_length_unit, paper_unit=U.paper_unit,
@@ -193,6 +208,26 @@ class SheetGenTests(unittest.TestCase):
         self.run_batch()
         self.assertEqual([name for name, tx in self.transactions], ['T3Lab: Create Ceiling Plan'])
         self.assertIn('1 view(s)', self.window.status_text.Text)
+
+    def test_one_click_is_one_undo_step(self):
+        self.window._get_selected_rooms.return_value = [self.room, self.room]
+        self.run_batch()
+        self.assertEqual(len(self.transactions), 2)
+        self.assertEqual([g.status for g in self.groups], [STATUS.Committed])
+        self.room.Element.get_BoundingBox.side_effect = [
+            self.room.Element.get_BoundingBox.return_value, RuntimeError('deleted room')]
+        self.run_batch()                    # the first room is kept when the second one fails
+        self.assertEqual(self.groups[-1].status, STATUS.Committed)
+
+    def test_nothing_created_leaves_no_undo_step(self):
+        self.outcomes['T3Lab: Create Floor Plan'] = STATUS.RolledBack
+        self.run_batch()
+        self.assertEqual(self.groups[-1].status, STATUS.RolledBack)
+
+    def test_a_pending_commit_leaves_the_group_alone(self):
+        self.outcomes['T3Lab: Create Floor Plan'] = STATUS.Pending
+        self.run_batch()
+        self.assertEqual(self.groups[-1].status, STATUS.Started)
 
     def test_validation_prevents_any_transaction(self):
         for invalid in ('NaN', 'inf', '-1', 'abc'):

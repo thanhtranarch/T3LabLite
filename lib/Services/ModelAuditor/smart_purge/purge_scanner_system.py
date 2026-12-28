@@ -194,8 +194,19 @@ class UnplacedSeparatorsScanner(BasePurgeScanner):
             return False
 
 
+OPEN_BOUNDARY = ('Placed in the model: only its boundary is open, for example because a link is '
+                 'unloaded. Fix the boundary, or delete it by hand')
+
+
 class OrphanedRoomsScanner(BasePurgeScanner):
-    """Scanner for orphaned rooms and areas without boundaries"""
+    """Rooms and areas that are not placed. Those placed but not enclosed are listed
+    and never deleted: they come back with their boundary, their data would not."""
+
+    def _keep_placed(self, item):
+        if item['status'] != 'Not placed':
+            item['can_delete'], item['warning'] = False, OPEN_BOUNDARY
+        return item
+
     
     def scan(self):
         """Scan for rooms and areas that are not enclosed or placed"""
@@ -250,7 +261,7 @@ class OrphanedRoomsScanner(BasePurgeScanner):
                         'status': reason,
                         'number': room.Number if hasattr(room, 'Number') else 'N/A'
                     })
-                    unused_items.append(item)
+                    unused_items.append(self._keep_placed(item))
             
             except Exception as e:
                 # Skip problematic rooms
@@ -296,7 +307,7 @@ class OrphanedRoomsScanner(BasePurgeScanner):
                         'status': reason,
                         'number': area.Number if hasattr(area, 'Number') else 'N/A'
                     })
-                    unused_items.append(item)
+                    unused_items.append(self._keep_placed(item))
             
             except Exception as e:
                 continue

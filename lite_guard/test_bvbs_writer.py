@@ -685,12 +685,17 @@ class _FakeBarType(object):
 class _FakeRebar(object):
     """A rebar set: curves per bar position."""
 
-    def __init__(self, element_id, positions, length_mm=None, style="Standard"):
+    def __init__(self, element_id, positions, length_mm=None, style="Standard",
+                 distribution="Uniform"):
         self.Id = element_id
         self.positions = positions                      # {position: curves | Exception}
         self.NumberOfBarPositions = max(positions) + 1 if positions else 0
         self.length_mm = length_mm
         self.Style = _Style(style)
+        self.DistributionType = distribution
+
+    def IsRebarShapeDriven(self):
+        return True
 
     def DoesBarExistAtPosition(self, index):
         return index in self.positions
@@ -872,10 +877,38 @@ class DialogLogicTests(_TmpDirCase):
         asm_b = types.SimpleNamespace(id=71, mark="C-02", members=[], type_id=2)
         records = [self.record(1, quantity=3, assembly=70), self.record(2, quantity=4, assembly=71)]
         dialog = self.make_dialog(records, [self.uniform(1, 3), self.uniform(2, 4)], [asm_a, asm_b])
-        dialog._rebuild_preview()
+        dialog.chk_per_assembly.IsChecked = True
+        dialog.option_changed(None, None)
         self.assertEqual(sorted((r.group, r.qty_text) for r in dialog._rows),
                          [("C-01", "3"), ("C-02", "4")])
         self.assertTrue(all(r.StatusText == "Ready" for r in dialog._rows))   # not a conflict
+
+    def test_one_file_holds_a_mark_once(self):
+        asm_a = types.SimpleNamespace(id=70, mark="C-01", members=[], type_id=1)
+        asm_b = types.SimpleNamespace(id=71, mark="C-02", members=[], type_id=2)
+        records = [self.record(1, quantity=3, assembly=70), self.record(2, quantity=4, assembly=71)]
+        dialog = self.make_dialog(records, [self.uniform(1, 3), self.uniform(2, 4)], [asm_a, asm_b])
+        dialog._rebuild_preview()
+        self.assertEqual([(r.group, r.qty_text, r.StatusText) for r in dialog._rows],
+                         [("C-01, C-02", "7", "Ready")])
+
+    def test_one_file_flags_a_mark_with_another_shape_in_the_next_assembly(self):
+        asm_a = types.SimpleNamespace(id=70, mark="C-01", members=[], type_id=1)
+        asm_b = types.SimpleNamespace(id=71, mark="C-02", members=[], type_id=2)
+        records = [self.record(1, quantity=3, assembly=70), self.record(2, quantity=4, assembly=71)]
+        dialog = self.make_dialog(records, [self.uniform(1, 3),
+                                            self.uniform(2, 4, curves=L_BAR_LONG)], [asm_a, asm_b])
+        dialog._rebuild_preview()
+        self.assertEqual([(r.StatusText, r.is_selected) for r in dialog._rows],
+                         [("Same mark, other shape", False)] * 2)
+
+    def test_a_varying_set_is_read_bar_by_bar_even_when_the_samples_agree(self):
+        bars = dict((i, L_BAR) for i in range(40))
+        bars[7] = L_BAR_LONG                                # not first, middle or last
+        rebar = _FakeRebar(1, bars, distribution="VaryingLength")
+        dialog = self.make_dialog([self.record(1, quantity=40)], [rebar])
+        dialog._rebuild_preview()
+        self.assertEqual(sorted(r.quantity for r in dialog._rows), [1, 39])
 
     # -- skipped rows ----------------------------------------------------------
 

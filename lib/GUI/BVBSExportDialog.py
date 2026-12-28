@@ -453,7 +453,8 @@ class BVBSExportDialog(T3WPFWindow):
         try:
             items, stopped = _bvbs_read.read_sets(self.doc, sets, forced_group, self._asm_marks,
                                                   self._weight_table, self._weight_counts,
-                                                  progress=progress)
+                                                  progress=progress,
+                                                  one_file=not self.chk_per_assembly.IsChecked)
         finally:
             self.end_progress()
         if stopped:
@@ -582,8 +583,9 @@ class BVBSExportDialog(T3WPFWindow):
         self._rebuild_preview()
 
     def option_changed(self, sender, e):
-        # One file per assembly only changes file naming; the preview stays valid.
-        self._update_summary()
+        # One file holds a mark once, one file per assembly holds it once per assembly.
+        if not self._loading:
+            self._rebuild_preview()
 
     def preview_clicked(self, sender, e):
         if self._is_busy:

@@ -489,6 +489,7 @@ class TargetOutcome(object):
         self.extra_members = 0       # target members the source has no counterpart for
         self.tally = Tally()
         self.unmatched = []          # [(src_element_id, reason)] - T2 + T3
+        self.incomplete = u""         # why what T0 deleted was not all put back
         self.failures = 0            # failed views / layers (the target may still be ok)
         self.log = []                # [(level, text)]
 
@@ -1500,9 +1501,19 @@ def pick_assembly_ids(doc, uidoc):
 
 # ── T0 · REPLACE ANNOTATIONS [REVIT] ─────────────────────────────────────────
 
-def replaceable_ids(doc, assembly, src_specs, src_mark, settings, views_index=None):
+def replaceable_ids(doc, assembly, src_specs, src_mark, settings, views_index=None,
+                    src_asm=None):
     """[(view_id, [ids])] Replace would delete: only kinds this run re-creates, on the
-    target views it annotates (``replace_views``). [NV] G25."""
+    target views it annotates (``replace_views``). [NV] G25.
+
+    ``src_asm``: tags on members the source has no counterpart for are kept."""
+    extra = set()
+    if src_asm is not None and settings.wants("tags"):
+        try:
+            extra = set(match_members(doc, src_asm, assembly, settings.tol_mm,
+                                      settings.allow_mirror).extra)
+        except Exception:
+            pass                            # the clone fails there too and is rolled back
     dst_specs = read_source(doc, assembly, views_index)
     plan = plan_for_target(src_specs, dst_specs, settings, src_mark, _assembly_mark(assembly))
     allowed = _category_ints(deletable_categories(settings))
@@ -1520,7 +1531,7 @@ def replaceable_ids(doc, assembly, src_specs, src_mark, settings, views_index=No
             ids = [eid_value(e.Id) for e in elements
                    if eid_value(e.Id) not in owned_by_mra
                    and _is_replaceable(doc, e, settings, allowed - copied if is_3d else allowed,
-                                       with_dims, not is_3d)]
+                                       with_dims, not is_3d, extra)]
         except Exception:
             continue
         if ids:
@@ -1528,7 +1539,7 @@ def replaceable_ids(doc, assembly, src_specs, src_mark, settings, views_index=No
     return out
 
 
-def _is_replaceable(doc, element, settings, allowed, with_dims, with_imports=True):
+def _is_replaceable(doc, element, settings, allowed, with_dims, with_imports=True, extra=()):
     """True for an annotation the clone can put back; when in doubt it is kept."""
     from Autodesk.Revit.DB import Dimension, IndependentTag, SpotDimension
     try:
@@ -1538,6 +1549,7 @@ def _is_replaceable(doc, element, settings, allowed, with_dims, with_imports=Tru
             references = _tagged_references(element)
             return (settings.wants("tags") and len(references) == 1
                     and not _is_linked(references[0])
+                    and eid_value(references[0].ElementId) not in extra
                     and _reference_is_whole_element(references[0]))
         if type(element).__name__ == "ImportInstance":
             return with_imports and settings.wants("imports")
@@ -2669,6 +2681,7 @@ def recreate_references(doc, src_view, dst_view, match, src_asm, dst_asm, settin
     # Counts of what was there before this run: never fed with the run's own copies.
     existing_tags = _existing_tags(doc, dst_view) if tags or match.extra else {}
     known_tags = set(existing_tags)
+    tagged = set(member for _type, member in known_tags)
     if settings.wants("tags"):
         for tag in tags:
             tag_id = eid_value(tag.Id)
@@ -2708,7 +2721,7 @@ def recreate_references(doc, src_view, dst_view, match, src_asm, dst_asm, settin
             if spec is None or dst_transform is None:
                 continue
             type_id, has_leader, orientation, offset = spec
-            if (type_id, dst_id) in known_tags:
+            if dst_id in tagged:            # with any tag type: one mark is enough
                 tally.exists += 1
                 continue
             try:
@@ -2894,7 +2907,7 @@ def clone_to_target(doc, src_asm, dst_asm, src_specs, settings, views_index, tak
     dedupe = settings.existing in (EXISTING_ADD, EXISTING_REPLACE) or not settings.wants("views")
     if settings.existing == EXISTING_REPLACE and dst_specs:
         plan_ids = replace_ids if replace_ids is not None else replaceable_ids(
-            doc, dst_asm, src_specs, src_mark, settings, views_index)
+            doc, dst_asm, src_specs, src_mark, settings, views_index, src_asm)
         if plan_ids:
             try:
                 outcome.deleted, notes = delete_annotations(doc, dst_asm, plan_ids)
@@ -2916,6 +2929,7 @@ def clone_to_target(doc, src_asm, dst_asm, src_specs, settings, views_index, tak
         except Exception as exc:
             outcome.status = STATUS_FAILED
             outcome.detail = short_error(exc)
+            outcome.incomplete = u"views not created - %s" % outcome.detail
             outcome.note(LEVEL_FAILED, u"failed %s: views not created - %s" % (label, outcome.detail))
             return outcome
         outcome.views_created = len([v for k, v in created.items() if v != sheet_id])
@@ -2958,6 +2972,7 @@ def clone_to_target(doc, src_asm, dst_asm, src_specs, settings, views_index, tak
                                 else u"add their marks and dimensions by hand"))
         except Exception as exc:
             match = MemberMatch()
+            outcome.incomplete = u"element matching - %s" % short_error(exc)
             outcome.note(LEVEL_FAILED, u"failed %s: element matching - %s" % (label, short_error(exc)))
 
     # T2 - free annotations
@@ -2994,6 +3009,8 @@ def clone_to_target(doc, src_asm, dst_asm, src_specs, settings, views_index, tak
                     copied_total += count
                     exists_total += exists
                     outcome.unmatched.extend([(i, r) for i, r in left_out if R_EXISTS not in r])
+                    if row.status == STATUS_FAILED:
+                        outcome.incomplete = u"annotations of %s - %s" % (row.name, row.detail)
                     if row.status != STATUS_SKIPPED or row.detail != u"no free annotations":
                         level = {STATUS_OK: LEVEL_OK}.get(row.status, LEVEL_SKIPPED)
                         outcome.note(level, u"%s %s: annotations of %s - %s"
@@ -3014,7 +3031,8 @@ def clone_to_target(doc, src_asm, dst_asm, src_specs, settings, views_index, tak
                 outcome.tally.exists += exists_total
             except Exception as exc:
                 _rollback(t)
-                outcome.note(LEVEL_FAILED, u"failed %s: annotations - %s" % (label, short_error(exc)))
+                outcome.incomplete = u"annotations - %s" % short_error(exc)
+                outcome.note(LEVEL_FAILED, u"failed %s: %s" % (label, outcome.incomplete))
 
     # T3 - tags, dimensions, spot elevations
     t3_on = settings.wants("tags") or settings.wants("dimensions") or settings.wants("spot")
@@ -3032,6 +3050,8 @@ def clone_to_target(doc, src_asm, dst_asm, src_specs, settings, views_index, tak
                         tally = recreate_references(doc, src_view, dst_view, match, src_asm, dst_asm,
                                                     settings, clone_dims=spec_by_id[src_id].clone_dims)
                     except Exception as exc:
+                        outcome.incomplete = u"tags and dimensions of %s - %s" % (
+                            src_view.Name, short_error(exc))
                         outcome.note(LEVEL_FAILED, u"failed %s: tags and dimensions of %s - %s"
                                      % (label, src_view.Name, short_error(exc)))
                         continue
@@ -3047,13 +3067,37 @@ def clone_to_target(doc, src_asm, dst_asm, src_specs, settings, views_index, tak
                 outcome.tally.merge(done)
             except Exception as exc:
                 _rollback(t)
-                outcome.note(LEVEL_FAILED, u"failed %s: tags and dimensions - %s"
-                             % (label, short_error(exc)))
+                outcome.incomplete = u"tags and dimensions - %s" % short_error(exc)
+                outcome.note(LEVEL_FAILED, u"failed %s: %s" % (label, outcome.incomplete))
 
     if outcome.status == STATUS_OK:
         outcome.detail = outcome_summary(outcome)
         outcome.note(LEVEL_OK, u"ok %s: %s" % (label, outcome.detail))
     return outcome
+
+
+def replace_on_target(doc, clone):
+    """Run ``clone()`` -> TargetOutcome in its own group: when a layer that puts
+    annotations back fails after T0 deleted the old ones, the target is left as it was."""
+    from Autodesk.Revit.DB import TransactionGroup
+    with disposing(TransactionGroup(doc, TRANSACTION_PREFIX + u"Replace on one assembly")) as g:
+        g.Start()
+        try:
+            outcome = clone()
+        except Exception:
+            _rollback(g)
+            raise
+        if not (outcome.deleted and outcome.incomplete):
+            g.Assimilate()
+            return outcome
+        _rollback(g)
+    kept = TargetOutcome(outcome.assembly_id, outcome.mark)
+    kept.views_planned, kept.unmatched, kept.log = (outcome.views_planned, outcome.unmatched,
+                                                    outcome.log)
+    kept.status = STATUS_FAILED
+    kept.detail = u"left as it was: %s" % outcome.incomplete
+    kept.note(LEVEL_FAILED, u"failed %s: %s" % (kept.mark, kept.detail))
+    return kept
 
 
 def outcome_summary(outcome):
@@ -3125,8 +3169,11 @@ def run_clone(doc, src_id, target_ids, settings, progress=None, replace_plan=Non
                     outcomes.append(out)
                     continue
                 try:
-                    outcome = clone_to_target(doc, src_asm, dst_asm, src_specs, settings,
-                                              views_index, taken, replace_plan.get(eid_value(raw)))
+                    def clone():
+                        return clone_to_target(doc, src_asm, dst_asm, src_specs, settings,
+                                               views_index, taken, replace_plan.get(eid_value(raw)))
+                    outcome = (replace_on_target(doc, clone)
+                               if settings.existing == EXISTING_REPLACE else clone())
                 except Exception as exc:
                     outcome = TargetOutcome(eid_value(raw), mark)
                     outcome.status = STATUS_FAILED

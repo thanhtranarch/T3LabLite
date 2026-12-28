@@ -54,7 +54,7 @@ db.ViewType = NS(Legend='Legend', DrawingSheet='DrawingSheet', FloorPlan='FloorP
 BIC = ('OST_GenericAnnotation OST_Tags OST_Callouts OST_DoorTags OST_WindowTags OST_RoomTags '
        'OST_WallTags OST_AreaTags OST_MEPSpaceTags OST_DetailComponents OST_ProfileFamilies '
        'OST_TitleBlocks OST_Viewers OST_Sheets OST_Revisions OST_RoomSeparationLines '
-       'OST_MEPSpaceSeparationLines OST_IOSAttachedDetailGroups OST_Doors OST_TextNotes').split()
+       'OST_MEPSpaceSeparationLines OST_IOSAttachedDetailGroups OST_Rooms OST_Areas OST_Doors OST_TextNotes').split()
 db.BuiltInCategory = NS(OST_Lines='lines', **dict((n, -2000 - i) for i, n in enumerate(BIC)))
 
 
@@ -263,6 +263,23 @@ class Scanners(unittest.TestCase):
         self.assertEqual(self.names(ps.TextTypeScanner(d)), ['Free'])
         self.assertEqual(self.names(ps.DimensionTypeScanner(d)), ['Dim free'])
         self.assertEqual(self.names(ps.ViewTemplateScanner(d)), [])
+
+    def test_text_types_of_a_schedule_are_in_use(self):
+        d = doc([db.TextNoteType(i, 'T%d' % i) for i in (701, 702, 703, 704)]
+                + [db.ViewSchedule(1, TitleTextTypeId=701, HeaderTextTypeId=702, BodyTextTypeId=703),
+                   db.ViewSchedule(2)])
+        self.assertEqual(self.names(ps.TextTypeScanner(d)), ['T704'])
+
+    def test_a_placed_room_that_is_not_enclosed_is_never_deleted(self):
+        def room(eid, **kw):
+            return Element(eid, 'Room', Category=bic('OST_Rooms'), Number='1', UnboundedHeight=3, **kw)
+        d = doc([room(311, Location=None, Area=0), room(312, Location='xy', Area=0),
+                 room(313, Location='xy', Area=9)])
+        items = dict((i['id'], i) for i in self.scan('OrphanedRoomsScanner', d))
+        self.assertEqual(sorted(items), [311, 312])
+        self.assertTrue(items[311]['can_delete'])
+        self.assertFalse(items[312]['can_delete'])
+        self.assertIn('unloaded', items[312]['warning'])
 
     def test_line_style_is_looked_up_by_its_category(self):
         def sub(cid, sid, name):

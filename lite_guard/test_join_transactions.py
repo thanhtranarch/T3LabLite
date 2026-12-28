@@ -49,6 +49,24 @@ class JoinTransactionTests(unittest.TestCase):
         self.transaction.Commit = undo_one
         self.assertEqual(self.run_join(), (1, 0, 1, None))
 
+    def test_an_error_revit_fixes_by_deleting_is_left_to_roll_back(self):
+        service = load_definitions(
+            'Services/join_service.py', only={'JoinFailuresPreprocessor'},
+            IFailuresPreprocessor=object, clr_namespace=lambda n: n,
+            FailureSeverity=SimpleNamespace(Warning='w', Error='e'),
+            FailureResolutionType=SimpleNamespace(DeleteElements='delete'),
+            FailureProcessingResult=SimpleNamespace(ProceedWithCommit='commit', Continue='go'))
+
+        def run(*kinds):
+            fails = [SimpleNamespace(GetSeverity=lambda: 'e', HasResolutions=lambda: True, kind=k,
+                                     GetCurrentResolutionType=lambda k=k: k) for k in kinds]
+            accessor = Mock()
+            accessor.GetFailureMessages.return_value = fails
+            result = service.JoinFailuresPreprocessor().PreprocessFailures(accessor)
+            return result, [c.args[0].kind for c in accessor.ResolveFailure.call_args_list]
+        self.assertEqual(run('delete'), ('go', []))
+        self.assertEqual(run('unjoin', 'delete'), ('commit', ['unjoin']))
+
     def test_pair_that_only_shares_a_bounding_box_is_skipped(self):
         self.meet = False
         self.assertEqual(self.run_join(), (0, 2, 0, None))

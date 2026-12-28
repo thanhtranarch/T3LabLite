@@ -1091,6 +1091,16 @@ class ManaFamiWindow(T3WPFWindow):
                 if not result:
                     return
 
+            there = self._already_loaded(d, selected_families)
+            if there and not confirm(
+                    "{} of the {} ticked families are already in this project. Loading replaces "
+                    "them with the version in the file, for every placed instance. Type values "
+                    "edited in the project are kept.".format(len(there), len(selected_families)),
+                    ok_text="Load and Replace", owner=self,
+                    details="\n".join(there[:20]) + (
+                        "\n... and {} more".format(len(there) - 20) if len(there) > 20 else "")):
+                return
+
             start_time = time.time()
             self.btn_load.IsEnabled = False
             self.btn_cancel_loader.IsEnabled = False
@@ -1127,6 +1137,13 @@ class ManaFamiWindow(T3WPFWindow):
             show_error("The families could not be loaded.", details=short_error(ex), owner=self)
             self.btn_load.IsEnabled = True
             self.btn_cancel_loader.IsEnabled = True
+
+    @staticmethod
+    def _already_loaded(d, families):
+        """Names of the files whose family is in the project (Revit ignores the case)."""
+        known = set((elem_name(f) or "").lower() for f in FilteredElementCollector(d).OfClass(Family))
+        names = [os.path.splitext(os.path.basename(f.FullPath))[0] for f in families]
+        return [name for name in names if name.lower() in known]
 
     @staticmethod
     def _load_families(d, families):

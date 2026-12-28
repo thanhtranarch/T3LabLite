@@ -19,6 +19,21 @@ Releasing a new version:
 
 ## [Unreleased]
 
+## [2.21.0] - 2026-12-28
+
+### Fixed
+- **AI edits:** a change Revit rolled back, a wrong level name or a value Revit cannot read is now an error, not a "success".
+- **AI purge:** tags, profiles and view templates that are in use are no longer deleted.
+- **Mana Loca:** pinned and grouped elements are skipped; walls are checked by their two ends.
+- **Clone Drawing:** when Replace fails part way, the assembly stays as it was.
+- **Auto Join:** never accepts a Revit fix that deletes elements.
+- **Mana Para:** "values can vary by group instance" is kept when categories change.
+- **Purge and Mana Anno:** text types used by schedules are kept; placed rooms with an open boundary are never deleted.
+- **Family Loader:** asks before it replaces families already in the project.
+- **BVBS Export:** one line per mark in a single file; sets with varying lengths are read bar by bar.
+- **AI:** Revit links reload outside a transaction, elements rotate about their own centre, a parameter keeps its categories.
+- Not tested in Revit yet.
+
 ## [2.20.0] - 2026-12-27
 
 ### Changed

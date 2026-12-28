@@ -30,6 +30,7 @@ from core import agent_faces
 from core import conductor as _conductor
 from core import studio_log
 from core import tool_specs
+from core import safe_edits as _edits
 
 try:
     import queue as _queue_mod            # CPython 3
@@ -2360,7 +2361,7 @@ class T3LabAIServer(object):
             },
             'rotate_element': {
                 'name': 'rotate_element',
-                'description': 'Rotate elements around a Z-axis through a given origin point',
+                'description': 'Rotate elements around a vertical axis',
                 'inputSchema': {
                     'type': 'object',
                     'properties': {
@@ -2369,8 +2370,8 @@ class T3LabAIServer(object):
                             'description': 'Element IDs to rotate'
                         },
                         'angle_degrees': {'type': 'number', 'description': 'Rotation angle in degrees (counter-clockwise)'},
-                        'origin_x': {'type': 'number', 'description': 'Rotation axis origin X in meters (default 0)'},
-                        'origin_y': {'type': 'number', 'description': 'Rotation axis origin Y in meters (default 0)'}
+                        'origin_x': {'type': 'number', 'description': 'Axis X in meters (default own centre)'},
+                        'origin_y': {'type': 'number', 'description': 'Axis Y in meters (default own centre)'}
                     },
                     'required': ['element_ids', 'angle_degrees']
                 }
@@ -5849,35 +5850,16 @@ class T3LabAIServer(object):
         }
 
     def _apply_param_value(self, param, value):
-        """Coerce a string value onto a Revit parameter honouring its storage
-        type. Returns (ok, error). Mirrors the single-element set_parameter tool
-        so bulk_set_parameter behaves identically per element."""
-        from Autodesk.Revit.DB import StorageType, ElementId
+        """Set a value by storage type; (ok, error)."""
         if param is None:
             return False, 'parameter not found'
         if param.IsReadOnly:
             return False, 'read-only'
         try:
-            st = param.StorageType
-            if st == StorageType.String:
-                param.Set(value)
-            elif st == StorageType.Double:
-                parsed = False
-                try:
-                    parsed = param.SetValueString(value)
-                except Exception:
-                    parsed = False
-                if not parsed:
-                    param.Set(float(value))
-            elif st == StorageType.Integer:
-                param.Set(int(float(value)))
-            elif st == StorageType.ElementId:
-                param.Set(make_eid(int(value)))
-            else:
-                return False, 'unsupported storage type'
+            _edits.set_value(param, value)
             return True, None
         except Exception as e:
-            return False, str(e)
+            return False, u'{}'.format(e)
 
     def _text_note_targets(self, doc, uidoc, arguments):
         """Text notes edit_text_notes works on: ids, else the active view's,
@@ -6454,15 +6436,9 @@ class T3LabAIServer(object):
                         overridden_count += 1
                     except Exception:
                         pass
-                t.Commit()
+                _edits.commit(t)
             except Exception:
-                # Never leave the transaction open for Revit to discard at the
-                # end of the external event (same pattern as every other tool).
-                try:
-                    if t.HasStarted() and not t.HasEnded():
-                        t.RollBack()
-                except Exception:
-                    pass
+                _edits.abort(t)
                 raise
             
             result = {
@@ -6500,7 +6476,7 @@ class T3LabAIServer(object):
                                 break
                             except Exception:
                                 continue
-                t.Commit()
+                _edits.commit(t)
                 return {
                     'success': True,
                     'level_id': eid_value(new_level.Id),
@@ -6508,7 +6484,7 @@ class T3LabAIServer(object):
                     'elevation_m': elevation_m
                 }
             except Exception as ex:
-                t.RollBack()
+                _edits.abort(t)
                 return {'error': 'Failed to create level: {}'.format(str(ex))}
 
         elif tool_name == 'place_wall':
@@ -6526,17 +6502,9 @@ class T3LabAIServer(object):
             level_name_arg = arguments.get('level_name')
             wall_type_name_arg = arguments.get('wall_type_name')
 
-            levels = list(FilteredElementCollector(doc).OfClass(Level).ToElements())
-            target_level = None
-            if level_name_arg:
-                for lv in levels:
-                    if lv.Name == level_name_arg:
-                        target_level = lv
-                        break
-            if target_level is None and levels:
-                target_level = levels[0]
-            if target_level is None:
-                return {'error': 'No levels found in the document'}
+            target_level, level_error = _edits.pick_level(doc, level_name_arg)
+            if level_error:
+                return level_error
 
             # Find wall type — exact name, then substring, then first Basic
             # wall (curtain/stacked types can't be created via Wall.Create
@@ -6592,10 +6560,11 @@ class T3LabAIServer(object):
                 return {
                     'success': True,
                     'wall_id': eid_value(new_wall.Id),
+                    'level': target_level.Name,
                     'length_m': round(length_m, 4)
                 }
             except Exception as ex:
-                t.RollBack()
+                _edits.abort(t)
                 return {'error': 'Failed to place wall: {}'.format(str(ex))}
 
         elif tool_name == 'get_parameter':
@@ -7116,15 +7085,9 @@ class T3LabAIServer(object):
             if sym is None:
                 return {'error': 'Family type "{}" not found. Use get_available_family_types to list loaded types.'.format(ftype_name)}
 
-            levels = list(FilteredElementCollector(doc).OfClass(Level).ToElements())
-            target_level = levels[0] if levels else None
-            if lvl_name:
-                for lv in levels:
-                    if lv.Name == lvl_name:
-                        target_level = lv
-                        break
-            if target_level is None:
-                return {'error': 'No levels found in the document'}
+            target_level, level_error = _edits.pick_level(doc, lvl_name)
+            if level_error:
+                return level_error
 
             # Default Z to the target level's elevation so the element lands
             # on the level rather than at absolute 0.
@@ -7176,7 +7139,7 @@ class T3LabAIServer(object):
                     inst = doc.Create.NewFamilyInstance(point, sym, host_elem, target_level, struct_type)
                 else:
                     inst = doc.Create.NewFamilyInstance(point, sym, target_level, struct_type)
-                t.Commit()
+                _edits.commit(t)
                 result = {'success': True, 'element_id': eid_value(inst.Id),
                           'type': '{}:{}'.format(sym.Family.Name, elem_name(sym)) if sym.Family else elem_name(sym),
                           'level': target_level.Name}
@@ -7184,7 +7147,7 @@ class T3LabAIServer(object):
                     result['host_id'] = eid_value(host_elem.Id)
                 return result
             except Exception as e:
-                t.RollBack()
+                _edits.abort(t)
                 return {'error': str(e)}
 
         # ── create_line_based_element ────────────────────────────────────────
@@ -7218,15 +7181,9 @@ class T3LabAIServer(object):
             if sym is None:
                 return {'error': 'Family type "{}" not found. Use get_available_family_types to list loaded types.'.format(ftype_name)}
 
-            levels = list(FilteredElementCollector(doc).OfClass(Level).ToElements())
-            target_level = levels[0] if levels else None
-            if lvl_name:
-                for lv in levels:
-                    if lv.Name == lvl_name:
-                        target_level = lv
-                        break
-            if target_level is None:
-                return {'error': 'No levels found in the document'}
+            target_level, level_error = _edits.pick_level(doc, lvl_name)
+            if level_error:
+                return level_error
 
             # Default Z to the reference level's elevation so beams land on
             # the level instead of absolute 0.
@@ -7254,12 +7211,12 @@ class T3LabAIServer(object):
                     sym.Activate()
                     doc.Regenerate()
                 inst = doc.Create.NewFamilyInstance(curve, sym, target_level, struct_type)
-                t.Commit()
+                _edits.commit(t)
                 return {'success': True, 'element_id': eid_value(inst.Id),
                         'type': '{}:{}'.format(sym.Family.Name, elem_name(sym)) if sym.Family else elem_name(sym),
                         'level': target_level.Name}
             except Exception as e:
-                t.RollBack()
+                _edits.abort(t)
                 return {'error': str(e)}
 
         # ── create_surface_based_element ─────────────────────────────────────
@@ -7284,15 +7241,9 @@ class T3LabAIServer(object):
             if len(boundary) < 3:
                 return {'error': 'boundary_points must have at least 3 points'}
 
-            levels = list(FilteredElementCollector(doc).OfClass(Level).ToElements())
-            target_level = levels[0] if levels else None
-            if lvl_name:
-                for lv in levels:
-                    if lv.Name == lvl_name:
-                        target_level = lv
-                        break
-            if target_level is None:
-                return {'error': 'No levels found in the document'}
+            target_level, level_error = _edits.pick_level(doc, lvl_name)
+            if level_error:
+                return level_error
 
             # Build the boundary at the level's elevation so the sketch sits
             # on the level (offset 0) instead of at absolute Z=0.
@@ -7361,7 +7312,7 @@ class T3LabAIServer(object):
                         'element_type': elem_type, 'type_used': type_used,
                         'level': target_level.Name}
             except Exception as e:
-                t.RollBack()
+                _edits.abort(t)
                 return {'error': str(e)}
 
         # ── create_grid ──────────────────────────────────────────────────────
@@ -7426,13 +7377,13 @@ class T3LabAIServer(object):
                         _safe_name(g, y_labels[i], name_warnings)
                     grid_ids.append(eid_value(g.Id))
 
-                t.Commit()
+                _edits.commit(t)
                 result = {'success': True, 'grid_count': len(grid_ids), 'grid_ids': grid_ids}
                 if name_warnings:
                     result['warnings'] = name_warnings
                 return result
             except Exception as e:
-                t.RollBack()
+                _edits.abort(t)
                 return {'error': str(e)}
 
         # ── create_room ──────────────────────────────────────────────────────
@@ -7445,15 +7396,9 @@ class T3LabAIServer(object):
             room_name = arguments.get('name', 'Room')
             room_num  = arguments.get('number', '')
 
-            levels = list(FilteredElementCollector(doc).OfClass(Level).ToElements())
-            target_level = levels[0] if levels else None
-            if lvl_name:
-                for lv in levels:
-                    if lv.Name == lvl_name:
-                        target_level = lv
-                        break
-            if target_level is None:
-                return {'error': 'No level found'}
+            target_level, level_error = _edits.pick_level(doc, lvl_name)
+            if level_error:
+                return level_error
 
             t = Transaction(doc, 'T3Lab AI Create Room')
             t.Start()
@@ -7470,7 +7415,7 @@ class T3LabAIServer(object):
                     area_ft2 = room.Area
                 except Exception:
                     pass
-                t.Commit()
+                _edits.commit(t)
                 result = {'success': True, 'room_id': eid_value(room.Id),
                           'name': room.Name, 'number': room.Number,
                           'area_m2': round(area_ft2 * 0.0929, 2),
@@ -7481,7 +7426,7 @@ class T3LabAIServer(object):
                                              arguments.get('x'), arguments.get('y'), target_level.Name))
                 return result
             except Exception as e:
-                t.RollBack()
+                _edits.abort(t)
                 return {'error': str(e)}
 
         # ── create_structural_framing_system ─────────────────────────────────
@@ -7495,13 +7440,9 @@ class T3LabAIServer(object):
             ox = float(arguments.get('origin_x', 0)) * 3.28084
             oy = float(arguments.get('origin_y', 0)) * 3.28084
 
-            levels = list(FilteredElementCollector(doc).OfClass(Level).ToElements())
-            target_level = levels[0] if levels else None
-            if lvl_name:
-                for lv in levels:
-                    if lv.Name == lvl_name:
-                        target_level = lv
-                        break
+            target_level, level_error = _edits.pick_level(doc, lvl_name)
+            if level_error:
+                return level_error
 
             framing_syms = []
             for s in FilteredElementCollector(doc).OfClass(FamilySymbol):
@@ -7567,10 +7508,10 @@ class T3LabAIServer(object):
                         crv = Line.CreateBound(p1, p2)
                         inst = doc.Create.NewFamilyInstance(crv, sym, target_level, Structure.StructuralType.Beam)
                         beam_ids.append(eid_value(inst.Id))
-                t.Commit()
+                _edits.commit(t)
                 return {'success': True, 'beams_created': len(beam_ids), 'beam_ids': beam_ids}
             except Exception as e:
-                t.RollBack()
+                _edits.abort(t)
                 return {'error': str(e)}
 
         # ── delete_element ───────────────────────────────────────────────────
@@ -7627,18 +7568,12 @@ class T3LabAIServer(object):
 
             t = Transaction(doc, 'T3Lab AI Delete Elements')
             t.Start()
-            deleted = []
-            failed  = []
             try:
-                for eid_val in ids:
-                    try:
-                        doc.Delete(make_eid(int(eid_val)))
-                        deleted.append(int(eid_val))
-                    except Exception as ex:
-                        failed.append({'id': int(eid_val), 'error': str(ex)})
-                t.Commit()
+                deleted, refused = _edits.delete_all(doc, [int(v) for v in ids])
+                failed = [{'id': i, 'error': reason} for i, reason in refused]
+                _edits.commit(t)
             except Exception as e:
-                t.RollBack()
+                _edits.abort(t)
                 return {'error': str(e)}
             return {'deleted': deleted, 'failed': failed, 'deleted_count': len(deleted)}
 
@@ -7663,9 +7598,9 @@ class T3LabAIServer(object):
                 try:
                     view.DisableTemporaryViewMode(
                         TemporaryViewMode.TemporaryHideIsolate)
-                    t.Commit()
+                    _edits.commit(t)
                 except Exception as e:
-                    t.RollBack()
+                    _edits.abort(t)
                     return {'error': str(e)}
                 return {'success': True, 'operation': op, 'view': view.Name,
                         'note': 'Temporary hide/isolate cleared in this view.'}
@@ -7696,9 +7631,9 @@ class T3LabAIServer(object):
                 t.Start()
                 try:
                     view.SetCategoryHidden(cat.Id, hide)
-                    t.Commit()
+                    _edits.commit(t)
                 except Exception as e:
-                    t.RollBack()
+                    _edits.abort(t)
                     return {'error': str(e)}
                 return {'success': True, 'operation': op, 'category': cat_name,
                         'changed': True, 'view': view.Name}
@@ -7821,10 +7756,10 @@ class T3LabAIServer(object):
                         view.UnhideElements(id_col)
                     elif op == 'isolate':
                         view.IsolateElementsTemporary(id_col)
-                    t.Commit()
+                    _edits.commit(t)
                     return {'success': True, 'operation': op, 'count': len(elem_ids)}
                 except Exception as e:
-                    t.RollBack()
+                    _edits.abort(t)
                     return {'error': str(e)}
 
             elif op in ('pin', 'unpin'):
@@ -7850,9 +7785,9 @@ class T3LabAIServer(object):
                             changed += 1
                         except Exception:
                             skipped += 1
-                    t.Commit()
+                    _edits.commit(t)
                 except Exception as e:
-                    t.RollBack()
+                    _edits.abort(t)
                     return {'error': str(e)}
                 return {'success': True, 'operation': op, 'count': changed,
                         'already_in_state': already, 'skipped': skipped,
@@ -7889,9 +7824,9 @@ class T3LabAIServer(object):
                             changed += 1
                         except Exception:
                             skipped += 1
-                    t.Commit()
+                    _edits.commit(t)
                 except Exception as e:
-                    t.RollBack()
+                    _edits.abort(t)
                     return {'error': str(e)}
                 out = {'success': True, 'operation': op, 'count': changed,
                        'skipped': skipped, 'total_targeted': len(elem_ids)}
@@ -7907,10 +7842,10 @@ class T3LabAIServer(object):
                     plain = OverrideGraphicSettings()
                     for eid_obj in elem_ids:
                         view.SetElementOverrides(eid_obj, plain)
-                    t.Commit()
+                    _edits.commit(t)
                     return {'success': True, 'operation': 'reset_color', 'count': len(elem_ids)}
                 except Exception as e:
-                    t.RollBack()
+                    _edits.abort(t)
                     return {'error': str(e)}
 
             return {'error': 'Unknown operation: {}'.format(op),
@@ -7925,8 +7860,7 @@ class T3LabAIServer(object):
         # ── edit_elements ────────────────────────────────────────────────────
         elif tool_name == 'edit_elements':
             from Autodesk.Revit.DB import (ElementId, Transaction, XYZ, Plane,
-                                           ElementTransformUtils, Group,
-                                           ElementType)
+                                           ElementTransformUtils, Group)
             from System.Collections.Generic import List
             op      = (arguments.get('operation') or '').lower()
             ids     = arguments.get('element_ids', [])
@@ -7990,9 +7924,9 @@ class T3LabAIServer(object):
                     except TypeError:
                         # Older overload without the mirrorCopies flag.
                         ElementTransformUtils.MirrorElements(doc, id_list, plane)
-                    t.Commit()
+                    _edits.commit(t)
                 except Exception as e:
-                    t.RollBack()
+                    _edits.abort(t)
                     return {'error': str(e)}
                 return {'success': True, 'operation': op, 'axis': axis,
                         'kept_original': keep_original,
@@ -8005,52 +7939,43 @@ class T3LabAIServer(object):
                     return {'error': 'change_type requires `type_name`.',
                             'hint': 'Call get_available_family_types first to '
                                     'see which type names exist.'}
-                target = None
-                for et in FilteredElementCollector(doc).OfClass(ElementType):
-                    try:
-                        # elem_name, not .Name: ElementType hides the getter
-                        # from IronPython and raises AttributeError.
-                        if elem_name(et) != type_name:
-                            continue
-                        if fam_name and (getattr(et, 'FamilyName', '') or '') != fam_name:
-                            continue
-                        target = et
-                        break
-                    except Exception:
-                        continue
-                if target is None:
-                    return {'error': "No type named '{}'{} in this document.".format(
-                                type_name,
-                                " in family '{}'".format(fam_name) if fam_name else ''),
-                            'hint': 'Call get_available_family_types to list the '
-                                    'real type names.'}
                 t = Transaction(doc, 'T3Lab AI Change Element Type')
                 t.Start()
-                changed = skipped = 0
+                changed, already, failed, targets, cache = 0, 0, [], {}, {}
                 try:
                     for eid_obj in elem_ids:
                         el = doc.GetElement(eid_obj)
                         if el is None:
-                            skipped += 1
+                            failed.append({'id': eid_value(eid_obj), 'error': 'not in this model'})
                             continue
                         try:
+                            target = _edits.pick_type(doc, el, type_name, fam_name, cache)
+                            targets[eid_value(target.Id)] = target
                             if eid_value(el.GetTypeId()) == eid_value(target.Id):
-                                skipped += 1
+                                already += 1
                                 continue
                             # The return type differs across Revit versions
                             # (void vs ICollection<ElementId>) — never iterate it.
                             el.ChangeTypeId(target.Id)
                             changed += 1
-                        except Exception:
-                            skipped += 1
-                    t.Commit()
+                        except Exception as ex:
+                            failed.append({'id': eid_value(eid_obj), 'error': u'{}'.format(ex)})
+                    _edits.commit(t)
                 except Exception as e:
-                    t.RollBack()
+                    _edits.abort(t)
                     return {'error': str(e)}
-                return {'success': True, 'operation': op,
-                        'type_name': type_name, 'type_id': eid_value(target.Id),
-                        'count': changed, 'skipped': skipped,
-                        'total_targeted': len(elem_ids)}
+                if failed and not changed and not already:
+                    return {'error': u'No element was changed: {}'.format(failed[0]['error']),
+                            'failed': failed[:20],
+                            'hint': 'Call get_available_family_types for the real type names.'}
+                out = {'success': True, 'operation': op,
+                       'type_name': type_name, 'type_ids': sorted(targets),
+                       'count': changed, 'already_that_type': already,
+                       'total_targeted': len(elem_ids)}
+                if failed:
+                    out['failed_count'] = len(failed)
+                    out['failed'] = failed[:20]
+                return out
 
             elif op == 'group':
                 t = Transaction(doc, 'T3Lab AI Group Elements')
@@ -8063,9 +7988,9 @@ class T3LabAIServer(object):
                             grp.GroupType.Name = gname
                         except Exception:
                             pass   # name clash — the group itself is fine
-                    t.Commit()
+                    _edits.commit(t)
                 except Exception as e:
-                    t.RollBack()
+                    _edits.abort(t)
                     return {'error': str(e)}
                 return {'success': True, 'operation': op,
                         'group_id': eid_value(grp.Id),
@@ -8088,9 +8013,9 @@ class T3LabAIServer(object):
                             freed += len(list(members)) if members else 0
                         except Exception:
                             skipped += 1
-                    t.Commit()
+                    _edits.commit(t)
                 except Exception as e:
-                    t.RollBack()
+                    _edits.abort(t)
                     return {'error': str(e)}
                 if groups == 0:
                     return {'error': 'None of the targeted elements are Groups.',
@@ -8229,9 +8154,9 @@ class T3LabAIServer(object):
                                    "first. (Revit said: {})".format(tpl.Name, ex))
                         failures.append({'id': eid_value(v.Id), 'name': v.Name,
                                          'error': msg})
-                t.Commit()
+                _edits.commit(t)
             except Exception as e:
-                t.RollBack()
+                _edits.abort(t)
                 return {'error': str(e)}
             res = {'success': bool(updated), 'operation': op,
                    'updated': updated, 'updated_count': len(updated)}
@@ -8328,9 +8253,9 @@ class T3LabAIServer(object):
                             new_tpl.Name = new_name
                         except Exception:
                             pass
-                    t.Commit()
+                    _edits.commit(t)
                 except Exception as e:
-                    t.RollBack()
+                    _edits.abort(t)
                     return {'error': str(e)}
                 return {'success': True, 'operation': op,
                         'source': target.Name, 'new_name': new_tpl.Name,
@@ -8444,9 +8369,20 @@ class T3LabAIServer(object):
                         'available_links': [elem_name(lt) for _k, lt in links][:20],
                         'hint': 'Call operation "list" for the exact names.'}
 
+            done, failed = [], []
+            if op in ('reload', 'unload'):
+                # Revit wants no open transaction for a Revit link; a CAD link needs one.
+                from Snippets import _links
+                act = _links.reload_link if op == 'reload' else _links.unload_link
+                for _k, lt in [x for x in targets if x[0] == 'revit']:
+                    ok, message = act(lt)
+                    if ok:
+                        done.append(elem_name(lt))
+                    else:
+                        failed.append({'name': elem_name(lt), 'error': message})
+                targets = [x for x in targets if x[0] != 'revit']
             t = Transaction(doc, 'T3Lab AI Manage Links')
             t.Start()
-            done, failed = [], []
             try:
                 for lkind, lt in targets:
                     name = elem_name(lt)
@@ -8470,9 +8406,9 @@ class T3LabAIServer(object):
                         done.append(name)
                     except Exception as ex:
                         failed.append({'name': name, 'error': str(ex)})
-                t.Commit()
+                _edits.commit(t)
             except Exception as e:
-                t.RollBack()
+                _edits.abort(t)
                 return {'error': str(e)}
             res = {'success': bool(done), 'operation': op, 'links': done,
                    'count': len(done)}
@@ -8535,9 +8471,9 @@ class T3LabAIServer(object):
                                 setattr(rev, attr, u'{}'.format(val))
                             except Exception:
                                 pass
-                    t.Commit()
+                    _edits.commit(t)
                 except Exception as e:
-                    t.RollBack()
+                    _edits.abort(t)
                     return {'error': str(e)}
                 return {'success': True, 'operation': op,
                         'revision': _rev_info(rev)}
@@ -8572,9 +8508,9 @@ class T3LabAIServer(object):
                             except Exception:
                                 pass
                     target.Issued = want
-                    t.Commit()
+                    _edits.commit(t)
                 except Exception as e:
-                    t.RollBack()
+                    _edits.abort(t)
                     return {'error': str(e)}
                 return {'success': True, 'operation': op,
                         'revision': _rev_info(target)}
@@ -8614,9 +8550,9 @@ class T3LabAIServer(object):
                         done.append(s.SheetNumber)
                     except Exception as ex:
                         failed.append({'sheet': s.SheetNumber, 'error': str(ex)})
-                t.Commit()
+                _edits.commit(t)
             except Exception as e:
-                t.RollBack()
+                _edits.abort(t)
                 return {'error': str(e)}
             res = {'success': bool(done), 'operation': op,
                    'revision_id': eid_value(target.Id),
@@ -8687,9 +8623,9 @@ class T3LabAIServer(object):
                         except Exception as ex:
                             failed.append({'sheet': s.SheetNumber,
                                            'error': str(ex)})
-                    t.Commit()
+                    _edits.commit(t)
                 except Exception as e:
-                    t.RollBack()
+                    _edits.abort(t)
                     return {'error': str(e)}
                 res = {'success': bool(done), 'operation': op,
                        'duplicated': done, 'count': len(done)}
@@ -8726,9 +8662,9 @@ class T3LabAIServer(object):
                         # says so obscurely — keep going with the rest.
                         failed.append({'sheet': old, 'wanted': target_num,
                                        'error': str(ex)})
-                t.Commit()
+                _edits.commit(t)
             except Exception as e:
-                t.RollBack()
+                _edits.abort(t)
                 return {'error': str(e)}
             res = {'success': bool(done), 'operation': op,
                    'renumbered': done, 'count': len(done)}
@@ -8785,9 +8721,9 @@ class T3LabAIServer(object):
                 t.Start()
                 try:
                     doc.Export(out_dir, base, opts)
-                    t.Commit()
+                    _edits.commit(t)
                 except Exception as e:
-                    t.RollBack()
+                    _edits.abort(t)
                     return {'error': str(e)}
                 return {'success': True, 'format': fmt, 'ifc_version': ver,
                         'folder': out_dir, 'file': base + '.ifc'}
@@ -9041,9 +8977,9 @@ class T3LabAIServer(object):
                 t.Start()
                 try:
                     curve = doc.Create.NewDetailCurve(view, Line.CreateBound(p1, p2))
-                    t.Commit()
+                    _edits.commit(t)
                 except Exception as e:
-                    t.RollBack()
+                    _edits.abort(t)
                     return {'error': str(e)}
                 return {'success': True, 'operation': op,
                         'element_id': eid_value(curve.Id), 'view': view.Name}
@@ -9097,9 +9033,9 @@ class T3LabAIServer(object):
                 loops = NetList[CurveLoop]()
                 loops.Add(loop)
                 region = FilledRegion.Create(doc, frt_id, view.Id, loops)
-                t.Commit()
+                _edits.commit(t)
             except Exception as e:
-                t.RollBack()
+                _edits.abort(t)
                 return {'error': str(e)}
             return {'success': True, 'operation': op,
                     'element_id': eid_value(region.Id), 'view': view.Name,
@@ -9279,9 +9215,9 @@ class T3LabAIServer(object):
                             view.SetElementOverrides(eid_obj, ogs)
                         except Exception:
                             pass
-                t.Commit()
+                _edits.commit(t)
             except Exception as e:
-                t.RollBack()
+                _edits.abort(t)
                 return {'error': str(e)}
             return {
                 'success': True,
@@ -9314,9 +9250,9 @@ class T3LabAIServer(object):
                         tagged += 1
                     except Exception:
                         pass
-                t.Commit()
+                _edits.commit(t)
             except Exception as e:
-                t.RollBack()
+                _edits.abort(t)
                 return {'error': str(e)}
             return {'success': True, 'tagged_count': tagged}
 
@@ -9342,9 +9278,9 @@ class T3LabAIServer(object):
                         tagged += 1
                     except Exception:
                         pass
-                t.Commit()
+                _edits.commit(t)
             except Exception as e:
-                t.RollBack()
+                _edits.abort(t)
                 return {'error': str(e)}
             return {'success': True, 'tagged_count': tagged}
 
@@ -9574,7 +9510,7 @@ class T3LabAIServer(object):
         # ── set_parameter ────────────────────────────────────────────────────
         elif tool_name == 'set_parameter':
             try:
-                from Autodesk.Revit.DB import Transaction, StorageType
+                from Autodesk.Revit.DB import Transaction
                 eid   = int(arguments.get('element_id', 0))
                 pname = arguments.get('parameter_name', '')
                 value = arguments.get('value', '')
@@ -9589,28 +9525,11 @@ class T3LabAIServer(object):
                 t = Transaction(doc, 'T3Lab AI Set Parameter')
                 t.Start()
                 try:
-                    st = param.StorageType
-                    if st == StorageType.String:
-                        param.Set(value)
-                    elif st == StorageType.Double:
-                        # Try display-unit parsing first ("3000" mm, "3.5 m",
-                        # etc. — matches what the user sees in Revit), then
-                        # fall back to a raw internal-unit float.
-                        parsed = False
-                        try:
-                            parsed = param.SetValueString(value)
-                        except Exception:
-                            parsed = False
-                        if not parsed:
-                            param.Set(float(value))
-                    elif st == StorageType.Integer:
-                        param.Set(int(float(value)))
-                    elif st == StorageType.ElementId:
-                        param.Set(make_eid(int(value)))
-                    t.Commit()
+                    _edits.set_value(param, value)
+                    _edits.commit(t)
                     return {'success': True, 'element_id': eid, 'parameter': pname, 'value': value}
                 except Exception as e:
-                    t.RollBack()
+                    _edits.abort(t)
                     return {'error': str(e)}
             except Exception as e:
                 return {'error': str(e)}
@@ -9666,10 +9585,10 @@ class T3LabAIServer(object):
                 t.Start()
                 try:
                     ElementTransformUtils.MoveElements(doc, id_list, XYZ(dx, dy, dz))
-                    t.Commit()
+                    _edits.commit(t)
                     return {'success': True, 'moved': len(ids_raw), 'delta_m': {'dx': arguments.get('dx'), 'dy': arguments.get('dy'), 'dz': arguments.get('dz', 0)}}
                 except Exception as e:
-                    t.RollBack()
+                    _edits.abort(t)
                     return {'error': str(e)}
             except Exception as e:
                 return {'error': str(e)}
@@ -9689,11 +9608,11 @@ class T3LabAIServer(object):
                 t.Start()
                 try:
                     new_ids = ElementTransformUtils.CopyElements(doc, id_list, XYZ(dx, dy, dz))
-                    t.Commit()
+                    _edits.commit(t)
                     return {'success': True, 'copied': len(ids_raw),
                             'new_element_ids': [eid_value(i) for i in new_ids]}
                 except Exception as e:
-                    t.RollBack()
+                    _edits.abort(t)
                     return {'error': str(e)}
             except Exception as e:
                 return {'error': str(e)}
@@ -9707,19 +9626,29 @@ class T3LabAIServer(object):
                 import math
                 ft = 3.28084
                 angle_rad = float(arguments.get('angle_degrees', 0)) * math.pi / 180.0
-                ox = float(arguments.get('origin_x', 0)) * ft
-                oy = float(arguments.get('origin_y', 0)) * ft
-                axis = Line.CreateBound(XYZ(ox, oy, 0), XYZ(ox, oy, 1))
                 ids_raw = arguments.get('element_ids', [])
+                if arguments.get('origin_x') is None and arguments.get('origin_y') is None:
+                    found = [doc.GetElement(make_eid(int(i))) for i in ids_raw]
+                    centre = _edits.rotation_centre([e for e in found if e is not None])
+                    if centre is None:
+                        return {'error': 'None of these elements has a place in the model; '
+                                         'give origin_x and origin_y.'}
+                    ox, oy = centre
+                else:
+                    ox = float(arguments.get('origin_x') or 0) * ft
+                    oy = float(arguments.get('origin_y') or 0) * ft
+                axis = Line.CreateBound(XYZ(ox, oy, 0), XYZ(ox, oy, 1))
                 id_list = net_list(ElementId, [make_eid(int(i)) for i in ids_raw])
                 t = Transaction(doc, 'T3Lab AI Rotate Elements')
                 t.Start()
                 try:
                     ElementTransformUtils.RotateElements(doc, id_list, axis, angle_rad)
-                    t.Commit()
-                    return {'success': True, 'rotated': len(ids_raw), 'angle_degrees': arguments.get('angle_degrees')}
+                    _edits.commit(t)
+                    return {'success': True, 'rotated': len(ids_raw),
+                            'angle_degrees': arguments.get('angle_degrees'),
+                            'origin_m': [round(ox / ft, 4), round(oy / ft, 4)]}
                 except Exception as e:
-                    t.RollBack()
+                    _edits.abort(t)
                     return {'error': str(e)}
             except Exception as e:
                 return {'error': str(e)}
@@ -9804,9 +9733,9 @@ class T3LabAIServer(object):
                             return {'error': 'No view could be created.',
                                     'skipped': skipped,
                                     'unresolved_ids': missing}
-                        t.Commit()
+                        _edits.commit(t)
                     except Exception as e:
-                        t.RollBack()
+                        _edits.abort(t)
                         return {'error': str(e)}
                     out = {'success': True,
                            'created_count': len(created),
@@ -9826,9 +9755,9 @@ class T3LabAIServer(object):
                     if err:
                         t.RollBack()
                         return {'error': err, 'view_type': vtype}
-                    t.Commit()
+                    _edits.commit(t)
                 except Exception as e:
-                    t.RollBack()
+                    _edits.abort(t)
                     return {'error': str(e)}
                 return {'success': True, 'view_id': eid_value(view.Id),
                         'view_name': view.Name, 'view_type': vtype}
@@ -9873,10 +9802,10 @@ class T3LabAIServer(object):
                 t.Start()
                 try:
                     elem.Name = new_name
-                    t.Commit()
+                    _edits.commit(t)
                     return {'success': True, 'element_id': eid, 'new_name': new_name}
                 except Exception as e:
-                    t.RollBack()
+                    _edits.abort(t)
                     return {'error': str(e)}
             except Exception as e:
                 return {'error': str(e)}
@@ -9924,17 +9853,17 @@ class T3LabAIServer(object):
                             except Exception:
                                 continue
                         if final_number is None:
-                            t.RollBack()
+                            _edits.abort(t)
                             return {'error': 'Sheet number "{}" already exists and no free variant found'.format(sheet_number)}
                     sheet.Name = sheet_name
-                    t.Commit()
+                    _edits.commit(t)
                     result = {'success': True, 'sheet_id': eid_value(sheet.Id),
                               'sheet_number': final_number, 'sheet_name': sheet_name}
                     if final_number != sheet_number:
                         result['warning'] = 'Sheet number "{}" was taken — used "{}" instead'.format(sheet_number, final_number)
                     return result
                 except Exception as e:
-                    t.RollBack()
+                    _edits.abort(t)
                     return {'error': str(e)}
             except Exception as e:
                 return {'error': str(e)}
@@ -9965,11 +9894,11 @@ class T3LabAIServer(object):
                 t.Start()
                 try:
                     vp = Viewport.Create(doc, sheet.Id, view.Id, XYZ(x, y, 0))
-                    t.Commit()
+                    _edits.commit(t)
                     return {'success': True, 'viewport_id': eid_value(vp.Id),
                             'sheet_id': sheet_id, 'view_id': view_id}
                 except Exception as e:
-                    t.RollBack()
+                    _edits.abort(t)
                     return {'error': str(e)}
             except Exception as e:
                 return {'error': str(e)}
@@ -10005,7 +9934,7 @@ class T3LabAIServer(object):
                     return {'error': 'Revit rolled the change back; no note was edited.',
                             'tool': tool_name}
             except Exception as e:
-                t.RollBack()
+                _edits.abort(t)
                 return {'error': str(e), 'tool': tool_name}
             return {'success': bool(changed or not errors), 'notes_checked': len(notes),
                     'changed': changed, 'formatting_kept': kept_format, 'errors': errors}
@@ -10086,7 +10015,7 @@ class T3LabAIServer(object):
                     t.Start()
                     opts = TextNoteOptions(tn_type.Id)
                     note = TextNote.Create(doc, active_view.Id, XYZ(x, y, 0), text, opts)
-                    t.Commit()
+                    _edits.commit(t)
                     return {'success': True, 'text_note_id': eid_value(note.Id),
                             'text': text, 'type_used': tn_type.Name,
                             'view': active_view.Name}
@@ -10095,11 +10024,7 @@ class T3LabAIServer(object):
                     # started or already auto-rolled-back — guard it so the
                     # ORIGINAL error reaches the model instead of "The
                     # transaction has not been started yet".
-                    try:
-                        if t.HasStarted() and not t.HasEnded():
-                            t.RollBack()
-                    except Exception:
-                        pass
+                    _edits.abort(t)
                     return {'error': str(e)}
             except Exception as e:
                 return {'error': str(e)}
@@ -10260,7 +10185,7 @@ class T3LabAIServer(object):
                 t.Start()
                 try:
                     success = doc.LoadFamily(file_path)
-                    t.Commit()
+                    _edits.commit(t)
                     result = {'success': bool(success), 'file_path': file_path}
                     if not success:
                         result['note'] = ('LoadFamily returned False — the family is probably '
@@ -10268,7 +10193,7 @@ class T3LabAIServer(object):
                                           'overwrite without IFamilyLoadOptions).')
                     return result
                 except Exception as e:
-                    t.RollBack()
+                    _edits.abort(t)
                     return {'error': str(e)}
             except Exception as e:
                 return {'error': str(e)}
@@ -11010,9 +10935,9 @@ class T3LabAIServer(object):
                             except Exception:
                                 pass
                         new_ids.append(eid_value(new_el.Id))
-                    t.Commit()
+                    _edits.commit(t)
                 except Exception as e:
-                    t.RollBack()
+                    _edits.abort(t)
                     return {'error': str(e), 'tool': tool_name}
 
                 return {
@@ -11080,9 +11005,9 @@ class T3LabAIServer(object):
                     if new_id is not None:
                         new_el = doc.GetElement(new_id)
                         new_el.Location.Curve = second
-                    t.Commit()
+                    _edits.commit(t)
                 except Exception as e:
-                    t.RollBack()
+                    _edits.abort(t)
                     return {'error': str(e), 'tool': tool_name}
                 return {
                     'success': True,
@@ -11114,9 +11039,9 @@ class T3LabAIServer(object):
                         if not joined:
                             JoinGeometryUtils.JoinGeometry(doc, a, b)
                         action = 'joined'
-                    t.Commit()
+                    _edits.commit(t)
                 except Exception as e:
-                    t.RollBack()
+                    _edits.abort(t)
                     return {'error': str(e), 'tool': tool_name}
                 return {'success': True, 'action': action,
                         'element_id_a': eid_value(a.Id), 'element_id_b': eid_value(b.Id)}
@@ -11142,7 +11067,7 @@ class T3LabAIServer(object):
                 if _cat_err:
                     return _cat_err
 
-                modified, skipped, errors = 0, 0, 0
+                modified, skipped, errors, reasons = 0, 0, 0, []
                 t = Transaction(doc, 'T3Lab AI Bulk Set Parameter')
                 t.Start()
                 try:
@@ -11165,14 +11090,19 @@ class T3LabAIServer(object):
                                 skipped += 1
                             else:
                                 errors += 1
+                                if _err not in reasons and len(reasons) < 5:
+                                    reasons.append(_err)
                         except Exception:
                             errors += 1
-                    t.Commit()
+                    _edits.commit(t)
                 except Exception as e:
-                    t.RollBack()
+                    _edits.abort(t)
                     return {'error': str(e), 'tool': tool_name}
-                return {'success': True, 'parameter': pname, 'value': value,
-                        'modified': modified, 'skipped_no_param': skipped, 'errors': errors}
+                out = {'success': bool(modified) or not errors, 'parameter': pname, 'value': value,
+                       'modified': modified, 'skipped_no_param': skipped, 'errors': errors}
+                if reasons:
+                    out['error_reasons'] = reasons
+                return out
             except Exception as e:
                 return {'error': str(e), 'tool': tool_name}
 
@@ -11283,9 +11213,9 @@ class T3LabAIServer(object):
                             tagged += 1
                         except Exception:
                             failed += 1
-                    t.Commit()
+                    _edits.commit(t)
                 except Exception as e:
-                    t.RollBack()
+                    _edits.abort(t)
                     return {'error': str(e), 'tool': tool_name}
                 return {'success': True, 'category': cat, 'tagged_count': tagged, 'failed': failed}
             except Exception as e:
@@ -11333,9 +11263,9 @@ class T3LabAIServer(object):
                 t.Start()
                 try:
                     dim = doc.Create.NewDimension(view, dim_line, refs)
-                    t.Commit()
+                    _edits.commit(t)
                 except Exception as e:
-                    t.RollBack()
+                    _edits.abort(t)
                     return {'error': str(e), 'tool': tool_name}
                 return {'success': True, 'dimension_id': eid_value(dim.Id), 'grid_count': len(grids)}
             except Exception as e:
@@ -11533,9 +11463,9 @@ class T3LabAIServer(object):
                             sched.Name = name
                         except Exception:
                             pass
-                    t.Commit()
+                    _edits.commit(t)
                 except Exception as e:
-                    t.RollBack()
+                    _edits.abort(t)
                     return {'error': str(e), 'tool': tool_name}
                 return {'success': True, 'schedule_id': eid_value(sched.Id),
                         'name': sched.Name, 'fields_added': added}
@@ -11572,9 +11502,9 @@ class T3LabAIServer(object):
                             doc.GetElement(new_id).Name = name
                         except Exception:
                             pass
-                    t.Commit()
+                    _edits.commit(t)
                 except Exception as e:
-                    t.RollBack()
+                    _edits.abort(t)
                     return {'error': str(e), 'tool': tool_name}
                 new_v = doc.GetElement(new_id)
                 return {'success': True, 'new_view_id': eid_value(new_id), 'name': new_v.Name}
@@ -11611,9 +11541,9 @@ class T3LabAIServer(object):
                             applied += 1
                         except Exception:
                             failed += 1
-                    t.Commit()
+                    _edits.commit(t)
                 except Exception as e:
-                    t.RollBack()
+                    _edits.abort(t)
                     return {'error': str(e), 'tool': tool_name}
                 return {'success': True, 'template': tpl.Name, 'applied': applied, 'failed': failed}
             except Exception as e:
@@ -11687,9 +11617,9 @@ class T3LabAIServer(object):
                             ogs.SetProjectionLineColor(col)
                             ogs.SetSurfaceForegroundPatternColor(col)
                             view.SetFilterOverrides(pfe.Id, ogs)
-                    t.Commit()
+                    _edits.commit(t)
                 except Exception as e:
-                    t.RollBack()
+                    _edits.abort(t)
                     return {'error': str(e), 'tool': tool_name}
                 return {'success': True, 'filter_id': eid_value(pfe.Id), 'name': name,
                         'view': view.Name}
@@ -11749,9 +11679,9 @@ class T3LabAIServer(object):
                                                 'viewport_id': eid_value(vp.Id)})
                             else:
                                 results.append({'sheet_id': eid_value(sheet.Id), 'error': 'view could not be placed'})
-                    t.Commit()
+                    _edits.commit(t)
                 except Exception as e:
-                    t.RollBack()
+                    _edits.abort(t)
                     return {'error': str(e), 'tool': tool_name}
                 return {'success': True, 'placed': len(results), 'results': results}
             except Exception as e:
@@ -11936,21 +11866,13 @@ class T3LabAIServer(object):
                             from Autodesk.Revit.DB import BuiltInParameterGroup
                             group_param = BuiltInParameterGroup.PG_DATA
 
-                        try:
-                            ok = doc.ParameterBindings.Insert(ext_def, binding, group_param)
-                            if not ok:
-                                ok = doc.ParameterBindings.ReInsert(ext_def, binding, group_param)
-                        except Exception:
-                            from Autodesk.Revit.DB import BuiltInParameterGroup
-                            ok = doc.ParameterBindings.Insert(ext_def, binding, BuiltInParameterGroup.PG_DATA)
-                            if not ok:
-                                ok = doc.ParameterBindings.ReInsert(ext_def, binding, BuiltInParameterGroup.PG_DATA)
-                        t.Commit()
+                        added = _edits.bind_parameter(doc, ext_def, binding, group_param)
+                        _edits.commit(t)
                     except Exception as e:
-                        t.RollBack()
+                        _edits.abort(t)
                         return {'error': str(e), 'tool': tool_name}
                     return {'success': True, 'parameter': name, 'binding': 'instance' if instance else 'type',
-                            'categories': cats}
+                            'categories': cats, 'already_existed': not added}
                 finally:
                     if original_sp is not None:
                         try:
@@ -11962,29 +11884,11 @@ class T3LabAIServer(object):
 
         # ── purge_unused ─────────────────────────────────────────────────────
         elif tool_name == 'purge_unused':
-            from Autodesk.Revit.DB import (Transaction, FamilySymbol, View,
-                                           ElementId)
+            from Autodesk.Revit.DB import Transaction
             try:
                 dry_run = bool(arguments.get('dry_run', True))
-                used_type_ids = set()
-                from Autodesk.Revit.DB import FamilyInstance
-                for fi in FilteredElementCollector(doc).OfClass(FamilyInstance):
-                    try:
-                        used_type_ids.add(eid_value(fi.GetTypeId()))
-                    except Exception:
-                        pass
-                unused_syms = [s for s in FilteredElementCollector(doc).OfClass(FamilySymbol)
-                               if eid_value(s.Id) not in used_type_ids]
-
-                views = list(FilteredElementCollector(doc).OfClass(View))
-                used_tpl = set()
-                for v in views:
-                    try:
-                        if not v.IsTemplate and eid_value(v.ViewTemplateId) != -1:
-                            used_tpl.add(eid_value(v.ViewTemplateId))
-                    except Exception:
-                        pass
-                unused_tpl = [v for v in views if v.IsTemplate and eid_value(v.Id) not in used_tpl]
+                unused_syms = _edits.unused_family_types(doc)
+                unused_tpl = _edits.unused_view_templates(doc)
 
                 report = {
                     'unused_family_types': len(unused_syms),
@@ -11997,26 +11901,19 @@ class T3LabAIServer(object):
                     report['note'] = 'Set dry_run=false to delete these items.'
                     return report
 
-                deleted = 0
                 t = Transaction(doc, 'T3Lab AI Purge Unused')
                 t.Start()
                 try:
-                    for s in unused_syms:
-                        try:
-                            doc.Delete(s.Id); deleted += 1
-                        except Exception:
-                            pass
-                    for v in unused_tpl:
-                        try:
-                            doc.Delete(v.Id); deleted += 1
-                        except Exception:
-                            pass
-                    t.Commit()
+                    gone, refused = _edits.delete_all(
+                        doc, [eid_value(e.Id) for e in unused_syms + unused_tpl])
+                    _edits.commit(t)
                 except Exception as e:
-                    t.RollBack()
+                    _edits.abort(t)
                     return {'error': str(e), 'tool': tool_name}
                 report['dry_run'] = False
-                report['deleted'] = deleted
+                report['deleted'] = len(gone)
+                if refused:
+                    report['not_deleted'] = len(refused)
                 return report
             except Exception as e:
                 return {'error': str(e), 'tool': tool_name}
@@ -12045,14 +11942,7 @@ class T3LabAIServer(object):
                     except Exception:
                         pass
 
-                used_type_ids = set()
-                for fi in FilteredElementCollector(doc).OfClass(FamilyInstance):
-                    try:
-                        used_type_ids.add(eid_value(fi.GetTypeId()))
-                    except Exception:
-                        pass
-                unused_syms = sum(1 for s in FilteredElementCollector(doc).OfClass(FamilySymbol)
-                                  if eid_value(s.Id) not in used_type_ids)
+                unused_syms = len(_edits.unused_family_types(doc))
 
                 views = list(FilteredElementCollector(doc).OfClass(View))
                 default_named = sum(1 for v in views if not v.IsTemplate and (
@@ -12087,9 +11977,9 @@ class T3LabAIServer(object):
                 t.Start()
                 try:
                     ws = Workset.Create(doc, name)
-                    t.Commit()
+                    _edits.commit(t)
                 except Exception as e:
-                    t.RollBack()
+                    _edits.abort(t)
                     return {'error': str(e), 'tool': tool_name}
                 return {'success': True, 'workset': name, 'workset_id': eid_value(ws.Id)}
             except Exception as e:

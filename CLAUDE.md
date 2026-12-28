@@ -60,6 +60,7 @@ python lite_guard/test_pdf_post.py
 python lite_guard/test_pdf_rewrite.py
 python lite_guard/test_pdf_post_cli.py
 python lite_guard/test_clone_drawing_import.py
+python lite_guard/test_safe_edits.py
 python lite_guard/test_mcp_cad_clients.py
 python lite_guard/test_addin_installer.py
 python lite_guard/test_routes_guard.py

@@ -187,16 +187,23 @@ def group_with_failures(shapes):
     return groups
 
 
+def is_uniform(element):
+    """True only when Revit says every bar of the set is the same."""
+    try:
+        return (bool(element.IsRebarShapeDriven())
+                and (u"%s" % element.DistributionType).split(".")[-1] == "Uniform")
+    except Exception:
+        return False
+
+
 def read_shapes(element, diameter_mm, quantity):
     """([(BarShape, count)], positions read, positions in the set) for a rebar set.
 
-    A small set is read bar by bar. A big one is sampled (first / middle /
-    last, R11) and counted as uniform when the samples agree; when they
-    differ every bar is read and grouped, so a set with varying lengths
-    becomes one record per distinct shape with its own count.
+    Only a big set Revit calls uniform is sampled (first / middle / last, R11).
+    Any other set is read bar by bar: a symmetric varying set has equal samples.
     """
     existing = existing_positions(element)
-    sample = _bvbs.sample_positions(existing)
+    sample = _bvbs.sample_positions(existing) if is_uniform(element) else existing
     shapes = [shape_at(element, p, diameter_mm) for p in sample]
     agree = len(set((s.key(), s.reason) for s in shapes)) == 1
     if len(sample) < len(existing) and not agree:
@@ -293,17 +300,22 @@ def read_one(doc, row, group, cache):
     return entries, skips
 
 
-def merge_entries(entries):
-    """One entry per (assembly, mark, diameter, shape): quantities add up, as on a schedule."""
+def merge_entries(entries, one_file=False):
+    """One entry per (assembly, mark, diameter, shape): quantities add up, as on a schedule.
+
+    one_file: the assembly does not split a mark, the file would hold it twice.
+    """
     merged, order = {}, []
     for entry in entries:
-        key = (entry["group"], entry["mark"], int(round(entry["diameter"] * 10)),
-               entry["shape"].key())
+        key = (u"" if one_file else entry["group"], entry["mark"],
+               int(round(entry["diameter"] * 10)), entry["shape"].key())
         if key not in merged:
             merged[key] = entry
             order.append(key)
             continue
         target = merged[key]
+        if entry["group"] and entry["group"] not in target["group"].split(u", "):
+            target["group"] = u", ".join(g for g in (target["group"], entry["group"]) if g)
         target["count"] += entry["count"]
         target["ids"].extend(entry["ids"])
         target["lengths"].extend(entry["lengths"])
@@ -369,10 +381,12 @@ def entry_item(entry, reused, weight_table, weight_counts):
                    group=entry["group"], ids=ids, selected=selected)
 
 
-def read_sets(doc, sets, forced_group, asm_marks, weight_table, weight_counts, progress=None):
+def read_sets(doc, sets, forced_group, asm_marks, weight_table, weight_counts, progress=None,
+              one_file=False):
     """([BarItem] ready first then skipped, stopped) for the rebar sets.
 
-    ``progress(number, total)`` is called every PROGRESS_EVERY sets; False stops
+    ``one_file``: every bar goes to the same file, so a mark is one position in all
+    assemblies. ``progress(number, total)`` is called every PROGRESS_EVERY sets; False stops
     (stopped = True, the items cover what was read). Never raises per set.
     """
     entries, skips = [], []
@@ -393,12 +407,16 @@ def read_sets(doc, sets, forced_group, asm_marks, weight_table, weight_counts, p
         entries.extend(found)
         skips.extend(skipped)
 
-    merged = merge_entries(entries)
+    merged = merge_entries(entries, one_file)
+
+    def position(entry):
+        return (u"" if one_file else entry["group"], entry["mark"])
+
     shapes_per_mark = {}
     for entry in merged:
-        shapes_per_mark.setdefault((entry["group"], entry["mark"]), set()).add(
+        shapes_per_mark.setdefault(position(entry), set()).add(
             (int(round(entry["diameter"] * 10)), entry["shape"].key()))
-    ready = [entry_item(e, len(shapes_per_mark[(e["group"], e["mark"])]) > 1,
+    ready = [entry_item(e, len(shapes_per_mark[position(e)]) > 1,
                         weight_table, weight_counts)
              for e in merged]
     ready.sort(key=lambda r: (natural_key(r.group), natural_key(r.mark)))

@@ -58,6 +58,7 @@ from GUI import DimTextDialog
 from GUI.GridPendingEdits import column_key, editor_text, revert_editor
 from GUI.WPF_Base import T3WPFWindow
 from Services.workset_naming import natural_sort_key
+from Snippets import usage
 from Snippets._compat import disposing
 from Snippets._units import MM_PER_FT, paper_unit, project_length_unit
 
@@ -1331,6 +1332,7 @@ class AnnotationManagerWindow(T3WPFWindow):
         self._txt_record_by_id = {}
         self._txt_counts_all = {}
         self._txt_counts_ungrouped = {}
+        self._txt_in_use = set(str(i) for i in usage.text_types_in_use(doc))
         view_names = {}
         for element in FilteredElementCollector(doc).OfClass(TextNote).WhereElementIsNotElementType():
             elem_id = str(element.Id)
@@ -1619,7 +1621,8 @@ class AnnotationManagerWindow(T3WPFWindow):
                         size, font, bg, color = "", "", "", ""
                     count = counts.get(elem_id, 0)
                     all_count = self._txt_counts_all.get(elem_id, 0)
-                    status = "Active" if count else ("Grouped only" if all_count else "Unused")
+                    status = "Active" if count else ("Grouped only" if all_count else (
+                        "Schedule only" if elem_id in self._txt_in_use else "Unused"))
                     self._dt_add(self._txt_dt, elem_id, "TxtType", name,
                                  "Text Note Type", size, font, bg, color,
                                  selected=False, count=str(count), status=status,
@@ -1924,7 +1927,7 @@ class AnnotationManagerWindow(T3WPFWindow):
         skipped_in_use = 0
         for row in selected_rows:
             elem_id = str(row["_id"])
-            if str(row["_cat"]) == "TxtType" and self._txt_counts_all.get(elem_id, 0):
+            if str(row["_cat"]) == "TxtType" and elem_id in self._txt_in_use:
                 skipped_in_use += 1
                 continue
             elem = self._txt_map.get(elem_id)

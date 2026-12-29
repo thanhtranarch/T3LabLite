@@ -24,6 +24,7 @@ polygon  [(x, y), ...] (not repeated at the end)
 """
 from __future__ import division
 
+import bisect
 import math
 
 from Snippets import _units
@@ -192,13 +193,16 @@ def beam_height_for_width(width_mm):
 
 # ── COLLINEAR MERGE ──
 
-def merge_collinear(segs, gap_tol=MERGE_TOL, parallel_tol=PARALLEL_TOL):
+def merge_collinear(segs, gap_tol=MERGE_TOL, parallel_tol=PARALLEL_TOL, side_tol=None):
     """Join collinear pieces that touch, overlap or leave a gap <= gap_tol.
 
     CAD drafts one wall face as several pieces (broken at every window or
     T-junction). Merging first makes each face one line, so the pairing step
-    sees whole faces. Different layers are never merged together.
+    sees whole faces. Different layers are never merged together. `side_tol` (5 mm)
+    is the sideways offset: the two faces of a thin partition must stay two lines.
     """
+    if side_tol is None:
+        side_tol = mm(5)
     result = [tuple(s) for s in segs if seg_length(s) >= TOL]
     merged = True
     while merged:
@@ -224,7 +228,7 @@ def merge_collinear(segs, gap_tol=MERGE_TOL, parallel_tol=PARALLEL_TOL):
                 # both ends of the other piece must sit on this line
                 off_a = abs((ox0 - x0) * dy - (oy0 - y0) * dx)
                 off_b = abs((ox1 - x0) * dy - (oy1 - y0) * dx)
-                if off_a > gap_tol or off_b > gap_tol:
+                if off_a > side_tol or off_b > side_tol:
                     continue
                 ta = (ox0 - x0) * dx + (oy0 - y0) * dy
                 tb = (ox1 - x0) * dx + (oy1 - y0) * dy
@@ -270,7 +274,8 @@ def find_parallel_pairs(segs, max_sep=MAX_WALL_THICKNESS, min_sep=TOL,
         else:
             dirs.append((0.0, 0.0, 0.0))
 
-    for i in range(n):
+    # Longest first: a short door jamb must not claim the long face of another wall.
+    for i in sorted(range(n), key=lambda k: -dirs[k][2]):
         if paired[i] or dirs[i][2] == 0:
             continue
         dxi, dyi, leni = dirs[i]
@@ -322,11 +327,33 @@ def find_parallel_pairs(segs, max_sep=MAX_WALL_THICKNESS, min_sep=TOL,
     return centerlines, unpaired
 
 
+def _is_passage(p, q, walls, min_gap):
+    """True when the gap p -> q runs from one cross wall to another: a corridor (or
+    room) lies there, not an opening in one wall."""
+    gap = _dist(p, q)
+    if gap < min_gap:
+        return False
+    dx, dy = (q[0] - p[0]) / gap, (q[1] - p[1]) / gap
+    at_p = at_q = False
+    for x0, y0, x1, y1, thk in (w[:5] for w in walls):
+        length = math.hypot(x1 - x0, y1 - y0)
+        ex, ey = (x1 - x0) / length, (y1 - y0) / length
+        if abs(dx * ex + dy * ey) > 0.5:            # runs along the gap
+            continue
+        for end in (p, q):
+            t = (end[0] - x0) * ex + (end[1] - y0) * ey
+            off = abs((end[0] - x0) * ey - (end[1] - y0) * ex)
+            if -thk <= t <= length + thk and off <= thk / 2.0 + mm(20):
+                at_p, at_q = at_p or end is p, at_q or end is q
+    return at_p and at_q
+
+
 def bridge_openings(walls, max_gap=MAX_OPENING, offset_tol=None, thk_tol=None):
     """Join collinear wall centerlines of one thickness across a gap <= max_gap.
 
     CAD breaks both faces of a wall at every door / window, so pairing gives
-    one wall each side of the opening; Revit needs one host wall through it.
+    one wall each side of the opening; Revit needs one host wall through it. A gap
+    of more than 1.2 m between two cross walls is a corridor and stays open.
     `walls`: (x0, y0, x1, y1, thickness, layer). Returns (walls, openings bridged).
     """
     if offset_tol is None:
@@ -366,6 +393,10 @@ def bridge_openings(walls, max_gap=MAX_OPENING, offset_tol=None, thk_tol=None):
                 if gap > max_gap:
                     continue
                 if gap > TOL:
+                    a, b = (length, lo) if lo > length else (hi, 0.0)
+                    if _is_passage((x0 + dx * a, y0 + dy * a), (x0 + dx * b, y0 + dy * b),
+                                   walls, mm(1200)):
+                        continue
                     bridged += 1
                 t_start, t_end = min(0.0, lo), max(length, hi)
                 x0, y0, x1, y1 = (x0 + dx * t_start, y0 + dy * t_start,
@@ -454,6 +485,43 @@ def _edge_dir_from(edge, forward):
     dx, dy = toward[0] - start[0], toward[1] - start[1]
     length = math.hypot(dx, dy) or 1.0
     return dx / length, dy / length
+
+
+def split_edges(edges, tol=TOL):
+    """Straight edges cut where another one ends on them or crosses them, so that
+    chain_loops sees a T or X junction drawn without a break. Arcs stay whole."""
+    lines = [e for e in edges if e[0] == "L" and _dist(e[1], e[2]) >= tol]
+    # Sorted by x, so each line only meets what overlaps its x range.
+    ends = sorted(p[:2] for e in edges for p in (e[1], e[2]))
+    end_xs = [p[0] for p in ends]
+    by_x = sorted(lines, key=lambda e: min(e[1][0], e[2][0]))
+    min_xs = [min(e[1][0], e[2][0]) for e in by_x]
+    out = [e for e in edges if e[0] != "L"]
+    for e in lines:
+        (ax, ay), (bx, by) = e[1][:2], e[2][:2]
+        length = math.hypot(bx - ax, by - ay)
+        dx, dy = (bx - ax) / length, (by - ay) / length
+        cuts = []
+        lo, hi = min(ax, bx) - tol, max(ax, bx) + tol
+        for p in ends[bisect.bisect_left(end_xs, lo):bisect.bisect_right(end_xs, hi)]:
+            if abs((p[0] - ax) * dy - (p[1] - ay) * dx) <= tol:
+                cuts.append((p[0] - ax) * dx + (p[1] - ay) * dy)
+        for o in by_x[:bisect.bisect_right(min_xs, hi)]:
+            if o is e or max(o[1][0], o[2][0]) < lo:
+                continue
+            sa = (o[1][0] - ax) * dy - (o[1][1] - ay) * dx
+            sb = (o[2][0] - ax) * dy - (o[2][1] - ay) * dx
+            if (sa > tol and sb < -tol) or (sa < -tol and sb > tol):
+                k = sa / (sa - sb)
+                cuts.append((o[1][0] + (o[2][0] - o[1][0]) * k - ax) * dx
+                            + (o[1][1] + (o[2][1] - o[1][1]) * k - ay) * dy)
+        stops = [0.0]
+        for t in sorted(cuts):
+            if stops[-1] + tol < t < length - tol:
+                stops.append(t)
+        pts = [e[1]] + [(ax + dx * t, ay + dy * t) for t in stops[1:]] + [e[2]]
+        out.extend(("L", pts[k], pts[k + 1], None) for k in range(len(pts) - 1))
+    return out
 
 
 def chain_loops(edges, tol=TOL):

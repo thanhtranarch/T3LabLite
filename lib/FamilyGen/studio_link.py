@@ -77,7 +77,15 @@ def leave(root=None):
 
 def studio_open(root=None, clock=time.time, max_age=PRESENCE_MAX_AGE):
     data = _read('presence.json', root)
-    return bool(isinstance(data, dict) and clock() - float(data.get('updated') or 0) <= max_age)
+    if not isinstance(data, dict):
+        return False
+    return (clock() - float(data.get('updated') or 0) <= max_age
+            or clock() <= float(data.get('until') or 0))        # Revit is building
+
+
+def studio_modal(root=None, clock=time.time):
+    """True while a modal Studio is open: no ExternalEvent runs until it closes."""
+    return studio_open(root, clock) and bool((_read('presence.json', root) or {}).get('modal'))
 
 
 # ── AI app activity (server -> Studio) ───────────────────────────────────────
@@ -146,15 +154,21 @@ def post_message(text, files=(), root=None, clock=time.time):
     return item
 
 
+def _seen(root=None):
+    """Ids the server handed out. Its own file: the Studio writes inbox.json, and one
+    writer per file means neither can drop the other's change."""
+    seen = _read('inbox_read.json', root)
+    return seen if isinstance(seen, list) else []
+
+
 def take_unread(root=None, mark_read=True):
     items = _read('inbox.json', root)
     items = items if isinstance(items, list) else []
-    unread = [dict(i) for i in items if isinstance(i, dict) and not i.get('read')]
+    seen = _seen(root)
+    unread = [dict(i) for i in items if isinstance(i, dict) and not i.get('read')
+              and i.get('id') not in seen]
     if unread and mark_read:
-        for item in items:
-            if isinstance(item, dict):
-                item['read'] = True
-        _write('inbox.json', items, root)
+        _write('inbox_read.json', (seen + [i.get('id') for i in unread])[-2 * MAX_INBOX:], root)
     for item in unread:
         item.pop('read', None)
     return unread
@@ -227,7 +241,9 @@ def withdraw(message_id, root=None):
 def read_ids(ids, root=None):
     """The ids among ``ids`` the AI app has read (gone from the inbox counts as read)."""
     items = _read('inbox.json', root)
-    known = dict((i.get('id'), bool(i.get('read'))) for i in items or [] if isinstance(i, dict))
+    seen = _seen(root)
+    known = dict((i.get('id'), bool(i.get('read')) or i.get('id') in seen)
+                 for i in items or [] if isinstance(i, dict))
     return set(i for i in ids if known.get(i, True))
 
 
@@ -242,7 +258,9 @@ def last_activity(root=None):
 
 def unread_count(root=None):
     items = _read('inbox.json', root)
-    return sum(1 for i in items or [] if isinstance(i, dict) and not i.get('read'))
+    seen = _seen(root)
+    return sum(1 for i in items or [] if isinstance(i, dict) and not i.get('read')
+               and i.get('id') not in seen)
 
 
 # ── part-level edits for famigen_patch_family (token saver) ──────────────────

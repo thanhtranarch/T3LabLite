@@ -533,6 +533,7 @@ _BRIDGE_SERVERS = frozenset(a[2] for a in AUTODESK_APPS)
 # once per package per _ADDIN_REFRESH_S (Connect All writes three clients).
 _ADDIN_REFRESH_S = 600
 _addin_refreshed = {}
+_addin_failed = {}              # package -> (time, message)
 
 
 def _server_name(server):
@@ -806,6 +807,12 @@ def _resolve_client_path(spec):
     """
     candidates = spec['candidates']()
     found = next((c for c in candidates if os.path.isfile(c)), None)
+    if spec['key'] == 'claude':
+        # A Store build that has not written its config yet: the classic file next to
+        # it is a leftover that build never reads.
+        store = _claude_msix_candidates()
+        if store and found not in store:
+            found = store[0]
     try:
         paths = _get_paths_module()
         stored = paths.load_settings().get(spec['setting'])
@@ -821,7 +828,7 @@ def _resolve_client_path(spec):
     if stored and (os.path.isfile(stored) or not found):
         return stored
     if found:
-        if paths is not None:
+        if paths is not None and os.path.isfile(found):
             try:
                 paths.set_setting(spec['setting'], found)
             except Exception:
@@ -1036,13 +1043,32 @@ def _codex_block(python, bridge, port, name=MCP_SERVER_NAME, agent=None):
     )
 
 
+# Codex options a person sets on our table; Connect must not reset them.
+_TOML_USER_KEYS = ('tool_timeout_sec', 'enabled_tools', 'disabled_tools',
+                   'default_tools_approval_mode')
+
+
+def _toml_user_lines(lines):
+    """The _TOML_USER_KEYS entries among `lines`, arrays over several lines included."""
+    out, depth, keep = [], 0, False
+    for line in lines:
+        if depth <= 0:
+            key = re.match(r'\s*["\']?([\w-]+)["\']?\s*=', line)
+            depth, keep = 0, bool(key and key.group(1) in _TOML_USER_KEYS)
+        depth += line.count('[') - line.count(']')
+        if keep:
+            out.append(line)
+    return out
+
+
 def _toml_upsert(text, block, name=MCP_SERVER_NAME):
     """
     Replace the `[mcp_servers.<name>]` table (and its sub-tables) in
     `text` with `block`, or append it when absent.
 
     Everything outside our own table is preserved line-for-line — the file
-    holds the user's model providers, other MCP servers and plugins.
+    holds the user's model providers, other MCP servers and plugins. Inside it,
+    the choices the user made about our tools stay (_TOML_USER_KEYS, .tools.*).
     """
     section_re = _toml_section_re(name)
     lines = text.splitlines()
@@ -1052,12 +1078,18 @@ def _toml_upsert(text, block, name=MCP_SERVER_NAME):
 
     while i < n:
         if section_re.match(lines[i]):
-            if not replaced:
+            sub = re.search(r'["\']?' + re.escape(name) + r'["\']?\s*\.\s*(\w+)', lines[i])
+            j = i + 1
+            while j < n and not _TOML_HEADER_RE.match(lines[j]):
+                j += 1
+            if sub and sub.group(1) == 'tools':
+                out.extend(lines[i:j])
+            elif not replaced:
                 out.extend(block.rstrip('\n').split('\n'))
                 replaced = True
-            i += 1
-            while i < n and not _TOML_HEADER_RE.match(lines[i]):
-                i += 1
+            if not sub:
+                out.extend(_toml_user_lines(lines[i + 1:j]))
+            i = j
             continue
         out.append(lines[i])
         i += 1
@@ -1877,15 +1909,30 @@ class MCPService(object):
                 'years': years}
 
     @staticmethod
-    def install_addin(app='autocad'):
+    def install_addin(app='autocad', retry=True):
         """
         Download and install the app's T3Lab add-in (bundle + bridge) from its
         GitHub release (Services/addin_installer.py).
+
+        `retry` False: repeat a failure of the last 10 minutes instead of waiting for
+        the network again (Connect all, once per AI app).
 
         Returns:
             (success: bool, message: str)
         """
         spec = _APP_BY_KEY[app]
+        failed = _addin_failed.get(spec[3])
+        if not retry and failed and time.time() - failed[0] < _ADDIN_REFRESH_S:
+            return False, failed[1]
+        ok, msg = MCPService._install_addin(spec)
+        if ok:
+            _addin_failed.pop(spec[3], None)
+        else:
+            _addin_failed[spec[3]] = (time.time(), msg)
+        return ok, msg
+
+    @staticmethod
+    def _install_addin(spec):
         try:
             from Services import addin_installer
         except Exception as ex:
@@ -2041,7 +2088,7 @@ class MCPService(object):
                 bridge = _app_bridge_path(server)
                 MCPService.last_addin_note = ''
                 if not os.path.isfile(bridge):
-                    ok, msg = MCPService.install_addin(server)
+                    ok, msg = MCPService.install_addin(server, retry=False)
                     if not ok:
                         return False, msg
                     MCPService.last_addin_note = msg
@@ -2111,6 +2158,7 @@ class MCPService(object):
             out.append(row)
         return out
 
+    _CLI_REMOVED_KEY = 'cli_removed'             # apps whose skill the user took out
     _CLI_OFF_KEY = 'connection_mode_mcp_off'     # clients the CLI mode disconnected
 
     @staticmethod
@@ -2129,9 +2177,14 @@ class MCPService(object):
         paths = _get_paths_module()
         off = [k for k in (paths.load_settings().get(MCPService._CLI_OFF_KEY) or [])
                if k in MCPService.CLI_MCP_KEY.values()]
+        # An app whose skill the user removed stays without it until they pick another mode.
+        removed = [] if mode != MCPService.connection_mode() else list(
+            paths.load_settings().get(MCPService._CLI_REMOVED_KEY) or [])
         done, failed = [], []
         for app in tool_cli.CLI_APPS:
             key, label = app[0], app[1]
+            if key in removed and mode != 'mcp':
+                continue
             status = tool_cli.app_status(key)
             client = MCPService.CLI_MCP_KEY.get(key)
             if not (status['found'] or status['installed'] or client in off):
@@ -2152,8 +2205,17 @@ class MCPService(object):
                 done.append(label)
             else:
                 failed.append('{}: {}'.format(label, msg))
-        paths.set_settings({tool_cli.MODE_KEY: mode, MCPService._CLI_OFF_KEY: off})
+        paths.set_settings({tool_cli.MODE_KEY: mode, MCPService._CLI_OFF_KEY: off,
+                            MCPService._CLI_REMOVED_KEY: removed})
         return done, failed
+
+    @staticmethod
+    def remember_cli_choice(key, removed):
+        """The user removed (or set up) one app's skill by hand."""
+        paths = _get_paths_module()
+        keys = [k for k in (paths.load_settings().get(MCPService._CLI_REMOVED_KEY) or [])
+                if k != key]
+        paths.set_setting(MCPService._CLI_REMOVED_KEY, keys + [key] if removed else keys)
 
     @staticmethod
     def setup_cli(key):

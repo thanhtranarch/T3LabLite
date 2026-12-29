@@ -264,6 +264,17 @@ class CliSetupTests(unittest.TestCase):
         S.auto_connect_clients(port=48884)
         self.assertIn('t3lab-revit', read(path))
 
+    def test_a_skill_the_user_removed_stays_away(self):
+        write('model = "x"\n', '.codex', 'config.toml')
+        S.set_connection_mode('hybrid')
+        self.assertTrue(S.remove_cli('codex')[0])
+        S.remember_cli_choice('codex', True)
+        S.set_connection_mode('hybrid')                     # Connect all
+        self.assertFalse(T.app_status('codex')['installed'])
+        S.set_connection_mode('mcp')
+        S.set_connection_mode('hybrid')                     # the user picked a mode again
+        self.assertTrue(T.app_status('codex')['installed'])
+
     def test_never_connects_an_app_the_user_did_not(self):
         write('model = "x"\n', '.codex', 'config.toml')
         for mode in ('cli', 'hybrid', 'mcp'):

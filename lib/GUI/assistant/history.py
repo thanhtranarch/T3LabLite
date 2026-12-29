@@ -176,8 +176,8 @@ def _is_stale_tool_call_blob(role, content):
 def _history_path_for_read(doc_key):
     """Path to read this document's history from, or None.
 
-    Falls back (read-only) to the legacy shared "default" file so pre-doc-key
-    conversations are adopted instead of vanishing.
+    The legacy shared "default" file (pre-doc-key conversations) is adopted ONCE:
+    renamed to the first document that asks, else every new model showed it.
     """
     path = _history_file(doc_key)
     if os.path.exists(path):
@@ -185,7 +185,12 @@ def _history_path_for_read(doc_key):
     if doc_key != LEGACY_DOC_KEY:
         legacy = _history_file(LEGACY_DOC_KEY)
         if os.path.exists(legacy):
-            return legacy
+            try:
+                os.rename(legacy, path)
+            except OSError as ex:
+                logger.debug(u"legacy chat not adopted: {}".format(_exc_text(ex)))
+                return None
+            return path
     return None
 
 

@@ -34,6 +34,12 @@ class QueueTests(unittest.TestCase):
     def queue(self, python, **kwargs):
         return R.Queue(os.path.join(self.dir, 'post'), python, **kwargs)
 
+    def test_a_result_of_an_earlier_queue_is_not_read(self):
+        os.makedirs(os.path.join(self.dir, 'post'))
+        with open(os.path.join(self.dir, 'post', 'request-1.json.result.json'), 'w') as f:
+            f.write('{"status": "failed", "problems": ["old"]}')
+        self.assertEqual(self.run_queue(self.queue(sys.executable), 'A1')['A1']['status'], 'ok')
+
     def test_external_python_does_the_full_job(self):
         done = self.run_queue(self.queue(sys.executable), 'A1', 'Tầng 2', 'A3')
         self.assertEqual(len(done), 3)

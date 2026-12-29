@@ -79,6 +79,7 @@ BUILTIN_PLANES = {'Center (Left/Right)': ('x', 0.0), 'Center (Front/Back)': ('y'
 LOCK_KEYS = ('x_min', 'x_max', 'y_min', 'y_max', 'z_min', 'z_max')
 MAX_PLANES = 40
 MAX_REPEAT = 200
+MAX_FORMS = 2000               # after repeat: Revit's thread previews and builds every one
 DETAIL_LEVELS = ('coarse', 'medium', 'fine')
 AUTO_CATEGORY = 'Auto'
 # Meaning (docs/famigen-studio-spec.md section 5.3): what the family IS and what
@@ -510,6 +511,17 @@ def _validate(schema, category, strict_category):
         if alias in schema:
             error('$.' + alias, 'unsupported root alias; use geometry')
 
+    wrong = [k for k in _LIST_FIELDS if k in schema and not isinstance(schema[k], list)]
+    if wrong:                       # named here, so no later check trips over them
+        for key in wrong:
+            error('$.' + key, 'must be an array')
+        schema = dict(schema, **dict((k, []) for k in wrong))
+    forms = _form_count(schema.get('geometry') or [])
+    if forms > MAX_FORMS:
+        error('$.geometry', '{} forms after repeat; a family may hold {} (use fewer, simpler '
+              'parts)'.format(forms, MAX_FORMS))
+        return errors, warnings
+
     # ── materials ────────────────────────────────────────────────────────
     material_names = set()
     if 'materials' in schema:
@@ -820,7 +832,10 @@ def _shift_segments(segs, d):
 def shift_geometry(geom, d):
     """A copy of one geometry object moved by d = [dx, dy, dz] millimetres."""
     moved = dict(geom)
-    for key in ('profile', 'top_profile', 'path'):
+    # A local cross-section is drawn around the path, not in family coordinates.
+    local = moved.get('type') == 'SweptBlend' or (
+        moved.get('type') == 'Sweep' and moved.get('profile_local'))
+    for key in ('path',) if local else ('profile', 'top_profile', 'path'):
         if key in moved:
             moved[key] = _shift_segments(moved[key], d)
     if isinstance(moved.get('inner_loops'), list):
@@ -831,7 +846,7 @@ def shift_geometry(geom, d):
     if moved.get('type') == 'Tube' and isinstance(moved.get('points'), list):
         moved['points'] = [[p[k] + d[k] for k in range(3)] if isinstance(p, list) and len(p) == 3
                            else p for p in moved['points']]
-    if moved.get('type') in ('Extrusion', 'Blend', 'Revolution'):
+    if moved.get('type') in ('Extrusion', 'Blend', 'Revolution', 'Sweep', 'SweptBlend'):
         # The sketch plane follows the move along its own normal; in-plane
         # moves are carried by the profile points (projected onto the plane).
         axis = 'z'
@@ -1299,10 +1314,31 @@ def validate_family_schema(schema, category=None):
     return _validate(schema, category, strict_category=category is not None)
 
 
+_LIST_FIELDS = ('geometry', 'materials', 'parameters', 'types', 'reference_planes', 'dimensions')
+
+
+def _form_count(geometry):
+    """Forms Revit will build: every part times its repeat."""
+    total = 0
+    for geom in geometry:
+        repeat = geom.get('repeat') if isinstance(geom, dict) else None
+        copies = 1
+        if isinstance(repeat, dict):
+            at, count = repeat.get('at'), repeat.get('count')
+            if isinstance(at, list):
+                copies = len(at)
+            elif isinstance(count, int) and not isinstance(count, bool):
+                copies = count
+        total += max(1, copies)
+    return total
+
+
 def schema_summary(schema):
     """Small, JSON-safe overview used by the review pane and MCP replies."""
     if not isinstance(schema, dict):
         return {}
+    schema = dict((k, [] if k in _LIST_FIELDS and not isinstance(v, list) else v)
+                  for k, v in schema.items())
     geometry = [g for g in schema.get('geometry') or [] if isinstance(g, dict)]
     materials = [m for m in schema.get('materials') or [] if isinstance(m, dict)]
     counts = {}
@@ -1318,7 +1354,8 @@ def schema_summary(schema):
         'voids': sum(1 for g in geometry if g.get('is_solid', True) is False),
         'materials': [{'name': m.get('name'),
                        'parameter': material_parameter_name(m),
-                       'solids': counts.get(m.get('name'), 0)} for m in materials],
+                       'solids': counts.get(m['name'], 0) if isinstance(m.get('name'), str) else 0}
+                      for m in materials],
         'parameters': len(schema.get('parameters') or []),
         'types': type_names(schema),
         'reference_planes': len(schema.get('reference_planes') or []),
@@ -1443,7 +1480,7 @@ def schema_contract():
         'detail_levels': {'field': 'geometry[].detail_levels', 'values': list(DETAIL_LEVELS),
                           'default': 'shown at every detail level'},
         'repeat_rules': {'linear': '{"count": n, "step": [dx,dy,dz]}', 'list': '{"at": [[dx,dy,dz], ...]}',
-                         'max_copies': MAX_REPEAT, 'not_for': 'Sweep, SweptBlend'},
+                         'max_copies': MAX_REPEAT, 'max_forms_in_family': MAX_FORMS, 'not_for': 'Sweep, SweptBlend'},
         'forbidden_name_characters': NAME_FORBIDDEN,
         'max_name_length': MAX_NAME_LENGTH,
         'example': EXAMPLE_SCHEMA,

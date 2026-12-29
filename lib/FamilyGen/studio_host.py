@@ -438,6 +438,7 @@ def open_studio(doc, uiapp, persistent):
         post=outbox.post, http=poster, revit=revit,
         claude=_ClaudeAdapter(), prefs=prefs, store=ProposalStore(),
         pyrevit_version=version_text(pyrevit_version()))
+    controller.modal = modal
 
     def _on_message(message):
         try:

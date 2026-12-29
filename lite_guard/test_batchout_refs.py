@@ -37,6 +37,16 @@ class ReferenceFileTests(unittest.TestCase):
         self.assertEqual(self.names(found),
                          ['model-aedas_logo-1464950.pdf', 'model-arup-146.png', 'model-beca.jpg'])
 
+    def test_only_what_revit_wrote_is_dropped(self):
+        work = os.path.join(self.folder, 'work')
+        os.mkdir(work)
+        self.write('photo.png')                         # synced here during the export
+        for name in ('A101.dwg', 'A101-View-1.dwg', 'Model-Logo.PNG'):
+            self.write(os.path.join('work', name))
+        self.assertEqual(refs.move_drawings(work, self.folder), 1)
+        self.assertEqual(sorted(n for n in os.listdir(self.folder) if n != 'work'),
+                         ['A101-View-1.dwg', 'A101.dwg', 'photo.png'])
+
     def test_untouched_existing_files_are_left(self):
         self.write('A101.pdf', mtime=1000)
         self.write('photo.png', mtime=1000)

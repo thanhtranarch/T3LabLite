@@ -89,6 +89,8 @@ class Queue(object):
             os.makedirs(self.work_dir)
         self._count += 1
         path = os.path.join(self.work_dir, 'request-{}.json'.format(self._count))
+        if os.path.exists(path + '.result.json'):       # of an earlier queue in this folder
+            os.remove(path + '.result.json')
         with io.open(path, 'w', encoding='utf-8') as f:
             f.write('{}'.format(json.dumps(request, ensure_ascii=False)))
         proc = batchout_proc.spawn([self.python, '-I', CLI, path])

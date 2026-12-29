@@ -377,11 +377,10 @@ class PatternCompiler(object):
 
             if g.segments:
                 seg_list = ClrList[float]()
-                for idx, seg in enumerate(g.segments):
-                    val = seg * mm_to_feet
-                    if idx % 2 != 0:
-                        val = -abs(val)
-                    seg_list.Add(val)
+                # Lengths on, off, on, off: all positive in the API (Autodesk's
+                # FillPatternElement.Create sample); only a .pat file signs the spaces.
+                for seg in g.segments:
+                    seg_list.Add(abs(seg) * mm_to_feet)
                 fg.SetSegments(seg_list)
 
             rvt_grids.append(fg)

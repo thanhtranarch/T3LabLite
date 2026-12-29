@@ -41,8 +41,10 @@ class ProposalStore(object):
         return os.path.join(self.folder, proposal_id + '.json')
 
     def new_id(self):
-        stamp = time.strftime('%Y%m%d-%H%M%S', time.localtime(self._clock()))
-        return 'FG-{}-{}'.format(stamp, uuid.uuid4().hex[:6])
+        now = self._clock()
+        stamp = time.strftime('%Y%m%d-%H%M%S', time.localtime(now))
+        # Milliseconds first: ids() sorts by name, and two can be saved in one second.
+        return 'FG-{}-{:03x}{}'.format(stamp, int(now * 1000) % 1000, uuid.uuid4().hex[:3])
 
     def save(self, schema, source='mcp', note='', design=None):
         """Persist `schema`; returns the new proposal id.

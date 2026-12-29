@@ -321,6 +321,42 @@ def run():
         except Exception as ex:
             check('C8 {} survives'.format(label), False, repr(ex))
 
+    # ── Case 10: position, level, short partitions, two storeys ──────────────
+    print('\nCase 10 — wall position, level pick, short partition, second storey')
+    south = [w for w in Analyzer(synth_room(door=(0.5, 1.4, 0.0, 2.1))).run(dict(SETTINGS))
+             if w.Type == 'Wall' and abs(w._data['cy']) < 1.0]
+    mid = [(ft_to_m(w._data['cx']), ft_to_m(w._data['cy'])) for w in south]
+    check('C10 a door near one end does not pull the wall along',
+          len(mid) == 1 and abs(mid[0][0] - 4.0) < 0.05 and abs(mid[0][1] + 0.1) < 0.03, mid)
+
+    class _Level(object):
+        def __init__(self, name, z):
+            self.Name, self.Elevation, self.ProjectElevation = name, z * M, z * M
+    a = Analyzer(synth_room())
+    a._all_levels = lambda: [_Level('B1', -3.0), _Level('Level 1', 0.0), _Level('Level 2', 3.0)]
+    check('C10 a floor a few mm under its level stays on it',
+          [a._best_level(z * M).Name for z in (-0.025, 0.0, 1.2, 2.9, -1.0)]
+          == ['Level 1', 'Level 1', 'Level 1', 'Level 2', 'B1'])
+
+    part = [p for p in box_points(6.0, 6.1, 0.0, 3.0, 0.0, 3.0)]
+    long_room = synth_room(width_m=16.0, depth_m=14.0, extras=part)
+    found = [w for w in Analyzer(long_room).run(dict(SETTINGS)) if w.Type == 'Wall']
+    check('C10 a 3 m partition in a 14 m room is found', len(found) == 5
+          and any(abs(ft_to_m(w._data['cx']) - 6.05) < 0.05 for w in found),
+          [(round(ft_to_m(w._data['cx']), 2), round(ft_to_m(w._data['length_ft']), 2)) for w in found])
+
+    one = synth_room()
+    two = one + [(x, y, z + 3.3 * M) for x, y, z in one]
+    res10 = Analyzer(two).run(dict(SETTINGS))
+    walls10 = [w for w in res10 if w.Type == 'Wall']
+    slabs = sorted((round(ft_to_m(e._data['z_ft']), 2), e.Type) for e in res10
+                   if e.Type in ('Floor', 'Ceiling'))
+    check('C10 two storeys: eight walls, a door on each', len(walls10) == 8
+          and sorted(round(ft_to_m(e._data['host_wall_data']['base_z']), 1)
+                     for e in res10 if e.Type == 'Door') == [0.0, 3.3], counts_by_type(res10))
+    check('C10 two storeys: floor, ceiling, floor, ceiling', slabs
+          == [(0.0, 'Floor'), (3.0, 'Ceiling'), (3.3, 'Floor'), (6.3, 'Ceiling')], slabs)
+
     # ── Case 9: unit helper round-trip ────────────────────────────────────────
     print('\nCase 9 — unit helpers')
     ft_to_mm, mm_to_ft = ns['ft_to_mm'], ns['mm_to_ft']

@@ -173,10 +173,9 @@ class WallAdjustBaseWindow(T3WPFWindow):
         failed = 0
 
         t = Transaction(self._doc, "T3Lab: Auto Adjust Offset")
-        silence_warnings(t)
-
         t.Start()
         try:
+            silence_warnings(t)      # after Start, as every other T3Lab transaction
             for elem in self._elements:
                 success = self._adjust_element(elem, target_level, adjust_base)
                 if success:
@@ -189,7 +188,8 @@ class WallAdjustBaseWindow(T3WPFWindow):
                                    "this. Try fewer elements to find the one.", owner=self)
                 return
         except Exception as ex:
-            t.RollBack()
+            if t.HasStarted() and not t.HasEnded():
+                t.RollBack()
             show_error("Nothing was changed: Revit refused the new offsets.", title=_TITLE,
                        details=str(ex), owner=self)
             return

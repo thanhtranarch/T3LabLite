@@ -492,12 +492,36 @@ def _install_python_then_connect(service):
         _log("MCP bridge: Python was not installed: %s" % exc)
 
 
+def _end_idle_worker(folder, minutes=10):
+    """Close this hidden Revit when the job log has not moved `minutes` after its start:
+    the export never began, and BatchOut may be closed by now, so nobody else would."""
+    from System.Diagnostics import Process
+    from System.Threading import Timer, TimerCallback
+    log = os.path.join(folder, "events.jsonl")
+
+    def size():
+        return os.path.getsize(log) if os.path.isfile(log) else 0
+    before = size()
+
+    def check(_state):
+        try:
+            if size() == before:
+                Process.GetCurrentProcess().Kill()
+        except Exception:
+            pass
+    return Timer(TimerCallback(check), None, minutes * 60000, -1)
+
+
 def run_batchout_worker():
     """True when this Revit was started by BatchOut to export a copy of a model
     (lib/Services/batchout_worker.py): then nothing else of T3Lab runs here."""
     folder = os.environ.get("T3LAB_BATCHOUT_JOB")
     if not folder:
         return False
+    try:
+        sys._t3lab_worker_timer = _end_idle_worker(folder)      # kept alive with the engine
+    except Exception as exc:
+        _log("BatchOut export process has no idle check: %s" % exc)
     try:
         memory = _load_lib_module("ribbon_memory")     # also puts lib on sys.path
         from Services import batchout_worker

@@ -232,6 +232,7 @@ class AssistantPlans(object):
         base_history = list(history)
         rid = self.win._turn_rid()
 
+        self.win._async_rid = rid       # the last task releases `busy`
         state = {"cards": {}, "tasks": {}, "done": 0}
 
         # Panel FIRST so a fast task finds its card (_ui_invoke is synchronous).
@@ -244,13 +245,21 @@ class AssistantPlans(object):
             def _ui():
                 if self.win._turn_over(rid):
                     return
+                state["done"] += 1
+                last = state["done"] >= total
+                try:
+                    _show_task(last)
+                finally:
+                    if last:
+                        self.win._set_busy(False)
+
+            def _show_task(last):
                 self._update_task_card(state["cards"].get(_node.id), task, viet)
                 if task.status == DONE and task.result:
                     self.win._append_bot_message(u"**{}**\n\n{}".format(
                         _node.goal, task.result))
                     self.win._add_to_history("assistant", task.result)
-                state["done"] += 1
-                if state["done"] >= total:
+                if last:
                     done_ok = sum(1 for t in state["tasks"].values()
                                   if t.status == DONE)
                     summary = (u"✔ Xong {}/{} tác vụ song song.".format(
@@ -258,8 +267,7 @@ class AssistantPlans(object):
                         u"✔ Finished {}/{} parallel tasks.".format(
                             done_ok, total))
                     self.win._append_bot_message(summary, icon=_ICON_SYNC,
-                                             icon_color=_ICON_SLATE)
-                    self.win._set_busy(False)
+                                                 icon_color=_ICON_SLATE)
             self.win._ui_invoke(_ui)
 
         for node in nodes:
@@ -423,6 +431,7 @@ class AssistantPlans(object):
                     self._run_parallel_tasks(plan, provider, history, viet)
                     return True
             except Exception as ex:
+                self.win._async_rid = None      # this worker answers after all
                 logger.debug(u"parallel tasks skipped: {}".format(_exc_text(ex)))
 
         if approved and self.win._doc_changed():

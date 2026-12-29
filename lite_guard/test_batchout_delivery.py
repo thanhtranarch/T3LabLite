@@ -91,6 +91,24 @@ class Deliver(JobCase):
         with mock.patch.object(D, 'replace_file', side_effect=locked):
             self.assertEqual(self.finish([0]), ['A1 (2).pdf'])
 
+    def test_an_existing_numbered_file_is_never_replaced(self):
+        old = os.path.join(self.out, 'A1 (2).pdf')
+        os.makedirs(self.out, exist_ok=True)
+        with open(old, 'wb') as f:
+            f.write(b'mine')
+        self.make()
+        self.add(0, 'A1')
+        real = D.replace_file
+        def locked(tmp, target):
+            if target.endswith('A1.pdf'):
+                raise PermissionError('in use')
+            real(tmp, target)
+        with mock.patch.object(D, 'replace_file', side_effect=locked):
+            self.assertEqual(self.finish([0]), ['A1 (2).pdf', 'A1 (3).pdf'])
+        with open(old, 'rb') as f:
+            self.assertEqual(f.read(), b'mine')
+        self.assertIn('A1 (3).pdf', self.events[0]['note'])
+
     def test_output_folder_that_takes_nothing(self):
         self.make()
         self.add(0, 'A1')

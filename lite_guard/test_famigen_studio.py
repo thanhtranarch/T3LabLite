@@ -433,6 +433,40 @@ class McpModeTests(unittest.TestCase):
         self.assertEqual(studio_link.take_unread()[0]['files'], ['a.png'])
         self.assertEqual(studio_link.take_unread(), [])
 
+    def test_studio_stays_open_while_revit_builds(self):
+        studio_link.beat({'until': 5000.0}, clock=lambda: 1000.0)
+        self.assertTrue(studio_link.studio_open(clock=lambda: 4000.0))
+        self.assertFalse(studio_link.studio_open(clock=lambda: 5001.0))
+        self.assertFalse(studio_link.studio_modal(clock=lambda: 1001.0))
+        studio_link.beat({'modal': True})
+        self.assertTrue(studio_link.studio_modal())
+
+    def test_a_message_sent_while_another_is_read_is_kept(self):
+        first = studio_link.post_message('one')
+        real = studio_link._write
+        def write(name, data, root=None):
+            studio_link._write = real
+            studio_link.post_message('two')                 # Studio writes in between
+            real(name, data, root)
+        studio_link._write = write
+        try:
+            self.assertEqual([i['text'] for i in studio_link.take_unread()], ['one'])
+        finally:
+            studio_link._write = real
+        self.assertEqual(studio_link.read_ids([first['id']]), {first['id']})
+        self.assertEqual([i['text'] for i in studio_link.take_unread()], ['two'])
+
+    def test_the_id_published_is_the_family_on_screen(self):
+        ctl, _posts = controller()
+        ctl._proposal_id = 'FG-20260101-000000-abcdef'
+        ctl.handle({'type': 'json_changed', 'json': json.dumps(GOOD)})
+        ctl._publish_state()
+        self.assertIsNone(studio_link.read_state()['proposal_id'])
+        old = ctl.store.save(GOOD, source='mcp')
+        ctl.handle({'type': 'load_history', 'id': old})
+        ctl._publish_state()
+        self.assertEqual(studio_link.read_state()['proposal_id'], old)
+
     def test_patch_family_by_part_id(self):
         out, notes = studio_link.patch_family(GOOD, {'family_name': 'Side Table 600'},
                                               [{'id': 'Leg', 'radius': 20},

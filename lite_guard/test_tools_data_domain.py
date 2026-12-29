@@ -371,6 +371,21 @@ res = L.link_one(link_doc, {}, 'E.rvt')
 check('link_one: exception -> first line, rolled back', not res['ok'] and res['status']
       and Tx.log[-1] == ('rollback', 'Link: E.rvt'), res)
 
+
+
+def not_shared(doc, tid, placement):
+    raise ValueError('The placement is Shared, and the host model and the link do not share the '
+                     'same coordinate system.')
+
+
+L.RevitLinkInstance = NS(Create=not_shared)
+res = L.link_one(link_doc, {'result': LOADED}, 'F.rvt', placement='shared')
+check('link_one: no shared coordinates -> says so, rolled back',
+      not res['ok'] and res['status'] == L.NOT_SHARED and len(L.NOT_SHARED) <= 25
+      and Tx.log[-1] == ('rollback', 'Link: F.rvt'), (res, Tx.log[-1]))
+L.RevitLinkInstance = NS(Create=make_instance)
+check('only the placements Revit accepts', L.PLACEMENTS == ('origin', 'shared'))
+
 # the tool, with the Revit side of _links faked
 STATE = {'links': {}, 'worksets': {'Arch.rvt': {'Furniture': False, 'Site': True}}}
 

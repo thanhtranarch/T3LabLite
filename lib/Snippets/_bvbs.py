@@ -608,7 +608,7 @@ class BarShape(object):
         return tuple((int(seg[0]), round(float(seg[1]), 1)) for seg in self.segments)
 
 
-def chain_to_shape(curves_info, diameter_mm, planar_tol_mm=1.0):
+def chain_to_shape(curves_info, diameter_mm, planar_tol_mm=1.0, roll_diameter_mm=None):
     """D2 + D14 for one bar position: centre-line curves -> outer BVBS segments.
 
     ``curves_info`` is ``[('Line', p0, p1) | ('Arc', p0, p1, pm)]`` in mm, as
@@ -630,7 +630,7 @@ def chain_to_shape(curves_info, diameter_mm, planar_tol_mm=1.0):
     chain = _rebar.centerline_to_legs(points, planar_tol_mm)
     if not chain.planar:
         return BarShape(reason=u"free-form 3D")
-    outer = _rebar.outer_legs(chain.legs, diameter_mm)
+    outer = _rebar.outer_legs(chain.legs, diameter_mm, roll_diameter_mm)
     segments = _rebar.legs_to_bvbs_segments(outer)
     if not segments or any(seg[0] <= 0 for seg in segments):
         return BarShape(reason=u"zero-length leg")
@@ -661,29 +661,34 @@ def sample_positions(existing, full_up_to=12):
     return [existing[0], existing[len(existing) // 2], existing[-1]]
 
 
-def bend_shortening(angle_deg, diameter_mm, roll_diameter_mm):
-    """Most a bend can take off the sum of its two outer legs (mm).
+def bend_loss(angle_deg, diameter_mm, roll_diameter_mm):
+    """What a bend takes off the sum of its two outer legs (mm).
 
-    The legs meet at the outer corner, so the loss is 2 tan(a/2)(r + d) minus the
-    arc: small at 90 degrees, 8-9 d for a 135 degree stirrup hook.
+    The legs end at the outer corner, over 90 degrees at the outer face of the
+    bend (``_rebar.outer_legs``). Negative when the arc is the longer way.
     """
-    radius = roll_diameter_mm / 2.0
-    loose = radius + 2.0 * diameter_mm
     angle = abs(angle_deg)
     if angle >= 179.999:        # a U-turn has no corner; its legs are plain lengths
-        return loose
-    half = math.radians(min(angle, 150.0)) / 2.0
-    exact = 2.0 * math.tan(half) * (radius + diameter_mm) \
+        return 0.0
+    radius = roll_diameter_mm / 2.0
+    half = math.radians(angle) / 2.0
+    return 2.0 * min(math.tan(half), 1.0) * (radius + diameter_mm) \
         - (radius + diameter_mm / 2.0) * 2.0 * half
-    return max(loose, exact + 0.5 * diameter_mm)
+
+
+def bend_shortening(angle_deg, diameter_mm, roll_diameter_mm):
+    """Most a bend can take off the sum of its two outer legs (mm)."""
+    radius = roll_diameter_mm / 2.0
+    loose = radius + 2.0 * diameter_mm
+    return max(loose, bend_loss(angle_deg, diameter_mm, roll_diameter_mm) + 0.5 * diameter_mm)
 
 
 def length_check(revit_length_mm, outer_sum_mm, bends, diameter_mm, roll_diameter_mm=0.0,
                  angles=None):
     """Plausibility of Revit's bar length against the outer legs: (ok, text).
 
-    A cut length can never exceed the sum of the outer legs (corners only
-    shorten it) and falls short by a bounded amount per bend. A length outside
+    A cut length exceeds the sum of the outer legs only by the few mm a wide
+    bend over 90 degrees adds, and falls short by a bounded amount per bend. A length outside
     that window means the legs written to the file do not match the bar Revit
     schedules - exactly the mistake a bending machine cannot recover from.
     ``angles``: the bend angles; without them every bend counts as 90 degrees.
@@ -691,9 +696,9 @@ def length_check(revit_length_mm, outer_sum_mm, bends, diameter_mm, roll_diamete
     if not revit_length_mm or revit_length_mm <= 0:
         return True, u""
     roll = roll_diameter_mm if roll_diameter_mm and roll_diameter_mm > 0 else 4.0 * diameter_mm
-    slack_up = 2.0
-    slack_down = 5.0 + sum(bend_shortening(a, diameter_mm, roll)
-                           for a in (angles if angles is not None else [90.0] * bends))
+    bent = angles if angles is not None else [90.0] * bends
+    slack_up = 2.0 + sum(max(0.0, -bend_loss(a, diameter_mm, roll)) for a in bent)
+    slack_down = 5.0 + sum(bend_shortening(a, diameter_mm, roll) for a in bent)
     if revit_length_mm > outer_sum_mm + slack_up:
         return False, (u"Revit length %d mm is longer than the outer legs add up to (%d mm)"
                        % (int(round(revit_length_mm)), int(round(outer_sum_mm))))

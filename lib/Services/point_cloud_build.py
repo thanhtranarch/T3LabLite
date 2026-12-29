@@ -155,6 +155,17 @@ class ElementBuilder(object):
         loops.Add(curve_loop)
         return loops
 
+    @staticmethod
+    def _base_offset(wall_data, lv):
+        """Wall base above its level; scan noise under 25 mm counts as on the level."""
+        off = wall_data.get('base_z', level_z(lv)) - level_z(lv)
+        return off if abs(off) > mm_to_ft(25.0) else 0.0
+
+    def _note_outline(self, elem):
+        if elem._data.get('coverage', 1.0) < 0.85:
+            self._note(u'{}s are drawn as the rectangle around the scan, and part of it holds '
+                       u'no points: trim the outline to the walls.'.format(elem.Type))
+
     def build_wall(self, elem, height_ft=None):
         d = elem._data
         angle      = d['angle']
@@ -180,7 +191,7 @@ class ElementBuilder(object):
             self._start(t)
             try:
                 wall = Wall.Create(self.doc, wline, wt.Id, lv.Id,
-                                   height_ft, 0.0, False, False)
+                                   height_ft, self._base_offset(d, lv), False, False)
                 if not committed(t):
                     return None           # rolled back by Revit
                 return wall
@@ -197,6 +208,7 @@ class ElementBuilder(object):
         ft = self._best_floor_type()
         if not ft:
             return None
+        self._note_outline(elem)
         cl = self._rect_curve_loop(d['corners_xy'], d['z_ft'])
 
         with disposing(Transaction(self.doc, "T3Lab: Create Floor")) as t:
@@ -218,6 +230,7 @@ class ElementBuilder(object):
         lv = self._get_level(elem.LevelName)
         if not lv:
             return None
+        self._note_outline(elem)
         cl = self._rect_curve_loop(d['corners_xy'], d['z_ft'])
 
         with disposing(Transaction(self.doc, "T3Lab: Create Ceiling")) as t:
@@ -295,6 +308,20 @@ class ElementBuilder(object):
                 t.RollBack()
                 return None
 
+    def _set_sill(self, inst, height_ft):
+        """Sill height above the instance's level: the API does not say whether the
+        insertion Z counts from the level or the model, so set it outright."""
+        try:
+            self.doc.Regenerate()
+            p = inst.get_Parameter(DB.BuiltInParameter.INSTANCE_SILL_HEIGHT_PARAM)
+            if p is not None and not p.IsReadOnly:
+                if abs(p.AsDouble() - height_ft) < 1e-6 or p.Set(height_ft) is not False:
+                    return
+        except Exception as ex:
+            logger.debug("sill height: {}".format(ex))
+        self._note(u'The sill height could not be set on some doors or windows: '
+                   u'check their height against the scan.')
+
     def build_opening(self, elem, host_wall_revit_elem):
         """Place a door or window family instance in the given host wall."""
         if host_wall_revit_elem is None:
@@ -307,8 +334,7 @@ class ElementBuilder(object):
 
         ox = cx + math.cos(angle) * u_c
         oy = cy + math.sin(angle) * u_c
-        # insertion point at the opening BOTTOM (door threshold / window sill),
-        # not mid-height — Revit derives the level offset from the point Z
+        # insertion point at the opening BOTTOM (door threshold / window sill)
         oz = d['w_bottom']
         pt = XYZ(ox, oy, oz)
 
@@ -339,6 +365,9 @@ class ElementBuilder(object):
                     non_structural = StructuralType.NonStructural
                 inst = self.doc.Create.NewFamilyInstance(
                     pt, sym, host_wall_revit_elem, lv, non_structural)
+                # A door stands on its wall's base; its scanned bottom is floor noise.
+                self._set_sill(inst, self._base_offset(d['host_wall_data'], lv)
+                               if elem.Type == 'Door' else oz - level_z(lv))
                 if not committed(t):
                     return None           # rolled back by Revit
                 return inst

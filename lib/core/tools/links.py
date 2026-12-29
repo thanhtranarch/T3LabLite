@@ -12,7 +12,7 @@ from core.tool_specs import ToolSpec
 from core.tools._common import MAX_ROWS, names as _names, norm as _norm
 
 LINK_OPERATIONS = ('link', 'reload_from', 'set_worksets')
-PLACEMENTS = ('origin', 'shared', 'site', 'center')    # = Snippets._links.PLACEMENTS
+PLACEMENTS = ('origin', 'shared')    # = Snippets._links.PLACEMENTS
 _BACKUP = re.compile(r'\.\d{3,4}\.rvt$', re.IGNORECASE)  # Revit backups: A.0001.rvt
 
 

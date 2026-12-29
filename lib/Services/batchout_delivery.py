@@ -52,6 +52,7 @@ class Delivery(object):
         self.unplaced = []          # good files the output folder did not take
         self.combined_path = None
         self.combine_problem = ''
+        self._placed = set()        # targets written by this delivery
         self._raw = []
         self._order = None
         self._merging = False
@@ -164,7 +165,12 @@ class Delivery(object):
             if lost:
                 result = dict(result, status='check', problems=(result.get('problems') or []) + [
                     'referenced file(s) could not be saved: {}'.format(', '.join(lost[:10]))])
-            return self._event(key, result, self._copy(part['path'], part['stem']))
+            path = self._copy(part['path'], part['stem'])
+            name = os.path.basename(path)
+            if name != part['stem'] + self.ext:
+                result = dict(result, note='; '.join(t for t in (result.get('note'), (
+                    'saved as {}: the earlier file is open in another program'.format(name))) if t))
+            return self._event(key, result, path)
         except EnvironmentError as ex:
             self.fail(key)
             self.unplaced.append(part['path'])
@@ -207,11 +213,16 @@ class Delivery(object):
         tmp = target + '.t3new'
         try:
             shutil.copyfile(source, tmp)
-            for number in range(1, 20):
+            for number in range(1, 100):
                 if number > 1:
                     target = os.path.join(self.folder, '{} ({}){}'.format(stem, number, self.ext))
+                    if os.path.exists(target):          # someone's file: never replace it
+                        continue
+                if target.lower() in self._placed:
+                    continue
                 try:
                     replace_file(tmp, target)
+                    self._placed.add(target.lower())
                     return target
                 except EnvironmentError:
                     continue

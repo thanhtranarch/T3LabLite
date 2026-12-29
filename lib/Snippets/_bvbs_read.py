@@ -163,13 +163,13 @@ def existing_positions(element):
     return out or [0]
 
 
-def shape_at(element, position, diameter_mm):
+def shape_at(element, position, diameter_mm, roll_mm=None):
     """BarShape of one bar position; an unreadable centre-line is a skip reason."""
     try:
         curves = _rebar.centerline_points(element, position)
     except Exception as exc:
         return _bvbs.BarShape(reason=u"centre-line unreadable", error=short_error(exc))
-    return _bvbs.chain_to_shape(curves, diameter_mm)
+    return _bvbs.chain_to_shape(curves, diameter_mm, roll_diameter_mm=roll_mm)
 
 
 def group_with_failures(shapes):
@@ -196,7 +196,7 @@ def is_uniform(element):
         return False
 
 
-def read_shapes(element, diameter_mm, quantity):
+def read_shapes(element, diameter_mm, quantity, roll_mm=None):
     """([(BarShape, count)], positions read, positions in the set) for a rebar set.
 
     Only a big set Revit calls uniform is sampled (first / middle / last, R11).
@@ -204,10 +204,10 @@ def read_shapes(element, diameter_mm, quantity):
     """
     existing = existing_positions(element)
     sample = _bvbs.sample_positions(existing) if is_uniform(element) else existing
-    shapes = [shape_at(element, p, diameter_mm) for p in sample]
+    shapes = [shape_at(element, p, diameter_mm, roll_mm) for p in sample]
     agree = len(set((s.key(), s.reason) for s in shapes)) == 1
     if len(sample) < len(existing) and not agree:
-        shapes = [shape_at(element, p, diameter_mm) for p in existing]
+        shapes = [shape_at(element, p, diameter_mm, roll_mm) for p in existing]
         return group_with_failures(shapes), len(existing), len(existing)
     if len(sample) < len(existing):
         count = quantity if quantity and quantity > 0 else len(existing)
@@ -277,7 +277,7 @@ def read_one(doc, row, group, cache):
         roll = 4.0 * row.diameter_mm       # BVBS standard mandrel: 4 x diameter
     revit_length = revit_length_mm(element)
 
-    groups, read, total = read_shapes(element, row.diameter_mm, row.quantity)
+    groups, read, total = read_shapes(element, row.diameter_mm, row.quantity, roll)
     bars_in_groups = sum(count for _, count in groups)
     entries, skips = [], []
     for shape, count in groups:

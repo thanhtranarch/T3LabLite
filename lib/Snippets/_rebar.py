@@ -261,33 +261,43 @@ def centerline_to_legs(points, planar_tol_mm=1.0):
     return LegChain(legs=legs, planar=True, normal=normal)
 
 
-def _bend_allowance(angle_deg, half_d):
+def _bend_allowance(angle_deg, half_d, roll_d):
     """How much one bend lengthens an adjacent leg when going centre-line -> outer."""
     a = abs(angle_deg)
     if a < 1e-9:
         return 0.0
     if a >= 179.999:
         return half_d                       # hook: tan(90) capped at d/2
-    return half_d * math.tan(math.radians(a / 2.0))
+    corner = math.tan(math.radians(a / 2.0))
+    grown = half_d * corner
+    if corner > 1.0:
+        # Over 90 degrees the leg ends at the outer face of the bend, not at the
+        # far-off corner of the two tangents.
+        grown -= (corner - 1.0) * (roll_d / 2.0 + 2.0 * half_d)
+    return grown
 
 
-def outer_legs(legs, bar_d_mm):
+def outer_legs(legs, bar_d_mm, roll_d_mm=None):
     """D14: centre-line legs -> outer (out-to-out) legs, as BVBS wants them.
 
     Leg i grows by ``(d/2)*tan(|theta|/2)`` for each of its (at most two)
-    adjacent bends; a 180-degree hook adds ``d/2`` per hook end. Returns
-    ``[(outer_length_mm, angle_deg)]`` ready for ``legs_to_bvbs_segments``.
+    adjacent bends; a 180-degree hook adds ``d/2`` per hook end. A bend over 90
+    degrees (135-degree stirrup hook) is measured to the outer face of the bend,
+    as on a printed schedule (ISO 3766), so it needs the mandrel ``roll_d_mm``
+    (4 d when unknown). Returns ``[(outer_length_mm, angle_deg)]`` ready for
+    ``legs_to_bvbs_segments``.
     [NV] against Revit's shape parameters (spike G12).
     """
     half_d = float(bar_d_mm) / 2.0
+    roll = float(roll_d_mm) if roll_d_mm and roll_d_mm > 0 else 4.0 * float(bar_d_mm)
     out = []
     last = len(legs) - 1
     for i, (length, angle) in enumerate(legs):
         grown = float(length)
         if i > 0:
-            grown += _bend_allowance(legs[i - 1][1], half_d)
+            grown += _bend_allowance(legs[i - 1][1], half_d, roll)
         if i < last:
-            grown += _bend_allowance(angle, half_d)
+            grown += _bend_allowance(angle, half_d, roll)
         out.append((round(grown, 6), angle))
     return out
 

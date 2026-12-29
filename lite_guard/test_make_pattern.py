@@ -9,10 +9,12 @@ import math
 import os
 import sys
 import unittest
+from types import SimpleNamespace as NS
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO, 'lib'))
 
+from Pattern import patmaker  # noqa: E402
 from Pattern.patmaker import PatternCompiler  # noqa: E402
 
 TOL = 0.05
@@ -107,6 +109,44 @@ class TilingTests(unittest.TestCase):
     def test_a_line_as_long_as_its_repeat_is_solid(self):
         grids = PatternCompiler('T', 600, 300).compile_lines(rect(600, 300))
         self.assertEqual([g.segments for g in grids], [[], [], [], []])
+
+    def test_revit_gets_positive_spaces_and_a_pat_file_negative_ones(self):
+        made = []
+
+        class Grid(object):
+            def SetSegments(self, values):
+                self.values = list(values)
+                made.append(self)
+
+        class Net(list):
+            Add = list.append
+
+            def __class_getitem__(cls, _):
+                return cls
+
+        class Stop(Exception):
+            pass
+
+        def stop(*_):
+            raise Stop()
+
+        comp = PatternCompiler('T', 600, 300, shift_ratio=0.5)
+        comp.compile_lines(rect(600, 300))
+        fakes = dict(HAS_REVIT=True, ClrList=Net, net_list=stop, DB=NS(
+            FillGrid=Grid, UV=lambda u, v: (u, v), FillPattern=lambda *a: NS(SetFillGrids=None),
+            FillPatternTarget=NS(Model=0, Drafting=1), FillPatternHostOrientation=NS(ToHost=0)))
+        saved = dict((k, getattr(patmaker, k)) for k in fakes)
+        try:
+            for k, v in fakes.items():
+                setattr(patmaker, k, v)
+            self.assertRaises(Stop, comp.create_revit_pattern, doc=object())
+        finally:
+            for k, v in saved.items():
+                setattr(patmaker, k, v)
+        self.assertTrue(made)
+        for grid in made:
+            self.assertTrue(all(v > 0 for v in grid.values), grid.values)
+        self.assertIn('-', comp.to_pat_string())
 
 
 if __name__ == '__main__':

@@ -277,7 +277,7 @@ def inspect(path):
             'producer': str((reader.metadata or {}).get('/Producer') or ''),
             'pages': len(reader.pages), 'eof_ok': b'%PDF-' in head and b'%%EOF' in tail,
             'boxes_pt': [], 'rotate': [], 'links': 0, 'content_decoded': [],
-            'fonts': [], 'layers': _layers(reader),
+            'forms': [], 'fonts': [], 'layers': _layers(reader),
             'content_bytes': 0, 'image_bytes': 0, 'font_bytes': 0}
     with open(path, 'rb') as f:
         info['object_streams'] = b'/ObjStm' in f.read()
@@ -286,7 +286,9 @@ def inspect(path):
         info['rotate'].append(int(page.get('/Rotate') or 0))
         info['links'] += len(_annotations(page))
         info['fonts'] += _fonts(page)
-        info['content_decoded'].append(len(_content(page)))
+        content = _content(page)
+        info['content_decoded'].append(len(content))
+        info['forms'].append(bool(re.search(br'(?<![\w/])Do(?!\w)', content)))
     seen = set()
 
     def walk(node, kind, depth=0):
@@ -342,7 +344,10 @@ def verify(path, pages=1, size_mm=None, has_viewports=None):
     problems = []
     if pages is not None and info['pages'] != pages:
         problems.append('{} page(s) instead of {}'.format(info['pages'], pages))
-    empty = [i + 1 for i, n in enumerate(info['content_decoded']) if n < EMPTY_PAGE_BYTES]
+    # A page can draw through one form or image: then its own content is tiny.
+    drawn = [max(n, THIN_PAGE_BYTES) if form else n
+             for n, form in zip(info['content_decoded'], info['forms'])]
+    empty = [i + 1 for i, n in enumerate(drawn) if n < EMPTY_PAGE_BYTES]
     if empty and has_viewports:
         problems.append('page {} is empty'.format(', '.join(map(str, empty[:10]))))
     if problems:
@@ -356,7 +361,7 @@ def verify(path, pages=1, size_mm=None, has_viewports=None):
             if any(abs(a - b) > SIZE_TOLERANCE_MM for a, b in zip(want, have)):
                 problems.append('page {} is {:.0f} x {:.0f} mm, expected {:.0f} x {:.0f} mm'.format(
                     i + 1, have[1], have[0], want[1], want[0]))
-    if has_viewports and min(info['content_decoded']) < THIN_PAGE_BYTES:
+    if has_viewports and min(drawn) < THIN_PAGE_BYTES:
         problems.append('almost nothing is drawn on this sheet')
     return ('check' if problems else 'ok'), problems
 

@@ -55,7 +55,7 @@ class AssistantSpellcheck(object):
             u"trong view", u"active view", u"current view", u"in view",
             u"in this view"))
 
-        rid = self.win._request_id
+        rid = self.win._async_rid = self.win._request_id
 
         def work():
             self.win._enter_turn(rid)
@@ -90,16 +90,13 @@ class AssistantSpellcheck(object):
                                 })
                 except Exception as _col_ex:
                     logger.debug(u"spellcheck server collect error: {}".format(_exc_text(_col_ex)))
-                    notes = None
-                if notes is None and isinstance(res, dict) and res.get('error'):
+                    res, notes = {'error': _exc_text(_col_ex)}, None
+                if notes is None:
                     # The scan itself broke — say so, not "No Text Notes found".
                     report = (u"Không quét được model — MCP server báo lỗi: {}"
                               if viet else
                               u"Could not scan the model — MCP server error: {}"
-                              ).format(res.get('error'))
-                elif notes is None:
-                    # Last resort: off-thread read (works only while idle).
-                    notes = SC.collect_text_notes(self.win.doc, view_only=view_only)
+                              ).format((res or {}).get('error') or u'no answer')
                 if report is not None:
                     pass          # scan error already reported above
                 elif not notes:
@@ -203,8 +200,8 @@ class AssistantSpellcheck(object):
                             u"⚠️ {} batch(es) could not be checked (no AI "
                             u"response) — try again.".format(_fb))
                     self.win._add_to_history("assistant", _r)
-                self.win.Dispatcher.Invoke(Action(_show))
-            self.win.Dispatcher.Invoke(Action(lambda: self.win._set_busy(False)))
+                self.win._ui_invoke(_show)
+            self.win._ui_invoke(lambda: self.win._set_busy(False))
 
         t = Thread(ThreadStart(work))
         t.IsBackground = True

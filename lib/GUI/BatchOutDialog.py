@@ -1884,10 +1884,17 @@ class ExportManagerWindow(T3WPFWindow):
         try:
             import glob as _glob
             folder = os.path.dirname(expected_file)
+            # Our name inside theirs: a file another program saves here meanwhile is not ours.
+            # Punctuation does not count, an exporter may have changed it.
+            def words(path):
+                name = os.path.splitext(os.path.basename(path))[0].lower()
+                return '-{}-'.format(re.sub(r'[\W_]+', '-', name).strip('-'))
             used = getattr(self, '_used_filenames', set())
             self._used_filenames = used
             for path in _glob.glob(os.path.join(folder, "*" + ext)):
                 if path.lower() == expected_file.lower() or path.lower() in used:
+                    continue
+                if words(expected_file) not in words(path):
                     continue
                 try:
                     if (os.path.isfile(path) and os.path.getsize(path) > 0
@@ -3761,12 +3768,14 @@ class ExportManagerWindow(T3WPFWindow):
                 logger.debug("MergedViews not supported in Revit {}: {}".format(REVIT_VERSION, ex))
 
             skip_images = bool(self.cad_skip_image_references.IsChecked)
+            import shutil
+            import tempfile
             removed_refs = 0
 
             exported_count = 0
 
             for item in items:
-                safe_group = None
+                safe_group = work = None
                 element_name = str(getattr(item, 'SheetNumber', 'Unknown'))
                 try:
                     element, element_name = self._element_of(item)
@@ -3816,10 +3825,10 @@ class ExportManagerWindow(T3WPFWindow):
                     view_ids = List[DB.ElementId]()
                     view_ids.Add(element.Id)
 
-                    folder_before = None
                     if skip_images:
                         safe_group = batchout_safe.hide_images(self.doc, element, safe_group)
-                        folder_before = batchout_refs.snapshot(output_folder)
+                        work = tempfile.mkdtemp(prefix="t3lab_dwg_")
+                    target_folder = work or output_folder
 
                     # Breadcrumb: DWG faceting can hard-crash Revit (uncatchable);
                     # the marker names the sheet for the next session.
@@ -3828,24 +3837,16 @@ class ExportManagerWindow(T3WPFWindow):
 
                     try:
                         if self.api_adapter:
-                            self.api_adapter.export_dwg(output_folder, filename, view_ids, dwg_options)
+                            self.api_adapter.export_dwg(target_folder, filename, view_ids, dwg_options)
                         else:
-                            if REVIT_VERSION >= 2022:
-                                self.doc.Export(output_folder, filename, view_ids, dwg_options)
-                            else:
-                                self.doc.Export(output_folder, filename, view_ids, dwg_options)
+                            self.doc.Export(target_folder, filename, view_ids, dwg_options)
                     finally:   # also when Revit refused: it did not crash
                         self._clear_crash_marker()
 
-                    if folder_before is not None:
+                    if work is not None:
                         # Images the hide could not reach (e.g. inside a title
-                        # block family) still get written: delete them.
-                        deleted, failed = batchout_refs.delete_files(
-                            batchout_refs.written_reference_files(
-                                output_folder, folder_before, keep=[expected_file]))
-                        removed_refs += len(deleted)
-                        for path in failed:
-                            logger.warning("Could not delete image reference file: {}".format(path))
+                        # block family) still get written: they stay behind.
+                        removed_refs += batchout_refs.move_drawings(work, output_folder)
 
                     if self._verify_export(expected_file, prev_mtime, started_at, ".dwg"):
                         exported_count += 1
@@ -3864,6 +3865,8 @@ class ExportManagerWindow(T3WPFWindow):
                     self._note_failure(item,
                                        "DWG", ex)
                 finally:
+                    if work is not None:
+                        shutil.rmtree(work, ignore_errors=True)
                     # Safe mode must NEVER leave the model modified.
                     self._end_safe_mode(safe_group)
 
@@ -4000,6 +4003,10 @@ class ExportManagerWindow(T3WPFWindow):
                     else "Checking and optimising PDF files...")
             delivery.drain(lambda ev: self._pdf_delivered(ev, by_key[ev['key']], exported),
                            self._flush_ui)
+            if any(os.path.dirname(path) == work for path in delivery.unplaced):
+                self._run_notes.append("{} PDF file(s) could not be saved in the output folder; "
+                                       "they are in {}".format(len(delivery.unplaced), work))
+                work = None                 # the only copy: keep it
             return self._pdf_result(delivery, exported)
         except Exception as ex:
             logger.error("PDF export failed: {}".format(ex))

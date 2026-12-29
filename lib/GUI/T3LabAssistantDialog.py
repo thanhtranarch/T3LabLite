@@ -297,6 +297,9 @@ class T3LabAssistantWindow(T3WPFWindow):
         self._request_id  = 0
         self._replied     = False   # a terminal message was already posted
         self._tool_runs   = 0       # tools executed in the current turn
+        self._route_policy = None   # RequestPolicy of the last message sent
+        self._async_rid   = None    # turn whose own worker releases `busy`
+        self._last_agent_status = None      # AgentLoop status of the last native run
         # Per worker thread: .rid / .policy of the turn it works for. A worker
         # that outlives its turn (Stop watchdog) must not act in the next one.
         self._turn        = threading.local()
@@ -1812,6 +1815,12 @@ class T3LabAssistantWindow(T3WPFWindow):
         tab: 'general'/'provider'/'projects'/'knowledge'/'skills' to open on.
         select_pid preselects a project in Projects (after New project).
         """
+        if self._busy:
+            # A project deleted there would re-scope the chat under the worker.
+            self._append_bot_message(
+                u"A request is running — open the settings once it finishes.",
+                icon=_ICON_SYNC, icon_color=_ICON_SLATE, actions=False)
+            return
         try:
             from GUI.LLMSettingDialog import LLMSettingWindow
             dlg = LLMSettingWindow()
@@ -2051,7 +2060,8 @@ class T3LabAssistantWindow(T3WPFWindow):
 
         (A throw on a .NET background thread can take the process down.)
         wait=False posts (BeginInvoke) so a pure UI update cannot deadlock a
-        worker the UI thread waits on. Same FIFO order either way.
+        worker the UI thread waits on. NOT FIFO with wait=True: Invoke has the
+        higher priority and may overtake a posted update.
         """
         try:
             if wait:
@@ -2486,6 +2496,8 @@ class T3LabAssistantWindow(T3WPFWindow):
         try:
             if self._busy or not self._queued_inputs:
                 return
+            if self._drop_queue_of_other_model():
+                return
             item = self._queued_inputs.pop(0)
             try:
                 if item.get('row') is not None:
@@ -2503,6 +2515,27 @@ class T3LabAssistantWindow(T3WPFWindow):
                 pass
         except Exception as ex:
             logger.debug(u"_drain_queued_input error: {}".format(_exc_text(ex)))
+
+    def _drop_queue_of_other_model(self):
+        """True when the queue was typed for a model that is no longer active: it
+        is put back in the box instead of running on this one. UI THREAD."""
+        want, now = self._queued_inputs[0].get('doc_key'), _get_doc_key()
+        if (self._agent_moved or want in (None, now) or LEGACY_DOC_KEY in (want, now)):
+            return False
+        items, self._queued_inputs = list(self._queued_inputs), []
+        for item in items:
+            try:
+                self.chat_history_panel.Children.Remove(item['row'])
+            except Exception:
+                pass
+        texts = [item['text'] for item in items]
+        self.chat_input.Text = u"\n".join(
+            [t for t in [self.chat_input.Text] if t] + texts)
+        self._append_bot_message(
+            u"{} queued message(s) not sent: they were written for another model. "
+            u"The text is back in the input box.".format(len(items)),
+            icon=_ICON_WARNING, icon_color=_ICON_AMBER, actions=False)
+        return True
 
     def _queue_input(self, raw):
         """Queue a message typed while busy, as a 'Queued' chip (click cancels). UI THREAD."""
@@ -2537,7 +2570,7 @@ class T3LabAssistantWindow(T3WPFWindow):
             _bind_fg(tb, 'Muted')
             tb.TextTrimming = TextTrimming.CharacterEllipsis
             row.Child = tb
-            item = {'text': raw, 'row': row}
+            item = {'text': raw, 'row': row, 'doc_key': _get_doc_key()}
 
             def _cancel_queued(s, ev, _item=item):
                 try:
@@ -3808,7 +3841,7 @@ class T3LabAssistantWindow(T3WPFWindow):
             self._set_busy(True)
 
             _rid = self._turn_rid()
-            _policy = self._new_request_policy()
+            _policy = self._route_policy = self._new_request_policy()
 
             def _route(_rt=route_text):
                 try:
@@ -3844,7 +3877,9 @@ class T3LabAssistantWindow(T3WPFWindow):
                 finally:
                     # Belt and braces if a path leaked busy. Does NOT claim the
                     # turn (that would suppress a legitimate finisher's message).
-                    if self._busy and _rid == getattr(self, '_request_id', 0):
+                    # A scan / parallel plan runs on and releases it itself.
+                    if (self._busy and _rid == getattr(self, '_request_id', 0)
+                            and _rid != self._async_rid):
                         self._ui_invoke(lambda: self._set_busy(False))
                     self._clear_turn_model()
 
@@ -4459,6 +4494,7 @@ class T3LabAssistantWindow(T3WPFWindow):
                     # same turn ("tô xanh sàn" ran 3x) or replay a previous
                     # turn's ("tô tím cửa"); prompt rules alone don't stop it.
                     _turn_calls = set()          # (intent, args) run THIS turn
+                    _declined = set()            # ... of which the user declined
                     _prev_calls = self._earlier_turn_calls()
                     _blocked_repeats = 0
                     _announce_nudges = 0         # "I'm about to…" with no call
@@ -4647,11 +4683,21 @@ class T3LabAssistantWindow(T3WPFWindow):
                                         # Model is looping — conclude for it.
                                         result = {"intent": "chat",
                                                   "message": (
+                                            u"Skipped — you declined that step."
+                                            if _call_key in _declined else
                                             u"Đã thực hiện xong yêu cầu của bạn."
                                             if _is_viet_text(captured) else
                                             u"Done — the request has been completed.")}
                                         break
-                                    if _dup_now:
+                                    if _call_key in _declined:
+                                        _guard_msg = (
+                                            u"The user DECLINED tool `{}` with these "
+                                            u"arguments: it did not run. Do not ask again. "
+                                            u"Reply with the final JSON now and say that "
+                                            u'step was skipped: {{"intent": "chat", '
+                                            u'"message": "<short summary>"}}.'
+                                            .format(intent))
+                                    elif _dup_now:
                                         _guard_msg = (
                                             u"Tool `{}` with IDENTICAL arguments already ran "
                                             u"successfully in THIS turn — never repeat a "
@@ -4737,8 +4783,10 @@ class T3LabAssistantWindow(T3WPFWindow):
                                 if not (isinstance(tool_result, dict)
                                         and tool_result.get('error')):
                                     _turn_calls.add(_call_key)
-                                    if not (isinstance(tool_result, dict)
+                                    if (isinstance(tool_result, dict)
                                             and tool_result.get('cancelled')):
+                                        _declined.add(_call_key)
+                                    else:
                                         self._tool_runs += 1
 
                                 # Checkpoint that makes Stop feel immediate;
@@ -5008,6 +5056,9 @@ class T3LabAssistantWindow(T3WPFWindow):
             _bot("Export queued. Waiting for Revit..." if intent == "export_direct"
                  else "BatchOut launch queued. Waiting for Revit...")
             expected_doc = self.doc
+            # The 2 s tick moves self.doc during the turn; the policy keeps the
+            # model the request was sent from.
+            sent_from = self._route_policy
             self._batchout_request_id = request_id
             self._batchout_running = False
 
@@ -5019,7 +5070,8 @@ class T3LabAssistantWindow(T3WPFWindow):
                     return False, "BatchOut request stopped before execution. No files were created."
                 # resolve_doc(), not revit.doc: docked, revit.doc is None here
                 # (see _get_doc_key), so this refused every BatchOut request.
-                if (expected_doc is None or not expected_doc.IsValidObject
+                if ((sent_from is not None and sent_from.doc_changed(_get_doc_key()))
+                        or expected_doc is None or not expected_doc.IsValidObject
                         or _active_doc() != expected_doc):
                     return False, "The active document changed or closed. Refresh the Assistant context before retrying."
                 self._batchout_running = True
@@ -5675,7 +5727,9 @@ class T3LabAssistantWindow(T3WPFWindow):
             return out
 
         import time as _time
-        stream = {"text": u"", "last": 0.0, "open": False}
+        # "gen": Invoke outranks BeginInvoke, so a posted update may run after the
+        # turn text that closed its bubble; it must then draw nothing.
+        stream = {"text": u"", "last": 0.0, "open": False, "gen": 0}
         card   = {"cur": None}
 
         # ── Throttled live-stream rendering ───────────────────────────────────
@@ -5687,9 +5741,12 @@ class T3LabAssistantWindow(T3WPFWindow):
                 return
             stream["last"] = now
             snap = _hide_reasoning(stream["text"])
+            gen = stream["gen"]
 
             def _ui():
                 try:
+                    if gen != stream["gen"]:
+                        return
                     if not stream["open"]:
                         # Still "thinking": keep the typing indicator.
                         if not snap:
@@ -5720,6 +5777,7 @@ class T3LabAssistantWindow(T3WPFWindow):
                 return
             text = _hide_reasoning(text)
             stream["text"] = u""
+            stream["gen"] += 1
             if not text:
                 # Reasoning-only turn: drop any half-open bubble.
                 def _drop():
@@ -5795,12 +5853,13 @@ class T3LabAssistantWindow(T3WPFWindow):
                 self._last_turn_calls.append((name, _pending_args.pop(name, {}), bool(ok)))
             except Exception:
                 pass
+            handle = card["cur"]      # the next step may start before _ui runs
+
             def _ui():
                 try:
-                    self._tool_cards._update_tool_card(card["cur"], ok, seconds, result)
+                    self._tool_cards._update_tool_card(handle, ok, seconds, result)
                 except Exception:
                     pass
-            # Pure UI; queue order keeps it after on_tool_start's card.
             self._ui_invoke(_ui, wait=False)
 
         # Skill chip (a /slash-forced skill drew it in _process_input).
@@ -5862,6 +5921,7 @@ class T3LabAssistantWindow(T3WPFWindow):
             loop.cancel()
         try:
             result = loop.run(history, system_prompt, user_content)
+            self._last_agent_status = result.get("status")
         finally:
             if self._agent_loop is loop:
                 self._agent_loop = None
@@ -5957,12 +6017,16 @@ class T3LabAssistantWindow(T3WPFWindow):
                          else u"continue where you stopped"])
                 elif (st == "done" and not result.get("text")
                         and result.get("tool_runs")):
-                    self._append_bot_message(
-                        u"Completed {} tool steps.".format(
-                            result.get("tool_runs")) if viet else
-                        u"Completed {} tool step(s).".format(
-                            result.get("tool_runs")),
-                        icon=_ICON_SUCCESS, icon_color=_ICON_GREEN)
+                    # result["tool_runs"] counts failed and declined calls too.
+                    if self._tool_runs:
+                        self._append_bot_message(
+                            u"Completed {} tool step(s).".format(self._tool_runs),
+                            icon=_ICON_SUCCESS, icon_color=_ICON_GREEN)
+                    else:
+                        self._append_bot_message(
+                            u"Nothing was done: every step failed or was declined. "
+                            u"See the steps above.",
+                            icon=_ICON_WARNING, icon_color=_ICON_AMBER)
 
                 # Reply ends with a yes/no approval question → one-click
                 # answers; the chip reply rides the carryover so the same

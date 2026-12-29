@@ -411,15 +411,22 @@ class AssistantDocuments(object):
                     from Intelligence.llm_router import LLMRouter
                     provider = LLMRouter().get_active_provider()
                     spec = get_spec('revit_action') if HAS_SPECIALISTS else None
+                    self.win._last_agent_status = None
                     handled = self.win._run_native_agent(
                         provider, list(self.win._conversation_history),
                         instruction, spec=spec)
                 except Exception as wex:
                     logger.debug(u"comment exec error: {}".format(_exc_text(wex)))
 
+                # handled = "the turn was answered": also when it was stopped, declined
+                # or cut short.
+                done = (handled and self.win._last_agent_status == 'done'
+                        and self.win._tool_runs > 0
+                        and not self.win._turn_over(_rid))
+
                 def _after():
                     try:
-                        if handled:
+                        if done:
                             item['status'] = ('done' if mode == 'run'
                                               else 'noted')
                             if mode == 'run':
@@ -429,7 +436,7 @@ class AssistantDocuments(object):
                         else:
                             setter(u"Thất bại — thử lại" if _v
                                    else u"Failed — try again", False)
-                            if not self.win._turn_over(_rid):
+                            if not handled and not self.win._turn_over(_rid):
                                 self.win._set_busy(False)
                     except Exception:
                         pass

@@ -312,6 +312,20 @@ class ServiceTests(unittest.TestCase):
         os.remove(src)
         self.assertIn('not updated', M.MCPService.update_addin('autocad', force=True))
 
+    def test_connect_all_waits_for_a_dead_network_once(self):
+        M, calls = self.M, []
+        M._addin_failed.clear()
+        real = AI.install
+        AI.install = lambda *a, **k: calls.append(1) or (_ for _ in ()).throw(
+            AI.InstallError('offline'))
+        self.addCleanup(setattr, AI, 'install', real)
+        self.addCleanup(M._addin_failed.clear)
+        for _ in range(3):
+            self.assertIn('offline', M.MCPService.install_addin('autocad', retry=False)[1])
+        self.assertEqual(len(calls), 1)
+        M.MCPService.install_addin('autocad')               # the Install button always tries
+        self.assertEqual(len(calls), 2)
+
     def test_only_one_click_apps_are_listed(self):
         keys = [a[0] for a in self.M.MCPService.autodesk_apps()]
         self.assertEqual(keys, ['autocad', 'civil3d', 'sketchup', 'archicad', 'tekla', 'revitmcp'])

@@ -4764,6 +4764,17 @@ class T3LabAIServer(object):
             # Long-poll on files: answered on this HTTP thread, never queued
             # behind the ExternalEvent - waiting there would freeze Revit.
             return self._famigen_wait(arguments or {}, agent)
+        modal_studio = False
+        if tool_name in ('famigen_propose_family',) + tuple(self._LONG_WRITE_TOOLS):
+            try:
+                from FamilyGen import studio_link
+                modal_studio = studio_link.studio_modal()
+            except Exception:
+                pass
+        if modal_studio and tool_name in self._LONG_WRITE_TOOLS:
+            return {'error': 'FamiGen Studio is open and keeps Revit to itself: ask the user to '
+                             'press Create Family in Studio, or to close it and try again.',
+                    'nothing_ran': True, 'tool': tool_name}
         if tool_name in ('t3lab_memory', 't3lab_memory_save'):
             # The memory is a JSON file + Claude Code's markdown: same as the
             # wiki, no Revit and no ExternalEvent.
@@ -4784,6 +4795,8 @@ class T3LabAIServer(object):
             # A call that needs consent must never take the read fallback:
             # the dialog can only be shown on the UI thread.
             is_write = tool_name in self._WRITE_TOOLS or bool(confirm)
+            if modal_studio and not confirm:
+                is_write = False        # propose only stores the family for the open Studio
             # Wait for main UI thread execution. Large write operations
             # (framing systems, PDF export, bulk deletes) legitimately take
             # far longer than 10s, so allow up to 120s before giving up.
@@ -10349,7 +10362,9 @@ class T3LabAIServer(object):
                     if base is None:
                         return {'success': False, 'error': 'Unknown proposal_id.'}
                 else:
-                    base = studio_link.read_state().get('family')
+                    # state.json outlives the window: an old family is not "on screen".
+                    base = studio_link.read_state().get('family') \
+                        if studio_link.studio_open() else None
                     if not isinstance(base, dict):
                         return {'success': False,
                                 'error': 'No family is open in FamiGen Studio; pass proposal_id.'}

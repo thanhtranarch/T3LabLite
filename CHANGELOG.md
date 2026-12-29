@@ -19,6 +19,22 @@ Releasing a new version:
 
 ## [Unreleased]
 
+## [2.21.2] - 2026-12-29
+
+### Changed
+- **FamiGen:** a family is limited to 2,000 forms, so a huge AI design no longer freezes Revit.
+
+### Fixed
+- **BatchOut:** never replaces a file you already have, and "skip images" removes only its own images.
+- **Assistant:** messages queued for one model no longer run on another; a declined step is not asked again.
+- **FamiGen Studio:** stays connected to your AI app during a long build; "patch" changes the family on screen.
+- **FamiGen:** parts that differ are no longer merged; materials already in your family keep their look.
+- **Point Cloud / CAD to Elements:** short walls are found, corridors are not taken for openings, more rooms close.
+- **Batch Link:** only Origin and Shared Coordinates, the two placements Revit accepts.
+- **Make Pattern, Wall Adjust Base:** apply again without the Revit error.
+- **BVBS Export:** bends over 90 degrees are measured to the outer face. Compare one 135 degree stirrup with your schedule first.
+- **MCP Control:** Connect keeps your own Codex settings and finds the Store build of Claude.
+
 ## [2.21.1] - 2026-12-28
 
 ### Fixed

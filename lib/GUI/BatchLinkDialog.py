@@ -368,9 +368,7 @@ class BatchLinkDialog(T3WPFWindow):
         """Initialize positioning, attachment, and path type dropdowns."""
         self.cb_positioning.ItemsSource = to_items_source([
             "Auto - Internal Origin to Origin",
-            "Auto - By Shared Coordinates",
-            "Auto - Project Base Point to Project Base Point",
-            "Auto - Center to Center"
+            "Auto - By Shared Coordinates"
         ])
         self.cb_positioning.SelectedIndex = 0
 

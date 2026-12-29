@@ -86,6 +86,7 @@ def type_table(schema):
                           'override': val is not None})
         row['cells'] = cells
     return {'columns': names, 'rows': rows}
+BUILD_MAX_S = 1800.0             # the AI app is told Studio is open for this long
 
 
 def type_material_map(schema):
@@ -332,6 +333,7 @@ class StudioController(object):
         self._has_key = None            # Claude API key seen at the last check
         self._mcp_working = False       # the AI app read a message, no family back yet
         self._mcp_seen_call = 0.0
+        self.modal = False              # set by the host: Revit runs nothing else meanwhile
         try:
             self._seen = set(store.ids()) if store is not None else set()
         except Exception:
@@ -898,6 +900,7 @@ class StudioController(object):
             param['value'] = value
         text = json.dumps(schema, indent=2, ensure_ascii=False)
         self.current_json = text
+        self._proposal_id = None        # no longer the stored proposal: a patch starts from here
         if self._steps.get('create') in ('done', 'warn', 'error'):
             self._steps['create'] = 'todo'
             self._progress_review(u'Changed after Create: Create Family again to update the .rfa.',
@@ -946,6 +949,7 @@ class StudioController(object):
             return
         text = json.dumps(schema, indent=2, ensure_ascii=False)
         self.current_json = text
+        self._proposal_id = None
         self.post({'type': 'schema', 'json': text, 'source': 'edit',
                    'proposal_id': self._proposal_id})
         self._preview(text)
@@ -973,6 +977,7 @@ class StudioController(object):
 
     def _on_json_changed(self, message):
         self.current_json = message.get('json') or u''
+        self._proposal_id = None
         self._preview(self.current_json)
 
     def _on_open_json(self, message):
@@ -990,6 +995,7 @@ class StudioController(object):
             self._follow_category(schema['family_category'])
         text = json.dumps(schema, indent=2, ensure_ascii=False)
         self.current_json = text
+        self._proposal_id = None
         self.post({'type': 'schema', 'json': text, 'source': 'file'})
         self._preview(text)
         self._progress_review(u'Opened {}: review it, then Create Family.'.format(
@@ -1131,7 +1137,7 @@ class StudioController(object):
         if now - self._last_beat >= 2.0:
             self._last_beat = now
             try:
-                studio_link.beat({'category': self.category})
+                studio_link.beat({'category': self.category, 'modal': self.modal})
             except Exception:
                 pass
         listening = studio_link.listener()
@@ -1227,6 +1233,7 @@ class StudioController(object):
             self._follow_category(schema['family_category'])
         text = json.dumps(schema, indent=2, ensure_ascii=False)
         self.current_json = text
+        self._proposal_id = message.get('id')
         self.post({'type': 'schema', 'json': text, 'source': 'history',
                    'proposal_id': message.get('id')})
         self._preview(text)
@@ -1305,4 +1312,9 @@ class StudioController(object):
                        'problems': bool(report.get('skipped') or report.get('warnings'))})
             self._status(lines[0] + (u' ' + lines[1] if len(lines) > 1 else u''), 'success')
 
+        try:                # no heartbeat while Revit builds: it can take minutes
+            studio_link.beat({'category': self.category, 'modal': self.modal,
+                              'until': time.time() + BUILD_MAX_S})
+        except Exception:
+            pass
         self.revit.create_family(schema, folder, load, _done)

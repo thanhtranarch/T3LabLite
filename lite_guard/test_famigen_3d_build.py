@@ -420,6 +420,19 @@ check('kernel points: 280 per part, none on the wrong side',
 no_voids = dict(bs, geometry=[g for g in bs['geometry'] if g.get('is_solid', True)])
 check('... and the check can fail: without the rim voids base, knob and post are wrong',
       [r[0] for r in measured('bracket', no_voids) if r[2]] == ['arm.post', 'base', 'knob'])
+host, comps, _notes = nested.plan(dict(bs, nested=True))
+check('bracket: every nested family is valid (local sweeps moved with their planes)',
+      comps and all(validate_family_schema(c['schema'])[0] == [] for c in comps),
+      [validate_family_schema(c['schema'])[0] for c in comps])
+for name in ('rail', 'tray'):
+    want = KERNEL_BRACKET[name]
+    comp = [c for c in comps if name in str(c.get('name', '')).lower()
+            or name in str(c.get('instances', '')).lower()]
+    if comp:
+        model = build_preview(comp[0]['schema'])
+        check('nested {} keeps its size'.format(name), near(
+            [b - a for a, b in zip(model.bbox_min, model.bbox_max)],
+            [want[i + 3] - want[i] for i in range(3)]), (model.bbox_min, model.bbox_max))
 plate = [g for g in body(bs, 'base') if g['type'] == 'Extrusion'][0]
 check('fillet of vertical edges -> the outline itself is rounded (no extra form)',
       sum(1 for seg in plate['profile'] if seg['type'] == 'Arc3P') == 4 and len(plate['inner_loops']) == 1

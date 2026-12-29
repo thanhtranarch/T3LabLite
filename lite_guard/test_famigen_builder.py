@@ -550,6 +550,16 @@ class NestedTests(BuilderTests):
         self.assertIn('component', NESTED_SCHEMA['geometry'][1])           # input untouched
         self.assertEqual(nested.plan(dict(NESTED_SCHEMA, nested=False))[1], [])
 
+    def test_parts_that_differ_are_not_one_family(self):
+        from FamilyGen import nested
+        short = _leg('leg_b', 200)
+        short['end'] = [200, 0, 300]
+        schema = dict(NESTED_SCHEMA, geometry=NESTED_SCHEMA['geometry'][:2] + [short])
+        host, comps, notes = nested.plan(schema)
+        self.assertEqual([len(c['at']) for c in comps], [1])
+        self.assertIn('leg_b_leg', [g['id'] for g in host['geometry']])
+        self.assertTrue(notes)
+
     def test_nested_families_are_built_loaded_and_placed(self):
         self._template('Furniture.rft')
         host, part = NestDoc(), NestDoc()

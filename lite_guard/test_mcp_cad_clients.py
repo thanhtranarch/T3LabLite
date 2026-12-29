@@ -81,7 +81,7 @@ def test_needs_bridge():
     with Env() as env:
         real_install = M.MCPService.install_addin       # no download in this test
         M.MCPService.install_addin = staticmethod(
-            lambda app='autocad': (False, 'AutoCAD add-in not installed: offline'))
+            lambda app='autocad', retry=True: (False, 'AutoCAD add-in not installed: offline'))
         try:
             ok, msg = M.MCPService.configure_client('claude', server='autocad')
         finally:

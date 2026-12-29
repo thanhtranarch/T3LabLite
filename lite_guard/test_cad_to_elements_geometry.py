@@ -47,6 +47,11 @@ class MergeCollinear(unittest.TestCase):
         out = g.merge_collinear([seg(0, 0, 5, 0), seg(9, 0, 5.05, 0)])
         self.assertEqual(len(out), 1)
 
+    def test_faces_of_a_thin_partition_stay_two_lines(self):
+        for gap in (12, 30, 45):
+            out = g.merge_collinear([seg(0, 0, 10, 0), seg(0, gap * MM, 10, gap * MM)])
+            self.assertEqual(len(out), 2, gap)
+
     def test_far_gap_parallel_offset_and_other_layer_stay_apart(self):
         out = g.merge_collinear([seg(0, 0, 5, 0), seg(6, 0, 9, 0),        # 1 ft gap
                                  seg(0, 1, 5, 1),                          # offset
@@ -130,6 +135,29 @@ class WallOpenings(unittest.TestCase):
         self.assertEqual(len(cls), 2)
         self.assertEqual(bridged, 0)
 
+    def test_line_order_does_not_change_the_walls(self):
+        import random
+        # L corner, 200 mm walls, door 100 mm from the corner in the bottom wall
+        lines = [seg(0, 0, 0, 5000), seg(200, 200, 200, 5000), seg(0, 5000, 200, 5000),
+                 seg(0, 0, 300, 0), seg(200, 200, 300, 200), seg(300, 0, 300, 200),
+                 seg(1200, 0, 6000, 0), seg(1200, 200, 6000, 200), seg(1200, 0, 1200, 200)]
+        lines = [tuple(v * MM for v in s[:4]) + ("A",) for s in lines]
+        for turn in range(40):
+            random.Random(turn).shuffle(lines)
+            pairs, _ = g.find_parallel_pairs(lines)
+            tall = [p for p in pairs if abs(p[3] - p[1]) > 4000 * MM]
+            self.assertEqual([(round(p[0] / MM), round(p[4] / MM)) for p in tall], [(100, 200)])
+
+    def test_a_corridor_between_two_cross_walls_stays_open(self):
+        def wall(x0, y0, x1, y1):
+            return (x0 * MM, y0 * MM, x1 * MM, y1 * MM, 200 * MM, "A")
+        rooms = [wall(0, 0, 4000, 0), wall(5800, 0, 10000, 0)]
+        corridor = [wall(4000, -5000, 4000, 5000), wall(5800, -5000, 5800, 5000)]
+        out, bridged = g.bridge_openings(rooms + corridor)
+        self.assertEqual((len(out), bridged), (4, 0))
+        out, bridged = g.bridge_openings(rooms + corridor[:1])      # one side only: a door
+        self.assertEqual((len(out), bridged), (2, 1))
+
     def test_other_thickness_is_not_joined(self):
         t1, t2 = 200 * MM, 100 * MM
         cls, _b = g.bridge_openings([(0, t1 / 2, 4, t1 / 2, t1, "A"),
@@ -159,6 +187,15 @@ class Outlines(unittest.TestCase):
         loops = g.chain_loops(edges)
         areas = sorted(round(g.polygon_area(g.loop_polygon(lp)), 6) for lp in loops)
         self.assertEqual(areas, [6.0, 6.0])
+
+    def test_split_edges_closes_t_and_x_junctions(self):
+        box = rect_edges(0, 0, 8000 * MM, 4000 * MM)
+        bar = [("L", (4000 * MM, 0.0), (4000 * MM, 4000 * MM), None)]
+        self.assertEqual(len(g.chain_loops(box + bar)), 1)
+        self.assertEqual(len(g.chain_loops(g.split_edges(box + bar))), 2)
+        cross = [("L", (4000 * MM, -500 * MM), (4000 * MM, 4500 * MM), None),
+                 ("L", (-500 * MM, 2000 * MM), (8500 * MM, 2000 * MM), None)]
+        self.assertEqual(len(g.chain_loops(g.split_edges(box + cross))), 4)
 
     def test_dangling_lines_are_ignored(self):
         edges = rect_edges(0, 0, 1, 1) + [("L", (1, 1), (5, 5), None),

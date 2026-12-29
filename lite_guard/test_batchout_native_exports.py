@@ -1,6 +1,7 @@
 """Run shipped combined PDF/IFC methods with API doubles and real output files."""
 import ast
 import os
+import re
 import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -48,7 +49,7 @@ def load_window(transaction, dialogs):
                          if isinstance(method, ast.FunctionDef) and method.name in wanted]
             body.append(node)
     tree.body = body
-    scope = dict(os=os, time=time, batchout_delivery=batchout_delivery,
+    scope = dict(os=os, re=re, time=time, batchout_delivery=batchout_delivery,
                  batchout_report=batchout_report, QUEUE_CHECK='Exported - check',
                  logger=Mock(), GC=Mock(), **t3_dialogs(dialogs),
                  DB=SimpleNamespace(TransactionStatus=STATUS, ElementId=object,

@@ -23,6 +23,7 @@ MAX_TEXT = 400000
 DEFAULT_MIN_FEATURE = 5.0
 MAX_ASM_DEPTH = 8
 MAX_HELIX_PIECES = 240
+MAX_COPIES = 200                # per pattern, as family_schema.MAX_REPEAT
 
 # What to model instead, per Partdown feature this module leaves out.
 ADVICE = {
@@ -1031,6 +1032,14 @@ def _shape_mirror(pos, named, host):
     raise Unsupported('shape', 'mirror across ' + across)
 
 
+def _count(value):
+    """A whole number of copies; an AI-written count must not freeze Revit."""
+    n = int(round(_num(value)))
+    if n > MAX_COPIES:
+        raise Unsupported('repeat', 'more than {} copies in one pattern'.format(MAX_COPIES))
+    return n
+
+
 def _shape_repeat(pos, named, host):
     if not isinstance(pos[0], Shape):
         return host.function('repeat', pos, named)
@@ -1043,7 +1052,7 @@ def _shape_repeat(pos, named, host):
 def _shape_spin(pos, named, host):
     if not isinstance(pos[0], Shape):
         return host.function('spin', pos, named)
-    count = int(round(_num(named['count'])))
+    count = _count(named['count'])
     step = _num(named['step']) if 'step' in named else 2 * math.pi / count
     out = []
     for k in range(count):
@@ -1071,7 +1080,7 @@ def _shape_round(pos, named, host):
 
 
 def _pts_row(pos, named, host):
-    a, b, n = _p2(named['from']), _p2(named['to']), int(round(_num(named['count'])))
+    a, b, n = _p2(named['from']), _p2(named['to']), _count(named['count'])
     if n < 2:
         return [[Q(a[0], 1), Q(a[1], 1)]]
     return [[Q(a[0] + (b[0] - a[0]) * k / (n - 1), 1), Q(a[1] + (b[1] - a[1]) * k / (n - 1), 1)]
@@ -1080,7 +1089,8 @@ def _pts_row(pos, named, host):
 
 def _pts_grid(pos, named, host):
     c = _p2(named['center']) if 'center' in named else (0.0, 0.0)
-    nx, ny = [int(round(_num(v))) for v in named['count']]
+    nx, ny = [_count(v) for v in named['count']]
+    _count(Q(nx * ny))
     sx, sy = [_num(v) for v in named['step']]
     return [[Q(c[0] + (i - (nx - 1) / 2.0) * sx, 1), Q(c[1] + (j - (ny - 1) / 2.0) * sy, 1)]
             for j in range(ny) for i in range(nx)]
@@ -1089,7 +1099,7 @@ def _pts_grid(pos, named, host):
 def _pts_ring(pos, named, host):
     c = _p2(named['center']) if 'center' in named else (0.0, 0.0)
     r = _num(named['d']) / 2.0 if 'd' in named else _num(named['r'])
-    n, start = int(round(_num(named['count']))), _num(named.get('start', Q(0)))
+    n, start = _count(named['count']), _num(named.get('start', Q(0)))
     step = _num(named['step']) if 'step' in named else 2 * math.pi / n
     return [[Q(c[0] + r * math.cos(start + step * k), 1), Q(c[1] + r * math.sin(start + step * k), 1)]
             for k in range(n)]
@@ -2364,12 +2374,12 @@ class PartHost(object):
             pts = [_p3(p) for p in named['at']]
             moves = [Frame(_sub(p, pts[0])) for p in pts[1:]]
         else:
-            by, count = _p3(named['by']), int(round(_num(named['count'])))
+            by, count = _p3(named['by']), _count(named['count'])
             moves = [Frame(_mul(by, k)) for k in range(1, count)]
         return self.copies(pos[0], moves)
 
     def f_spin(self, pos, named):
-        count = int(round(_num(named['count'])))
+        count = _count(named['count'])
         axis = AXES.get(_sym(named.get('about'), 'z'))
         if axis is None:
             raise Unsupported('spin', 'spin about this axis')

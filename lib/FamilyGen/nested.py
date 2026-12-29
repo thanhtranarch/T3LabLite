@@ -43,6 +43,24 @@ def _strip(geom):
     return out
 
 
+SAME_MM = 0.05
+_NOT_SHAPE = ('id', 'name', 'label', 'note', 'component', 'locks', 'subcategory')
+
+
+def _same_shape(a, b):
+    """Equal forms, numbers within SAME_MM: one nested family can stand for both."""
+    if isinstance(a, dict) and isinstance(b, dict):
+        keys = set(a) | set(b)
+        return all(_same_shape(a.get(k), b.get(k)) for k in keys if k not in _NOT_SHAPE)
+    if isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)):
+        return len(a) == len(b) and all(_same_shape(x, y) for x, y in zip(a, b))
+    if isinstance(a, bool) or isinstance(b, bool):
+        return a is b
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        return abs(a - b) <= SAME_MM
+    return a == b
+
+
 def plan(schema):
     """(host schema, components, notes). `schema` is not modified.
 
@@ -86,11 +104,15 @@ def plan(schema):
     for name in order:
         group = groups[name]
         first = group['order'][0]
-        shape = [(g.get('type'), g.get('is_solid', True)) for g in group['forms'][first]]
+
+        def at_zero(instance):
+            back = [-float(v) for v in group['origin'][instance]]
+            return [shift_geometry(g, back) for g in group['forms'][instance]]
+        shape = at_zero(first)
         at, flat, ids = [], [], []
         for instance in group['order']:
             forms = group['forms'][instance]
-            if [(g.get('type'), g.get('is_solid', True)) for g in forms] != shape:
+            if not _same_shape(at_zero(instance), shape):
                 keep.extend(_strip(g) for g in forms)       # not the same part: stays in the host
                 notes.append("'{}' ({}) differs from the first '{}' and stays in the host family"
                              .format(instance, name, name))

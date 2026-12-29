@@ -288,8 +288,10 @@ def find_histogram_peaks(hist, z_min, bin_ft, min_ratio=0.05):
     for i in range(1, len(keys) - 1):
         k = keys[i]
         c = hist.get(k, 0)
-        prev_c = hist.get(keys[i - 1], 0)
-        next_c = hist.get(keys[i + 1], 0)
+        # The bins next to it, not the next filled ones: across an empty slab gap the
+        # floor above was compared with the ceiling below and lost.
+        prev_c = hist.get(k - 1, 0)
+        next_c = hist.get(k + 1, 0)
         if c >= threshold and c >= prev_c and c >= next_c:
             z_ft = z_min + (k + 0.5) * bin_ft
             peaks.append((z_ft, c))
@@ -303,6 +305,16 @@ def find_histogram_peaks(hist, z_min, bin_ft, min_ratio=0.05):
         if kn != k0 and hist.get(kn, 0) >= threshold:
             peaks.append((z_min + (kn + 0.5) * bin_ft, hist[kn]))
     return sorted(peaks, key=lambda p: p[0])
+
+
+def ceiling_peaks(peaks):
+    """Indices of the peaks that are ceilings: the top one, and any with another
+    peak within a slab's depth (0.6 m) above it - that one is the next floor."""
+    out = set([len(peaks) - 1]) if len(peaks) > 1 else set()
+    for i in range(1, len(peaks) - 1):
+        if mm_to_ft(100.0) < peaks[i + 1][0] - peaks[i][0] <= mm_to_ft(600.0):
+            out.add(i)
+    return out
 
 
 # ── Section 4: DetectedElement Data Classes ────────────────────────────────────
@@ -478,18 +490,24 @@ class PointCloudAnalyzer(object):
         return self._levels_cache
 
     def _best_level(self, z_ft):
-        """Find the closest Level element at or below z_ft."""
+        """The closest Level at or below z_ft, or up to 300 mm above it: a scanned
+        floor reads a few mm under its level."""
         levels = self._all_levels()
         best      = None
         best_diff = float('inf')
         for lv in levels:
             diff = z_ft - level_z(lv)
-            if 0.0 <= diff < best_diff:
-                best_diff = diff
+            if diff >= -mm_to_ft(300.0) and abs(diff) < best_diff:
+                best_diff = abs(diff)
                 best = lv
         if best is None and levels:
             best = sorted(levels, key=lambda l: abs(level_z(l) - z_ft))[0]
         return best
+
+    def _true_z(self, z_ft, bin_ft):
+        """Median height of the slab points around a histogram bin's centre."""
+        zs = sorted(p[2] for p in self.pts if abs(p[2] - z_ft) <= bin_ft)
+        return zs[len(zs) // 2] if zs else z_ft
 
     # ── Wall detection ─────────────────────────────────────────────────────────
 
@@ -509,7 +527,9 @@ class PointCloudAnalyzer(object):
 
         hist, z_min_h, bin_ft = z_histogram(self.pts, z_bin_mm)
         peaks = find_histogram_peaks(hist, z_min_h, bin_ft, min_ratio=0.25)
-        floor_zs = [p[0] for p in peaks if p[0] < (self._z_max - mm_to_ft(300.0))]
+        ceilings = ceiling_peaks(peaks)
+        floor_zs = [self._true_z(p[0], bin_ft) for i, p in enumerate(peaks)
+                    if i not in ceilings and p[0] < (self._z_max - mm_to_ft(300.0))]
         if not floor_zs:
             floor_zs = [self._z_min]
 
@@ -521,7 +541,7 @@ class PointCloudAnalyzer(object):
                 if not any(abs(cand - e) < math.radians(2.0) for e in axis_angles):
                     axis_angles.append(cand)
 
-        seen_walls = []  # (cx, cy, angle) for deduplication
+        seen_walls = []  # (cx, cy, angle, floor z) for deduplication
 
         for fz in floor_zs:
             scan_z = fz + mm_to_ft(1200.0)
@@ -548,7 +568,10 @@ class PointCloudAnalyzer(object):
             # cannot re-consume points of walls already found.
             claimed = set()
 
-            for angle in axis_angles:
+            # Second sweep: what the first left over, for partitions much shorter than
+            # the longest parallel wall (the first threshold is a share of that one).
+            for loose, angle in ([(False, a) for a in axis_angles]
+                                 + [(True, a) for a in axis_angles]):
                 dx, dy = math.cos(angle), math.sin(angle)
                 nx, ny = -dy, dx
 
@@ -556,13 +579,22 @@ class PointCloudAnalyzer(object):
                 bin_n = mm_to_ft(50.0)
                 off_bins = {}
                 for idx, (x, y) in enumerate(slice_xy):
+                    if loose and idx in claimed:
+                        continue
                     bi = int(math.floor((x * nx + y * ny) / bin_n))
                     off_bins.setdefault(bi, []).append((x, y, idx))
 
                 counts = dict((k, len(v)) for k, v in off_bins.items())
                 if not counts:
                     continue
-                thresh = max(10, max(counts.values()) * 0.25)
+                if loose:
+                    # Points of 1.2 m of wall at this slice's own density
+                    along = off_bins[max(counts, key=counts.get)]
+                    cells = set(int(math.floor((p[0] * dx + p[1] * dy) / mm_to_ft(300.0)))
+                                for p in along)
+                    thresh = max(10, 4.0 * len(along) / len(cells))
+                else:
+                    thresh = max(10, max(counts.values()) * 0.25)
 
                 # Merge consecutive dense bins into thickness bands. The gap must span a whole wall:
                 # scanned from both sides it gives TWO dense faces with an empty core, and a 100 mm
@@ -616,8 +648,18 @@ class PointCloudAnalyzer(object):
                         if claimed and len(seg_ids & claimed) > 0.5 * len(seg_ids):
                             continue
 
-                        cx = sum(p[0] for p in seg_pts) / len(seg_pts)
-                        cy = sum(p[1] for p in seg_pts) / len(seg_pts)
+                        # Middle of the run, not of its points: a door or a denser
+                        # end would pull the wall along its own axis.
+                        u_mid = (r[0][0] + r[-1][0]) / 2.0
+                        vs = sorted(p[0] * nx + p[1] * ny for p in seg_pts)
+                        v_mid = (vs[int(0.025 * len(vs))]
+                                 + vs[max(0, int(round(0.975 * len(vs))) - 1)]) / 2.0
+                        cx = u_mid * dx + v_mid * nx
+                        cy = u_mid * dy + v_mid * ny
+                        if loose and self._near_detected_wall(
+                                cx, cy, [w for w in results if w._data['base_z'] == fz],
+                                mm_to_ft(150.0)):
+                            continue            # the edge of a wall already found
 
                         # Architectural-shell check: a real wall keeps points
                         # above furniture height (2.2 m) and below the ceiling
@@ -659,7 +701,9 @@ class PointCloudAnalyzer(object):
 
                         # Dedup: same position AND same direction
                         too_close = False
-                        for (ex_cx, ex_cy, ex_a) in seen_walls:
+                        for (ex_cx, ex_cy, ex_a, ex_z) in seen_walls:
+                            if abs(fz - ex_z) > mm_to_ft(2000.0):
+                                continue            # the storey above or below
                             da = abs(((angle - ex_a) + math.pi / 2.0) % math.pi
                                      - math.pi / 2.0)
                             if (da < math.radians(5.0)
@@ -669,7 +713,7 @@ class PointCloudAnalyzer(object):
                                 break
                         if too_close:
                             continue
-                        seen_walls.append((cx, cy, angle))
+                        seen_walls.append((cx, cy, angle, fz))
                         claimed |= seg_ids
 
                         results.append(
@@ -695,10 +739,9 @@ class PointCloudAnalyzer(object):
             return results
 
         total = len(peaks)
+        ceilings = ceiling_peaks(peaks)
         for idx, (z_ft, _count) in enumerate(peaks):
-            # topmost peak is the ceiling — unless it is the only peak,
-            # in which case it can only be the floor
-            stype = 'ceiling' if (total > 1 and idx == total - 1) else 'floor'
+            stype = 'ceiling' if idx in ceilings else 'floor'
             dz = bin_ft / 2.0
             slice_xy = [(p[0], p[1]) for p in self.pts if abs(p[2] - z_ft) <= dz]
             if len(slice_xy) < 20:
@@ -747,7 +790,13 @@ class PointCloudAnalyzer(object):
             corners = [(min_x, min_y), (max_x, min_y), (max_x, max_y), (min_x, max_y)]
             lv = self._best_level(z_ft)
             level_name = lv.Name if lv else u""
-            results.append(DetectedFloor(z_ft, corners, stype, level_name))
+            slab = DetectedFloor(self._true_z(z_ft, bin_ft), corners, stype, level_name)
+            cell = mm_to_ft(500.0)
+            filled = len(set((int((x - min_x) / cell), int((y - min_y) / cell))
+                             for x, y in slice_xy))
+            slab._data['coverage'] = min(1.0, filled / float(
+                (int(width_ft / cell) + 1) * (int(depth_ft / cell) + 1)))
+            results.append(slab)
 
         return results
 

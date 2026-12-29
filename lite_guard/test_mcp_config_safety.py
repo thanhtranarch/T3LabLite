@@ -121,6 +121,20 @@ class CodexAndSnippetTests(_TempHome):
         self.assertIn('args = ["-E", ', text)
         self.assertIn('"--agent=codex"', text)
 
+    def test_connect_again_keeps_the_choices_made_in_codex(self):
+        self.assertTrue(M.MCPService.configure_client('chatgpt')[0])
+        base = _read(self.codex()).decode('utf-8')
+        mine = ('tool_timeout_sec = 300\ndisabled_tools = [\n  "purge_unused",\n]\n'
+                '[mcp_servers.t3lab-revit.tools.list_levels]\napproval_mode = "approve"\n')
+        _write(self.codex(), (base + 'enabled = false\n' + mine).encode('utf-8'))
+        for _ in range(2):
+            self.assertTrue(M.MCPService.configure_client('chatgpt', port=48890)[0])
+            text = _read(self.codex()).decode('utf-8')
+            self.assertIn(mine, text)
+            self.assertNotIn('enabled = false', text)
+            self.assertEqual(text.count('startup_timeout_sec'), 1)
+            self.assertIn('48890', text)
+
     def test_json_snippet_matches_connect(self):
         data = json.loads(M.MCPService.config_snippet(port=48885))
         entry = data['mcpServers']['t3lab-revit']
@@ -334,6 +348,13 @@ class ClaudeDesktopTests(_TempHome):
         status = M.MCPService.client_status('claude')
         self.assertEqual(os.path.normpath(status['path']), os.path.normpath(self.msix()))
         self.assertFalse(status['configured'])
+
+    def test_store_build_without_a_config_yet(self):
+        _write(self.classic(), b'{}')                            # left by the classic build
+        os.makedirs(os.path.dirname(self.msix()))
+        self.assertTrue(M.MCPService.configure_client('claude')[0])
+        self.assertTrue(os.path.isfile(self.msix()))
+        self.assertEqual(_read(self.classic()), b'{}')
 
     def test_hand_set_path_still_wins(self):
         custom = os.path.join(self.dir, 'my', 'claude.json')

@@ -423,7 +423,9 @@ class ShapeTests(unittest.TestCase):
         self.assertTrue(shape.ok, shape.reason)
         self.assertEqual([angle for _, angle in shape.segments], [135.0, 90.0, 90.0, 90.0, 135.0, 0.0])
         self.assertEqual(len(shape.segments), 6)
-        self.assertGreater(shape.segments[0][0], 60)       # outer leg > centre-line leg
+        # Outer face of the bend: 60 - tan(67.5)(16 + 4) straight, + radius 16 + bar 8.
+        self.assertEqual(shape.segments[0][0], 36)
+        self.assertEqual(bvbs.chain_to_shape(curves, 8, roll_diameter_mm=32).key(), shape.key())
         self.assertEqual(shape.bends, 5)
 
     def test_skip_reasons(self):
@@ -483,11 +485,19 @@ class LengthCheckTests(unittest.TestCase):
 
 
     def test_a_stirrup_with_135_degree_hooks_is_not_suspicious(self):
-        # Dia 10, 500 x 300, mandrel 40: Revit cuts 1765, the outer legs add up to 1999.
+        # Dia 10, 500 x 300, mandrel 40: Revit cuts 1765, the outer legs add up to 1829.
         angles = [135.0, 90.0, 90.0, 90.0, 135.0]
-        self.assertEqual(bvbs.length_check(1765, 1999, 5, 10, 40, angles), (True, u""))
-        ok, _ = bvbs.length_check(1500, 1999, 5, 10, 40, angles)
+        self.assertEqual(bvbs.length_check(1765, 1829, 5, 10, 40, angles), (True, u""))
+        ok, _ = bvbs.length_check(1500, 1829, 5, 10, 40, angles)
         self.assertFalse(ok)                                     # a lost leg is still caught
+        ok, _ = bvbs.length_check(1765, 1999, 5, 10, 40, angles)
+        self.assertFalse(ok)                                     # hooks measured to the corner
+
+    def test_a_wide_hook_may_be_longer_than_its_legs(self):
+        # Mandrel 7 d at 135 degrees: the arc beats the two legs by 0.42 d.
+        self.assertAlmostEqual(bvbs.bend_loss(135, 10, 70), -4.25, places=2)
+        self.assertEqual(bvbs.length_check(1008, 1000, 2, 10, 70, [135.0, 135.0]), (True, u""))
+        self.assertFalse(bvbs.length_check(1008, 1000, 2, 10, 70, [90.0, 90.0])[0])
 
 
 class MarkAndFileTests(unittest.TestCase):

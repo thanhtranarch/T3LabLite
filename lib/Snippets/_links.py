@@ -470,13 +470,15 @@ def link_workset_name(prefix, file_name):
 # BatchLink › Link Models and the `link_models` tool (core/tools/links.py).
 
 # Positioning combo order (BatchLink.xaml) = tool `placement` enum.
-PLACEMENTS = ("origin", "shared", "site", "center")
+# RevitLinkInstance.Create takes these two only: Site and Centered throw.
+PLACEMENTS = ("origin", "shared")
+
+
+NOT_SHARED = "No shared coordinates"     # fits the STATUS column of Batch Link
 
 
 def _import_placement(name):
-    return {"origin": ImportPlacement.Origin, "shared": ImportPlacement.Shared,
-            "site": ImportPlacement.Site,
-            "center": ImportPlacement.Centered}.get(name, ImportPlacement.Origin)
+    return ImportPlacement.Shared if name == "shared" else ImportPlacement.Origin
 
 
 def link_one(doc, model_path, label, relative=False, placement="origin", overlay=True,
@@ -513,7 +515,14 @@ def link_one(doc, model_path, label, relative=False, placement="origin", overlay
                                             else AttachmentType.Attachment)
             except Exception:
                 pass
-        instance = RevitLinkInstance.Create(doc, link_type_id, _import_placement(placement))
+        try:
+            instance = RevitLinkInstance.Create(doc, link_type_id, _import_placement(placement))
+        except Exception as ex:
+            if placement == "shared" and "coordinate" in str(ex).lower():
+                t.RollBack()
+                out['status'] = NOT_SHARED
+                return out
+            raise
         if instance and pin:
             try:
                 instance.Pinned = True

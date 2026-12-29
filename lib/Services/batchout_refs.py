@@ -6,6 +6,9 @@ Revit-free; tested by `lite_guard/test_batchout_refs.py`.
 """
 
 import os
+import shutil
+
+from Snippets._compat import replace_file
 
 # What Revit writes for a raster / PDF image placed in a view or title block.
 REFERENCE_EXTENSIONS = ('.png', '.jpg', '.jpeg', '.bmp', '.tif', '.tiff', '.gif', '.pdf')
@@ -46,6 +49,29 @@ def written_reference_files(folder, before, keep=()):
             continue
         found.append(path)
     return found
+
+
+def move_drawings(work, folder):
+    """Put what Revit wrote in `work` into `folder`, image files left out. Returns how
+    many images were dropped. The export runs in a folder of its own so that an image or
+    PDF another program puts into `folder` meanwhile is never taken for Revit's."""
+    dropped = 0
+    for name in sorted(os.listdir(work)):
+        source = os.path.join(work, name)
+        if not os.path.isfile(source):
+            continue
+        if os.path.splitext(name)[1].lower() in REFERENCE_EXTENSIONS:
+            dropped += 1
+            continue
+        target = os.path.join(folder, name)
+        tmp = target + '.t3new'
+        try:                        # copy first: `folder` may be on another drive
+            shutil.copyfile(source, tmp)
+            replace_file(tmp, target)
+        finally:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+    return dropped
 
 
 def delete_files(paths):

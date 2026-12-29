@@ -189,7 +189,10 @@ def plan_room(doc, layers, level, level_name, make_lines, make_rooms, view_item,
     edges = [e for lg in layers for e in lg.all_edges()] if make_lines else []
     points, too_small = [], 0
     if make_rooms:
-        _g, polys, _h = outline_groups(layers, False)
+        # Partitions that end on a wall line, or cross one, split the room there.
+        polys = [geo.loop_polygon(lp) for lg in layers
+                 for lp in geo.chain_loops(geo.split_edges(lg.all_edges()))]
+        polys = [polys[i] for i in geo.dedupe_polygons(polys)]
         points, too_small = geo.room_points(polys)
     if make_rooms:
         n, noun = len(points), "rooms"

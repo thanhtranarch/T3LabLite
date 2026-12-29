@@ -339,16 +339,23 @@ class JsonFamilyBuilder(object):
             if not name or rgb is None:
                 continue
             material = self._material_by_name(name)
-            if material is None:
+            made = material is None
+            if made:
                 material = self.doc.GetElement(Material.Create(self.doc, name))
                 self.report['materials_created'].append(name)
             else:
                 self.report['materials_reused'].append(name)
-            material.Color = Color(rgb[0], rgb[1], rgb[2])
+            if not made and not self.new_family:
+                # The user's own family: other forms already wear this material.
+                if (material.Color.Red, material.Color.Green, material.Color.Blue) != tuple(rgb[:3]):
+                    self.report['warnings'].append(
+                        "Material '{}' was already in this family: its look was kept".format(name))
+            else:
+                material.Color = Color(rgb[0], rgb[1], rgb[2])
             for field, attr, top in (('transparency', 'Transparency', 100),
                                      ('shininess', 'Shininess', 128),
                                      ('smoothness', 'Smoothness', 100)):
-                if spec.get(field) is not None:
+                if spec.get(field) is not None and (made or self.new_family):
                     try:
                         setattr(material, attr, int(round(max(0, min(top, float(spec[field]))))))
                     except Exception as ex:
@@ -669,7 +676,7 @@ class JsonFamilyBuilder(object):
         return (sum(us) / len(us), sum(vs) / len(vs))
 
     def _loops_congruent(self, loop_a, loop_b, plane):
-        """Same area and centroid: a Blend that is really a prism (NewBlend fails)."""
+        """Same area and centroid: maybe a prism, which NewBlend refuses (_loops_overlap decides)."""
         area_a = abs(self._loop_area(loop_a, plane))
         area_b = abs(self._loop_area(loop_b, plane))
         if area_a <= 0 or area_b <= 0:
@@ -717,6 +724,25 @@ class JsonFamilyBuilder(object):
             setattr(form, start_attr, start_ft)
             setattr(form, end_attr, end_ft)
 
+    def _loops_overlap(self, loop_a, loop_b, plane):
+        """Every point of each loop lies on the other (same outline, not only same area)."""
+        def points(loop):
+            return [self._uv(p, plane) for c in loop for p in list(c.Tessellate())]
+
+        def far(p, q, r):
+            du, dv = r[0] - q[0], r[1] - q[1]
+            size = du * du + dv * dv
+            t = 0.0 if size <= 0 else max(0.0, min(1.0, (
+                (p[0] - q[0]) * du + (p[1] - q[1]) * dv) / size))
+            return ((p[0] - q[0] - t * du) ** 2 + (p[1] - q[1] - t * dv) ** 2) ** 0.5
+
+        try:
+            a, b = points(loop_a), points(loop_b)
+        except Exception:
+            return False
+        return all(min(far(p, two[k], two[k + 1]) for k in range(len(two) - 1)) <= self._SNAP_TOL
+                   for one, two in ((a, b), (b, a)) for p in one)
+
     # ── one geometry entry -> forms ─────────────────────────────────────
     def _build_entry(self, geom_data, label):
         """Create the form(s) for one entry. Returns (forms, skip_reason)."""
@@ -759,12 +785,17 @@ class JsonFamilyBuilder(object):
                 base_ft, top_ft = top_ft, base_ft
             if top_ft - base_ft < self._MIN_LEN:
                 top_ft = base_ft + self._MIN_LEN
-            if self._loops_congruent(base_loop, top_loop, plane):
+            prismatic = self._loops_congruent(base_loop, top_loop, plane)
+
+            def straight():
                 prism = CurveArrArray()
                 prism.Append(self._curve_arr(base_loop))
                 ext = doc.FamilyCreate.NewExtrusion(is_solid, prism, sketch_plane, top_ft - base_ft)
                 self._set_offsets(ext, base_ft, top_ft, 'StartOffset', 'EndOffset')
                 return [ext], None
+
+            if prismatic and self._loops_overlap(base_loop, top_loop, plane):
+                return straight()
             top_aligned = self._align_loop_start(top_loop, base_loop, plane)
             attempts = [(top_aligned, base_loop)]
             if top_aligned is not top_loop:
@@ -783,6 +814,11 @@ class JsonFamilyBuilder(object):
                     break
                 except Exception as blend_err:
                     last_err = blend_err
+            if blend is None and prismatic:
+                self.report['warnings'].append(
+                    "{}: Revit refused the blend, built straight from the bottom outline"
+                    .format(label))
+                return straight()
             if blend is None:
                 raise last_err
             if abs(base_ft) > 1e-9:         # NewBlend left bottom 0, top = the rise

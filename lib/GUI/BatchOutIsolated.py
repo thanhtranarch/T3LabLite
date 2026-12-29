@@ -421,14 +421,14 @@ class IsolatedExport(object):
                     continue
                 if not os.path.isdir(delivery.folder):
                     os.makedirs(delivery.folder)
+                for i in mine:          # reserved for the second Revit; asked for again below
+                    w._used_filenames.discard(os.path.join(
+                        delivery.folder, self.rows[i]['stem'] + delivery.ext).lower())
                 if fmt == "PDF":
                     self.exported[fmt] |= w._export_pdf_sheets(
                         [(i, self.items[i]) for i in mine], delivery,
                         os.path.join(self.folder, 'out') if delivery.combined else delivery.folder)
                 else:
-                    for i in mine:      # reserved for the second Revit; asked for again below
-                        w._used_filenames.discard(os.path.join(
-                            delivery.folder, self.rows[i]['stem'] + delivery.ext).lower())
                     export = w.export_to_dwg if fmt == "DWG" else w.export_to_dgn
                     self._here[fmt] = export([self.items[i] for i in mine], delivery.folder)
                 todo = [i for i in todo if i not in mine]

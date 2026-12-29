@@ -44,6 +44,8 @@ class Verify(Case):
         empty = self.pdf(data=b'q Q\n')
         self.assertEqual(P.verify(empty, 1, None, True), ('failed', ['page 1 is empty']))
         self.assertEqual(P.verify(empty, 1, None, False)[0], 'check')   # a blank sheet is legal
+        form = self.pdf('form.pdf', data=b'q /X0 Do Q\n')          # all of it in one form
+        self.assertEqual(P.verify(form, 1, None, True), ('ok', []))
 
     def test_wrong_size_and_thin_page_ask_for_a_look(self):
         self.assertEqual(P.verify(self.pdf(), 1, (297, 210), True)[0], 'check')

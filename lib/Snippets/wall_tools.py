@@ -7,7 +7,7 @@ rehost_to_level / cut_wall_openings tools (core/tools/model.py). Revit is
 imported inside functions (IronPython 2.7 server, tests without Revit).
 Test: lite_guard/test_tools_model_domain.py.
 """
-from Snippets._compat import committed, eid_value
+from Snippets._compat import committed, eid_value, level_z
 from Snippets.revit_handlers import silence_warnings      # also used as wall_tools.silence_warnings
 
 
@@ -69,9 +69,9 @@ def plan_rehost(doc, elem, new_level, adjust_base=True):
     if not old_level or not isinstance(old_level, Level):
         return {'reason': 'no level'}
     old_offset = p_off.AsDouble()
-    actual_elevation = old_level.Elevation + old_offset
+    actual_elevation = level_z(old_level) + old_offset
     return {'p_lvl': p_lvl, 'p_off': p_off, 'old_level': old_level, 'old_offset': old_offset,
-            'new_offset': actual_elevation - new_level.Elevation}
+            'new_offset': actual_elevation - level_z(new_level)}
 
 
 def _beam_end1(elem, plan):
@@ -84,7 +84,7 @@ def _beam_end1(elem, plan):
         p = elem.get_Parameter(BuiltInParameter.STRUCTURAL_BEAM_END1_ELEVATION)
         if p is None or p.IsReadOnly:
             return None
-        return p, plan['old_level'].Elevation + p.AsDouble()
+        return p, level_z(plan['old_level']) + p.AsDouble()
     except Exception:
         return None
 
@@ -101,8 +101,8 @@ def adjust_element(doc, elem, new_level, adjust_base=True):
                  (plan['p_off'], plan['old_offset'], plan['new_offset'])]
         if end1 is not None:
             # A beam has two end offsets from its reference level: keep the end too.
-            steps.append((end1[0], end1[1] - plan['old_level'].Elevation,
-                          end1[1] - new_level.Elevation))
+            steps.append((end1[0], end1[1] - level_z(plan['old_level']),
+                          end1[1] - level_z(new_level)))
     except Exception:
         return False
     for i, (param, _old, new) in enumerate(steps):

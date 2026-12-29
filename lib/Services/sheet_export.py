@@ -14,6 +14,8 @@ from __future__ import unicode_literals
 import logging
 import os
 import re
+import shutil
+import tempfile
 import time
 from datetime import datetime
 
@@ -442,23 +444,27 @@ def export(doc, fmt, sheets, folder, s):
         path = os.path.join(folder, stem + ext)
         prev = os.path.getmtime(path) if os.path.exists(path) else None
         started = time.time()
-        before = batchout_refs.snapshot(folder) if fmt == 'dwg' and s.get('skip_images') else None
+        work = tempfile.mkdtemp(prefix='t3lab_dwg_') \
+            if fmt == 'dwg' and s.get('skip_images') else None
         problem = None
         try:
             ids = _ids(r['sheet'] for r in group)
             if fmt == 'pdf':
                 ok = doc.Export(folder, ids, pdf_options(stem, s))
             else:
-                ok = doc.Export(folder, stem, ids, options)
+                ok = doc.Export(work or folder, stem, ids, options)
             if ok is False:
                 problem = 'Revit reported the export as incomplete'
         except Exception as ex:
             problem = '{}'.format(getattr(ex, 'Message', None) or ex).strip().splitlines()[0]
-        if before is not None:
-            deleted, _failed = batchout_refs.delete_files(
-                batchout_refs.written_reference_files(folder, before, keep=[path]))
-            if deleted:
-                notes.append('{} image reference file(s) deleted'.format(len(deleted)))
+        if work is not None:
+            try:
+                dropped = batchout_refs.move_drawings(work, folder)
+                if dropped:
+                    notes.append('{} image reference file(s) deleted'.format(dropped))
+            except EnvironmentError as ex:
+                problem = problem or 'could not be saved in the output folder ({})'.format(ex)
+            shutil.rmtree(work, ignore_errors=True)
         problem = problem or fresh_file(path, prev, started)
         for r in queue:
             if r.SheetNumber in set(g['number'] for g in group):

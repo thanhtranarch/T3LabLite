@@ -1003,6 +1003,8 @@ class MCPControlWindow(T3WPFWindow):
         if not HAS_SERVICE:
             return
         ok, msg = MCPService.remove_cli(key) if remove else MCPService.setup_cli(key)
+        if ok:
+            MCPService.remember_cli_choice(key, remove)
         if not ok:
             logger.error('CLI {}: {}'.format(key, msg))
             self._cli_say('Nothing changed: {}.'.format(msg.rstrip('.')))

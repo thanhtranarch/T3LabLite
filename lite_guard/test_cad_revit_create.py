@@ -195,6 +195,17 @@ class Levels(unittest.TestCase):
         self.assertEqual(b.storey_height('L1', 9.0), 9.0)
         self.assertEqual(b.storey_height('L3', 12.0), 12.0)
 
+    def test_opening_sill_counts_from_the_level(self):
+        b = self.builder()
+        b.doc = NS(Regenerate=lambda: None)
+        sill = NS(IsReadOnly=False, v=17.0)
+        sill.AsDouble, sill.Set = (lambda: sill.v), (lambda v: setattr(sill, 'v', v))
+        PCB.DB.BuiltInParameter = NS(INSTANCE_SILL_HEIGHT_PARAM='sill')
+        b._set_sill(NS(get_Parameter=lambda bip: sill), 3.0)
+        self.assertEqual((sill.v, b.notes), (3.0, []))
+        b._set_sill(NS(get_Parameter=lambda bip: None), 3.0)
+        self.assertEqual(len(b.notes), 1)
+
     def test_opening_of_an_unticked_wall_is_not_moved_to_another(self):
         PCB.TransactionGroup = Tx
         b = self.builder()

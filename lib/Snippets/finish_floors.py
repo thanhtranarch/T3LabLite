@@ -264,7 +264,7 @@ class ThresholdGenerator(object):
 
         cancel_check() returning True keeps the thresholds made so far."""
         from Autodesk.Revit.DB import Line, Transaction, XYZ
-        from Snippets._compat import committed, disposing
+        from Snippets._compat import committed, disposing, level_z
         offset_ft = offset_mm * MM_TO_FT
 
         created_count = 0
@@ -289,7 +289,7 @@ class ThresholdGenerator(object):
                         error_count += 1
                         error_messages.append("{}: no level found".format(label))
                         continue
-                    z = level.Elevation
+                    z = level_z(level)
 
                     w = _get_door_width_ft(door)
 

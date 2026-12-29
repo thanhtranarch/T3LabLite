@@ -757,6 +757,12 @@ ldoc.add(lvl_a), ldoc.add(lvl_b)
 stuck = Wall(310, ((0, 0, 0), (1, 1, 1)), params={
     'WALL_BASE_CONSTRAINT': P(lvl_a.Id), 'WALL_BASE_OFFSET': P(3.0)})
 stuck.params['WALL_BASE_OFFSET'].Set = lambda v: False
+survey = Level(303, 'S', 110.0)                 # type measured from the survey point
+survey.ProjectElevation = 10.0
+ldoc.add(survey)
+moved = WT.plan_rehost(ldoc, stuck, survey)
+check('rehost to a survey-based level keeps the model elevation',
+      abs(moved['new_offset'] - (3.0 - 10.0)) < 1e-9, moved)
 check('offset refused: the level goes back too', WT.adjust_element(ldoc, stuck, lvl_b) is False
       and stuck.params['WALL_BASE_CONSTRAINT'].value == lvl_a.Id)
 slab = Floor(311, params={'LEVEL_PARAM': P(lvl_a.Id), 'FLOOR_HEIGHTABOVELEVEL_PARAM': P(0.0)})

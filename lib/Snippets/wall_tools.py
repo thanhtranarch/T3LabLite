@@ -133,6 +133,7 @@ CUT_CATEGORIES = (
 )
 METHOD_FAMILY = "Place Opening Family"
 METHOD_OPENING = "Wall Opening"
+OPENING_WORDS = ("opening", "void", "cutout", "penetration", "sleeve")
 
 
 def categories(keys):
@@ -177,7 +178,7 @@ def opening_symbols(doc):
                 p = fam.get_Parameter(BuiltInParameter.FAMILY_HOSTING_BEHAVIOR)
                 if p and p.AsInteger() == 1:
                     results.append(sym)
-                elif any(kw in fam.Name.lower() for kw in ["opening", "void", "cutout", "penetration", "sleeve"]):
+                elif any(kw in fam.Name.lower() for kw in OPENING_WORDS):
                     results.append(sym)
         except Exception:
             pass
@@ -269,9 +270,29 @@ def _section(elem, bb, pts):
     return (side, width), (up, height)
 
 
-def collect_cutters(sources, categories):
+def walls_box(walls, offset_ft=0.0):
+    """((min), (max)) around all the walls, a foot + the clearance wider; None without any box."""
+    margin = 1.0 + offset_ft
+    boxes = [bb for bb in (w.get_BoundingBox(None) for w in walls) if bb]
+    if not boxes:
+        return None
+    return (tuple(min(_xyz(b.Min)[i] for b in boxes) - margin for i in range(3)),
+            tuple(max(_xyz(b.Max)[i] for b in boxes) + margin for i in range(3)))
+
+
+def _box_of(points):
+    return (tuple(min(p[i] for p in points) for i in range(3)),
+            tuple(max(p[i] for p in points) for i in range(3)))
+
+
+def _apart(a, b):
+    return any(a[1][i] < b[0][i] or b[1][i] < a[0][i] for i in range(3))
+
+
+def collect_cutters(sources, categories, within=None):
     """The cutting elements as axis + cross-section, in this model's coordinates.
-    sources: [(document, transform or None)]; categories: [(label, BuiltInCategory)]."""
+    sources: [(document, transform or None)]; categories: [(label, BuiltInCategory)];
+    within: walls_box(), elements outside it are left out."""
     from Autodesk.Revit.DB import FilteredElementCollector, XYZ
 
     def moved(transform, method, v):
@@ -279,12 +300,17 @@ def collect_cutters(sources, categories):
 
     cutters = []
     for src_doc, transform in sources:
+        area = within
+        if within is not None and transform is not None:      # the box in the link's coordinates
+            back = transform.Inverse
+            area = _box_of([_xyz(back.OfPoint(XYZ(within[i][0], within[j][1], within[k][2])))
+                            for i in (0, 1) for j in (0, 1) for k in (0, 1)])
         for cat_name, bic in categories:
             for el in FilteredElementCollector(src_doc).OfCategory(
                     bic).WhereElementIsNotElementType():
                 try:
                     bb = el.get_BoundingBox(None)
-                    if not bb:
+                    if not bb or (area and _apart(area, (_xyz(bb.Min), _xyz(bb.Max)))):
                         continue
                     pts = _axis(el, bb)
                     cutters.append({
@@ -362,19 +388,32 @@ def _crossing(segment, half, z_range, cutter, offset_ft):
     return None
 
 
-def find_hits(walls, cutters, offset_ft):
+def find_hits(walls, cutters, offset_ft, progress=None):
     """[(wall, cutter)] for every place a cutter crosses a wall. The cutter dict is a copy
     with 'point' (x, y, z), 'u' (wall direction), 'width' and 'height' of the crossing,
-    in feet and without the clearance."""
+    in feet and without the clearance. progress(index) before each wall; False stops: None."""
     hits = []
-    for w in walls:
+    boxes = [_box_of(item['axis']) for item in cutters]
+    for index, w in enumerate(walls):
+        if progress is not None and not progress(index):
+            return None
         w_bb = w.get_BoundingBox(None)
         if not w_bb:
             continue
         half = w.Width * 0.5
         z_range = (w_bb.Min.Z, w_bb.Max.Z)
         segments = _wall_segments(w)
-        for item in cutters:
+        if not segments:
+            continue
+        # _crossing only looks at the cutter's axis inside the wall: skip axes that miss its box.
+        ends = [p for start, u, _n, length in segments for p in (start, _along(
+            start, tuple(start[i] + u[i] for i in range(3)), length))]
+        reach = half + offset_ft + 0.01
+        (x0, y0, _), (x1, y1, _) = _box_of(ends)
+        box = ((x0 - reach, y0 - reach, z_range[0]), (x1 + reach, y1 + reach, z_range[1]))
+        for item, item_box in zip(cutters, boxes):
+            if _apart(box, item_box):
+                continue
             found = []
             for segment in segments:
                 hit = _crossing(segment, half, z_range, item, offset_ft)
@@ -385,6 +424,66 @@ def find_hits(walls, cutters, offset_ft):
                     found.append(hit)
             hits.extend((w, dict(item, **hit)) for hit in found)
     return hits
+
+
+def _holes(doc, wall, symbol):
+    """[(centre, half width, half height)] of what already cuts the wall: wall openings,
+    doors, windows, opening families. Half sizes 0 when they cannot be read."""
+    from Autodesk.Revit.DB import BuiltInCategory, Opening
+    out = []
+    openings = set(int(getattr(BuiltInCategory, n)) for n in ('OST_Doors', 'OST_Windows'))
+    chosen = eid_value(symbol.Family.Id) if symbol is not None else None
+    for eid in wall.FindInserts(True, False, False, True):
+        elem = doc.GetElement(eid)
+        try:
+            if isinstance(elem, Opening):
+                a, b = [_xyz(p) for p in list(elem.BoundaryRect)[:2]]
+                flat = ((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2) ** 0.5
+                out.append((_along(a, b, 0.5), flat * 0.5, abs(b[2] - a[2]) * 0.5))
+                continue
+            family = elem.Symbol.Family
+            if not (eid_value(elem.Category.Id) in openings or eid_value(family.Id) == chosen
+                    or any(k in family.Name.lower() for k in OPENING_WORDS)):
+                continue                    # a socket or a light on the wall cuts nothing
+            bb = elem.get_BoundingBox(None)
+            lo, hi = (_xyz(bb.Min), _xyz(bb.Max)) if bb else (_xyz(elem.Location.Point),) * 2
+            u = _wall_segments(wall)[0][1]
+            i = 0 if abs(u[0]) >= abs(u[1]) else 1
+            wide = (hi[i] - lo[i] - wall.Width * abs(u[1 - i])) / abs(u[i])   # as in _section
+            out.append((_along(lo, hi, 0.5), max(0.0, wide) * 0.5, (hi[2] - lo[2]) * 0.5))
+        except Exception:
+            continue
+    return out
+
+
+def split_cut(doc, hits, symbol=None):
+    """(hits still to cut, [hits whose centre is in an existing hole], number of those where
+    the hole is smaller than the crossing). A second run must not stack openings."""
+    todo, cut, small, holes = [], [], 0, {}
+    for w, hit in hits:
+        key = eid_value(w.Id)
+        if key not in holes:
+            try:
+                holes[key] = _holes(doc, w, symbol)
+            except Exception:
+                holes[key] = []
+        point, found = hit['point'], None
+        for centre, half_w, half_h in holes[key]:
+            along = abs(_dot(tuple(point[i] - centre[i] for i in range(3)), hit['u']))
+            up = abs(point[2] - centre[2])
+            # A hole of unknown size counts when it sits inside the crossing.
+            if along <= (half_w or hit['width'] * 0.5) and up <= (half_h or hit['height'] * 0.5):
+                found = (half_w, half_h, along, up)
+                break
+        if found is None:
+            todo.append((w, hit))
+            continue
+        cut.append((w, hit))
+        half_w, half_h, along, up = found
+        if half_w and half_h and (along + hit['width'] * 0.5 > half_w + 0.01
+                                  or up + hit['height'] * 0.5 > half_h + 0.01):
+            small += 1
+    return todo, cut, small
 
 
 def execute_openings(doc, walls, sources, categories, method, offset_ft, symbol,
@@ -398,7 +497,9 @@ def execute_openings(doc, walls, sources, categories, method, offset_ft, symbol,
     created = 0
     errors = 0
     if hits is None:
-        hits = find_hits(walls, collect_cutters(sources, categories), offset_ft)
+        hits = find_hits(walls, collect_cutters(sources, categories, walls_box(walls, offset_ft)),
+                         offset_ft)
+        hits = split_cut(doc, hits, symbol)[0]
     new_ids, unsized = [], []
 
     t = Transaction(doc, "T3Lab: Wall Cut Profile")

@@ -101,7 +101,7 @@ class PDFExportOptions(object):
 
 
 class DWGExportOptions(Opts):
-    Colors = PropOverrides = LineScaling = FileVersion = ExportingAreas = MergedViews = None
+    Colors = PropOverrides = LineScaling = FileVersion = MergedViews = None
     setups = {'AIA'}
 
 
@@ -119,7 +119,6 @@ DB = ns(ViewSheet=ViewSheet, ViewSheetSet=ViewSheetSet, FilteredElementCollector
         DXFExportOptions=DXFExportOptions, DGNExportOptions=DGNExportOptions,
         ExportPaperFormat=ns(Default='default'), RasterQualityType=ns(High='high'),
         ColorDepthType=ns(Color='color'), ACADVersion=ns(R2013='2013', R2018='2018'),
-        ExportingAreas=ns(DontExportViewsOnSheets='no', ExportViewsOnSheets='yes'),
         ExportColorMode=ns(TrueColorPerView='tcpv'), PropOverrideMode=ns(ByEntity='entity'),
         LineScaling=ns(PaperSpace='paper', ViewScale='view'),
         BaseExportOptions=ns(GetPredefinedSetupNames=lambda doc: ['V8', 'AIA']),
@@ -248,9 +247,9 @@ check('pdf options: Combine for FileName, sheet size, quality ladder, colour, hi
       o.Combine and o.FileName == 'A' and o.PaperFormat == 'default'
       and o.RasterQuality == 'high' and o.ColorDepth == 'color' and o.HideCropBoundaries)
 o, notes = SE.cad_options(doc, 'dwg', SE.settings_from(prof, export_setup='AIA'))
-check('dwg: setup, Match Revit display, version, areas, merged',
+check('dwg: setup, Match Revit display, version, merged',
       o.setup == 'AIA' and o.Colors == 'tcpv' and o.LineScaling == 'paper'
-      and o.FileVersion == '2018' and o.ExportingAreas == 'no' and o.MergedViews is True
+      and o.FileVersion == '2018' and o.MergedViews is True
       and not notes, vars(o))
 o, notes = SE.cad_options(doc, 'dgn', SE.settings_from(export_setup='Nope'))
 check('dgn: missing setup -> default options + note', o.setup is None and 'Nope' in notes[0])

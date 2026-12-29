@@ -320,12 +320,14 @@ class ManaViewsTests(unittest.TestCase):
         self.assertEqual(self.core.duplicate_views(self.doc, [self.view]), (0, 1))
         self.assertEqual(list(self.doc.views), [self.view.Id])
         self.assertEqual(self.transactions[0].rollbacks, 1)
+        self.assertEqual([g.end for g in self.doc.groups], ['rolled back'])
 
     def test_duplicate_names_are_unique_case_insensitively(self):
         self.doc.add('PLAN - COPY')
         self.assertEqual(self.core.duplicate_views(self.doc, [self.view, self.view]), (2, 0))
         self.assertEqual([v.Name for v in self.doc.views.values()][-2:],
                          ['Plan - Copy 2', 'Plan - Copy 3'])
+        self.assertEqual([g.end for g in self.doc.groups], ['one undo step'])
 
     def test_delete_rejects_used_template_and_continues(self):
         template = self.doc.add('Template', True)
@@ -336,6 +338,15 @@ class ManaViewsTests(unittest.TestCase):
         self.assertIn(template.Id, self.doc.views)
         self.assertNotIn(other.Id, self.doc.views)
         self.assertEqual(len(self.transactions), 1)
+        self.assertEqual([g.end for g in self.doc.groups], ['one undo step'])
+
+    def test_a_pending_delete_stops_the_batch(self):
+        other = self.doc.add('Other')
+        self.outcomes = [STATUS.Pending]
+        with self.assertRaises(self.core.PendingCommit):
+            self.core.delete_views(self.doc, [self.view, other])
+        self.assertEqual(len(self.transactions), 1)
+        self.assertEqual([g.end for g in self.doc.groups], [None])      # Revit still asks
 
     def test_default_template_of_a_view_type_is_not_deleted(self):
         template = self.doc.add('Template', True)

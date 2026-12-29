@@ -260,6 +260,16 @@ class TestDuplicateNumber(unittest.TestCase):
         backward = [(300.0, 90.0), (600.0, -90.0), (400.0, 0.0)]
         self.assertEqual(rc.canonical_legs(forward), rc.canonical_legs(backward))
         self.assertEqual(rc.canonical_legs([(1000.0, 0.0)]), ((1000, 0),))
+
+    def test_canonical_legs_of_a_z_bar_read_from_either_end(self):
+        """centerline_to_legs makes the first bend positive, from whichever end."""
+        one = [(100.0, 90.0), (500.0, 90.0), (200.0, 0.0)]
+        self.assertEqual(rc.canonical_legs(one),
+                         rc.canonical_legs([(a, -b) for a, b in one]))
+        z_bar = [(100.0, 90.0), (500.0, -90.0), (200.0, 0.0)]
+        self.assertEqual(rc.canonical_legs(z_bar), rc.canonical_legs(
+            [(200.0, 90.0), (500.0, -90.0), (100.0, 0.0)]))
+        self.assertNotEqual(rc.canonical_legs(z_bar), rc.canonical_legs(one))
         self.assertNotEqual(rc.canonical_legs([(400.0, 90.0), (600.0, 0.0)]),
                             rc.canonical_legs([(400.0, 90.0), (650.0, 0.0)]))
 

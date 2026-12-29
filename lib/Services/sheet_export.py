@@ -104,7 +104,6 @@ def settings_from(profile=None, **overrides):
         'dwg_version': p.get('DWGVersion') or 'AutoCAD 2013',
         'export_setup': p.get('CADExportSetup') or '',
         'match_display': bool(p.get('CADMatchRevitDisplay', True)),
-        'views_on_sheets': bool(p.get('CADExportViewsOnSheets', False)),
         'links_external': bool(p.get('CADExportLinksAsExternal', False)),
         'skip_images': bool(p.get('CADSkipImageReferences', False)),
         'folder': p.get('OutputFolder') or DEFAULT_ROOT,
@@ -387,13 +386,6 @@ def cad_options(doc, fmt, s, for_sheets=True):
                 except Exception:
                     pass
             break
-    try:
-        area = _enum_member('ExportingAreas', 'ExportViewsOnSheets' if s.get('views_on_sheets')
-                            else 'DontExportViewsOnSheets')
-        if area is not None and hasattr(o, 'ExportingAreas'):
-            o.ExportingAreas = area
-    except Exception:
-        pass
     try:
         if hasattr(o, 'MergedViews'):
             o.MergedViews = not s.get('links_external')

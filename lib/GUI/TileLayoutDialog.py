@@ -55,7 +55,7 @@ clr.AddReference("PresentationFramework")
 clr.AddReference("WindowsBase")
 
 from Autodesk.Revit.DB import (
-    FilteredElementCollector, BuiltInCategory, ElementId,
+    FilteredElementCollector, BuiltInCategory, BuiltInParameter, ElementId,
     XYZ, Line, CurveLoop,
     GeometryCreationUtilities,
     DirectShape,
@@ -112,7 +112,7 @@ from Snippets._units import project_length_unit, MILLIMETERS
 XAML_FILE  = os.path.join(os.path.dirname(__file__), 'Tools', 'TileLayout.xaml')
 
 from GUI.ProgressPauseMixin import ProgressPauseMixin
-from GUI.T3Dialog import show_error, show_warning
+from GUI.T3Dialog import confirm, show_error, show_warning
 
 # DEFINE VARIABLES
 # ==============================================================================
@@ -294,6 +294,8 @@ class RevitVisualizer(object):
             ds.SetShape(net_list(GeometryObject, [solid]))
             try:
                 ds.SetName(PREVIEW_DS_NAME)
+                # What a schedule or a view filter can leave the tiles out by.
+                ds.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS).Set(PREVIEW_DS_NAME)
             except Exception:
                 pass
 
@@ -1822,6 +1824,17 @@ class TileLayoutWindow(T3WPFWindow):
             show_warning("No selections to apply.", title="Tile Layout", owner=self)
             return
 
+        parts = sum(1 for _fi, opt, _pat in chosen for piece in opt.pieces
+                    if piece.piece_type != 'waste' for _frag in piece.fragments)
+        if not confirm(
+                "Draw {} tile part(s) for {} floor(s) as Generic Models?".format(
+                    parts, len(chosen)),
+                title="Tile Layout", ok_text="Draw", owner=self,
+                details="They are real elements: they also show in the other views, schedules "
+                        "and exports of this model until you click Clear preview. To leave them "
+                        "out, filter on Comments = \"{}\".".format(PREVIEW_DS_NAME)):
+            return
+
         drawn = failed = 0
         self.begin_progress(len(chosen))
         try:
@@ -1872,11 +1885,11 @@ class TileLayoutWindow(T3WPFWindow):
                 .format(drawn, failed))
         elif cancelled:
             self.status_text.Text = (
-                "Cancelled. DirectShapes created in 'Tile Layout Preview' for the applied floors.")
+                "Stopped. Drew {} tile part(s) as Generic Models; Clear preview removes them.".format(drawn))
         else:
             self.status_text.Text = (
-                "Applied {} option(s). DirectShapes created in 'Tile Layout Preview'."
-                .format(len(chosen)))
+                "Drew {} tile part(s) in 'Tile Layout Preview'. They are Generic Models in every "
+                "view and schedule until you click Clear preview.".format(drawn))
 
     # ── Action-bar buttons ──
 

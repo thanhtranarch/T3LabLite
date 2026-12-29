@@ -92,13 +92,6 @@ AGG_UNIQUE = "Unique List"
 ALL_AGG = [AGG_COUNT, AGG_SUM, AGG_AVERAGE, AGG_MIN, AGG_MAX,
            AGG_FIRST, AGG_LAST, AGG_LIST, AGG_UNIQUE]
 
-BBOX_CATEGORIES = [
-    BuiltInCategory.OST_Walls, BuiltInCategory.OST_Floors, BuiltInCategory.OST_Ceilings,
-    BuiltInCategory.OST_Columns, BuiltInCategory.OST_StructuralColumns,
-    BuiltInCategory.OST_StructuralFraming, BuiltInCategory.OST_CurtainWallPanels,
-    BuiltInCategory.OST_StairsRailing, BuiltInCategory.OST_Stairs,
-]
-
 # Revit compatibility
 def _eid_int(eid):
     try:
@@ -230,15 +223,15 @@ def get_elem_level_id(elem):
             pass
     return None
 
-def on_area_level(elem, level_range):
+def on_area_level(probe, level_range):
     """An area is a flat outline: only elements of its own storey can be in it."""
     if level_range is None:
         return True
     level_id, low, high = level_range
-    own = get_elem_level_id(elem)
+    own = probe.level_id
     if own is not None:
         return own == level_id
-    bb = get_elem_bbox(elem)
+    bb = probe.bbox
     if bb is None:
         return True
     return low - 0.1 <= (bb.Min.Z + bb.Max.Z) * 0.5 < high
@@ -249,29 +242,53 @@ def get_elem_bbox(elem):
     except:
         return None
 
-def get_spatial_bbox(spatial_elem):
+def flat_box(bb):
+    """((min x, y, z), (max x, y, z)) of a BoundingBoxXYZ; None rules nothing out."""
     try:
-        return spatial_elem.get_BoundingBox(None)
-    except:
+        return (bb.Min.X, bb.Min.Y, bb.Min.Z), (bb.Max.X, bb.Max.Y, bb.Max.Z)
+    except Exception:
         return None
 
-# Prefilters only: without a box nothing can be ruled out.
-def bbox_intersects_2d(bb1, bb2, tolerance=2.0):
-    if not bb1 or not bb2: return True
-    min1, max1 = bb1.Min, bb1.Max
-    min2, max2 = bb2.Min, bb2.Max
-    if min1.X - tolerance > max2.X or max1.X + tolerance < min2.X: return False
-    if min1.Y - tolerance > max2.Y or max1.Y + tolerance < min2.Y: return False
-    return True
+def near_box(pt, box, tolerance=2.0):
+    """Cheap test before the Revit call; pt is (x, y) or (x, y, z)."""
+    return box is None or all(low - tolerance <= v <= high + tolerance
+                              for v, low, high in zip(pt, box[0], box[1]))
 
-def bbox_intersects_3d(bb1, bb2, tolerance=2.0):
-    if not bb1 or not bb2: return True
-    min1, max1 = bb1.Min, bb1.Max
-    min2, max2 = bb2.Min, bb2.Max
-    if min1.X - tolerance > max2.X or max1.X + tolerance < min2.X: return False
-    if min1.Y - tolerance > max2.Y or max1.Y + tolerance < min2.Y: return False
-    if min1.Z - tolerance > max2.Z or max1.Z + tolerance < min2.Z: return False
-    return True
+
+class Probe(object):
+    """What the checks need of one element, read from Revit once: a run tests
+    every element against every ticked item."""
+
+    def __init__(self, elem):
+        self.elem = elem
+        self.eid = _eid_int(elem.Id)
+        self._facts = {}
+
+    def _once(self, key, read):
+        if key not in self._facts:
+            self._facts[key] = read(self.elem)
+        return self._facts[key]
+
+    @property
+    def points_2d(self):
+        return self._once('2d', get_check_points_2d)
+
+    @property
+    def points_3d(self):
+        """[((x, y, z), XYZ)]"""
+        return self._once('3d', lambda e: [((p.X, p.Y, p.Z), p) for p in get_check_points_3d(e)])
+
+    @property
+    def opens_to(self):
+        return self._once('rooms', rooms_served)
+
+    @property
+    def level_id(self):
+        return self._once('level', get_elem_level_id)
+
+    @property
+    def bbox(self):
+        return self._once('box', get_elem_bbox)
 
 def get_check_points_2d(elem):
     pts = []
@@ -371,82 +388,59 @@ def in_area_2d(pt_2d, polygons):
     """Even-odd over all loops: a point inside a hole is outside the area."""
     return sum(1 for poly in polygons if pt_in_poly(pt_2d, poly)) % 2 == 1
 
-def opens_to_room(elem, room_elem):
-    """A door or window sits in the wall, outside both rooms it serves."""
-    room_id = _eid_int(room_elem.Id)
+def rooms_served(elem):
+    """Ids of the rooms a door or window opens to: it sits in the wall, outside both."""
+    ids = set()
     for name in ("FromRoom", "ToRoom"):
         try:
             room = getattr(elem, name)
-            if room is not None and _eid_int(room.Id) == room_id:
-                return True
+            if room is not None:
+                ids.add(_eid_int(room.Id))
         except Exception:
             pass
-    return False
+    return ids
 
-def check_element_in_room(elem, room_elem, use_bbox=False, boundary_ids=None):
+def check_element_in_room(probe, room_elem, room_id, box, boundary_ids=()):
+    if probe.eid in boundary_ids or room_id in probe.opens_to:
+        return True
+    return any(near_box(flat, box) and in_room(room_elem, pt) for flat, pt in probe.points_3d)
+
+def check_element_in_area(probe, polygons, box, level_range=None):
+    if not on_area_level(probe, level_range):
+        return False
+    return any(near_box(pt, box) and in_area_2d(pt, polygons) for pt in probe.points_2d)
+
+def check_element_in_space(probe, space_elem, box):
+    return any(near_box(flat, box) and in_space(space_elem, pt) for flat, pt in probe.points_3d)
+
+def check_element_in_spatial(probe, sp_item):
+    """Whether the element (a Probe) belongs to a ticked item of either tab."""
     try:
-        if boundary_ids and _eid_int(elem.Id) in boundary_ids:
-            return True
-        if opens_to_room(elem, room_elem):
-            return True
-        if use_bbox:
-            bb1 = get_elem_bbox(elem)
-            bb2 = get_spatial_bbox(room_elem)
-            if not bbox_intersects_3d(bb1, bb2):
-                return False
-        pts = get_check_points_3d(elem)
-        for pt in pts:
-            if in_room(room_elem, pt):
-                return True
-    except: pass
+        stype = sp_item.spatial_type
+        if stype == ROOMS:
+            return check_element_in_room(probe, sp_item.element, sp_item.element_id, sp_item.box,
+                                         sp_item.boundary_ids)
+        if stype == AREAS:
+            return check_element_in_area(probe, sp_item.polygons, sp_item.box, sp_item.level_range)
+        if stype == SPACES:
+            return check_element_in_space(probe, sp_item.element, sp_item.box)
+        if stype == ZONES:
+            return any(check_element_in_space(probe, space, box)
+                       for space, box in sp_item.space_boxes)
+        if stype == MASSES:
+            return bool(sp_item.solid) and any(
+                near_box(flat, sp_item.box) and point_in_solid(pt, sp_item.solid)
+                for flat, pt in probe.points_3d)
+        if stype == SCOPEBOXES:
+            return bool(sp_item.bbox) and any(
+                near_box(flat, sp_item.box) and (
+                    point_in_frame(pt, sp_item.box_frame) if sp_item.box_frame
+                    else point_in_bbox(pt, sp_item.bbox))
+                for flat, pt in probe.points_3d)
+    except Exception:
+        pass
     return False
 
-def check_element_in_area(elem, area_elem, polygons, use_bbox=False, level_range=None):
-    try:
-        if not on_area_level(elem, level_range):
-            return False
-        if use_bbox:
-            bb1 = get_elem_bbox(elem)
-            bb2 = get_spatial_bbox(area_elem)
-            if not bbox_intersects_2d(bb1, bb2):
-                return False
-        pts = get_check_points_2d(elem)
-        for pt in pts:
-            if in_area_2d(pt, polygons):
-                return True
-    except: pass
-    return False
-
-def check_element_in_space(elem, space_elem, use_bbox=False):
-    try:
-        if use_bbox:
-            bb1 = get_elem_bbox(elem)
-            bb2 = get_spatial_bbox(space_elem)
-            if not bbox_intersects_3d(bb1, bb2):
-                return False
-        pts = get_check_points_3d(elem)
-        for pt in pts:
-            if in_space(space_elem, pt):
-                return True
-    except: pass
-    return False
-
-def check_element_in_spatial(elem, sp_item, use_bbox=False):
-    stype = sp_item.spatial_type
-    if stype == ROOMS:
-        return check_element_in_room(elem, sp_item.element, use_bbox, sp_item.boundary_ids)
-    elif stype == AREAS:
-        return check_element_in_area(elem, sp_item.element, sp_item.polygons, use_bbox,
-                                     sp_item.level_range)
-    elif stype == SPACES:
-        return check_element_in_space(elem, sp_item.element, use_bbox)
-    elif stype == ZONES:
-        return check_element_in_zone(elem, sp_item, use_bbox)
-    elif stype == MASSES:
-        return check_element_in_mass(elem, sp_item, use_bbox)
-    elif stype == SCOPEBOXES:
-        return check_element_in_scopebox(elem, sp_item, use_bbox)
-    return False
 
 def get_rooms(vo=False):
     c = FilteredElementCollector(doc)
@@ -587,40 +581,6 @@ def point_in_solid(pt, solid):
             return point_in_bbox(pt, get_solid_bbox(solid))
         except:
             return False
-
-def check_element_in_zone(elem, sp_item, use_bbox=False):
-    # If the zone has spaces, check if element is in any of them
-    if sp_item.spaces:
-        for space in sp_item.spaces:
-            if check_element_in_space(elem, space, use_bbox):
-                return True
-    return False
-
-def check_element_in_mass(elem, sp_item, use_bbox=False):
-    if not sp_item.solid: return False
-    if use_bbox:
-        bb1 = get_elem_bbox(elem)
-        bb2 = get_solid_bbox(sp_item.solid)
-        if not bbox_intersects_3d(bb1, bb2):
-            return False
-    pts = get_check_points_3d(elem)
-    for pt in pts:
-        if point_in_solid(pt, sp_item.solid):
-            return True
-    return False
-
-def check_element_in_scopebox(elem, sp_item, use_bbox=False):
-    if not sp_item.bbox: return False
-    if use_bbox:
-        bb1 = get_elem_bbox(elem)
-        if not bbox_intersects_3d(bb1, sp_item.bbox):
-            return False
-    pts = get_check_points_3d(elem)
-    for pt in pts:
-        if (point_in_frame(pt, sp_item.box_frame) if sp_item.box_frame
-                else point_in_bbox(pt, sp_item.bbox)):
-            return True
-    return False
 
 def get_cats():
     # OST categories to query
@@ -859,8 +819,42 @@ def get_spatial_info(elem, stype):
     return number, name, level
 
 
+class LazyGeometry(object):
+    """The slow reads of a spatial item, done when a run first needs them: the
+    geometry calculator on every room at open froze large models."""
+
+    @property
+    def boundary_ids(self):
+        if not hasattr(self, '_boundary_ids'):
+            self._boundary_ids = get_boundary_elements(self.element)
+        return self._boundary_ids
+
+    @property
+    def box(self):
+        """flat_box() of the item, None when it has none."""
+        if not hasattr(self, '_box'):
+            if self.spatial_type == AREAS:
+                pts = [p for poly in self.polygons for p in poly]
+                self._box = ((min(p[0] for p in pts), min(p[1] for p in pts)),
+                             (max(p[0] for p in pts), max(p[1] for p in pts))) if pts else None
+            elif self.spatial_type == MASSES:
+                self._box = flat_box(get_solid_bbox(self.solid))
+            elif self.spatial_type == SCOPEBOXES:
+                self._box = flat_box(self.bbox)
+            else:
+                self._box = flat_box(get_elem_bbox(self.element))
+        return self._box
+
+    @property
+    def space_boxes(self):
+        """[(space, flat_box)] of a zone."""
+        if not hasattr(self, '_space_boxes'):
+            self._space_boxes = [(s, flat_box(get_elem_bbox(s))) for s in self.spaces]
+        return self._space_boxes
+
+
 # ── Tab 1 Classes ─────────────────────────────────────────────────────────────
-class Tab1SpatialItem:
+class Tab1SpatialItem(LazyGeometry):
     def __init__(self, elem, stype):
         self.element = elem
         self.element_id = _eid_int(elem.Id)
@@ -869,8 +863,6 @@ class Tab1SpatialItem:
         self.number = ""
         self.name = ""
         self.level = ""
-        self.boundary_ids = set()
-        self.all_params = []
         self.polygons = []
         self.level_range = None
         self.solid = None
@@ -883,23 +875,17 @@ class Tab1SpatialItem:
                 self.number = elem.Number or ""
                 p = elem.get_Parameter(BuiltInParameter.ROOM_NAME)
                 if p: self.name = p.AsString() or ""
-                self.boundary_ids = get_boundary_elements(elem)
-                self.all_params = get_room_parameters(elem)
             elif stype == AREAS:
                 p = elem.get_Parameter(BuiltInParameter.ROOM_NUMBER)
                 if p: self.number = p.AsString() or ""
                 p = elem.get_Parameter(BuiltInParameter.ROOM_NAME)
                 if p: self.name = p.AsString() or ""
-                self.boundary_ids = get_boundary_elements(elem)
                 self.polygons = get_area_polygon(elem)
                 self.level_range = get_level_range(elem)
-                self.all_params = get_room_parameters(elem)
             elif stype == SPACES:
                 self.number = elem.Number or ""
                 p = elem.get_Parameter(BuiltInParameter.ROOM_NAME)
                 if p: self.name = p.AsString() or ""
-                self.boundary_ids = get_boundary_elements(elem)
-                self.all_params = get_room_parameters(elem)
             elif stype == ZONES:
                 self.name = elem.Name or ""
                 self.spaces = []
@@ -912,16 +898,13 @@ class Tab1SpatialItem:
                 except: pass
                 if not self.name:
                     self.number = str(_eid_int(elem.Id))
-                self.all_params = get_room_parameters(elem)
             elif stype == MASSES:
                 self.name = elem.Name or ""
                 self.solid = get_mass_solid(elem)
-                self.all_params = get_room_parameters(elem)
             elif stype == SCOPEBOXES:
                 self.name = elem.Name or ""
                 self.bbox = get_scopebox_bbox(elem)
                 self.box_frame = get_scopebox_frame(elem)
-                self.all_params = get_room_parameters(elem)
             
             # Level ID
             lp = elem.get_Parameter(BuiltInParameter.ROOM_LEVEL_ID)
@@ -1116,7 +1099,7 @@ class SetParamDialog(T3WPFWindow):
 
 
 # ── Tab 2 Classes ─────────────────────────────────────────────────────────────
-class Tab2SpatialData:
+class Tab2SpatialData(LazyGeometry):
     def __init__(self, elem, stype):
         self.element = elem
         self.element_id = _eid_int(elem.Id)
@@ -1125,12 +1108,9 @@ class Tab2SpatialData:
         self.number, self.name, self.level = get_spatial_info(elem, stype)
         self.polygons = []
         self.level_range = None
-        self.boundary_ids = set()
         if stype == AREAS:
             self.polygons = get_area_polygon(elem)
             self.level_range = get_level_range(elem)
-        if stype in (ROOMS, SPACES):
-            self.boundary_ids = get_boundary_elements(elem)
         self.contained_elements = []
         self.aggregated_value = ""
 
@@ -1167,6 +1147,8 @@ class Tab2CollectResult:
 
 # ═══ MAIN WINDOW CONTROLLER ═══
 class ManaContainsWindow(T3WPFWindow):
+    PP_STATUS = 'txt_status_bar'
+
     def __init__(self):
         T3WPFWindow.__init__(self, XAML_FILE)
         
@@ -1322,7 +1304,8 @@ class ManaContainsWindow(T3WPFWindow):
     def _t1_update_available_params(self):
         self.t1_available_params = []
         if self.t1_spatial_items:
-            self.t1_available_params = self.t1_spatial_items[0].all_params
+            self.t1_available_params = get_room_parameters(
+                self.t1_spatial_items[0].element)
 
     def _t1_load_sp(self):
         self.t1_spatial_items = []
@@ -1634,33 +1617,36 @@ class ManaContainsWindow(T3WPFWindow):
             show_warning("Please select category(ies) first.", title="Find", owner=self)
             return
         
-        self.t1_result_groups = []
-        self.t1_all_groups = []
         groups = {}
         shared = 0
         vo = bool(self.tab1_rb_view.IsChecked)
         
+        self.begin_progress(len(sel_sp), disable=[self.tab_control])
         try:
-            for cat in sel_cat:
-                use_bbox = cat.bic in BBOX_CATEGORIES
-                elems = get_elems(cat.bic, vo)
-                
-                for elem in elems:
-                    try:
+            if not self._read_geometry(sel_sp):
+                return
+            work = [(cat, elem) for cat in sel_cat for elem in get_elems(cat.bic, vo)]
+            self._update_progress(0, max(1, len(work)))
+            for index, (cat, elem) in enumerate(work):
+                if not self._step_elements(index, len(work)):
+                    break
+                try:
+                    probe = Probe(elem)
+                    placed = False
+                    for sp_item in sel_sp:
+                        if not check_element_in_spatial(probe, sp_item):
+                            continue
+                        if placed:      # one parameter holds one value
+                            shared += 1
+                            break
+                        placed = True
                         fname, tname = get_family_type_name(elem)
-                        placed = False
-                        for sp_item in sel_sp:
-                            inside = check_element_in_spatial(elem, sp_item, use_bbox)
-                            if inside:
-                                if placed:      # one parameter holds one value
-                                    shared += 1
-                                    break
-                                placed = True
-                                key = (cat.name, fname, tname, sp_item.element_id)
-                                if key not in groups:
-                                    groups[key] = Tab1ResultGroup(cat.name, fname, tname, sp_item)
-                                groups[key].add_element(elem)
-                    except: continue
+                        key = (cat.name, fname, tname, sp_item.element_id)
+                        if key not in groups:
+                            groups[key] = Tab1ResultGroup(cat.name, fname, tname, sp_item)
+                        groups[key].add_element(elem)
+                except Exception:
+                    continue
             
             self.t1_all_groups = list(groups.values())
             self.t1_result_groups = list(groups.values())
@@ -1669,13 +1655,35 @@ class ManaContainsWindow(T3WPFWindow):
             self._t1_ucards()
             
             total = sum([g.count for g in self.t1_all_groups])
-            text = "Found " + str(total) + " element(s) in " + str(len(self.t1_all_groups)) + " groups."
+            text = ("Stopped: only part of the elements was checked.\n\n"
+                    if self.is_cancelled else "")
+            self.end_progress()
+            self._pp_set_status("Found {} element(s)".format(total))
+            text += "Found " + str(total) + " element(s) in " + str(len(self.t1_all_groups)) + " groups."
             if shared:
                 text += ("\n\n{} element(s) lie in more than one of the ticked items. Each is "
                          "listed once, under the first.".format(shared))
             show_info(text, title="Find Results", owner=self)
         except Exception as ex:
             show_error("Error during find: " + str(ex), owner=self)
+        finally:
+            self.end_progress()
+
+    def _read_geometry(self, items):
+        """Boundaries of the ticked items, one step each; False when stopped."""
+        for index, item in enumerate(items):
+            if not self.step_progress(index, "Reading {} of {}: {}...".format(
+                    index + 1, len(items), item.display_name)):
+                self._pp_set_status("Stopped")
+                return False
+            if item.spatial_type == ROOMS:
+                item.boundary_ids
+        return True
+
+    def _step_elements(self, index, total):
+        """Bar and Stop for a loop over elements; repaints every 50th only."""
+        return index % 50 != 0 or self.step_progress(
+            index, "Checking element {} of {}...".format(index + 1, total))
 
     def _t1_set(self, s, e):
         sel_groups = [g for g in self.t1_result_groups if g.is_selected]
@@ -1956,29 +1964,37 @@ class ManaContainsWindow(T3WPFWindow):
                     all_elements.append(elem)
             except: pass
             
+        contained = [[] for _ in sel_spatial]
+        self.begin_progress(len(sel_spatial), disable=[self.tab_control])
+        try:
+            done = self._read_geometry(sel_spatial)
+            if done:
+                self._update_progress(0, max(1, len(all_elements)))
+                for index, elem in enumerate(all_elements):
+                    if not self._step_elements(index, len(all_elements)):
+                        done = False
+                        break
+                    probe = Probe(elem)
+                    for found, si in zip(contained, sel_spatial):
+                        if check_element_in_spatial(probe, si):
+                            found.append(elem)
+        finally:
+            self.end_progress()
+        if not done:            # half a count written to a room would be a wrong value
+            self._pp_set_status("Stopped. The results were not changed.")
+            return
+
+        self._pp_set_status("Checked {} element(s)".format(len(all_elements)))
         self.t2_results = []
         self.t2_all_results = []
         total_found = 0
-        
-        for si in sel_spatial:
-            contained = []
-            for elem in all_elements:
-                found = False
-                if si.spatial_type == ROOMS:
-                    found = check_element_in_room(elem, si.element, boundary_ids=si.boundary_ids)
-                elif si.spatial_type == AREAS:
-                    found = check_element_in_area(elem, si.element, si.polygons,
-                                                  level_range=si.level_range)
-                elif si.spatial_type == SPACES:
-                    found = check_element_in_space(elem, si.element)
-                if found:
-                    contained.append(elem)
-            si.contained_elements = contained
-            result = Tab2CollectResult(si, contained, src_param, agg_type)
+        for si, elems in zip(sel_spatial, contained):
+            si.contained_elements = elems
+            result = Tab2CollectResult(si, elems, src_param, agg_type)
             self.t2_results.append(result)
             self.t2_all_results.append(result)
-            total_found += len(contained)
-            
+            total_found += len(elems)
+
         # Update source param
         found_elems = []
         for r in self.t2_results:

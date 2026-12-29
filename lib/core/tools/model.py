@@ -360,8 +360,14 @@ def cut_wall_openings(doc, args):
         out['opening_family'] = wt.symbol_label(symbol)
     if skipped:
         out['skipped'] = skipped[:MAX_ROWS]
+    hits = wt.find_hits(walls, wt.collect_cutters(sources, cats, wt.walls_box(walls, offset_ft)),
+                        offset_ft)
+    hits, cut, small = wt.split_cut(doc, hits, symbol)
+    if cut:
+        out['already_cut'] = len(cut)
+    if small:
+        out['already_cut_too_small'] = small        # the crossing outgrew its hole: edit by hand
     if args.get('dry_run'):
-        hits = wt.find_hits(walls, wt.collect_cutters(sources, cats), offset_ft)
         by_cat = {}
         for _w, item in hits:
             by_cat[item['cat']] = by_cat.get(item['cat'], 0) + 1
@@ -376,7 +382,7 @@ def cut_wall_openings(doc, args):
     with _group(doc, 'T3Lab: Wall Cut Profile') as group:
         group.Start()
         created, errors = wt.execute_openings(doc, walls, sources, cats, method_name, offset_ft,
-                                              symbol, created_ids, unsized_ids=unsized)
+                                              symbol, created_ids, hits=hits, unsized_ids=unsized)
         if created:
             group.Assimilate()
         else:
@@ -390,6 +396,7 @@ def cut_wall_openings(doc, args):
     if not created:
         out['error'] = ('No opening was created: {}.'.format(
             '{} failure(s), the run was undone'.format(errors) if errors
+            else 'every crossing already has an opening' if cut
             else 'no cutting element crosses these walls'))
     return out
 

@@ -37,7 +37,7 @@ def load_window(transaction, dialogs):
               'start_export', '_apply_pdf_view_options', '_export_name', '_typed_filename',
               '_safe_name', '_combined_stem', '_pdf_delivery', '_pdf_delivered', '_pdf_result',
               '_pdf_has_content', '_export_pdf_sheets', '_export_pdf_native_combined', '_label_of',
-              '_finish_export', '_plan_protected_export'}
+              '_finish_export', '_plan_protected_export', 'get_sheet_export_paper'}
     body = []
     for node in tree.body:
         if isinstance(node, ast.ClassDef) and node.name == '_PendingExportError':
@@ -90,7 +90,7 @@ class NativeExportTests(unittest.TestCase):
         w._flush_ui = Mock()
         w._queue_row = Mock(return_value=None)
         w._end_safe_mode = Mock()
-        w.get_sheet_paper_size_and_orientation = lambda sheet: (None, None)
+        w.get_sheet_export_paper = lambda sheet: (None, None)
         w._safe_mode = False
         w.pdf_landscape = SimpleNamespace(IsChecked=False)
         w.pdf_optimise = SimpleNamespace(IsChecked=False)
@@ -174,6 +174,17 @@ class NativeExportTests(unittest.TestCase):
         self.window.update_export_item_progress.assert_any_call(self.items[1], 'PDF', 100)
         self.assertEqual(self.window._clear_crash_marker.call_count, 2)
         self.assertEqual(self.window._end_safe_mode.call_count, 2)
+
+    def test_only_a_true_standard_size_is_forced_on_a_paper(self):
+        w = self.window
+        del w.get_sheet_export_paper
+        w._titleblock_size_cache = {1: (841.2, 594.0), 2: (850.0, 600.0)}
+        w.get_sheet_paper_size_and_orientation = lambda sheet: ('A1', 'Landscape')
+        w._detect_paper_size_from_dimensions = lambda wide, high, tolerance: (
+            'A1' if abs(wide - 841) < tolerance and abs(high - 594) < tolerance else None, None)
+        type(w).get_sheet_export_paper.__globals__['eid_value'] = lambda i: i
+        self.assertEqual([w.get_sheet_export_paper(i.Sheet) for i in self.items],
+                         [('A1', 'Landscape'), (None, 'Landscape')])
 
     def test_marker_is_cleared_when_revit_throws_instead_of_crashing(self):
         self.individual_pdf_setup()

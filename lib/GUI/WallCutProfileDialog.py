@@ -19,7 +19,7 @@ from Snippets._units import project_length_unit
 # Revit side shared with the cut_wall_openings tool (core/tools/model.py).
 from Snippets.wall_tools import (METHOD_FAMILY, METHOD_OPENING, collect_cutters,
                                  execute_openings, find_hits, is_cut_wall,
-                                 opening_symbols, symbol_label)
+                                 opening_symbols, split_cut, symbol_label, walls_box)
 
 _XAML = os.path.join(os.path.dirname(__file__), 'Tools', 'WallCutProfile.xaml')
 _TITLE = "Wall Cut Profile"
@@ -99,6 +99,8 @@ class LinkItem(object):
 
 
 class WallCutProfileWindow(T3WPFWindow):
+    PP_STATUS = 'txt_status'
+
     def __init__(self, doc, uidoc):
         T3WPFWindow.__init__(self, _XAML)
         self._doc = doc
@@ -349,10 +351,27 @@ class WallCutProfileWindow(T3WPFWindow):
 
         self.txt_status.Text = "Scanning intersections..."
         self._unsized = []
-        hits = self._find_hits(walls, sources, sel_cats, offset_ft)
+        self.begin_progress(len(walls), disable=[sender])
+        try:
+            hits = self._find_hits(walls, sources, sel_cats, offset_ft)
+        finally:
+            self.end_progress()
         self._update_status()
+        if hits is None:
+            self.txt_status.Text = "Stopped. Nothing was changed."
+            return
+        hits, cut, small = self._split_cut(hits, sel_symbol)
+        already = ""
+        if cut:
+            already = " {} already cut and skipped{}.".format(
+                _plural(len(cut), "crossing"),
+                " ({} in an opening that is too small now: resize by hand)".format(small)
+                if small else "")
         links = len(sources) - 1
         scanned = "this model" + (" + " + _plural(links, "linked model") if links else "")
+        if not hits and cut:
+            show_info("Nothing new to cut." + already, title=_TITLE, owner=self)
+            return
         if not hits:
             show_info("Nothing to cut: no ticked category crosses {} (scanned {}).".format(
                 _plural(len(walls), "wall"), scanned), title=_TITLE, owner=self)
@@ -361,14 +380,14 @@ class WallCutProfileWindow(T3WPFWindow):
         if not confirm("Create {} in {}?".format(_plural(len(hits), "opening"),
                                                  _plural(n_walls, "wall")),
                        title=_TITLE, ok_text="Create openings",
-                       details="Method: {}. Scanned {}. One Ctrl+Z undoes the whole run.".format(
-                           method, scanned), owner=self):
+                       details="Method: {}. Scanned {}.{} One Ctrl+Z undoes the whole run.".format(
+                           method, scanned, already), owner=self):
             return
         created, errors = self._execute_openings(walls, sources, sel_cats, method, offset_ft,
                                                  sel_symbol, hits)
 
         msg = "Created {} in {} (scanned {}).".format(
-            _plural(created, "opening"), _plural(n_walls, "wall"), scanned)
+            _plural(created, "opening"), _plural(n_walls, "wall"), scanned) + already
         if errors > 0:
             msg += " Failed: {}.".format(_plural(errors, "opening"))
         details = None
@@ -381,8 +400,15 @@ class WallCutProfileWindow(T3WPFWindow):
          show_warning if created else show_error)(msg, title=_TITLE, details=details)
 
     def _find_hits(self, walls, sources, categories, offset_ft):
-        """[(wall, cutter)]; sources: [(document, transform or None)], see _sources()."""
-        return find_hits(walls, collect_cutters(sources, categories), offset_ft)
+        """[(wall, cutter)], None when stopped; sources: see _sources()."""
+        def step(index):
+            return self.step_progress(index, "Scanning wall {} of {}...".format(
+                index + 1, len(walls)))
+        return find_hits(walls, collect_cutters(sources, categories, walls_box(walls, offset_ft)),
+                         offset_ft, step)
+
+    def _split_cut(self, hits, symbol):
+        return split_cut(self._doc, hits, symbol)
 
     def _execute_openings(self, walls, sources, categories, method, offset_ft, symbol, hits):
         return execute_openings(self._doc, walls, sources, categories, method, offset_ft,

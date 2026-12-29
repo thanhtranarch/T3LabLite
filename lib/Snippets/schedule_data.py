@@ -239,7 +239,8 @@ def read_sheet_values(wb, sheet_name):
 def diff_rows(schedule_name, fields, current, imported):
     """Changes between live values and imported values.
 
-    fields   — [{'name', 'can_edit', ...}] in column order
+    fields   — [{'name', 'can_edit', ...}] in column order; 'text' = a text
+               parameter, where "05" and "5" are two values
     current  — {element_id: [value per field]}
     imported — [(element_id, {field name: value})]
     """
@@ -255,11 +256,15 @@ def diff_rows(schedule_name, fields, current, imported):
                 continue
             new = _comparable(new)
             old = _comparable(live[i]) if i < len(live) else ''
-            if new != old and not _same_number(new, old):
+            if not _same_value(new, old, fields[i].get('text')):
                 changes.append({'schedule': schedule_name, 'element_id': eid,
                                 'field': name, 'field_index': i,
                                 'old': old, 'new': new})
     return changes
+
+
+def _same_value(a, b, is_text):
+    return a == b or (not is_text and _same_number(a, b))
 
 
 def _same_number(a, b):
@@ -373,6 +378,8 @@ def schedule_values(doc, schedule):
         row = []
         for f in fields:
             p = _find_param(doc, elem, f, cache)
+            if p is not None and 'text' not in f:
+                f['text'] = p.StorageType == DB.StorageType.String
             row.append(read_text(p))
         values[eid] = row
         order.append(eid)
@@ -497,7 +504,9 @@ def read_back(doc, changes):
         param = _find_param(doc, elem, ch['field_def'], cache) if elem is not None else None
         got = _comparable(read_text(param))
         new = _comparable(ch['new'])
-        if got != new and not _same_number(got, new) and _lead_number(got) != _lead_number(new):
+        is_text = ch['field_def'].get('text')
+        if not _same_value(got, new, is_text) and (
+                is_text or _lead_number(got) != _lead_number(new)):
             out.append(dict(ch, now=got))
     return out
 

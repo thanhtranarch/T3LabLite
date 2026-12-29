@@ -288,7 +288,7 @@ class Prepare(JobCase):
             cad_export_setup=SimpleNamespace(SelectedIndex=1, SelectedItem=SimpleNamespace(
                 Tag=SimpleNamespace(Name='ISO'))),
             dwg_version=SimpleNamespace(SelectedItem=SimpleNamespace(Content='AutoCAD 2010')),
-            cad_match_revit_display=box(True), cad_export_views_on_sheets=box(False),
+            cad_match_revit_display=box(True),
             cad_export_links_as_external=box(True), cad_skip_image_references=box(True))
         for name in ('hide_ref_planes', 'hide_scope_boxes', 'hide_crop_boundaries',
                      'hide_unreferenced_tags', 'view_links_blue', 'optimise'):
@@ -307,7 +307,7 @@ class Prepare(JobCase):
         self.assertIsNone(e.manifest['output']['combined'])
         self.assertEqual(e.manifest['cad'], {
             'export_setup': 'ISO', 'dwg_version': 'AutoCAD 2010', 'match_display': True,
-            'views_on_sheets': False, 'links_external': True, 'skip_images': True})
+            'links_external': True, 'skip_images': True})
 
 
 if __name__ == '__main__':

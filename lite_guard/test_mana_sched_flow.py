@@ -483,6 +483,23 @@ def build_fake_db():
             el.pos = XYZ(el.pos.X + delta.X, el.pos.Y + delta.Y, 0)
     DB.ElementTransformUtils = ElementTransformUtils
 
+    class TransactionGroup(object):
+        def __init__(self, doc, name):
+            self.doc, self.name = doc, name
+
+        def Start(self):
+            return DB.TransactionStatus.Started
+
+        def Assimilate(self):
+            self.doc.groups = getattr(self.doc, 'groups', []) + [self.name]
+
+        def RollBack(self):
+            pass
+
+        def Dispose(self):
+            pass
+    DB.TransactionGroup = TransactionGroup
+
     class Transaction(object):
         def __init__(self, doc, name):
             self.doc, self.name, self.state = doc, name, 'new'
@@ -837,6 +854,7 @@ def make_fake_wpf_base():
                     tag = el.tag.rsplit('}', 1)[-1]
                     setattr(self, name, Ctl(tag, el.attrib))
             self.radio_groups = {}
+            self.Content = None
 
         def FindResource(self, key):
             if key == 'T3.Text':
@@ -857,6 +875,16 @@ def make_fake_wpf_base():
             return None
 
         def _do_events(self):
+            pass
+
+        def begin_progress(self, maximum=100, disable=None):
+            self.progress = []
+
+        def step_progress(self, value, message=None):
+            self.progress.append(value)
+            return True
+
+        def end_progress(self):
             pass
     mod.T3WPFWindow = T3WPFWindow
     return mod
@@ -894,6 +922,9 @@ class ManaSchedFlowTest(unittest.TestCase):
         fakes = build_fake_system()
         fakes.update({'Autodesk': autodesk, 'Autodesk.Revit': revit,
                       'Autodesk.Revit.DB': DB, 'Autodesk.Revit.DB.ExtensibleStorage': ES})
+        pyrevit = types.ModuleType('pyrevit')
+        pyrevit.DB = DB
+        fakes['pyrevit'] = pyrevit
         gui = types.ModuleType('GUI')
         gui.__path__ = [os.path.join(LIB_DIR, 'GUI')]
         cls.t3dialog = make_fake_t3dialog()
@@ -901,7 +932,7 @@ class ManaSchedFlowTest(unittest.TestCase):
         fakes.update({'GUI': gui, 'GUI.WPF_Base': make_fake_wpf_base(),
                       'GUI.T3Dialog': cls.t3dialog})
         for name in list(sys.modules):
-            if name.startswith(('Snippets', 'GUI')):
+            if name.startswith(('Snippets', 'GUI', 'core')):
                 del sys.modules[name]
         sys.modules.update(fakes)
         if LIB_DIR not in sys.path:
@@ -1100,7 +1131,10 @@ class ManaSchedFlowTest(unittest.TestCase):
         self.make_workbook(path, mark='D01-A')
         win._load_tables()
         self.assertEqual(sorted(r.StatusText for r in win._table_rows), ['Excel changed'] * 3)
+        doc.groups = []
         win.btn_primary.Click.fire()                       # nothing ticked -> all changed
+        self.assertEqual(doc.groups, ['T3Lab: Update Excel tables'])     # one undo step
+        self.assertEqual(win.progress, [0, 1, 2])
         self.assertEqual(sorted(r.StatusText for r in win._table_rows), ['Up to date'] * 3,
                          self.t3dialog.log[-3:])
         new_table = [v for v in doc.elements.values()
@@ -1179,6 +1213,22 @@ class ManaSchedFlowTest(unittest.TestCase):
         self.assertIsNone(doc.open_tx)
         errors = [e for e in self.t3dialog.log[log_start:] if e[0] in ('show_error', 'show_warning')]
         self.assertEqual(errors, [])
+
+    def test_a_text_value_that_looks_like_a_number_is_a_change(self):
+        doc, sched, _sheet = self.make_doc()
+        sd = sys.modules['Snippets.schedule_data']
+        doors = [e for e in doc.elements.values() if getattr(e, 'OwnerViewId', None) == sched.Id
+                 and not isinstance(e, self.DB.View)]
+        doors[0].Parameters[0].value = '05'
+        fields, live, order = sd.schedule_values(doc, sched)
+        eid = order[0]
+
+        def new_values(mark, width):
+            changes = sd.diff_rows('Door Schedule', fields, live,
+                                   [(eid, {'Mark': mark, 'Width': width})])
+            return [(c['field'], c['old'], c['new']) for c in changes]
+        self.assertEqual(new_values('5', '900'), [('Mark', '05', '5')])
+        self.assertEqual(new_values('05', '900.0'), [])         # the same number is no change
 
     def test_rejected_border_id_keeps_the_cell_style(self):
         """A Revit that refuses the category id gets the GraphicsStyle id instead."""

@@ -98,6 +98,9 @@ python lite_guard/test_compat_replace_file.py
 python lite_guard/test_tool_specs.py
 python lite_guard/test_bridge_contract.py
 python lite_guard/test_tool_cli.py
+python lite_guard/test_drawing_check.py
+python lite_guard/test_cad_triage.py
+python lite_guard/test_tools_batch.py
 python lite_guard/test_cli_setup.py
 python lite_guard/test_token_log.py
 python lite_guard/test_bridge_recipes.py

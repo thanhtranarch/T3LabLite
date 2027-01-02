@@ -297,7 +297,7 @@ class CliSetupTests(unittest.TestCase):
         self.assertIn('Last call: CLI, 5 min ago.', show(last=('CLI', now - 300))[0])
         self.assertIn('just now', show(last=('MCP', now + 5))[0])
 
-    # ── tokens ──
+    # ── playbooks ──
     def test_cli_start_is_smaller_than_the_mcp_list(self):
         full = len(json.dumps(manifest()))
         skill = len(T.skill_text(sys.executable, BRIDGE, 'claude-code'))

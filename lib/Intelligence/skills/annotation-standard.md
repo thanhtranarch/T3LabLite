@@ -3,7 +3,7 @@ name: annotation-standard
 description: Dimension, tag and text note conventions on drawings
 triggers: dim, kich thuoc, ghi kich thuoc, danh tag, tag tuong, tag elements, tag tat ca, tag toan bo, danh dim, ghi dim, dat dim, ghi chu, text note, annotation, dimension, chuoi dim, tag room, tag phong, general notes
 agents: revit_action, general
-tools: create_dimension, tag_elements, tag_all_walls, tag_all_rooms, create_text_note
+tools: create_dimension, auto_dimension, tag_elements, tag_all_walls, tag_all_rooms, create_text_note, review_drawing
 standard: project
 ---
 # Quy ước Dim / Tag / Ghi chú (T3Lab)
@@ -17,7 +17,9 @@ standard: project
 ## Dim (kích thước)
 - Thứ tự chuỗi dim mặt bằng từ ngoài vào: (1) tổng, (2) trục–trục, (3) mảng tường/lỗ mở chi tiết.
 - Dim bám grid và mặt kết cấu, KHÔNG dim vào mặt hoàn thiện trừ bản vẽ hoàn thiện.
-- `create_dimension` cho từng chuỗi; sau khi tạo báo số chuỗi dim đã thêm theo view.
+- `auto_dimension` (`dry_run` trước) cho cả view; `create_dimension` cho từng chuỗi lẻ. Sau khi tạo báo số chuỗi dim đã thêm theo view.
+- Mỗi chuỗi dim phải trả lời được "dim này để làm gì" (tổng / trục / lỗ mở / cao độ). Không thêm dim lặp lại thông tin đã đọc được trên cùng view.
+- Các chuỗi song song cách nhau đều 8–10 mm trên giấy; dưới 6 mm là chữ đè nhau.
 
 ## Tag
 - Tag phải lấy dữ liệu từ element (không text đè tay). Tường dùng `tag_all_walls`, room dùng `tag_all_rooms`, còn lại `tag_elements` theo category.
@@ -27,6 +29,11 @@ standard: project
 ## Text note
 - `create_text_note` chỉ dùng cho ghi chú chung (general notes) hoặc chú thích không lấy được từ dữ liệu model. Nội dung tiếng Việt có dấu, ngắn gọn, chữ HOA cho tiêu đề.
 - Không dùng text để "sửa" thông tin sai lệch với model — phải sửa model.
+
+## Vị trí (placement)
+- Chữ ghi chú cùng cột căn thẳng một mép trái; lệch 0,2–2,5 mm là lỗi, không phải chủ ý.
+- Tag / text đè nhau: dời tag hoặc text, không dời chuỗi dim.
+- Sau khi thêm dim / tag: `review_drawing` để đếm chồng lấn, lệch hàng, thông tin còn thiếu — quy trình đầy đủ ở skill `drawing-review`.
 
 ## Sau khi thao tác
 - Tóm tắt: view nào, bao nhiêu dim/tag/note đã thêm.

@@ -2067,7 +2067,7 @@ def _cli_current(rest):
 # ideas only): discover with tools / help, call with typed flags, lean output,
 # verify exported files. A call is one tools/call through _answer, as from an AI app.
 CLI_COMMANDS = ('call', 'instances', 'tools', 'help', 'verify', 'skill', 'copilot',
-                'studio', 'status', 'setup', 'tokens', 'hub')
+                'studio', 'status', 'setup', 'tokens', 'hub', 'batch', 'doctor', 'version')
 
 
 def _cli_positional(rest):
@@ -2205,10 +2205,158 @@ def _cli_unavailable():
     return 1
 
 
+ONE_UNDO_TOOL = 'run_as_one_undo'          # = core/tools/batch.py NAME
+
+
+def _unknown_tool(name, current, token):
+    """An error payload when `name` is no tool, with the nearest names; None when
+    it is one, or when no Revit tool list is known at all. A miss asks Revit for
+    the list once: the cache may be older than the extension."""
+    if _tc is None or not _load_cached_tools():
+        return None
+    for refresh in (False, True):
+        tools = _cli_manifest(current, token, refresh=refresh)
+        if any(t.get('name') == name for t in tools):
+            return None
+    return _hub_error('No tool "{}".'.format(name), 'unknown_tool', nothing_ran=True,
+                      did_you_mean=_tc.near_tools(tools, name),
+                      hint='bridge.py tools <words> searches the tools.')
+
+
+def _batch_cmd(rest, current, token):
+    """batch --json-file=steps.json [--keep-going] [--dry-run] [--one-undo]: several
+    tools/call in one command. Every step is checked against its schema first: one
+    bad step, nothing runs. --dry-run: read tools run, tools with dry_run get it,
+    the other writes are skipped. --one-undo: one run_as_one_undo call."""
+    if _tc is None:
+        return _cli_unavailable()
+    try:
+        data = json.loads(_cli_json(rest))
+    except ValueError:
+        _say(json.dumps(_hub_error('--json-file is not valid JSON.', 'bad_arguments',
+                                   nothing_ran=True)))
+        return 2
+    steps, problem = _tc.read_steps(data)
+    if problem:
+        _say(json.dumps(_hub_error(problem, 'bad_arguments', nothing_ran=True,
+                                   hint='bridge.py help batch')))
+        return 2
+    tools = dict((t.get('name'), t) for t in _cli_manifest(current, token))
+    dry = '--dry-run' in rest
+    bad = []
+    for n, step in enumerate(steps, 1):
+        name = step['tool']
+        refused = _unknown_tool(name, current, token)
+        schema = _tc.schema_of(list(tools.values()), name)
+        if refused is None and schema is not None:
+            found = _tc.arg_problems(schema, step['args'])
+            if found:
+                refused = {'error': _tc.problems_text(name, found)}
+        if refused:
+            row = {'step': n, 'tool': name, 'error': refused['error']}
+            if refused.get('did_you_mean'):
+                row['did_you_mean'] = refused['did_you_mean']
+            bad.append(row)
+    if bad:
+        _say(_cli_render(_hub_error('{} of {} steps are wrong. Nothing ran.'.format(
+            len(bad), len(steps)), 'bad_arguments', nothing_ran=True, steps=bad), rest))
+        return 2
+    if '--one-undo' in rest:
+        args = {'steps': steps, 'dry_run': dry}
+        if _cli_value(rest, 'name', ''):
+            args['name'] = _cli_value(rest, 'name', '')
+        resp = _answer(_call_request(1, ONE_UNDO_TOOL, args), current, token)
+        payload = _tool_payload(resp)
+        _say(_cli_render(payload if payload is not None else resp, rest))
+        return 1 if _call_failure(resp, payload) else 0
+    rows, failed, stopped = [], 0, None
+    for n, step in enumerate(steps, 1):
+        name, args = step['tool'], step['args']
+        if dry:
+            tool = tools.get(name) or {}
+            if 'dry_run' in ((tool.get('inputSchema') or {}).get('properties') or {}):
+                args = dict(args, dry_run=True)
+            elif not (tool.get('annotations') or {}).get('readOnlyHint'):
+                rows.append({'step': n, 'tool': name, 'state': 'skipped',
+                             'reason': 'a write without dry_run'})
+                continue
+        resp = _answer(_call_request(n, name, args), current, token)
+        payload = _tool_payload(resp)
+        out = payload if payload is not None else resp
+        if _call_failure(resp, payload):
+            failed += 1
+            rows.append({'step': n, 'tool': name, 'state': 'failed', 'result': out})
+            if '--keep-going' not in rest:
+                stopped = n
+                break
+        else:
+            rows.append({'step': n, 'tool': name, 'state': 'ok', 'result': out})
+    report = {'steps': rows, 'total': len(steps), 'failed': failed,
+              'ok': len([r for r in rows if r['state'] == 'ok'])}
+    if dry:
+        report['dry_run'] = True
+    if stopped:
+        report['stopped_at'] = stopped
+        report['not_run'] = len(steps) - stopped
+    _say(_cli_render(report, rest))
+    return 1 if failed else 0
+
+
+def _doctor_cmd(rest, current, token):
+    """doctor: what a working CLI needs, each with its state and its fix. Exit 0
+    only when nothing is a problem. Reads only."""
+    if _tc is None:
+        return _cli_unavailable()
+    checks = [('bridge files', True, 'bridge {} with tool_cli'.format(BRIDGE_VERSION), ''),
+              ('python', sys.version_info >= (3, 8),
+               '{}.{}.{}'.format(*sys.version_info[:3]), 'Use Python 3.8 or newer.'),
+              ('revit token', bool(token), 'found' if token else 'no mcp_token.txt',
+               'Start Revit with T3Lab once: its MCP server writes the token.')]
+    try:
+        inst = (_tool_payload(_handle_instances(_call_request(1, 'list_revit_instances', {}),
+                                                current, token)) or {}).get('instances') or []
+    except Exception:
+        inst = []
+    checks.append(('revit reachable', bool(inst),
+                   '{} Revit window(s): {}'.format(len(inst), ', '.join(
+                       '{} {}'.format(i.get('revit') or '?', i.get('active_document') or '')
+                       .strip() for i in inst)) if inst
+                   else 'nothing answers on ports {}-{}'.format(PORT_MIN, PORT_MAX),
+                   'Open Revit with T3Lab (MCP Control shows Running). If it is open, this '
+                   'shell may be sandboxed away from 127.0.0.1: allow the command outside '
+                   'the sandbox.'))
+    cached = _load_cached_tools()
+    age = ''
+    try:
+        age = ', {:.0f} h old'.format((time.time() - os.path.getmtime(_cache_file())) / 3600.0)
+    except OSError:
+        pass
+    checks.append(('tool list', bool(cached),
+                   '{} Revit tools cached{}'.format(len(cached), age) if cached
+                   else 'no Revit tool is known yet',
+                   'Open Revit with T3Lab, then: bridge.py tools --refresh'))
+    for app in _tc.CLI_APPS:
+        st = _tc.app_status(app[0])
+        if not st['found']:
+            continue
+        if not st['installed']:
+            ok, detail = None, 'CLI skill not set up: this app uses the MCP tools'
+        else:
+            ok, detail = st['current'], ('CLI skill up to date' if st['current']
+                                         else 'CLI skill is out of date')
+        checks.append((st['label'], ok, detail, 'bridge.py setup {}'.format(app[0])))
+    report = _tc.doctor_summary(checks)
+    _say(_cli_render(report, rest))
+    return 0 if report['ok'] else 1
+
+
 def _discover_cmd(cmd, positional, rest, current, token):
     """tools [words] [--limit=N] [--refresh] | help <tool>."""
     if _tc is None:
         return _cli_unavailable()
+    if cmd == 'help' and not positional:
+        _say(_tc.overview_text(have=CLI_COMMANDS))
+        return 0
     tools = _cli_manifest(current, token, refresh='--refresh' in rest)
     if cmd == 'tools':
         limit = _cli_value(rest, 'limit', '15')
@@ -2221,6 +2369,10 @@ def _discover_cmd(cmd, positional, rest, current, token):
     name = (positional or [''])[0]
     tool = next((t for t in tools if t.get('name') == name), None)
     if tool is None:
+        usage = _tc.command_help(name) if name in CLI_COMMANDS else None
+        if usage:                               # help call, help verify ...
+            _say(usage)
+            return 0
         near = _tc.search(tools, name.replace('_', ' '), 5)
         _say(json.dumps(_hub_error('No tool "{}".'.format(name), 'unknown_tool',
                                    candidates=near.get('tools') if isinstance(
@@ -2301,6 +2453,29 @@ def _cli_run(argv):
     except Exception:
         pass
     cmd, rest = argv[0], argv[1:]
+    if cmd not in CLI_COMMANDS:
+        near = _tc.near_commands(cmd, have=CLI_COMMANDS) if _tc is not None else []
+        _say(json.dumps(_hub_error('No command "{}".'.format(cmd), 'unknown_command',
+                                   nothing_ran=True, did_you_mean=near,
+                                   hint='bridge.py help lists the commands.'),
+                        ensure_ascii=False))
+        return 2
+    if cmd == 'version':
+        _say(BRIDGE_VERSION)
+        return 0
+    words = [a for a in rest if not a.startswith('-')]
+    if ('--help' in rest or '-h' in rest) and _tc is not None:
+        if cmd == 'call' and words:
+            cmd, rest = 'help', words[:1]       # call <tool> --help = help <tool>
+        else:
+            _say(_tc.command_help(cmd) or _tc.overview_text(have=CLI_COMMANDS))
+            return 0
+    out_fmt = _cli_value(rest, 'out', '')
+    if _tc is not None and out_fmt and out_fmt.lower() not in _tc.OUT_FORMATS \
+            and cmd != 'copilot':
+        _say(json.dumps(_hub_error('--out is one of: {}.'.format(', '.join(_tc.OUT_FORMATS)),
+                                   'bad_arguments', nothing_ran=True)))
+        return 2
     if cmd == 'verify':
         return _verify_cmd(rest)
     if cmd == 'skill':
@@ -2322,6 +2497,10 @@ def _cli_run(argv):
         return _discover_cmd(cmd, positional, rest, current, token)
     if cmd == 'status':
         return _status_cmd(rest, current, token)
+    if cmd == 'doctor':
+        return _doctor_cmd(rest, current, token)
+    if cmd == 'batch':
+        return _batch_cmd(rest, current, token)
     if cmd == 'instances':
         name, args = 'list_revit_instances', {}
     else:                                           # call
@@ -2337,7 +2516,8 @@ def _cli_run(argv):
             _say(json.dumps(_hub_error('--json is not a valid JSON object.', 'bad_arguments')))
             return 2
         name = positional[0]
-        refused = _cli_flags(name, rest, args, current, token)
+        refused = _unknown_tool(name, current, token) or _cli_flags(
+            name, rest, args, current, token)
         if refused:
             _say(_cli_render(refused, rest))
             return 2
@@ -2603,9 +2783,24 @@ class _PinnedLanes(object):
         self._lanes = {}
 
 
+def _cli_argv(argv):
+    """The CLI command line in `argv`, or None for the stdio server (flags and a
+    port only). A word that is no command is one too: it used to start the server,
+    which answers a typo with silence."""
+    first = argv[0] if argv else ''
+    if first in ('--help', '-h', '/?'):
+        return ['help'] + argv[1:]
+    if first in ('--version', '-V'):
+        return ['version']
+    if first in CLI_COMMANDS or (first and not first.startswith('-') and not first.isdigit()):
+        return argv
+    return None
+
+
 def main():
-    if len(sys.argv) > 1 and sys.argv[1] in CLI_COMMANDS:
-        sys.exit(_cli(sys.argv[1:]))
+    cli = _cli_argv(sys.argv[1:])
+    if cli is not None:
+        sys.exit(_cli(cli))
     port = PORT_MIN
     # Read port from arguments if provided
     for arg in sys.argv[1:]:

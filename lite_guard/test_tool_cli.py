@@ -335,6 +335,94 @@ check('skill teaches the model pin', '--revit_document=' in body)
 rc, printed = _proc('skill')
 check('skill prints the same text', rc == 0 and printed.rstrip('\n') == body.rstrip('\n'))
 
+# ── commands: overview, per-command help, typos, --out ──────────────────────
+print('[commands]')
+_cli = _proc
+check('every bridge command is in the help table (Lite has fewer than t3lab_dev)',
+      set(B.CLI_COMMANDS) <= set(T.command_names()), set(B.CLI_COMMANDS) - set(T.command_names()))
+check('every command has a usage, a line and a known group',
+      all(c[1].split()[0] == c[0] and c[2] and c[3] in dict(T.GROUPS) for c in T.COMMANDS))
+check('a bridge with fewer commands lists only its own (T3Lab Lite)',
+      '\n  turbo ' not in T.overview_text(have=('status', 'call'))
+      and '\n  call ' in T.overview_text(have=('status', 'call'))
+      and 'For the person' not in T.overview_text(have=('status', 'call'))
+      and T.near_commands('turbp', have=('status',)) == [])
+check('stdio server: flags and a port only',
+      B._cli_argv([]) is None and B._cli_argv(['--toolset=full', '--agent=codex']) is None
+      and B._cli_argv(['48884']) is None)
+check('--help and --version are commands',
+      B._cli_argv(['--help']) == ['help'] and B._cli_argv(['-h', 'call']) == ['help', 'call']
+      and B._cli_argv(['--version']) == ['version'])
+check('a word that is no command is not the stdio server', B._cli_argv(['stauts']) == ['stauts'])
+rc, out = _cli('--help')
+check('--help lists every command of this bridge, and no other', rc == 0 and all(
+    ('\n  ' + c + ' ') in out for c in B.CLI_COMMANDS) and '\n  turbo ' not in out, out)
+check('... and the exit codes', 'Exit: 0 ok' in out)
+rc, out2 = _cli('help')
+check('help with no name is the same overview', rc == 0 and out2 == out)
+rc, out = _cli('stauts')
+check('typo of a command: exit 2, did you mean', rc == 2
+      and json.loads(out)['did_you_mean'] == ['status'] and json.loads(out)['nothing_ran'], out)
+rc, out = _cli('version')
+check('version', rc == 0 and out.strip() == B.BRIDGE_VERSION, out)
+for c in B.CLI_COMMANDS:
+    if c in ('help', 'version'):
+        continue
+    rc, out = _cli(c, '--help')
+    check('{} --help'.format(c), rc == 0 and out.startswith('usage: bridge.py {}'.format(c)), out[:120])
+rc, out = _cli('help', 'verify')
+check('help <command>', rc == 0 and out.startswith('usage: bridge.py verify'), out)
+rc, out = _cli('call', 'set_parameter', '--help')
+check('call <tool> --help = help <tool>', rc == 0 and '--parameter_name=<string>' in out, out)
+rc, out = _cli('tools', 'level', '--out=weird')
+check('unknown --out refused', rc == 2 and 'pretty, compact, tsv' in out, out)
+rc, out = _cli('call', 'set_paramter', '--element_id=1')
+data = json.loads(out)
+check('call of a mistyped tool: exit 2 before Revit, nearest names', rc == 2
+      and data['error_code'] == 'unknown_tool' and data['did_you_mean'][0] == 'set_parameter'
+      and data['nothing_ran'], out)
+check('near_tools falls back to word search',
+      'tag_all_rooms' in T.near_tools(MANIFEST, 'room tag', 8), T.near_tools(MANIFEST, 'room tag', 8))
+
+print('[batch: the file]')
+check('list of steps', T.read_steps([{'tool': 'a'}, {'tool': 'b', 'args': {'x': 1}}]) == (
+    [{'tool': 'a', 'args': {}}, {'tool': 'b', 'args': {'x': 1}}], None))
+check('{"steps": [...]} and "arguments"', T.read_steps(
+    {'steps': [{'tool': 'a', 'arguments': {'y': 2}}]})[0] == [{'tool': 'a', 'args': {'y': 2}}])
+for bad in ({}, [], 'x', [{'args': {}}], [{'tool': ''}], [{'tool': 'a', 'args': [1]}],
+            [{'tool': 'a'}] * 51):
+    check('refused: {}'.format(json.dumps(bad)[:40]), T.read_steps(bad)[0] is None
+          and T.read_steps(bad)[1])
+steps_file = os.path.join(APPDATA, 'steps.json')
+with open(steps_file, 'w', encoding='utf-8') as f:
+    json.dump([{'tool': 'revit_list_views'}, {'tool': 'set_paramter', 'args': {}},
+               {'tool': 'set_parameter', 'args': {'element_id': 1}},
+               {'tool': 't3lab_call', 'args': {'tool': 'x'}}], f)
+rc, out = _cli('batch', '--json-file=' + steps_file)
+data = json.loads(out)
+check('one bad step: nothing runs, every bad step listed', rc == 2 and data['nothing_ran']
+      and [r['step'] for r in data['steps']] == [2, 3, 4], out)
+check('... with the reason', 'set_parameter' in data['steps'][0]['did_you_mean']
+      and 'parameter_name' in data['steps'][1]['error'])
+rc, out = _cli('batch')
+check('batch without a file', rc == 2 and 'bad_arguments' in out, out)
+
+print('[doctor]')
+summary = T.doctor_summary([('a', True, 'fine', 'fix a'), ('b', False, 'broken', 'fix b'),
+                            ('c', None, 'cannot tell', 'fix c'), ('d', None, 'info', '')])
+check('only a real problem counts', summary['ok'] is False and summary['problems'] == 1)
+check('states', [r['state'] for r in summary['checks']] == ['ok', 'problem', 'unknown', 'unknown'])
+check('a fix where something can be done', [r.get('fix') for r in summary['checks']]
+      == [None, 'fix b', 'fix c', None])
+rc, out = _cli('doctor')
+data = json.loads(out)
+by = dict((r['check'], r) for r in data['checks'])
+check('doctor with Revit closed: exit 1, says what to do', rc == 1 and not data['ok']
+      and by['revit reachable']['state'] == 'problem' and 'Open Revit' in by['revit reachable']['fix'],
+      out)
+check('... and what is fine', by['bridge files']['state'] == 'ok'
+      and by['tool list']['state'] == 'ok' and by['python']['state'] == 'ok', out)
+
 print('')
 if FAILURES:
     print('{} FAILED: {}'.format(len(FAILURES), ', '.join(FAILURES)))

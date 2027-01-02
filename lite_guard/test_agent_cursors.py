@@ -133,6 +133,33 @@ def test_captions_and_tour():
     long = AC.describe_call('get_' + '_'.join(['parameter'] * 12))
     check('long caption cut with an ellipsis', len(long) <= 46 and long.endswith('…'), long)
     check('empty tool -> Working', AC.describe_call('') == 'Working')
+    # Every registered tool reads as a verb: "Autoing dimension", "Cading imports",
+    # "Hubing publish" came from names whose first word is no verb (2027-01-02).
+    sys.path.insert(0, os.path.join(REPO, 'lite_guard'))
+    import server_registry
+    reg = server_registry.registry()
+    names = [t['name'] for t in (reg.values() if isinstance(reg, dict) else reg)]
+    regular = ('Ending', 'Marking', 'Training', 'Waiting', 'Validating', 'Patching',
+               'Narrating', 'Reviewing', 'Tidying', 'Importing', 'Linking', 'Rehosting')
+    known = set(v.split()[0] for v in list(AC._GERUNDS.values()) + list(AC._CAPTIONS.values()))
+    odd = [(n, AC.describe_call(n, {})) for n in names
+           if AC.describe_call(n, {}).split()[0] not in known.union(regular)]
+    check('every tool caption starts with a verb ({} tools)'.format(len(names)),
+          len(names) > 100 and not odd, odd)
+    for name, want in (('auto_dimension', 'Placing dimensions'),
+                       ('cad_to_elements', 'Building elements from CAD'),
+                       ('hub_publish', 'Publishing model data'),
+                       ('cut_wall_openings', 'Cutting wall openings'),
+                       ('transfer_families', 'Transferring families'),
+                       ('t3lab_training_status', 'Reading training status'),
+                       ('revit_ai_element_filter', 'Filtering elements')):
+        check('caption {}'.format(name), AC.describe_call(name, {}) == want,
+              AC.describe_call(name, {}))
+    check('an operation still names the call',
+          AC.describe_call('cad_imports', {'operation': 'delete'}) == 'Deleting elements')
+    check('auto_dimension creates, hub_publish exports, cad_to_elements creates',
+          [AC.classify_action(n, {}) for n in ('auto_dimension', 'hub_publish', 'cad_to_elements')]
+          == ['create', 'export', 'create'])
     code_cases = (
         ('# -*- coding: utf-8 -*-\n# Renumber the treads\nx = 1', 'Renumber the treads'),
         ('"""List rooms without area."""\nresult = 1', 'List rooms without area'),

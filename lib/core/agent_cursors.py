@@ -355,6 +355,8 @@ def classify_action(tool_name, arguments=None, result=None):
                 action = _verb_action(value)
                 if action:
                     return action
+    if name in _NAMED_ACTION:
+        return _NAMED_ACTION[name]
     action = _verb_action(name)
     if action:
         return action
@@ -563,7 +565,26 @@ _GERUNDS = {
     'colour': 'Colouring', 'override': 'Overriding', 'reset': 'Resetting',
     'execute': 'Running', 'run': 'Running', 'say': 'Saying', 'manage': 'Managing',
     'operate': 'Changing', 'bulk': 'Bulk', 'halftone': 'Halftoning',
+    'cut': 'Cutting', 'transfer': 'Transferring', 'begin': 'Beginning',
 }
+# Tools whose first word is no verb ("Autoing dimension", "Cading imports"): the
+# caption as a whole, and the action where the name says the wrong one.
+# lite_guard/test_agent_cursors.py checks every registered tool reads as a verb.
+_CAPTIONS = {
+    'auto_dimension': 'Placing dimensions', 'auto_join': 'Joining geometry',
+    'cad_to_elements': 'Building elements from CAD', 'cad_imports': 'Checking CAD imports',
+    'triage_cad_layers': 'Sorting CAD layers', 'hide_cad_layers': 'Hiding CAD layers',
+    'hub_publish': 'Publishing model data', 'ai_element_filter': 'Filtering elements',
+    'file_watcher_status': 'Reading file watcher status',
+    'room_to_floor': 'Creating floors from rooms', 'rebar_wizard': 'Placing rebar',
+    'rebar_tools': 'Editing rebar', 'smart_purge': 'Purging unused',
+    'schedule_roundtrip': 'Round-tripping schedule',
+    'training_status': 'Reading training status', 'export_dwg': 'Exporting DWG',
+    'export_sheets_pdf': 'Exporting sheets to PDF', 'export_bvbs': 'Exporting BVBS',
+    'wiki': 'Reading wiki', 'memory': 'Reading memory', 'memory_save': 'Saving memory',
+}
+_NAMED_ACTION = {'auto_dimension': 'create', 'cad_to_elements': 'create',
+                 'hub_publish': 'export'}
 _CAPTION_MAX = 46
 
 
@@ -633,13 +654,16 @@ def describe_call(tool_name, arguments=None, n_targets=0, failed=False):
             words = [w for w in name.split('_') if w]
         if not words:
             return 'Working'
-        head = words[0]
-        verb = _GERUNDS.get(head)
-        if verb is None:
-            verb = (head[:-1] if head.endswith('e') and not head.endswith('ee') else head)
-            verb = verb.capitalize() + 'ing'
-        rest = ' '.join(w for w in words[1:] if w not in ('revit',))
-        text = (verb + ' ' + rest).strip()
+        if name in _CAPTIONS and not (isinstance(op, (str, type(''))) and op.strip()):
+            text = _CAPTIONS[name]
+        else:
+            head = words[0]
+            verb = _GERUNDS.get(head)
+            if verb is None:
+                verb = (head[:-1] if head.endswith('e') and not head.endswith('ee') else head)
+                verb = verb.capitalize() + 'ing'
+            rest = ' '.join(w for w in words[1:] if w not in ('revit',))
+            text = (verb + ' ' + rest).strip()
     if n_targets:
         text = '{} · {} element{}'.format(text, n_targets, '' if n_targets == 1 else 's')
     if failed:

@@ -19,6 +19,18 @@ Releasing a new version:
 
 ## [Unreleased]
 
+### Added
+- **Review a drawing with AI**: `review_drawing` lists overlapping tags and text, text that is almost aligned, dimension strings that are too close or duplicated, and what a view still lacks (dimensions, tags, sheet). `tidy_annotations` moves tags and text apart in one undo step (dry run first).
+- **Sort the layers of a DWG**: `triage_cad_layers` sorts layers into keep / hide / ask for one trade; `hide_cad_layers` hides the chosen ones in one view. Nothing is deleted.
+- **CLI**: `bridge.py help` lists every command, `doctor` checks the setup and gives the fix of each problem, `batch` runs several calls from one file (`--dry-run`, `--one-undo` = one Undo step, all or nothing).
+
+### Changed
+- CLI: a mistyped command or tool name is answered with the nearest names instead of silence.
+- Agent Cursors: captions such as "Autoing dimension" now read "Placing dimensions".
+- The audit log writes `[redacted]` for values of keys that look like secrets.
+
+Not tested in Revit yet: the drawing tools and `batch --one-undo`.
+
 ## [2.21.2] - 2026-12-29
 
 ### Changed

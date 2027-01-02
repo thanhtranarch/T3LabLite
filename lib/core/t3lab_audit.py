@@ -40,6 +40,7 @@ __title__ = "MCP Audit Log"
 import hashlib
 import io
 import json
+import re
 import os
 import sys
 import threading
@@ -145,12 +146,30 @@ def _now_iso():
         '.{:03d}Z'.format(int((t % 1) * 1000))
 
 
+_SECRET_KEY = re.compile(r'pass(word|wd)?$|secret|(^|[_-])token$|api[_-]?key|authori[sz]ation|credential',
+                         re.I)
+REDACTED = '[redacted]'
+
+
+def redact(obj, depth=0):
+    """A copy with the values of secret-looking keys (password, token, api_key,
+    ...) replaced: the log is read by people and synced off the machine."""
+    if depth > 6:
+        return obj
+    if isinstance(obj, dict):
+        return dict((k, REDACTED if (_SECRET_KEY.search('{}'.format(k)) and v not in (None, ''))
+                     else redact(v, depth + 1)) for k, v in obj.items())
+    if isinstance(obj, (list, tuple)):
+        return [redact(v, depth + 1) for v in obj]
+    return obj
+
+
 def _args_json(arguments):
     """Readable JSON of the arguments (accents kept; the record itself is
     escaped by jsonsafe when written). ensure_ascii=False is the path that
     is sound on IronPython 2.7."""
     try:
-        obj = arguments if arguments is not None else {}
+        obj = redact(arguments if arguments is not None else {})
         if _jsonsafe is not None:
             obj = _jsonsafe.coerce(obj)
         return json.dumps(obj, sort_keys=True, ensure_ascii=False, default=_text)
